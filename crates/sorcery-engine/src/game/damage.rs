@@ -859,7 +859,12 @@ impl Game {
         if self.position.terminal.is_some() || self.position.pending_deathrites.is_some() {
             return Ok(());
         }
-        self.settle_lost_ability_marks(outcomes)?;
+        // A lost mark can end a control and with it a power bonus. Whatever that kills dies
+        // together with what its region no longer holds.
+        let control_ended = self.settle_lost_ability_marks_without_settlement(outcomes)?;
+        if control_ended {
+            self.settle_continuous_control(outcomes)?;
+        }
         self.settle_carried_flood_layers();
         let raw = self.region_settlement_removals();
         let (raw_deaths, raw_banishments) = &raw;
@@ -873,11 +878,15 @@ impl Game {
         }
         let (mut deaths, banishments) = self.collect_region_settlement_removals(outcomes, raw);
         if deaths.is_empty() && banishments.is_empty() {
-            return Ok(());
+            return if control_ended {
+                self.settle_static_power_deaths(outcomes)
+            } else {
+                Ok(())
+            };
         }
         let mut banished = Vec::new();
         self.banish_units(&banishments, &mut OutcomeLog::Record(&mut banished))?;
-        if !deaths.is_empty() {
+        if control_ended || !deaths.is_empty() {
             // The same change may have cost a hurt minion the power that kept it alive. Both
             // die together, so the player orders their Deathrites (e598f1a7, 56de42f7).
             self.settle_continuous_control(outcomes)?;

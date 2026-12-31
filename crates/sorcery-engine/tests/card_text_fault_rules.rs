@@ -227,3 +227,60 @@ fn a_minion_may_move_up_onto_a_site_it_is_too_strong_to_enter() {
         },
     );
 }
+
+/// The Aura's loss also ends a control, which used to settle the bearers' deaths on their own.
+#[test]
+fn artifacts_and_a_flood_destroyed_together_make_one_group_of_deaths() {
+    let cards = json!({"unmake":unmake(),
+        "rain":spell("magic", &json!({"damageEachAbovegroundMinion":1})),
+        "steal":spell("magic", &json!({"gainControlOfTargetEnemyMinionUntilStealthLost":true})),
+        "flood":spell("aura", &json!({"affectedSitesAreFlooded":true})),
+        "relic":spell("artifact", &json!({"grantsBearerPower":2})),
+        "fish":minion(&json!({"submerge":true})),
+        "bound":minion(&json!({"waterbound":true})),
+        "martyr":minion(&json!({"defense":1,"deathriteProgram":{
+            "effects":[{"op":"lose-life","who":"opponent","amount":1}]}}))});
+    let spells = [
+        "unmake", "rain", "steal", "flood", "relic", "relic", "fish", "bound", "martyr", "martyr",
+        "plain",
+    ];
+    scenario(&cards, &["land"; 6], &spells, |session| {
+        open(session, "spellbook")?;
+        cast_aura(session, "flood");
+        // Nearly the whole Spellbook is drawn, so the hands hold every card the board needs.
+        for _ in 0..6 {
+            pass(session, "spellbook")?;
+            pass(session, "spellbook")?;
+        }
+        if state(session)["realm"]["auras"].is_null() {
+            cast_aura(session, "flood")?;
+        }
+        pass(session, "spellbook")?;
+        let bound = summon(session, "bound", "C4", None)?;
+        pass(session, "atlas")?;
+        act(session, |d| {
+            d["cardId"] == "steal" && d["target"]["instanceId"] == bound
+        })?;
+        assert_eq!(unit(session, &bound)?["controller"], "north");
+        let fish = summon(session, "fish", "C4", Some("underwater"))?;
+        for _ in 0..2 {
+            let martyr = summon(session, "martyr", "C4", None)?;
+            act(session, |d| {
+                d["kind"] == "cast-artifact" && d["bearer"]["instanceId"] == martyr
+            })?;
+        }
+        act(session, |d| {
+            d["kind"] == "cast-magic" && d["cardId"] == "rain"
+        })?;
+        cast_unmake(session, "C4", "surface")?;
+        assert_eq!(state(session)["phase"], "trigger-order");
+        assert_eq!(unit(session, &bound)?["controller"], "south");
+        assert_eq!(unit(session, &fish)?["deathMarked"], true);
+        checkpoint(session);
+        act(session, |d| d["kind"] == "order-triggers")?;
+        assert!(unit(session, &fish).is_none());
+        assert_eq!(state(session)["players"]["south"]["avatar"]["life"], 18);
+        checkpoint(session);
+        Some(())
+    });
+}
