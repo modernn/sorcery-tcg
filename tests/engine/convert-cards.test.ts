@@ -250,6 +250,31 @@ const good: readonly (readonly [Row, Json])[] = [
     attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], genesisProgram: { effects: [{ op: 'draw-card' }] }, manaCost: 2, ordinary: true,
     staticProgram: { effects: [{ op: 'flood', site: 'source' }] }, subtypes: ['Beast', 'Mortal'], thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
   }],
+  [row('hook', 'magic', [{
+    kind: 'spell', target: [[{ term: 'water' }, { term: 'site' }]], effects: [
+      { op: 'draw', deck: 'spellbook' },
+      { op: 'drag', to: [{ term: 'target' }], recipients: [{ term: 'minion' }, { term: 'region', r: 'surface' }, { term: 'adjacent', of: [{ term: 'target' }] }, { term: 'n', n: 1 }] },
+    ],
+  }]), {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+      effects: [
+        { op: 'draw', count: 1, zone: 'spellbook' }, { op: 'choose-unit', from: 'target', kind: 'minion', relation: 'adjacent' },
+        { op: 'pull', recipients: 'chosen', through: 'region', toward: 'target' },
+      ],
+      selection: { kind: 'site', relation: 'anywhere', terrain: 'water' },
+    },
+  }],
+  [row('current', 'site', [{
+    ...when('genesis'), target: [[{ term: 'unit' }, { term: 'at', of: [{ term: 'site' }, { term: 'connected', via: water }] }]],
+    effects: [{ op: 'move', n: 1, to: [{ term: 'site' }, { term: 'connected', via: water }], recipients: [{ term: 'target' }] }],
+  }], { stats: { elements: ['Water', 'Air'], subtypes: [], threshold: { air: 1, water: 1 } } }), {
+    cardType: 'site', elements: ['water', 'air'], subtypes: [], genesisProgram: {
+      effects: [{ op: 'step', layer: 'same', recipients: 'target', within: 'body-of-water' }], selection: { kind: 'unit', relation: 'source-body-of-water' },
+    },
+  }],
+  [row('study', 'magic', [{ kind: 'spell', effects: [{ op: 'draw', n: 3 }] }]), {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: { effects: [{ op: 'draw-card', count: 3 }] },
+  }],
   [row('drake fire', 'magic', [{
     kind: 'spell', target: [[{ term: 'location' }, {
       anyOf: [{ term: 'nearby', of: [{ term: 'caster' }] }, { term: 'nearby', of: [{ term: 'sub', type: 'dragon' }, { term: 'ally' }] }],
@@ -343,7 +368,12 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     ...when('genesis'), target: [[{ term: 'unit' }, { term: 'power', op: 'lt', n: { quantity: 'power' } }]], effects: [damage(1, [{ term: 'target' }])] }]), /whose power/u],
   ['a site sacrificed without any affinity', row('x', 'site', [{
     kind: 'activated', cost: [{ cost: 'sacrifice' }], effects: [damage(1, [{ term: 'unit' }, { term: 'at', of: [{ term: 'site' }, { term: 'nearby' }] }])] }]), /how a site/u],
-  ['several cards from decks the player splits', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'draw', n: 2 }] }]), /several cards/u],
+  ['several cards from the bottom of no deck', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'draw', n: 2, end: 'bottom' }] }]), /end of no deck/u],
+  ['a pull of two units', row('x', 'magic', [{
+    kind: 'spell', target: [[{ term: 'water' }, { term: 'site' }]], effects: [{ op: 'drag', to: [{ term: 'target' }],
+      recipients: [{ term: 'unit' }, { term: 'region', r: 'surface' }, { term: 'adjacent', of: [{ term: 'target' }] }, { term: 'n', n: 2 }] }] }]), /drag: whom/u],
+  ['damage to everyone in its body of water', row('x', 'minion', [{
+    ...when('genesis'), effects: [damage(1, [{ term: 'unit' }, { term: 'at', of: [{ term: 'site' }, { term: 'connected', via: water }] }])] }]), /no place/u],
   ['healing by a number', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'heal', n: 2, recipients: [{ term: 'self' }] }] }]), /how much/u],
   ['a follow-up to something other than surfacing', row('x', 'magic', [
     { kind: 'spell', effects: [{ op: 'draw' }, { control: 'ifdo', effects: [{ op: 'draw' }] }] }]), /after anything but/u],

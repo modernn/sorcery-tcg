@@ -91,12 +91,16 @@ export function scenarioManifest(
     }
     // A named home site has to be in the opening hand, so that atlas stays small.
     const home = scenario.realm.some((entry) => entry.seat === seat && entry.at === (seat === 'north' ? 'C4' : 'C1') && isSite(entry.name));
-    for (let index = 0; index < lands + (home || mine.some(isSite) ? 0 : 8); index += 1) {
+    // That side then needs blank sites only where no named one goes, and a few to draw.
+    const built = scenario.realm.filter((entry) => entry.seat === seat && isSite(entry.name)).length;
+    const blanks = home ? Math.max(0, (seat === 'north' ? scenario.mana + scenario.rubble.length : 3) - built) + 3 : lands + (mine.some(isSite) ? 0 : 8);
+    for (let index = 0; index < blanks; index += 1) {
       const name = `${seat}-land-${index}`;
       atlas.push(name);
       cards[name] = { cardType: 'site', elements: [], subtypes: [] };
     }
-    while (spells.length < 8) spells.push('padding');
+    // A side with a small atlas would run out of cards before the other one is ready.
+    while (spells.length < 8 || spells.length + atlas.length < 24) spells.push('padding');
     return { atlas: atlas.sort(), avatar, spellbook: spells.sort() };
   };
   // Give the first lands exactly the affinity asked for.
@@ -106,7 +110,7 @@ export function scenarioManifest(
   const order = ['earth', 'fire', 'water', 'air'];
   const ordered = Object.entries(blankAffinity(scenario, cards)).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   const rich = richSites(scenario, cards);
-  for (let index = 0; index < lands; index += 1) {
+  for (let index = 0; cards[`north-land-${index}`] !== undefined && index < lands; index += 1) {
     // With fewer blank sites than elements asked for, some of them give more than one of the same.
     const given = ordered.map(([name, count]) => [name, Math.floor((count + rich - 1 - index) / rich)] as const).filter(([, count]) => index < rich && count > 0);
     cards[`north-land-${index}`] = {
@@ -265,6 +269,10 @@ export class Table {
     // The kind of these actions says which deck is drawn from.
     if (action.descriptor.kind === 'draw-site') found.add('zone:atlas');
     if (action.descriptor.kind === 'draw-spell') found.add('zone:spellbook');
+    // A card played below the surface has its square and its layer side by side.
+    const { cell, region } = action.descriptor;
+    if (typeof cell === 'string' && typeof region === 'string') found.add(`${cell}:${region}`);
+    if (action.descriptor.kind === 'choose-ability-draw-split') found.add(`split:${String(action.descriptor.sites)}-${String(action.descriptor.spells)}`);
     const visit = (value: JsonValue, key: string): void => {
       if (Array.isArray(value)) { value.forEach((item) => visit(item, key)); return; }
       if (typeof value === 'object' && value !== null) {
@@ -423,7 +431,9 @@ export class Table {
         for (const [cell, site] of Object.entries(record(value))) {
           const row = record(site);
           const name = row.rubble === true ? 'rubble' : String(row.cardId);
-          if (this.entities.has(name)) put(name, { zone: 'realm', at: cell, controller: row.controller ?? null, ...this.extras(row) });
+          if (this.entities.has(name)) {
+            put(name, { zone: 'realm', at: cell, controller: row.controller ?? null, flooded: list(row.floods).length > 0, ...this.extras(row) });
+          }
           else if (!/-land-\d+$/u.test(name)) others.push(`${name}@${cell}`);
         }
         continue;
@@ -468,7 +478,6 @@ export class Table {
     return {
       ...Object.fromEntries(Object.entries(row).filter(([key]) => !known.has(key)).map(([key, value]) => [key, named(value)])),
       ...(granted.length > 0 ? { granted } : {}),
-      ...(list(row.floods).length > 0 ? { flooded: true } : {}),
       ...(row.skipsNextUntap === true ? { 'skips-next-untap': true } : {}),
     };
   }
@@ -487,10 +496,11 @@ export class Table {
     let turns = 0;
     let busy = true;
     const opening = await this.state();
+    const homeless = new Set<string>();
     for (const [seat, home] of [['north', 'C4'], ['south', 'C1']] as const) {
       const needed = realm.find((entry) => entry.seat === seat && entry.at === home && this.isSite(entry.name));
       const lands = list(record(record(record(opening.players)[seat]).hand).atlas).map((card) => record(card).cardId);
-      if (needed && !lands.includes(needed.name)) throw new OpeningHandError('a named home site was not in the opening hand');
+      if (needed && !lands.includes(needed.name)) homeless.add(seat);
     }
     while (turns <= MAX_SETUP_TURNS) {
       const actions = await this.actions();
@@ -498,9 +508,18 @@ export class Table {
       const first = actions[0];
       if (!first) throw new SetupError('no legal action while setting up');
       if (kinds.has('mulligan')) {
-        const keep = actions.find(({ descriptor }) =>
-          list(descriptor.atlasOrder).length === 0 && list(descriptor.spellbookOrder).length === 0);
-        await this.take(keep ?? first);
+        // A player whose home site is missing sends back the blank sites and looks once more.
+        const blank = (id: JsonValue): boolean => /-land-/u.test(this.names.get(String(id)) ?? '');
+        const { seat } = first;
+        const choices = actions.filter(({ descriptor }) => list(descriptor.spellbookOrder).length === 0
+          && (homeless.has(seat) ? list(descriptor.atlasOrder).every(blank) : list(descriptor.atlasOrder).length === 0))
+          .sort((a, b) => list(b.descriptor.atlasOrder).length - list(a.descriptor.atlasOrder).length);
+        await this.take(choices[0] ?? first);
+        if (homeless.has(seat)) {
+          const home = realm.find((entry) => entry.seat === seat && entry.at === (seat === 'north' ? 'C4' : 'C1') && this.isSite(entry.name))!;
+          const lands = list(record(record(record((await this.state()).players)[seat]).hand).atlas).map((card) => record(card).cardId);
+          if (!lands.includes(home.name)) throw new OpeningHandError('a named home site was not in the opening hand');
+        }
         continue;
       }
       const { seat } = first;
