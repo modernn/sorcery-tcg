@@ -340,6 +340,41 @@ fn a_kill_does_nothing_when_its_caster_dies_while_casting() {
 }
 
 #[test]
+fn a_destroyed_source_receives_no_carried_token_and_its_program_goes_on() {
+    let martyr = minion(&json!({"genesisProgram":{"effects":[
+        {"op":"destroy","recipients":minions(&json!("source"), &json!({}))},
+        {"op":"conjure-token","token":"token","count":1,"destination":"source","placement":"carried"},
+        {"op":"draw","zone":"atlas","count":1}]}}));
+    scenario(
+        &[
+            ("martyr", martyr),
+            (
+                "token",
+                spell(
+                    "artifact",
+                    &json!({"token":true,"manaCost":null,"grantsBearerPower":2}),
+                ),
+            ),
+        ],
+        &["martyr", "martyr", "martyr"],
+        &["martyr", "martyr", "martyr"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            let (_, events) = act(session, |d| {
+                d["kind"] == "summon-minion" && d["cell"] == "C4"
+            })?;
+            assert_order(&events, &["minion-killed", "minion-died", "site-drawn"]);
+            assert_eq!(count(&events, "artifact-conjured"), 0);
+            assert_eq!(units(session, "martyr").len(), 0);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+#[test]
 fn an_end_of_turn_program_can_destroy_its_own_source() {
     let brief = minion(
         &json!({"defense":9,"atEndOfControllerTurnProgram":{"effects":[
@@ -410,7 +445,8 @@ fn a_destroy_that_could_reach_an_avatar_or_a_death_chain_does_not_load() {
         let error = load(&facts).unwrap_err();
         assert!(error.contains(reason), "{error}");
     }
-    // A source that may have been destroyed has no settled location for a later step.
+    // Any destroy may take the source with it, if only by ending a bonus that kept it alive, and
+    // a departed source has no settled location for a later step.
     let others = minions(&json!("source"), &json!({"excludeSource":true}));
     let steps = |recipients: &Value, next: &Value| {
         minion(&json!({"genesisProgram":{"effects":[
@@ -424,9 +460,10 @@ fn a_destroy_that_could_reach_an_avatar_or_a_death_chain_does_not_load() {
         json!({"op":"choose-location","relation":"adjacent"}),
         json!({"op":"bind-unit-set","id":1,"query":here["query"]}),
     ] {
-        let error = load(&steps(&here, &next)).unwrap_err();
-        assert!(error.contains("needs the source's location"), "{error}");
-        load(&steps(&others, &next)).unwrap();
+        for group in [&here, &others] {
+            let error = load(&steps(group, &next)).unwrap_err();
+            assert!(error.contains("needs the source's location"), "{error}");
+        }
     }
     load(&steps(&here, &json!({"op":"draw-card"}))).unwrap();
 }
