@@ -193,6 +193,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         subtype: subtype("Demon"),
                         or_subtype: subtype("Undead"),
                         legacy_subtype_flags: true,
+                        without_keyword: None,
                     }),
                 }],
             ));
@@ -214,6 +215,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         ),
                         or_subtype: None,
                         legacy_subtype_flags: true,
+                        without_keyword: None,
                     }),
                 }],
             ));
@@ -330,6 +332,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         subtype: None,
                         or_subtype: None,
                         legacy_subtype_flags: false,
+                        without_keyword: None,
                     }),
                 },
                 Effect::Draw {
@@ -399,6 +402,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 subtype: None,
                 or_subtype: None,
                 legacy_subtype_flags: false,
+                without_keyword: None,
             }),
             amount: Quantity::Fixed(1),
         },
@@ -412,6 +416,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 subtype: None,
                 or_subtype: None,
                 legacy_subtype_flags: false,
+                without_keyword: None,
             }),
             amount: Quantity::Fixed(u16::from(*amount)),
         },
@@ -445,6 +450,7 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
+                    without_keyword: None,
                 }),
                 amount: Quantity::Fixed(2),
             }],
@@ -499,6 +505,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 subtype: None,
                 or_subtype: None,
                 legacy_subtype_flags: false,
+                without_keyword: None,
             }),
             amount: Quantity::Fixed(1),
         }]));
@@ -551,6 +558,7 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 subtype: None,
                 or_subtype: None,
                 legacy_subtype_flags: false,
+                without_keyword: None,
             }),
             amount: Quantity::Fixed(u16::from(amount)),
         });

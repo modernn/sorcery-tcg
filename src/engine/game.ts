@@ -69,6 +69,7 @@ type EffectProgramUnitCohort = Readonly<{
   relation?: EffectProgramRelation | null;
   subtype?: string | null;
   orSubtype?: string | null;
+  withoutKeyword?: 'submerge' | null;
 }>;
 type EffectProgramSiteQuery = Readonly<{
   area: 'realm' | 'near-controller-avatar' | 'near-source';
@@ -2028,6 +2029,16 @@ function validateEffectProgram(
       }
       if (banished === undefined || banishedThreshold !== banished) {
         throw new RangeError(`${effectPath}.amount reads cards that the cost does not banish`);
+      }
+    }
+    const record = (part: unknown): Record<string, unknown> =>
+      part !== null && typeof part === 'object' ? part as Record<string, unknown> : {};
+    const queries = [value.query, record(value.recipients).query, record(value.amount).count,
+      record(record(value.condition).exists).query].map(record);
+    for (const query of queries) {
+      if (query.withoutKeyword == null) continue;
+      if (query.withoutKeyword !== 'submerge' || query.kind !== 'minion') {
+        throw new RangeError(`${effectPath} withoutKeyword must be submerge on a minion query`);
       }
     }
     if (value.op === 'skip-next-untap' && typeof value.recipients === 'string') {
