@@ -1937,6 +1937,12 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 "near-source sites require a realm source",
             ));
         }
+        if program.summons_around_source() {
+            return Err(FactError::new(
+                format!("{path}.effectProgram"),
+                "each-adjacent-to-source requires a realm source",
+            ));
+        }
         Some(std::sync::Arc::new(program))
     } else {
         None
