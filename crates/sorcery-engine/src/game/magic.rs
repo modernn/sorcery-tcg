@@ -640,7 +640,6 @@ impl Game {
                 | MagicEffect::DamageRandomUnitAtLocation(_)
                 | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
                 | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
-                | MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
                 | MagicEffect::ReturnTargetSiteToOwnerHand
                 | MagicEffect::TeleportAllyToTargetSite
                 | MagicEffect::WardEachAlliedMinionAtTargetWaterSite
@@ -654,12 +653,6 @@ impl Game {
         // A raised minion resolves its Magic from the free placement it still owes.
         let mut raising = false;
         match effect {
-            // The draw does not depend on the site.
-            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
-                if site_ward_stops =>
-            {
-                self.apply_genesis_draws(seat, card_instance_id, DeckZone::Spellbook, 1, outcomes);
-            }
             _ if site_ward_stops => {}
             MagicEffect::HealTargetMinion(amount) => {
                 let Some(UnitTarget::Minion {
@@ -789,31 +782,6 @@ impl Game {
                 for instance_id in &allies {
                     self.apply_grant_ward_minion(instance_id, seat, card_instance_id, outcomes)?;
                 }
-            }
-            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell => {
-                if let (Some(pulled), Some(location), Some(site_instance_id)) = (
-                    target.as_ref(),
-                    target_location.as_ref(),
-                    target_site_instance_id.as_ref(),
-                ) {
-                    if !self.unit_may_be_pulled_to_water_site(pulled, *location)? {
-                        return Err(GameError::IllegalAction);
-                    }
-                    self.apply_ally_teleport(
-                        pulled,
-                        *location,
-                        None,
-                        Some(site_instance_id),
-                        card_instance_id,
-                        outcomes,
-                    )?;
-                } else if target.is_some()
-                    || target_location.is_some()
-                    || target_site_instance_id.is_some()
-                {
-                    return Err(GameError::IllegalAction);
-                }
-                self.apply_genesis_draws(seat, card_instance_id, DeckZone::Spellbook, 1, outcomes);
             }
             MagicEffect::SilenceAndTapNearbyMinionThenMayDrawSpell => {
                 let Some(UnitTarget::Minion {
