@@ -332,3 +332,34 @@ test('seven-token location programs from the deck manifest boundary are admitted
     await client.close();
   }
 });
+
+test('projectile and bottom-draw operations are admitted as strictly as the Rust engine does', () => {
+  const aim = { op: 'choose-direction' } as const;
+  for (const effects of [
+    [aim, { op: 'projectile', amount: 1 }, { op: 'projectile', amount: 1 }],
+    [aim, { op: 'projectile', amount: 2, piercing: true }],
+    [aim, { op: 'projectile', amount: [3, 2, 1], piercing: true, optionalDamage: true }],
+    [{ op: 'draw', zone: 'spellbook', count: 1, from: 'bottom' }],
+  ] as const) {
+    createGameManifest(input({ effects }));
+  }
+  for (const effects of [
+    [{ op: 'projectile', amount: 1 }],
+    [aim, { op: 'projectile' }],
+    [aim, { op: 'projectile', amount: 0 }],
+    [aim, { op: 'projectile', amount: [3, 2] }],
+    [aim, { op: 'projectile', amount: [], piercing: true }],
+    [aim, { op: 'projectile', amount: 1, optionalDamage: true }],
+    [aim, { op: 'projectile', amount: 1, range: 2 }],
+    [aim, { op: 'projectile', amount: 1, element: 'metal' }],
+    [aim, { op: 'projectile', amount: 1, element: 'fire' }],
+    [{ op: 'choose-direction', relation: 'adjacent' }],
+    [{ op: 'draw', zone: 'spellbook', count: 1, from: 'middle' }],
+  ]) {
+    assert.throws(
+      () => createGameManifest(input({ effects } as unknown as Parameters<typeof input>[0])),
+      RangeError,
+      JSON.stringify(effects),
+    );
+  }
+});
