@@ -80,6 +80,11 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
+each minion's facts compile into one program, in that order, and join the batch. When no
+authored program is due, the facts still outside it keep fixed places: site life loss
+before the batch, then deaths, Auras, untapping and Stealth after it.
+
 ## Rules update of 2026-10-12
 
 Mana availability, Silence, Stealth, Ward and Lance changed. Build or lift those

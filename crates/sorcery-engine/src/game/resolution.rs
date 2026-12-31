@@ -1,8 +1,8 @@
 //! Ordered work that resumes after an interrupting effect finishes.
 
 use super::{
-    CardId, CardInstance, Cell, DeferredMagicResolved, Game, GameError, IdentityHash, OutcomeLog,
-    ResolutionContinuation, Seat, UnitPosition, seat_index,
+    CardId, CardInstance, Cell, DeferredMagicResolved, EngineRandomDraw, Game, GameError,
+    IdentityHash, OutcomeLog, ResolutionContinuation, Seat, UnitPosition, seat_index,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -229,6 +229,16 @@ impl Game {
         continuation: ResolutionContinuation,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        self.continue_resolution_with_draws(continuation, outcomes, None)
+    }
+
+    /// The same, for work that may end in a random draw the action has to record.
+    pub(super) fn continue_resolution_with_draws(
+        &mut self,
+        continuation: ResolutionContinuation,
+        outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
+    ) -> Result<(), GameError> {
         if self.position.terminal.is_some()
             && let Some(pending) = &mut self.position.pending_deathrites
         {
@@ -264,7 +274,7 @@ impl Game {
                 self.position.phase,
                 self.position.decision_seat,
                 outcomes,
-                None,
+                random_draws,
             )?;
         }
         Ok(())
