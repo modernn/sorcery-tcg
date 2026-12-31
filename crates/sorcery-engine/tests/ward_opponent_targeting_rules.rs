@@ -27,11 +27,13 @@ fn cards(north: &[&str; 3], south: &Value) -> Value {
     let mut all = json!({
         "own":minion(&json!({"ward":true})),
         "plain":south,
+        "digger":minion(&json!({"spellcaster":true,"burrowing":true})),
         "drown":magic("destroyMinionsAtWaterSiteWithinTwoSteps", &json!(true)),
+        "raider":minion(&json!({"charge":true})),
         "return-minion":magic("returnTargetMinionToOwnerHand", &json!(true)),
         "return-site":magic("returnTargetSiteToOwnerHand", &json!(true)),
         "scout":minion(&json!({"spellcaster":true})),
-        "site":{"cardType":"site","elements":["water"]},
+        "site":{"cardType":"site","elements":[if north.contains(&"digger") { "earth" } else { "water" }]},
         "tap-enemies":tap_all("enemy"),
         "tap-target":magic("tapTargetMinion", &json!(true)),
         "ward":magic("wardNearbyMinionOrSite", &json!(true)),
@@ -203,6 +205,72 @@ fn a_warded_water_site_stops_an_opponents_drowning() {
         });
         assert_eq!(types(&receipt).contains(&"ward-broken"), warded);
         assert_eq!(unit(&session, &scout).is_some(), warded);
+        assert_ne!(site_at(&session, "C1")["warded"], true);
+        checkpoint(&mut session);
+    }
+}
+
+#[test]
+fn a_burrowed_caster_may_ward_the_site_above_but_not_a_minion_on_it() {
+    let mut session = started(&["digger", "ward", "own"], &minion(&json!({})));
+    let own = summon_at(&mut session, "own", "C4");
+    let digger = act(&mut session, |d| {
+        d["kind"] == "summon-minion" && d["cardId"] == "digger" && d["region"] == "underground"
+    })
+    .0["cardInstanceId"]
+        .clone();
+    let site = site_at(&session, "C4");
+    let choices: Vec<_> = session
+        .legal_actions()
+        .unwrap()
+        .into_iter()
+        .map(|action| action.descriptor)
+        .filter(|d| {
+            d["kind"] == "cast-magic" && d["cardId"] == "ward" && d["casterInstanceId"] == digger
+        })
+        .collect();
+    assert!(!choices.iter().any(|d| d["target"]["instanceId"] == own));
+    assert!(
+        choices
+            .iter()
+            .any(|d| d["targetSiteInstanceId"] == site["instanceId"])
+    );
+    act(&mut session, |d| {
+        d["kind"] == "cast-magic"
+            && d["casterInstanceId"] == digger
+            && d["targetSiteInstanceId"] == site["instanceId"]
+    });
+    assert_eq!(site_at(&session, "C4")["warded"], true);
+    checkpoint(&mut session);
+}
+
+#[test]
+fn a_ward_takes_an_undefended_strike_on_its_site() {
+    for warded in [false, true] {
+        let mut session = started(
+            &["raider", "return-site", "tap-target"],
+            &magic("wardNearbyMinionOrSite", &json!(true)),
+        );
+        south_turn(&mut session, |session| {
+            if warded {
+                let site = site_at(session, "C1");
+                cast_at_site(session, "plain", &site);
+            }
+        });
+        let raider = summon_at(&mut session, "raider", "C1");
+        act(&mut session, |d| {
+            d["kind"] == "move-and-attack"
+                && d["unitInstanceId"] == raider
+                && d["to"]["cell"] == "C1"
+        });
+        let site = site_at(&session, "C1")["instanceId"].clone();
+        let (_, mut receipt) = act(&mut session, |d| d["target"]["instanceId"] == site);
+        if state(&session)["phase"] == "defend" {
+            receipt = act(&mut session, |d| d["kind"] == "close-defend").1;
+        }
+        position(&receipt, "undefended-site-struck");
+        assert_eq!(types(&receipt).contains(&"ward-broken"), warded);
+        assert_eq!(types(&receipt).contains(&"avatar-life-lost"), !warded);
         assert_ne!(site_at(&session, "C1")["warded"], true);
         checkpoint(&mut session);
     }

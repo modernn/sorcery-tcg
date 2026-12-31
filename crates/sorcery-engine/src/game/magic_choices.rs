@@ -63,22 +63,22 @@ impl Game {
         seat: Seat,
         caster_instance_id: &IdentityHash,
     ) -> Result<Vec<MagicChoice>, GameError> {
-        let (caster_location, caster_cells) =
-            self.spellcaster_occupied_cells(seat, caster_instance_id)?;
+        let (_, caster_cells) = self.spellcaster_occupied_cells(seat, caster_instance_id)?;
         let mut choices = self.targeted_magic_choices(seat, caster_instance_id, true, true)?;
-        choices.extend(
-            self.destroy_target_site_choices(seat, caster_instance_id)?
-                .into_iter()
-                .filter(|choice| {
-                    choice.target_location.is_some_and(|location| {
-                        location.region == caster_location.region
-                            && Self::footprints_nearby(
-                                caster_cells,
-                                std::slice::from_ref(&location.cell),
-                            )
-                    })
-                }),
-        );
+        // The site is chosen, not targeted, so it may be in another region than the caster.
+        choices.extend(Cell::ALL.into_iter().filter_map(|cell| {
+            let site = self.position.sites[cell.index()].as_ref()?;
+            Self::footprints_nearby(caster_cells, std::slice::from_ref(&cell)).then(|| {
+                MagicChoice {
+                    target_location: Some(Location {
+                        cell,
+                        region: Region::Surface,
+                    }),
+                    target_site_instance_id: Some(site.card.instance_id.clone()),
+                    ..MagicChoice::default()
+                }
+            })
+        }));
         Ok(choices)
     }
 
