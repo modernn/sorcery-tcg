@@ -310,6 +310,18 @@ describe('card checks against the engine', () => {
     }
   });
 
+  it('should start with a card in play that would ask for a target as it enters', async () => {
+    const card = minion({ attack: 5, defense: 5, genesisProgram: {
+      selection: { kind: 'unit', relation: 'anywhere', unitKind: 'minion' }, effects: [{ op: 'damage', amount: 1, recipients: 'target' }],
+    } });
+    const result = await runScenario(client, scene({
+      mana: 3, cards: { foe: minion(), friend: minion() },
+      realm: [{ name: 'foe', seat: 'south', at: 'C1' }, { name: 'friend', seat: 'north', at: 'C4' }, { name: 'subject', seat: 'north', at: 'C3' }],
+      hand: [], offers: [{ act: 'move', card: 'subject', at: 'C4' }],
+    }), card);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
   it('should leave cards to draw for a check over several turns', async () => {
     const result = await runScenario(client, scene({
       mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],

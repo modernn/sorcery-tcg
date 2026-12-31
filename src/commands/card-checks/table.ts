@@ -124,6 +124,8 @@ export class Table {
   readonly scenario: Scenario;
   private readonly names = new Map<string, string>();
   private affinity: Readonly<Record<string, number>> = {};
+  /** Whether the card under test does something as it enters. */
+  private arrives = false;
   /** Where each site is. The engine asks for a site by its cell. */
   private readonly siteCells = new Map<string, string>();
   /** The last unit that moved. An attack is declared by it, and the engine doesn't say so again. */
@@ -141,6 +143,8 @@ export class Table {
   }
 
   async open(manifest: Json): Promise<void> {
+    const subject = record(record(manifest.cards)[this.scenario.subject ?? '']);
+    this.arrives = subject.cardType === 'minion' && subject.genesisProgram !== undefined;
     this.affinity = blankAffinity(this.scenario, record(manifest.cards));
     await this.client.newSession(canonicalJson(manifest));
     this.learn(await this.state());
@@ -493,7 +497,10 @@ export class Table {
       }
       if (seat === 'north') busy = false;
       const early = last === undefined || (placed && rested && waiting.size === 1) ? waiting : new Map([...waiting].filter(([name]) => name !== last));
-      const next = this.breaking(actions, unbroken, new Set([...waiting.values()].map(({ at }) => at))) ?? this.setupAction(actions, seat, early, mine, richPlaced, unbroken);
+      // A card that acts as it enters comes in before any other minion, so that it finds nobody to choose or to change.
+      const alone = this.arrives && last === undefined && waiting.has(subject ?? '');
+      const now = alone ? new Map([...early].filter(([name]) => name === subject || this.isSite(name))) : early;
+      const next = this.breaking(actions, unbroken, new Set([...waiting.values()].map(({ at }) => at))) ?? this.setupAction(actions, seat, now, mine, richPlaced, unbroken);
       if (next) {
         const name = String(next.descriptor.cardId);
         waiting.delete(name);
