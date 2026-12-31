@@ -802,6 +802,10 @@ impl Game {
                                 })
                             })
                             .collect::<Result<Vec<_>, GameError>>()?;
+                        if frame.entry == AbilityEntry::Deathrite {
+                            self.enter_deathrite_tokens(&frame, entries, outcomes)?;
+                            continue;
+                        }
                         self.finish_token_entries(entries, outcomes)?;
                         if self.position.terminal.is_some()
                             || self.position.pending_deathrites.is_some()

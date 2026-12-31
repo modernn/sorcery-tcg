@@ -834,3 +834,133 @@ fn large_source_chooses_where_the_token_enters() {
         },
     );
 }
+
+#[test]
+fn token_can_belong_to_the_opponent_of_the_dying_minions_controller() {
+    let maker = minion(&json!({"deathriteProgram":{"effects":[{"op":"summon-token",
+        "token":"token","count":1,"destination":"source","controller":"opponent"}]}}));
+    scenario(
+        &[
+            ("maker", maker),
+            ("token", token(&json!({}))),
+            ("area", area()),
+        ],
+        &["maker", "area", "maker", "area"],
+        &["maker", "maker", "maker"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            summon(session, "maker", "C4")?;
+            let events = cast(session, "area")?;
+            assert_order(&events, &["minion-summoned", "minion-died"]);
+            let tokens = units(session, "token");
+            assert_eq!(tokens.len(), 1);
+            assert_eq!(tokens[0]["controller"], "south");
+            assert_eq!(tokens[0]["location"], "C4");
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+/// One token on the source's own space and on each bordering one that exists in its region. They
+/// enter together, before the dead leave.
+#[test]
+fn tokens_enter_together_on_every_adjacent_space() {
+    let maker = minion(&json!({"deathriteProgram":{"effects":[{"op":"summon-token",
+        "token":"token","count":1,"destination":"each-adjacent-to-source"}]}}));
+    let around = |session: &Session| {
+        let mut cells = units(session, "token")
+            .iter()
+            .map(|unit| unit["location"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        cells.sort();
+        cells
+    };
+    scenario(
+        &[
+            ("maker", maker),
+            ("token", token(&json!({}))),
+            ("area", area()),
+        ],
+        &["maker", "area", "maker", "area", "area"],
+        &["maker", "maker", "maker"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            pass(session, "atlas")?;
+            site(session, "C3")?;
+            summon(session, "maker", "C4")?;
+            let events = cast(session, "area")?;
+            assert_order(
+                &events,
+                &["minion-summoned", "minion-summoned", "minion-died"],
+            );
+            assert_eq!(around(session), ["C3", "C4"]);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+/// Tokens that all die on arrival trigger as one group, so their controller orders them ahead of
+/// the Deathrite that was already waiting.
+#[test]
+fn tokens_that_die_together_are_ordered_as_one_group() {
+    let maker = minion(&json!({"deathriteProgram":{"effects":[{"op":"summon-token",
+        "token":"token","count":1,"destination":"each-adjacent-to-source"}]}}));
+    let bury = spell(
+        "magic",
+        &json!({"burrowAllMinionsAndArtifactsAtTargetLandSite":true}),
+    );
+    scenario(
+        &[
+            ("maker", maker),
+            (
+                "token",
+                token(&json!({"deathriteProgram":{"effects":[
+                    {"op":"draw","zone":"spellbook","count":1}]}})),
+            ),
+            ("dying", draws_site()),
+            ("bury", bury),
+        ],
+        &["maker", "dying", "bury", "maker", "dying", "bury"],
+        &["dying", "dying", "dying"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            pass(session, "atlas")?;
+            site(session, "C3")?;
+            let maker = summon(session, "maker", "C4")?;
+            summon(session, "dying", "C4")?;
+            act(session, |d| {
+                d["cardId"] == "bury" && d.to_string().contains("\"C4\"")
+            })?;
+            if state(session)["phase"] != "trigger-order" {
+                return None;
+            }
+            let (_, events) = act(session, |d| {
+                d["kind"] == "order-triggers" && d.to_string().contains(maker.as_str().unwrap())
+            })?;
+            assert_order(&events, &["minion-summoned", "minion-summoned"]);
+            assert!(!has(&events, "minion-died") && !has(&events, "site-drawn"));
+            assert_eq!(state(session)["phase"], "trigger-order");
+            checkpoint(session);
+            let (_, events) = act(session, |d| d["kind"] == "order-triggers")?;
+            assert_order(
+                &events,
+                &["spell-drawn", "spell-drawn", "site-drawn", "minion-died"],
+            );
+            assert_eq!(events.iter().filter(|(k, _)| k == "minion-died").count(), 4);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

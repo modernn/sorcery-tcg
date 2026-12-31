@@ -2509,7 +2509,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
                 | Effect::LoseLife { .. }
                 | Effect::Mill { .. }
                 | Effect::SummonToken {
-                    destination: TokenDestination::Source,
+                    destination: TokenDestination::Source | TokenDestination::EachAdjacentToSource,
                     ..
                 }
                 | Effect::Untap { .. }
