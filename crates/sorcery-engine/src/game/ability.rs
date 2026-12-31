@@ -387,11 +387,9 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         }
         MagicEffect::SubmergeTargetMinion => {
             return Some(ability_with_selection(
-                Some(SelectionSpec::Unit {
-                    kind: Some(super::UnitKind::Minion),
+                // The card behind it also names artifacts.
+                Some(SelectionSpec::MinionOrArtifact {
                     relation: SpatialRelation::Anywhere,
-                    power: None,
-                    exclude_source: false,
                 }),
                 [Effect::Submerge {
                     recipients: CardSet::Target(TargetWord::Target),

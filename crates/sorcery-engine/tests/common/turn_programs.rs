@@ -60,6 +60,7 @@ pub fn state(session: &Session) -> Value {
     session.replay_value().unwrap()["state"].clone()
 }
 
+#[track_caller]
 pub fn find(session: &Session, predicate: impl Fn(&Value) -> bool) -> (Value, ActionRequest) {
     let action = session
         .legal_actions()
@@ -77,6 +78,7 @@ pub fn find(session: &Session, predicate: impl Fn(&Value) -> bool) -> (Value, Ac
     )
 }
 
+#[track_caller]
 pub fn act(session: &mut Session, predicate: impl Fn(&Value) -> bool) -> (Value, Receipt) {
     let (descriptor, request) = find(session, predicate);
     let StepResult::Accepted(receipt) = session.step(request).unwrap() else {

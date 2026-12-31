@@ -1059,16 +1059,21 @@ fn crater_site_ward_dependency_is_checked_for_both_owners() {
                 .iter()
                 .any(|event| event.event_type == "site-destruction-prevented")
         );
-        assert!(
-            !receipt
+        // The caster's own Ward saves the site but does not stop the caster's targeting.
+        assert_eq!(
+            receipt
                 .events
                 .iter()
-                .any(|event| event.event_type == "magic-damage-allocated")
+                .any(|event| event.event_type == "magic-damage-allocated"),
+            owner == "north"
         );
         let after = state(&session);
         assert_eq!(after["realm"]["sites"][cell]["instanceId"], site_id);
         assert!(after["realm"]["sites"][cell]["warded"].is_null());
-        assert_eq!(after["players"]["north"]["avatar"]["life"], north_life);
+        assert_eq!(
+            after["players"]["north"]["avatar"]["life"] == north_life,
+            owner == "south"
+        );
         assert_eq!(after["players"]["south"]["avatar"]["life"], south_life);
         assert!(
             after["players"]["north"]["cemetery"]
@@ -1177,8 +1182,17 @@ fn south_crater_respects_warded_own_and_opponent_sites_after_checkpoint_restore(
                 && descriptor["targetSiteInstanceId"] == site_id
                 && descriptor["discardSiteInstanceId"].is_string()
         });
+        let without_damage: Vec<_> = event_types(&receipt)
+            .into_iter()
+            .filter(|kind| {
+                !matches!(
+                    *kind,
+                    "magic-damage-allocated" | "avatar-life-lost" | "damage-dealt"
+                )
+            })
+            .collect();
         assert_eq!(
-            event_types(&receipt),
+            without_damage,
             [
                 "card-discarded",
                 "magic-cast",
@@ -1193,7 +1207,8 @@ fn south_crater_respects_warded_own_and_opponent_sites_after_checkpoint_restore(
                 .iter()
                 .filter(|event| event.event_type == "magic-damage-allocated")
                 .count(),
-            0
+            // South's Avatar stands on its own warded site, which only the Ward saves.
+            usize::from(owner == "south")
         );
         assert!(
             receipt

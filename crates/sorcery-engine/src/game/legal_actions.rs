@@ -244,7 +244,6 @@ impl Game {
         let Some(unit) = self.position.units.iter().find(|unit| {
             unit.controller == pending.seat
                 && unit.card.instance_id == pending.source_instance_id
-                && unit.region == Region::Surface
                 && !self.minion_abilities_lost(unit)
         }) else {
             return Ok(descriptors);
@@ -258,7 +257,7 @@ impl Game {
         }
         let from = Location {
             cell: unit.location,
-            region: Region::Surface,
+            region: unit.region,
         };
         let profile = MovementProfile {
             airborne: self.minion_has_airborne(unit, facts),
@@ -2449,7 +2448,6 @@ impl Game {
             return Err(GameError::IllegalAction);
         };
         if !self.minion_is_ranged(shooter, facts)
-            || shooter.region != Region::Surface
             || movement
                 && (!facts.may_ranged_strike_once_during_basic_movement
                     || self.minion_abilities_lost(shooter))
@@ -2474,6 +2472,9 @@ impl Game {
 
     /// One or two cardinal steps: a range-bonus site under any occupied cell grants the longer shot.
     pub(super) fn ranged_projectile_range(&self, shooter: &UnitPosition) -> usize {
+        if shooter.region != Region::Surface {
+            return 1;
+        }
         if Self::unit_occupied_cells(shooter).iter().any(|cell| {
             self.position.sites[cell.index()]
                 .as_ref()
@@ -2501,6 +2502,7 @@ impl Game {
             .collect()
     }
 
+    /// A projectile stays in the region it was shot from.
     pub(super) fn projectile_options_from(
         &self,
         shooter: &UnitPosition,
@@ -2511,7 +2513,7 @@ impl Game {
         let shooter_instance_id = &shooter.card.instance_id;
         let origin = Location {
             cell: origin_cell,
-            region: Region::Surface,
+            region: shooter.region,
         };
         // An ally on the square the shot starts from is behind it, whatever else that ally covers.
         // A large shooter's other squares are ordinary path.
@@ -2531,7 +2533,8 @@ impl Game {
                 let mut hits = Vec::new();
                 for target_seat in [Seat::North, Seat::South] {
                     let avatar = &self.position.players[seat_index(target_seat)].avatar;
-                    if avatar.card.instance_id != *shooter_instance_id
+                    if origin.region == Region::Surface
+                        && avatar.card.instance_id != *shooter_instance_id
                         && avatar.location == location.cell
                         && (location.cell != origin_cell || target_seat != seat)
                     {
@@ -2547,7 +2550,7 @@ impl Game {
                         .iter()
                         .filter(|unit| {
                             unit.card.instance_id != *shooter_instance_id
-                                && unit.region == Region::Surface
+                                && unit.region == origin.region
                                 && Self::unit_occupies_cell(unit, location.cell)
                                 && !self.minion_has_active_stealth(unit)
                                 && !ignored(unit)
@@ -2584,7 +2587,7 @@ impl Game {
                     });
                     break;
                 };
-                if !self.surface_location_exists(next) {
+                if !self.location_exists_in_region(next, origin.region) {
                     options.push(ProjectileOption {
                         direction,
                         hit: None,
@@ -2594,7 +2597,7 @@ impl Game {
                 }
                 path.push(Location {
                     cell: next,
-                    region: Region::Surface,
+                    region: origin.region,
                 });
             }
         }

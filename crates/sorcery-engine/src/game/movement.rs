@@ -414,8 +414,8 @@ impl Game {
 
     /// Whether one immobile area holds a mover standing at `location`.
     ///
-    /// An area that grips only site minions lets Avatars, void occupants, and everything standing
-    /// on a bare cell walk straight through it.
+    /// An area covers sites, Rubble included, and never the void. A site that arrives inside the
+    /// area later is covered from then on. An area that grips only minions lets Avatars through.
     pub(super) fn immobile_area_applies(
         &self,
         area: &ImmobileArea,
@@ -423,10 +423,9 @@ impl Game {
         minion: bool,
     ) -> bool {
         area.cells.contains(&location.cell)
-            && (!area.minions_at_sites_only
-                || minion
-                    && location.region != Region::Void
-                    && self.position.sites[location.cell.index()].is_some())
+            && location.region != Region::Void
+            && self.surface_location_exists(location.cell)
+            && (minion || !area.minions_at_sites_only)
     }
 
     pub(super) fn location_is_immobilized(&self, location: Location, minion: bool) -> bool {
@@ -809,7 +808,9 @@ impl Game {
         from: Location,
         to: Location,
     ) -> bool {
-        if profile.restriction.is_some() && from.region != to.region {
+        // Changing region in place is neither forward nor sideways; stepping that way into or out
+        // of the void is.
+        if profile.restriction.is_some() && from.cell == to.cell {
             return false;
         }
         let (from, to) = (from.cell, to.cell);
@@ -1054,16 +1055,6 @@ impl Game {
             }
             None => (SiteWaterOverlay::None, false, true),
         }
-    }
-
-    /// The newest terrain Aura over a square, leaving out floods put on that very site.
-    pub(super) fn newest_terrain_aura(&self, cell: Cell) -> Option<SiteWaterOverlay> {
-        let (_, ordinary, protected) = self.terrain_traits(cell);
-        self.position
-            .auras
-            .iter()
-            .filter_map(|aura| self.aura_water_overlay(aura, cell, ordinary, protected))
-            .last()
     }
 
     fn aura_water_overlay(

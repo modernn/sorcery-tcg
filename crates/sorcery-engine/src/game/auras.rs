@@ -51,7 +51,6 @@ impl Game {
         let holds_immobilizing_area = matches!(
             effect,
             AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns
-                | AuraEffect::AtEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStepThree
         );
         let tracks_visited_cells = matches!(
             effect,

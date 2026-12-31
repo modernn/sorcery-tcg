@@ -459,45 +459,6 @@ impl Game {
         }
         let (genesis_gain_mana, genesis_spell_draw_count) =
             self.site_genesis_gain_and_draws(seat, cell, played_card_id, &facts);
-        if self.overlay_covered_playable_site_cell(seat, cell) {
-            let existing_site = self.position.sites[cell.index()]
-                .as_ref()
-                .filter(|site| site.controller == seat)
-                .cloned()
-                .ok_or(GameError::IllegalAction)?;
-            let target_site_instance_id = existing_site.card.instance_id.clone();
-            let owner = existing_site.card.owner;
-            outcomes.push("site-destroyed", || {
-                json!({
-                    "cell": cell,
-                    "instanceId": target_site_instance_id,
-                    "owner": owner,
-                    "sourceInstanceId": card_instance_id,
-                })
-            });
-            let (destroyed_cards, rubble) =
-                self.destroy_sites_into_rubble(vec![(cell, existing_site)], card_instance_id)?;
-            self.settle_region_occupancy(outcomes)?;
-            if self.position.terminal.is_some() {
-                return Err(GameError::UnsupportedMechanic(
-                    "terminal site replacement has an unowned local tail".to_owned(),
-                ));
-            }
-            for card in destroyed_cards {
-                self.position.players[seat_index(card.owner)]
-                    .cemetery
-                    .push(card);
-            }
-            for (rubble_cell, rubble_instance_id) in rubble {
-                outcomes.push("rubble-created", || {
-                    json!({
-                        "cell": rubble_cell,
-                        "instanceId": rubble_instance_id,
-                        "sourceInstanceId": card_instance_id,
-                    })
-                });
-            }
-        }
         let replacing_rubble_with_water =
             self.position.rubble[cell.index()].is_some() && facts.elements.contains(Element::Water);
         let player = &mut self.position.players[player_index];
@@ -668,7 +629,6 @@ impl Game {
             let cells: BTreeSet<Cell> = std::iter::once(cell)
                 .chain(cell.bordering(false))
                 .chain(cell.diagonals(false))
-                .filter(|nearby| self.position.sites[nearby.index()].is_some())
                 .collect();
             self.position.immobile_areas.push(ImmobileArea {
                 cells,
@@ -926,7 +886,7 @@ impl Game {
             summoning_sickness: true,
             tapped: false,
             temporary_modifiers: TemporaryModifiers::new(),
-            warded: matches!(facts.damage_prevention, Some(DamagePrevention::Ward)),
+            warded: Self::facts_start_warded(facts),
         }))
     }
 
@@ -1169,30 +1129,39 @@ impl Game {
                 "sourceInstanceId": source_site_instance_id,
             })
         });
-        outcomes.push(
-            if target_protected {
-                "site-destruction-prevented"
-            } else {
-                "site-destroyed"
-            },
-            || {
-                let mut payload = json!({
-                    "cell": target_cell,
-                    "instanceId": target_site_instance_id,
-                    "sourceInstanceId": source_site_instance_id,
-                });
-                if let Some(target) = &target_site {
-                    payload["owner"] = json!(target.card.owner);
-                }
-                payload
-            },
-        );
+        // The sacrifice is already paid when a Ward stops the destruction. Any Ward does, whoever
+        // controls the site, but nothing protects the site being sacrificed.
+        let target_warded = !target_protected
+            && source_cell != target_cell
+            && target_site.is_some()
+            && self.consume_site_ward(target_cell, target_site_instance_id, outcomes)?;
+        if !target_warded {
+            outcomes.push(
+                if target_protected {
+                    "site-destruction-prevented"
+                } else {
+                    "site-destroyed"
+                },
+                || {
+                    let mut payload = json!({
+                        "cell": target_cell,
+                        "instanceId": target_site_instance_id,
+                        "sourceInstanceId": source_site_instance_id,
+                    });
+                    if let Some(target) = &target_site {
+                        payload["owner"] = json!(target.card.owner);
+                    }
+                    payload
+                },
+            );
+        }
 
         if target_site.is_none() {
             self.end_floods_on_destroyed_rubble(target_cell);
         }
         let mut destroyed = vec![(source_cell, source)];
         if !target_protected
+            && !target_warded
             && let Some(target) = target_site
             && !destroyed
                 .iter()
@@ -1335,15 +1304,11 @@ impl Game {
         facts: &SiteFacts,
     ) -> bool {
         let player = &self.position.players[seat_index(seat)];
-        // A site played over one the player already controls replaces it: the old site's
-        // mana leaves as the new site's arrives.
-        let replaces = self.overlay_covered_playable_site_cell(seat, cell);
-        let gained = u32::from(!replaces)
-            + u32::from(
-                self.site_genesis_gain_and_draws(seat, cell, card_id, facts)
-                    .0
-                    .unwrap_or(0),
-            );
+        let gained = 1 + u32::from(
+            self.site_genesis_gain_and_draws(seat, cell, card_id, facts)
+                .0
+                .unwrap_or(0),
+        );
         u32::from(player.mana) + gained > u32::from(player.mana_deficit)
     }
 
@@ -1626,15 +1591,16 @@ impl Game {
             .iter()
             .find(|artifact| artifact.card.instance_id == *target_artifact_instance_id)
             .ok_or(GameError::IllegalAction)?;
-        if !Self::artifact_controlled_by(artifact, seat) {
+        if artifact.card.owner != seat && !Self::artifact_controlled_by(artifact, seat) {
             return Err(GameError::IllegalAction);
         }
         let location = self.artifact_location(artifact)?;
         if expected_location.is_some_and(|expected| expected != location) {
             return Err(GameError::IllegalAction);
         }
-        let excluded_bearer = artifact.bearer().map(|bearer| bearer.instance_id().clone());
-        self.apply_destroy_target_artifact(
+        // A bearer is at the location too. It takes the damage without what the artifact gave it,
+        // and whoever dies from either dies together.
+        self.destroy_artifact_without_settlement(
             target_artifact_instance_id,
             source_instance_id,
             outcomes,
@@ -1642,7 +1608,6 @@ impl Game {
         let targets = self
             .units_at_location(location)
             .into_iter()
-            .filter(|(instance_id, _, _)| excluded_bearer.as_ref() != Some(instance_id))
             .map(|(instance_id, kind, target_seat)| {
                 let status = self.unit_damage_status(kind, target_seat, &instance_id)?;
                 Ok((instance_id, kind, target_seat, status))

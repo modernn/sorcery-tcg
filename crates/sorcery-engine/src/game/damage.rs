@@ -453,6 +453,30 @@ impl Game {
             .is_ok())
     }
 
+    /// Demon, Monster and Undead minions are Evil, so they can never have a Ward.
+    pub(super) fn facts_are_evil(facts: &crate::facts::MinionFacts) -> bool {
+        facts.demon
+            || facts.undead
+            || facts.subtypes.as_ref().is_some_and(|subtypes| {
+                subtypes
+                    .iter()
+                    .any(|name| matches!(name.as_str(), "Demon" | "Monster" | "Undead"))
+            })
+    }
+
+    pub(super) fn minion_is_evil(&self, unit: &UnitPosition) -> bool {
+        matches!(
+            &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+            CardFacts::Minion(facts) if Self::facts_are_evil(facts)
+        )
+    }
+
+    /// Whether a minion with these printed facts enters the realm with a Ward.
+    pub(super) fn facts_start_warded(facts: &crate::facts::MinionFacts) -> bool {
+        facts.damage_prevention == Some(crate::facts::DamagePrevention::Ward)
+            && !Self::facts_are_evil(facts)
+    }
+
     pub(super) fn unit_damage_status(
         &self,
         kind: UnitKind,

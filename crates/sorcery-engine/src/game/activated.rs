@@ -508,6 +508,13 @@ impl Game {
     }
 
     /// Consumes an opponent-controlled site's Ward when a valid location target resolves.
+    /// Whether an opposing site's Ward will stop what `caster` targets at `location`.
+    pub(super) fn location_ward_stops(&self, location: Location, caster: Seat) -> bool {
+        self.position.sites[location.cell.index()]
+            .as_ref()
+            .is_some_and(|site| site.controller != caster && site.warded)
+    }
+
     pub(super) fn protect_warded_location(
         &mut self,
         location: Location,
@@ -1234,13 +1241,18 @@ impl Game {
             self.combatant_damage_stats(UnitKind::Avatar, seat, source_instance_id)?;
         self.position.players[seat_index(seat)].avatar.tapped = true;
 
-        let selected = self.draw_random_other_unit_here(
-            *target_location,
-            source_instance_id,
-            "sparkmage_random_other_unit_at_nearby_location",
-            random_draws,
-            forced_random_outcome,
-        )?;
+        // An opposing Ward on the targeted location stops the damage, so nothing is drawn.
+        let selected = if self.location_ward_stops(*target_location, seat) {
+            None
+        } else {
+            self.draw_random_other_unit_here(
+                *target_location,
+                source_instance_id,
+                "sparkmage_random_other_unit_at_nearby_location",
+                random_draws,
+                forced_random_outcome,
+            )?
+        };
         outcomes.push("sparkmage-activated", || {
             let mut payload = json!({
                 "amount": amount,
@@ -1255,6 +1267,7 @@ impl Game {
             }
             payload
         });
+        self.protect_warded_location(*target_location, seat, outcomes);
         self.record_unit_interaction(UnitKind::Avatar, seat, source_instance_id, outcomes)?;
 
         if let Some(target) = selected
