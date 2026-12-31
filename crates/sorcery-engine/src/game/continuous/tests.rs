@@ -821,13 +821,14 @@ fn entering_under_silence_gives_no_printed_marks_and_a_granted_ranged_has_no_pri
     let mut entering = unit(&game, "conditional", "entering", Seat::North);
     entering.warded = true;
     entering.stealthed = true;
+    entering.carried_lance_count = 1;
     let kept = game.without_silenced_entry_marks(entering.clone());
-    assert!(kept.warded && kept.stealthed);
+    assert!(kept.warded && kept.stealthed && kept.carried_lance_count == 1);
 
     // Where Silence already applies the minion has no printed ability to mark it.
     silence(&mut game, "recipient-silence");
     let withheld = game.without_silenced_entry_marks(entering.clone());
-    assert!(!withheld.warded && !withheld.stealthed);
+    assert!(!withheld.warded && !withheld.stealthed && withheld.carried_lance_count == 0);
 
     // Marks it already holds are not taken by Silence afterwards.
     entering.temporary_modifiers.grant(

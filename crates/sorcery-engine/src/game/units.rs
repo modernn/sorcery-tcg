@@ -510,14 +510,17 @@ impl Game {
             || (granted && !self.minion_is_disabled(unit))
     }
 
-    /// A minion entering where Silence already applies has no printed ability to give it a
-    /// Ward or Stealth mark. Marks a minion already holds are not affected by Silence.
+    /// A minion entering where Silence or Disable already applies has no printed ability to
+    /// give it a Ward or Stealth mark or a Lance. What a minion already holds is not
+    /// affected by a later Silence.
     pub(super) fn without_silenced_entry_marks(&self, mut unit: UnitPosition) -> UnitPosition {
         if continuous::EffectiveView::new(self)
             .silenced_cells(Self::unit_occupied_cells(&unit), None)
+            || self.minion_is_disabled(&unit)
         {
             unit.stealthed = false;
             unit.warded = false;
+            unit.carried_lance_count = 0;
         }
         unit
     }
