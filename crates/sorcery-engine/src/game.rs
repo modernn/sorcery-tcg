@@ -1832,7 +1832,6 @@ fn unsupported_magic_effect(effect: &MagicEffect) -> Option<&'static str> {
         | MagicEffect::KillTargetMinion
         | MagicEffect::KillTargetWoundedMinion
         | MagicEffect::LureEnemyMinionOneStepCloser
-        | MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
         | MagicEffect::ReturnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
         | MagicEffect::MillSites(_)
         | MagicEffect::MillSpells(_)

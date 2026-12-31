@@ -506,3 +506,123 @@ fn a_destroy_that_could_reach_an_avatar_or_a_death_chain_does_not_load() {
         load_with(&card(&untap), &[("outer", &harmless)]).unwrap();
     }
 }
+
+#[test]
+fn a_ward_that_breaks_instead_takes_the_power_it_held_up_with_it() {
+    // The banner gives its bonus only while it has its Ward. Whoever that kept alive dies with the
+    // others, before the program goes on.
+    let banner = minion(&json!({"defense":9,"ward":true,"staticProgram":{
+        "condition":"source-has-ward",
+        "effects":[{"op":"mod-power","amount":1,"recipients":{
+            "area":"source","relation":"nearby","kind":"minion","controller":"allied",
+            "excludeSource":true}}]}}));
+    let kill = json!({"selection":{"kind":"unit","unitKind":"minion","relation":"anywhere"},
+        "effects":[{"op":"destroy","recipients":"target"},{"op":"draw","zone":"atlas","count":1}]});
+    for (element, facts) in [
+        ("earth", json!({"effectProgram":kill})),
+        (
+            "water",
+            json!({"destroyMinionsAtWaterSiteWithinTwoSteps":true}),
+        ),
+    ] {
+        let program = element == "earth";
+        scenario(
+            &[
+                ("banner", banner.clone()),
+                ("held", minion(&json!({}))),
+                ("kill", spell("magic", &facts)),
+                ("ping", spell("magic", &json!({"damageTargetUnit":1}))),
+                ("site", json!({"cardType":"site","elements":[element]})),
+            ],
+            &["banner", "held", "ping", "kill"],
+            &["held", "held", "held"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                pass(session, "atlas")?;
+                site(session, "C1")?;
+                pass(session, "spellbook")?;
+                site(session, "C3")?;
+                let banner = summon(session, "banner", "C4")?;
+                let held = summon(session, "held", "C3")?;
+                cast_at(session, "ping", &held)?;
+                assert_eq!(units(session, "held")[0]["damage"], 1);
+                let (_, events) = act(session, |d| {
+                    d["cardId"] == "kill"
+                        && (d["target"]["instanceId"] == banner
+                            || d["targetLocation"]["cell"] == "C4")
+                })?;
+                assert_eq!(count(&events, "ward-broken"), 1);
+                assert_eq!(count(&events, "minion-died"), 1);
+                if program {
+                    assert_order(&events, &["ward-broken", "minion-died", "site-drawn"]);
+                }
+                assert!(units(session, "held").is_empty());
+                assert_eq!(units(session, "banner").len(), 1);
+                assert_settled(session);
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn a_minion_that_damage_wakes_strips_stealth_before_deaths_are_marked() {
+    // North's stolen booster keeps the wounded ally alive. The damage wakes South's hound, the
+    // booster loses its Stealth and goes home, and the ally dies in that same moment.
+    let bomb = minion(&json!({"defense":9,"genesisProgram":{"effects":[
+        {"op":"damage","amount":1,"recipients":minions(&json!("source"), &json!({"excludeSource":true}))},
+        {"op":"draw","zone":"atlas","count":1}]}}));
+    scenario(
+        &[
+            ("ally", minion(&json!({}))),
+            ("bomb", bomb),
+            (
+                "booster",
+                minion(&json!({"defense":5,"otherNearbyAlliesPowerBonus":1})),
+            ),
+            (
+                "hound",
+                minion(&json!({"defense":5,"genesisDisableSelfUntilDamaged":true,
+                    "nearbyEnemiesPermanentlyLoseStealth":true})),
+            ),
+            (
+                "steal",
+                spell(
+                    "magic",
+                    &json!({"gainControlOfTargetEnemyMinionUntilStealthLost":true}),
+                ),
+            ),
+        ],
+        &["ally", "steal", "bomb", "bomb"],
+        &["booster", "hound", "booster", "hound"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            let booster = summon(session, "booster", "C1")?;
+            summon(session, "hound", "C1")?;
+            pass(session, "spellbook")?;
+            cast_at(session, "steal", &booster)?;
+            summon(session, "ally", "C1")?;
+            let (_, events) = act(session, |d| {
+                d["kind"] == "summon-minion" && d["cardId"] == "bomb" && d["cell"] == "C1"
+            })?;
+            assert_order(
+                &events,
+                &[
+                    "damage-dealt",
+                    "minion-control-changed",
+                    "minion-died",
+                    "site-drawn",
+                ],
+            );
+            assert!(units(session, "ally").is_empty());
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

@@ -813,6 +813,7 @@ impl Game {
         let (_, damage_source) =
             self.combatant_damage_stats(UnitKind::Minion, source.controller, source_instance_id)?;
         let targets = self.units_sharing_footprint(&source, false);
+        let any_target = !targets.is_empty();
         let casualties = self.apply_area_damage(
             targets,
             amount,
@@ -820,6 +821,10 @@ impl Game {
             (allocation_event, source_instance_id),
             outcomes,
         )?;
+        // Its damage ends the source's Stealth before any Deathrite, even when all is prevented.
+        if any_target {
+            self.end_source_stealth(&RealmReference::from_card(&source.card), outcomes)?;
+        }
         let casualties =
             self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)?;
         if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {

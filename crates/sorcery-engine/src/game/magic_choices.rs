@@ -1049,9 +1049,6 @@ impl Game {
             MagicEffect::AllySubmergesTargetNearbyMinion => {
                 self.ally_submerges_target_nearby_minion_choices(seat)?
             }
-            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell => {
-                self.pull_adjacent_aboveground_to_water_site_choices(seat, caster_instance_id)?
-            }
             MagicEffect::DestroyTargetSite | MagicEffect::ReturnTargetSiteToOwnerHand => {
                 self.destroy_target_site_choices(seat, caster_instance_id)?
             }
@@ -1567,55 +1564,6 @@ impl Game {
         Ok(choices)
     }
 
-    pub(super) fn aboveground_unit_targets(&self) -> Vec<UnitTarget> {
-        let mut units = [Seat::North, Seat::South]
-            .into_iter()
-            .map(|seat| {
-                let avatar = &self.position.players[seat_index(seat)].avatar;
-                UnitTarget::Avatar {
-                    instance_id: avatar.card.instance_id.clone(),
-                    seat,
-                }
-            })
-            .collect::<Vec<_>>();
-        units.extend(
-            self.position
-                .units
-                .iter()
-                .filter(|unit| unit.region == Region::Surface && unit.occupied_cells.is_none())
-                .map(|unit| UnitTarget::Minion {
-                    instance_id: unit.card.instance_id.clone(),
-                    seat: unit.controller,
-                }),
-        );
-        units
-    }
-
-    pub(super) fn unit_is_adjacent_to_cell(
-        &self,
-        unit: &UnitTarget,
-        cell: Cell,
-    ) -> Result<bool, GameError> {
-        Ok(Self::footprints_bordering(
-            &[cell],
-            self.unit_target_occupied_cells(unit)?,
-        ))
-    }
-
-    pub(super) fn unit_may_be_pulled_to_water_site(
-        &self,
-        unit: &UnitTarget,
-        location: Location,
-    ) -> Result<bool, GameError> {
-        if !self.is_water_site(location.cell) {
-            return Ok(false);
-        }
-        if self.unit_target_location(unit)?.region != Region::Surface {
-            return Ok(false);
-        }
-        self.unit_is_adjacent_to_cell(unit, location.cell)
-    }
-
     pub(super) fn burrow_target_adjacent_minion_choices(
         &self,
         seat: Seat,
@@ -1668,42 +1616,6 @@ impl Game {
                     }),
                     ..MagicChoice::default()
                 });
-            }
-        }
-        Ok(choices)
-    }
-
-    pub(super) fn pull_adjacent_aboveground_to_water_site_choices(
-        &self,
-        seat: Seat,
-        caster_instance_id: &IdentityHash,
-    ) -> Result<Vec<MagicChoice>, GameError> {
-        let mut choices = Vec::new();
-        for site_choice in self.destroy_target_site_choices(seat, caster_instance_id)? {
-            let Some(location) = site_choice.target_location else {
-                continue;
-            };
-            if !self.is_water_site(location.cell) {
-                continue;
-            }
-            // The site is the target. The unit is only chosen, and there may be none to pull.
-            let mut pulled = Vec::new();
-            for unit in self.aboveground_unit_targets() {
-                if self.unit_is_adjacent_to_cell(&unit, location.cell)? {
-                    pulled.push(Some(unit));
-                }
-            }
-            if pulled.is_empty() {
-                pulled.push(None);
-            }
-            for unit in pulled {
-                for zone in [DeckZone::Atlas, DeckZone::Spellbook] {
-                    choices.push(MagicChoice {
-                        draw_zone: Some(zone),
-                        target: unit.clone(),
-                        ..site_choice.clone()
-                    });
-                }
             }
         }
         Ok(choices)

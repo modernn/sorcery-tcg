@@ -930,7 +930,6 @@ export type GameCardDefinition =
     killTargetWoundedMinion?: true;
     leapAttackAlly?: true;
     lureEnemyMinionOneStepCloser?: true;
-    pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell?: true;
     manaCost: number;
     millSites?: number;
     millSpells?: number;
@@ -1213,8 +1212,12 @@ type PendingCombat = Readonly<{
   cell: RealmCell;
   combatants: readonly GameUnitRef[];
   defenders: readonly GameUnitRef[];
+  /** Present only when an effect started the fight, so nobody attacks or defends. */
+  origin?: 'effect';
   originalTarget: CombatTarget | null;
   region?: 'underground' | 'underwater' | 'void';
+  /** Combatants that already struck in the first window, while the attacker divides its damage. */
+  struckFirst?: readonly StateHash[];
   targetRemoved: boolean;
 }>;
 
@@ -2027,7 +2030,7 @@ const SUPPORTED_CARD_FIELDS = {
     grantAirborneToAllyThisTurnThenDrawSpell grantChargeToAllyThisTurn grantDoubleDamageToAllyNextStrikeThisTurn grantFirstStrikeToAllyThisTurn grantLethalToAllyThisTurn
     grantLethalToAllyThisTurnThenDrawSpell grantMovementOneToAllyThisTurnThenDrawSpell grantRangedToAllyThisTurn
     grantPowerToAllyThisTurn grantPowerTwoToAllyThisTurnThenDrawSpell grantStealthToAlliedMinionsThenDrawSpell grantStealthToAlliedMinionOccupyingEnemySiteThenDrawSpell grantStealthToTargetMinion grantWardToTargetMinion wardEachAlliedMinionAtTargetWaterSite wardNearbyMinionOrSite healController healTargetMinion banishDemonAndUndeadMinionsAtLocationWithinTwoSteps killMortalMinionsAtLocationWithinTwoSteps killTargetMinion killTargetWoundedMinion leapAttackAlly drawSites drawSiteThenMayPlayLandSite drawSiteThenMayPlayWaterSite drawSpells
-    lureEnemyMinionOneStepCloser manaCost millSites millSpells payLifeAsAdditionalCost pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell returnMinionFromOwnCemetery returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
+    lureEnemyMinionOneStepCloser manaCost millSites millSpells payLifeAsAdditionalCost returnMinionFromOwnCemetery returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
     returnTargetArtifactFromOwnCemetery returnTargetAuraFromOwnCemetery returnTargetMagicFromOwnCemetery
     returnTargetArtifactToOwnerHand
     returnTargetAuraToOwnerHand
@@ -4149,10 +4152,6 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       && card.lureEnemyMinionOneStepCloser !== true) {
       throw new RangeError(`${path}.lureEnemyMinionOneStepCloser must be true when defined`);
     }
-    if (card.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell !== undefined
-      && card.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell !== true) {
-      throw new RangeError(`${path}.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell must be true when defined`);
-    }
     if (card.grantStealthToTargetMinion !== undefined
       && card.grantStealthToTargetMinion !== true) {
       throw new RangeError(`${path}.grantStealthToTargetMinion must be true when defined`);
@@ -4311,7 +4310,6 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.killTargetWoundedMinion === true)
       + Number(card.leapAttackAlly === true)
       + Number(card.lureEnemyMinionOneStepCloser === true)
-      + Number(card.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell === true)
       + Number(card.millSites !== undefined)
       + Number(card.millSpells !== undefined)
       + Number(card.targetPlayerDrawsSites !== undefined)
@@ -5569,8 +5567,6 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                           ? { wardNearbyMinionOrSite: true as const }
                         : card.silenceAndTapNearbyMinionThenMayDrawSpell === true
                           ? { silenceAndTapNearbyMinionThenMayDrawSpell: true as const }
-                        : card.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell === true
-                          ? { pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell: true as const }
                         : card.tapTargetMinion === true
                           ? { tapTargetMinion: true as const }
                         : card.untapTargetMinion === true

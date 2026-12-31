@@ -417,6 +417,17 @@ describe('card checks against the engine', () => {
     assert.deepEqual([result.status, result.problems], ['pass', []]);
   });
 
+  it('should let south pay for a dear card under test, whatever mana north has', async () => {
+    const result = await runScenario(client, scene({
+      mana: 2, cards: { yard: { cardType: 'site', elements: [] }, foe: minion() },
+      realm: [{ name: 'yard', seat: 'south', at: 'C1' }, { name: 'subject', seat: 'south', at: 'C1' }, { name: 'foe', seat: 'north', at: 'C3' }],
+      when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' }, 'north.mana': { to: 0 }, 'south.mana': { to: 7 } },
+    }), minion({ manaCost: 6, summonToAnySite: false }));
+    // How many sites south has by then depends on the shuffle.
+    assert.deepEqual(result.problems.filter((problem) => !problem.startsWith('south.mana')), []);
+    assert.notEqual(result.status, 'not-checked');
+  });
+
   it('should split a draw between the decks in one answer', async () => {
     const study: Json = { cardType: 'magic', manaCost: 0, thresholds: NONE, effectProgram: { effects: [{ op: 'draw-card', count: 2 }] } };
     const spent = { 'subject.zone': { to: 'cemetery' }, 'north.cemetery': { by: 1 } };
