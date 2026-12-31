@@ -1211,6 +1211,28 @@ impl Game {
                         frame.pending_settlement = Some(EffectSettlement::Region);
                     }
                 }
+                Effect::Destroy { recipients } => {
+                    let mut minions = Vec::new();
+                    for (id, kind, _) in self.effect_recipients(&frame, recipients)? {
+                        if kind != UnitKind::Minion {
+                            return Err(GameError::IllegalAction);
+                        }
+                        minions.push(id);
+                    }
+                    let destroyed =
+                        self.destroy_minions(minions, &frame.source.instance_id, outcomes)?;
+                    if !destroyed.is_empty() {
+                        return self.begin_minion_deaths_with_continuation(
+                            &destroyed,
+                            &[],
+                            self.position.phase,
+                            self.position.active_seat,
+                            Some(ResolutionContinuation::Effect(Box::new(frame))),
+                            outcomes,
+                            None,
+                        );
+                    }
+                }
                 Effect::GiveStealth { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
                         if kind != UnitKind::Minion {
