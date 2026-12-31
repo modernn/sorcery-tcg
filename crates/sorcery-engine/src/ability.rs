@@ -48,7 +48,7 @@ impl AbilityProgram {
                     validate_amount(*amount, &path, "damage")?;
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
-                Effect::Untap { recipients } => {
+                Effect::Untap { recipients } | Effect::Tap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
                 Effect::Draw { count, .. } => {
@@ -615,6 +615,11 @@ pub enum Effect {
         /// The cohort receiving untap.
         recipients: UnitSet,
     },
+    /// Taps a minion recipient cohort.
+    Tap {
+        /// The cohort receiving tap.
+        recipients: UnitSet,
+    },
     /// Draws cards from a specific deck.
     Draw {
         /// The deck to draw from.
@@ -674,6 +679,21 @@ mod tests {
         )
         .expect_err("unknown effect field must be rejected");
         assert!(error.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn tap_is_a_composable_operation() {
+        let program = serde_json::from_str::<AbilityProgram>(
+            r#"{"selection":{"kind":"unit","unitKind":"minion","relation":"anywhere"},"effects":[{"op":"tap","recipients":"target"},{"op":"draw-card"}]}"#,
+        )
+        .expect("tap composes with other operations");
+        program.validate().expect("valid program");
+        assert!(matches!(
+            program.effects[0],
+            Effect::Tap {
+                recipients: UnitSet::Target
+            }
+        ));
     }
 
     #[test]

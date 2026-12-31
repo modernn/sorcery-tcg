@@ -977,6 +977,20 @@ impl Game {
                         }
                     }
                 }
+                Effect::Tap { recipients } => {
+                    for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
+                        if kind != UnitKind::Minion {
+                            return Err(GameError::IllegalAction);
+                        }
+                        self.apply_tap_minion(
+                            &id,
+                            seat,
+                            frame.source.controller,
+                            &frame.source.instance_id,
+                            outcomes,
+                        )?;
+                    }
+                }
                 Effect::GiveStealth { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
                         if kind != UnitKind::Minion {

@@ -164,6 +164,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
     let selection = effects.iter().find_map(|effect| match effect {
         Effect::Damage { recipients, .. }
         | Effect::Untap { recipients }
+        | Effect::Tap { recipients }
         | Effect::Grant { recipients, .. }
         | Effect::GiveStealth { recipients }
         | Effect::Disable { recipients, .. } => match recipients {

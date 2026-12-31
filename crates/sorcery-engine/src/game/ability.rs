@@ -241,6 +241,17 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 },
             ]));
         }
+        MagicEffect::TapTargetMinion => {
+            return Some(ability_with_selection(
+                Some(SelectionSpec::Unit {
+                    kind: Some(super::UnitKind::Minion),
+                    relation: SpatialRelation::Anywhere,
+                }),
+                [Effect::Tap {
+                    recipients: UnitSet::Target,
+                }],
+            ));
+        }
         MagicEffect::UntapTargetMinion => {
             return Some(ability_with_selection(
                 Some(SelectionSpec::Unit {
