@@ -393,6 +393,12 @@ const older: readonly (readonly [Row, Json])[] = [
   minion('sleeper', disabledUntil('damaged'), { genesisDisableSelfUntilDamaged: true }),
   minion('free shot', { kind: 'activated', limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: you }, effects: [shot(2)] },
     { activatedProgram: { limit: 'once-per-turn', program: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 2 }] } } }),
+  [row('dropper', 'minion', [
+    { kind: 'static', effects: [{ op: 'allow', act: 'summon', at: [{ term: 'site' }] }, { op: 'cantBe', act: 'damaged', by: [{ term: 'magic' }] }] },
+  ], { keywords: [{ keyword: 'ranged' }] }), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, preventsDamageFrom: 'magic', ranged: true,
+    subtypes: ['Beast', 'Mortal'], summonToAnySite: true, thresholds: fire,
+  }],
   [row('two schools', 'minion', [], { keywords: [{ keyword: 'spellcaster', e: 'air/fire' }] }), {
     attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, spellcaster: true,
     spellcasterElements: ['fire', 'air'], subtypes: ['Beast', 'Mortal'], thresholds: fire,

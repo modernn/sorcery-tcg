@@ -68,7 +68,7 @@ function plannedDraws(when: Scenario['when']): Record<Seat, Record<'zone:atlas' 
 }
 
 export function scenarioManifest(
-  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject' | 'when'>,
+  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject' | 'top' | 'when'>,
   subject: Json | undefined,
   tokens: Readonly<Record<string, Json>>,
   seed = 1,
@@ -82,7 +82,7 @@ export function scenarioManifest(
     cards[name] = { ...unlisted[String(definition.cardType)], ...definition as Json };
   }
   // A card that is nowhere on the board is in no deck, and the engine takes no unused cards.
-  const absent = ![...scenario.realm.map(({ name }) => name), ...scenario.hand, ...Object.values(scenario.avatars)].includes(scenario.subject);
+  const absent = ![...scenario.realm.map(({ name }) => name), ...scenario.hand, ...scenario.top.atlas, ...scenario.top.spellbook, ...Object.values(scenario.avatars)].includes(scenario.subject);
   if (scenario.subject !== undefined && !absent) {
     if (subject === undefined) throw new SetupError('the card under test has no engine data');
     cards[scenario.subject] = subject;
@@ -97,7 +97,7 @@ export function scenarioManifest(
     const avatar = scenario.avatars[seat] ?? `${seat}-avatar`;
     if (cards[avatar] === undefined) cards[avatar] = PLAIN_AVATAR;
     const mine = [...scenario.realm.filter((entry) => entry.seat === seat).map(({ name }) => name),
-      ...(seat === 'north' ? scenario.hand : [])];
+      ...(seat === 'north' ? [...scenario.hand, ...scenario.top.atlas, ...scenario.top.spellbook] : [])];
     const atlas = mine.filter(isSite);
     const spells = mine.filter((name) => !isSite(name));
     if (seat === 'north') {
@@ -194,6 +194,10 @@ export class Table {
     this.arrives = subject.cardType === 'minion' && subject.genesisProgram !== undefined;
     this.rich = richSites(this.scenario, record(manifest.cards));
     this.needsElements = Object.values(blankAffinity(this.scenario, record(manifest.cards))).some((count) => count > 0);
+    // Nothing seen in an earlier shuffle is about this one.
+    for (const known of [this.names, this.siteCells, this.banished]) known.clear();
+    this.changes.length = 0;
+    this.mover = undefined;
     await this.client.newSession(canonicalJson(manifest));
     this.learn(await this.state());
   }
@@ -509,7 +513,7 @@ export class Table {
 
   /** Reaches the starting board through legal play only, then waits a full round so everything is ready. */
   async setUp(): Promise<void> {
-    const { realm, hand, mana, subject, when } = this.scenario;
+    const { realm, hand, mana, subject, top, when } = this.scenario;
     // A card tested at the end of the turn comes in last. Waiting a round would set it off during setup.
     // A site can't wait: the rest of the board is built on it.
     const last = !this.subjectIsSite && when[0]?.act === 'end-turn' && realm.some(({ name, seat }) => name === subject && seat === 'north')
@@ -576,6 +580,9 @@ export class Table {
         throw new SetupError(`unexpected choice while setting up: ${[...kinds].join(', ')}`);
       }
       const held = [...names(record(player.hand).spellbook), ...names(record(player.hand).atlas)];
+      if (seat === 'north' && [...top.atlas, ...top.spellbook].some((name) => held.includes(name))) {
+        throw new OpeningHandError('a card that has to be next in a deck was drawn already');
+      }
       const rubble = new Set<string>(seat === 'north' ? this.scenario.rubble : []);
       const unbroken = [...rubble].filter((at) => record(record(record(state.realm).sites)[at]).rubble !== true);
       const mine = Object.entries(record(record(state.realm).sites))
@@ -588,6 +595,10 @@ export class Table {
       const placed = mine.length === mana && richPlaced === Math.min(richTotal, mana) && hand.every((name) => held.includes(name)) && unbroken.length === 0;
       const ready = waiting.size === 0 && placed && (rested || last !== undefined);
       if (seat === 'north' && ready && (!busy || last !== undefined)) {
+        const north = record(record(state.players).north);
+        for (const deck of ['atlas', 'spellbook'] as const) {
+          if (top[deck].some((name, index) => names(north[deck])[index] !== name)) throw new SetupError(`${top[deck].join()} is not the next card of the ${deck}`);
+        }
         // Someone who can't draw loses, which would end the check for a reason of its own.
         const draws = plannedDraws(when);
         const left = (['north', 'south'] as const).flatMap((one) => {

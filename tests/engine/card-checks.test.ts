@@ -353,6 +353,47 @@ describe('card checks against the engine', () => {
     assert.match(deadly.problems.join(), /entering left an avatar changed/u);
   });
 
+  it('should take any listed result of something random, and miss none', async () => {
+    const bolt: Json = { cardType: 'magic', damageRandomUnitAtLocation: 2, elements: [], manaCost: 1, thresholds: NONE };
+    const hit = (name: string): Json => ({ [`${name}.damage`]: { by: 2 } });
+    const board = (oneOf: readonly Json[]) => scene({
+      mana: 3, cards: { one: minion(), two: minion(), away: minion() }, hand: ['subject'],
+      realm: [{ name: 'one', seat: 'south', at: 'C1' }, { name: 'two', seat: 'south', at: 'C1' }, { name: 'away', seat: 'north', at: 'C4' }],
+      when: [{ act: 'play', card: 'subject', picks: ['C1:surface'] }],
+      then: { 'north.mana': { by: -1 }, 'north.hand-spells': { by: -1 }, 'north.cemetery': { by: 1 }, 'subject.zone': { to: 'cemetery' } }, oneOf,
+    });
+    const avatar = { 'south.life': { by: -2 } };
+    const result = await runScenario(client, board([hit('one'), hit('two'), avatar]), bolt);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+    const missing = await runScenario(client, board([hit('one'), avatar]), bolt);
+    assert.equal(missing.status, 'fail');
+    assert.match(missing.problems.join(), /two\.damage|expected/u);
+  });
+
+  it('should fail when a listed result never comes up', async () => {
+    const sure: Json = { cardType: 'magic', damageRandomUnitAtLocation: 2, elements: [], manaCost: 1, thresholds: NONE };
+    const result = await runScenario(client, scene({
+      mana: 1, hand: ['subject'], when: [{ act: 'play', card: 'subject', picks: ['C1:surface'] }],
+      then: { 'north.mana': { by: -1 }, 'north.hand-spells': { by: -1 }, 'north.cemetery': { by: 1 }, 'subject.zone': { to: 'cemetery' } },
+      oneOf: [{ 'south.life': { by: -2 } }, { 'north.life': { by: -2 } }],
+    }), sure);
+    assert.equal(result.status, 'fail');
+    assert.match(result.problems.join(), /never happened/u);
+  });
+
+  it('should make a named site the next one drawn', async () => {
+    const survey: Json = { cardType: 'magic', drawSiteThenMayPlayLandSite: true, elements: [], manaCost: 1, thresholds: NONE };
+    const result = await runScenario(client, scene({
+      mana: 2, cards: { found: { cardType: 'site', elements: [] } }, hand: ['subject'], clear: ['B4'], top: { atlas: ['found'] },
+      when: [{ act: 'play', card: 'subject' }, { act: 'play', card: 'found', at: 'B4' }],
+      then: {
+        'north.hand-spells': { by: -1 }, 'north.cemetery': { by: 1 }, 'north.atlas': { by: -1 }, 'subject.zone': { to: 'cemetery' },
+        'found.zone': { to: 'realm' }, 'found.at': { to: 'B4' }, 'found.controller': { to: 'north' }, 'found.flooded': { to: false },
+      },
+    }), survey);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
   it('should leave cards to draw for a check over several turns', async () => {
     const result = await runScenario(client, scene({
       mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],

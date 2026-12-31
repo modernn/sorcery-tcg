@@ -468,6 +468,8 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
     else if (card.type === 'aura' && is({ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'affected' }, { term: 'site' }] }, effect)) {
       facts.affectedSitesAreFlooded = true;
     }
+    else if (card.type === 'minion' && is({ op: 'allow', act: 'summon', at: [{ term: 'site' }] }, effect)) facts.summonToAnySite = true;
+    else if (card.type === 'minion' && is({ op: 'cantBe', act: 'damaged', by: [{ term: 'magic' }] }, effect)) facts.preventsDamageFrom = 'magic';
     else if (card.type === 'minion' && is({ op: 'connectEdges', edge: 'topBottom', movers: self }, effect)) facts.connectsTopBottom = true;
     else return no(`"${label(effect)}" all the time`);
   }
@@ -642,7 +644,7 @@ function whole(card: VerifiedCard): Json | undefined {
     && abilities.every((ability) => card.abilities.some((own) => is(ability, own))))?.facts;
 }
 
-const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
+const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal', 'ranged', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
 
 function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   const found: Record<string, JsonValue> = {};
