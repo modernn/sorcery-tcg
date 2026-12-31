@@ -601,6 +601,7 @@ impl Game {
             // a unit damage source and must never inherit the caster's power or Lethal.
             source.realm = None;
             source.damage = UnitDamageSource {
+                card: compact_card_id,
                 origin: magic_origin,
                 current_power: 0,
                 lethal: false,
@@ -1532,6 +1533,7 @@ impl Game {
                         &(target_instance_id, target_kind, target_seat),
                         allocated,
                         UnitDamageSource {
+                            card: compact_card_id,
                             origin: magic_origin,
                             current_power: 0,
                             lethal: false,
@@ -1775,7 +1777,7 @@ impl Game {
                     target_artifact_instance_id,
                     *target_location,
                     amount,
-                    (card_instance_id, magic_origin),
+                    (card_instance_id, compact_card_id, magic_origin),
                     outcomes,
                 )?;
             }
@@ -1954,6 +1956,7 @@ impl Game {
                             &instance_id,
                             amount,
                             UnitDamageSource {
+                                card: compact_card_id,
                                 origin: magic_origin,
                                 current_power: 0,
                                 lethal: false,
@@ -1991,12 +1994,14 @@ impl Game {
                     }
                     self.settle_lost_ability_marks_without_settlement(outcomes)?;
                     self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+                    let raw = self.region_settlement_removals();
+                    let (raw_deaths, raw_banishments) = &raw;
+                    // Those that die with the ground they stood in do not survive the damage.
+                    dead_minions.extend(raw_deaths.iter().cloned());
                     let DamageCasualties {
                         minions: dead_minions,
                         avatars: defeated_avatars,
                     } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
-                    let raw = self.region_settlement_removals();
-                    let (raw_deaths, raw_banishments) = &raw;
                     if !raw_deaths.is_empty()
                         && (!raw_banishments.is_empty()
                             || self.position.units.iter().any(|unit| unit.death_marked))

@@ -133,3 +133,28 @@ test('a minion may prevent damage to itself, from Deserts or once each turn', ()
   assert.throws(() => createGameManifest(
     input(program({}, { condition: 'source-has-ward' }))), /condition/u);
 });
+
+test('a minion may gain power this turn in place of damage of one element', () => {
+  const effect = {
+    op: 'replace-damage', recipients: 'self', from: { element: 'fire' },
+    with: { gain: 'power', amount: 1, duration: 'this-turn' },
+  };
+  const program = (changes: object = {}, extra: object = {}) => ({
+    elements: ['fire'], staticProgram: { effects: [{ ...effect, ...changes }], ...extra },
+  });
+  createGameManifest(input(program()));
+  for (const [changes, message] of [
+    [{ recipients: { area: 'source' } }, /must be self/u], [{ from: undefined }, /from must/u],
+    [{ from: { element: 'smoke' } }, /from must/u],
+    [{ from: { element: 'fire', site: {} } }, /from\.site/u],
+    [{ with: { ...effect.with, amount: 0 } }, /with must/u],
+    [{ with: { ...effect.with, gain: 'life' } }, /with must/u],
+    [{ with: { ...effect.with, duration: 'forever' } }, /with must/u],
+    [{ with: { ...effect.with, extra: 1 } }, /extra/u], [{ limit: 'first-each-turn' }, /limit/u],
+  ] as const) assert.throws(() => createGameManifest(input(program(changes))), message);
+  assert.throws(() => createGameManifest(
+    input(program({}, { condition: 'source-has-ward' }))), /condition/u);
+  assert.throws(() => createGameManifest(input({
+    elements: ['fire'], staticProgram: { effects: [effect, { op: 'prevent-damage', recipients: 'self' }] },
+  })), /only once/u);
+});

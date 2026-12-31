@@ -7,6 +7,7 @@ mod projectile;
 mod pull;
 mod strike;
 mod submerge;
+mod surface;
 mod teleport;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};

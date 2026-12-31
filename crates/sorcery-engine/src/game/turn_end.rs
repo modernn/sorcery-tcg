@@ -586,6 +586,7 @@ impl Game {
                 region: location.region,
                 cells: vec![location.cell],
                 damage: UnitDamageSource {
+                    card: artifact.card.card_id,
                     origin: DamageOrigin::Other,
                     current_power: 0,
                     lethal: false,

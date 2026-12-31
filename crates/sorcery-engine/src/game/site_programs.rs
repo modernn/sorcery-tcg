@@ -86,6 +86,7 @@ impl Game {
             region: Region::Surface,
             cells: vec![cell],
             damage: UnitDamageSource {
+                card: site.card.card_id,
                 origin: DamageOrigin::Site(site.card.card_id),
                 current_power: 0,
                 lethal: false,

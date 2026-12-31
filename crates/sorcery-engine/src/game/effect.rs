@@ -233,6 +233,8 @@ pub(super) struct EffectFrame {
     flight: Option<ProjectileFlight>,
     /// Where the last projectile hit, for a grid that spreads from there.
     impact: Option<Location>,
+    /// Whether the last `surface` moved the source.
+    surfaced: bool,
     /// The pull whose landing squares are being chosen.
     pull: Option<PullPlan>,
     pub(super) magic: Option<CardInstance>,
@@ -478,6 +480,7 @@ impl Game {
             shot: None,
             flight: None,
             impact: None,
+            surfaced: false,
             pull: None,
             magic,
             pending_settlement: None,
@@ -498,6 +501,7 @@ impl Game {
                     kind,
                     relation,
                     power,
+                    exclude_source,
                 }) => self
                     .selected_units(
                         UnitQuery {
@@ -505,7 +509,7 @@ impl Game {
                             cells: Some(&frame.source.cells),
                             kind,
                             controller: None,
-                            exclude: None,
+                            exclude: exclude_source.then_some(&frame.source.instance_id),
                         },
                         relation,
                         Some(frame.source.controller),
@@ -573,7 +577,14 @@ impl Game {
         }
         if let Some(binding) = &mut frame.location {
             let selected = match selection {
-                Some(SelectionSpec::Location { relation }) => self
+                // Fallible anchor reach was checked by prepare_effect_source before this frame.
+                Some(SelectionSpec::Location {
+                    or_near: Some(_), ..
+                }) => binding.state != BindingState::Invalid,
+                Some(SelectionSpec::Location {
+                    relation,
+                    or_near: None,
+                }) => self
                     .selected_locations(frame.source.region, &frame.source.cells, relation)
                     .contains(&binding.location),
                 Some(SelectionSpec::Site { relation, terrain }) => self
@@ -600,6 +611,22 @@ impl Game {
                 _ => binding.state = BindingState::Invalid,
             }
         }
+    }
+
+    /// The declared location while it is still a legal target: not protected, and with the same
+    /// site as when it was declared.
+    pub(super) fn live_target_location(&self, frame: &EffectFrame) -> Option<Location> {
+        let binding = frame
+            .location
+            .as_ref()
+            .filter(|binding| binding.state == BindingState::Active)?;
+        let site = self.position.sites[binding.location.cell.index()].as_ref();
+        match (&binding.site, site) {
+            (Some(reference), Some(site)) => reference.matches(&site.card),
+            (None, None) => true,
+            _ => false,
+        }
+        .then_some(binding.location)
     }
 
     fn effect_recipients(
@@ -880,6 +907,40 @@ impl Game {
                         "spellcaster moved before target resolution; casting-origin ruling unresolved"
                             .to_owned(),
                     ));
+                }
+            }
+            if let Some(SelectionSpec::Location {
+                relation,
+                or_near: Some(filter),
+            }) = self
+                .compiled_ability(frame.card_id, frame.entry)
+                .and_then(|program| program.selection)
+            {
+                if frame
+                    .source
+                    .actor
+                    .as_ref()
+                    .and_then(|actor| self.referenced_unit(actor))
+                    .is_some_and(|(_, controller)| controller != frame.source.controller)
+                {
+                    return Err(GameError::UnsupportedMechanic(
+                        "spellcaster changed controller before orNear resolution; ruling unresolved"
+                            .to_owned(),
+                    ));
+                }
+                // Inferred, not settled by text: any currently qualifying anchor suffices,
+                // including one that did not qualify when this location was declared.
+                let reachable = self.anchored_locations(
+                    frame.source.controller,
+                    frame.source.region,
+                    &frame.source.cells,
+                    relation,
+                    Some(filter),
+                )?;
+                if let Some(binding) = &mut frame.location
+                    && !reachable.contains(&binding.location)
+                {
+                    binding.state = BindingState::Invalid;
                 }
             }
         } else if let Some(reference) = &frame.source.realm {
@@ -1322,6 +1383,12 @@ impl Game {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }
+                Effect::Surface { .. } => {
+                    frame.surfaced = self.op_surface(&frame, outcomes)?;
+                    if frame.surfaced {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
                 Effect::May { .. } => return self.begin_may_choice(frame, outcomes),
                 Effect::Teleport { .. } => {
                     if self.op_teleport(&mut frame, outcomes)? {
@@ -1639,6 +1706,9 @@ impl Game {
                         }
                         crate::ability::Condition::TargetDeclared(declared) => {
                             frame.target.is_some() == declared
+                        }
+                        crate::ability::Condition::SourceSurfaced(surfaced) => {
+                            frame.surfaced == surfaced
                         }
                     };
                     if !met {
@@ -2192,6 +2262,9 @@ impl Game {
         }
         if let Some(impact) = frame.impact {
             value["impact"] = json!(impact);
+        }
+        if frame.surfaced {
+            value["surfaced"] = json!(true);
         }
         if let Some(pull) = &frame.pull {
             value["pull"] = pull.value();

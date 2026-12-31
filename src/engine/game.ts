@@ -50,6 +50,8 @@ export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell]
 type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | Readonly<{ measured: number }>;
 type EffectProgramUnitSelection = Readonly<{
   kind: 'unit';
+  /** Leaves the source itself out, for "another" unit; needs a source in the realm. */
+  excludeSource?: boolean;
   /** Only for a minion target of a minion's own ability. */
   power?: 'less-than-source';
   relation: EffectProgramRelation;
@@ -58,6 +60,7 @@ type EffectProgramUnitSelection = Readonly<{
 type EffectProgramLocationSelection = Readonly<{
   kind: 'location';
   relation: EffectProgramRelation;
+  orNear?: Readonly<{ kind: 'minion'; controller: 'allied'; subtype: string }>;
 }>;
 /** A site, Rubble included; a `location` query then finds the units atop it. */
 type EffectProgramSiteSelection = Readonly<{
@@ -133,6 +136,11 @@ type StaticEffect = Readonly<{
   op: 'prevent-damage';
   recipients: 'self';
 }> | Readonly<{
+  from: Readonly<{ element: GameElement }>;
+  op: 'replace-damage';
+  recipients: 'self';
+  with: Readonly<{ amount: number; duration: 'this-turn'; gain: 'power' }>;
+}> | Readonly<{
   act: 'strike-back';
   op: 'cannot';
   recipients: 'self';
@@ -160,7 +168,7 @@ type ConjureTokenEffect = Readonly<{
   token: string;
 }>;
 type EffectProgramModifier =
-  | 'airborne' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
+  | 'airborne' | 'cannot-be-intercepted' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
   | 'movement' | 'power' | 'ranged' | 'silence';
 type EffectProgramEffect =
   | Readonly<{ id: number; op: 'bind-unit-set'; query: EffectProgramUnitCohort }>
@@ -185,12 +193,14 @@ type EffectProgramEffect =
   }>
   | Readonly<{
     condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>
-      | Readonly<{ 'target-declared': boolean }>;
+      | Readonly<{ 'target-declared': boolean }>
+      | Readonly<{ 'source-surfaced': boolean }>;
     op: 'if';
     then: number;
   }>
   | Readonly<{ op: 'may'; then: number }>
   | Readonly<{ destination: 'source'; op: 'teleport'; recipients: 'target' }>
+  | Readonly<{ op: 'surface'; recipients: 'source' }>
   | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
   | Readonly<{ op: 'choose-direction' }>
   | Readonly<{
@@ -226,6 +236,8 @@ type EffectProgramEffect =
   | Readonly<{
     alliedOnly?: boolean;
     excludeSource?: boolean;
+    /** `target` measures from the declared location or site instead of the source. */
+    from?: 'source' | 'target';
     op: 'choose-unit';
     optional?: boolean;
     relation: EffectProgramRelation;
@@ -742,6 +754,7 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
+    elements?: readonly GameElement[];
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -756,6 +769,7 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
+    elements?: readonly GameElement[];
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns: true;
@@ -770,6 +784,7 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
+    elements?: readonly GameElement[];
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -784,6 +799,7 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf: true;
     cardType: 'aura';
+    elements?: readonly GameElement[];
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -798,6 +814,7 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent: 3;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
+    elements?: readonly GameElement[];
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -812,6 +829,7 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
+    elements?: readonly GameElement[];
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -826,6 +844,7 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
+    elements?: readonly GameElement[];
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -840,6 +859,7 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
+    elements?: readonly GameElement[];
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -851,6 +871,7 @@ export type GameCardDefinition =
     burrowTargetAdjacentMinion?: true;
     burrowTargetMinionOrArtifact?: true;
     cardType: 'magic';
+    elements?: readonly GameElement[];
     damageUnitsAboveAndBelowTargetSiteByManhattanDistance?: readonly [number, number, number, number, number];
     damageChainNearbyUnits?: true;
     damageEachAbovegroundMinion?: 1;
@@ -1118,7 +1139,7 @@ type ImmobileArea = Readonly<{
 
 export type TemporaryModifier = Readonly<{
   amount: number;
-  kind: 'airborne' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
+  kind: 'airborne' | 'cannot-be-intercepted' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
     | 'movement' | 'power' | 'ranged' | 'silence';
   sourceInstanceId: StateHash;
   expiresAtSeat?: GameSeat;
@@ -1954,7 +1975,7 @@ const SUPPORTED_CARD_FIELDS = {
     affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
     atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent
-    atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf cardType
+    atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf cardType elements
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
   `.trim().split(/\s+/)),
   avatar: new Set(`
@@ -1964,7 +1985,7 @@ const SUPPORTED_CARD_FIELDS = {
     takesLessDamage
   `.trim().split(/\s+/)),
   magic: new Set(`
-    burrowAllMinionsAndArtifactsAtTargetLandSite burrowTargetAdjacentMinion burrowTargetMinionOrArtifact cardType
+    burrowAllMinionsAndArtifactsAtTargetLandSite burrowTargetAdjacentMinion burrowTargetMinionOrArtifact cardType elements
     damageChainNearbyUnits damageEachAbovegroundMinion damageEachUnitAtLocationWithinTwoSteps
     damageRandomUnitAtLocation damageTargetUnit disableTargetMinionWithinTwoStepsUntilDamaged
     disableTargetNearbyMinionUntilNextTurn
@@ -2037,7 +2058,7 @@ const EFFECT_FIELDS = {
   'choose-direction': [],
   'choose-location': ['relation'],
   'choose-site': ['area'],
-  'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
+  'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'recipients'],
   'damage-grid': ['anchor', 'squares'],
@@ -2059,6 +2080,7 @@ const EFFECT_FIELDS = {
   'skip-next-untap': ['recipients'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
+  'surface': ['recipients'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
   'teleport': ['destination', 'recipients'],
@@ -2134,7 +2156,8 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
     || area === 'sites-near-source')) return true;
   switch (effect.op) {
     case 'choose-direction': case 'choose-site': case 'projectile': case 'teleport': return true;
-    case 'choose-location': case 'choose-unit': return effect.relation !== 'anywhere';
+    case 'choose-location': return effect.relation !== 'anywhere';
+    case 'choose-unit': return effect.relation !== 'anywhere' && effect.from !== 'target';
     case 'damage-grid': return effect.anchor === 'shot-origin';
     case 'conjure-token': return effect.placement !== 'carried' && effect.destination === 'source';
     case 'summon-token':
@@ -2147,7 +2170,8 @@ function validateEffectProgram(
   program: unknown,
   path: string,
   banished?: GameElement,
-  entry?: 'activated' | 'deathrite' | 'magic' | 'site-activated' | 'site-genesis',
+  entry?: 'magic' | 'genesis' | 'site-genesis' | 'turn-start' | 'turn-end'
+    | 'activated' | 'site-activated' | 'deathrite' | 'survived-damage',
   hasSpellcaster = false,
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
@@ -2184,10 +2208,19 @@ function validateEffectProgram(
     }
     const unknownSelectionField = Object.keys(value).find((key) =>
       key !== 'kind' && key !== 'relation'
-      && !((key === 'unitKind' || key === 'power') && value.kind === 'unit')
-      && !(key === 'terrain' && value.kind === 'site'));
+      && !((key === 'unitKind' || key === 'power' || key === 'excludeSource') && value.kind === 'unit')
+      && !(key === 'terrain' && value.kind === 'site')
+      && !(key === 'orNear' && value.kind === 'location'));
     if (unknownSelectionField) {
       throw new RangeError(`${path}.selection.${unknownSelectionField} is unsupported`);
+    }
+    if (value.excludeSource !== undefined) {
+      if (typeof value.excludeSource !== 'boolean') {
+        throw new RangeError(`${path}.selection.excludeSource must be a boolean`);
+      }
+      if (value.excludeSource && (hasSpellcaster || entry === 'site-genesis')) {
+        throw new RangeError(`${path}.selection.excludeSource requires a realm unit source`);
+      }
     }
     if (value.power !== undefined) {
       if (value.power !== 'less-than-source') {
@@ -2197,6 +2230,20 @@ function validateEffectProgram(
         throw new RangeError(`${path}.selection.power requires unitKind minion`);
       }
       if (entry === 'site-genesis') throw new RangeError(`${path}.selection.power requires a unit source`);
+    }
+    if (Object.hasOwn(value, 'orNear')) {
+      if (entry !== 'magic') throw new RangeError(`${path}.selection.orNear requires a Magic program`);
+      const filter = value.orNear;
+      if (filter === null || typeof filter !== 'object' || Array.isArray(filter)) {
+        throw new RangeError(`${path}.selection.orNear must be an object`);
+      }
+      const anchor = filter as Record<string, unknown>;
+      if (Object.keys(anchor).some((key) => !['kind', 'controller', 'subtype'].includes(key))
+        || anchor.kind !== 'minion' || anchor.controller !== 'allied'
+        || typeof anchor.subtype !== 'string' || anchor.subtype.length === 0
+        || Buffer.byteLength(anchor.subtype, 'utf8') > 32 || value.relation !== 'nearby') {
+        throw new RangeError(`${path}.selection.orNear requires nearby and an allied minion subtype`);
+      }
     }
     const relation = value.relation;
     if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
@@ -2215,6 +2262,9 @@ function validateEffectProgram(
   let hasSiteChoice = false;
   let guardedUntil = 0;
   let declaredUntil = 0;
+  let chosenKind: unknown;
+  let hasUnitChoice = false;
+  const boundKinds = new Map<unknown, unknown>();
   const asksWhetherDeclared = (candidate.effects as readonly unknown[]).some((effect) => {
     const condition = (effect as Record<string, unknown> | null)?.condition;
     return condition !== null && typeof condition === 'object' && 'target-declared' in condition;
@@ -2329,6 +2379,15 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.then must cover 1 or more following operations`);
       }
     }
+    if (value.op === 'choose-unit' && value.from !== undefined && value.from !== 'source') {
+      const kind = record(candidate.selection).kind;
+      if (value.from !== 'target' || value.relation === 'anywhere' || (kind !== 'location' && kind !== 'site')) {
+        throw new RangeError(`${effectPath}.from target needs a distance from a declared location or site`);
+      }
+      if (!hasSpellcaster && entry !== 'activated') {
+        throw new RangeError(`${effectPath}.from target is supported only for Magic and activated programs`);
+      }
+    }
     if (value.op === 'teleport') {
       const selection = record(candidate.selection);
       if (value.recipients !== 'target' || value.destination !== 'source') {
@@ -2349,6 +2408,20 @@ function validateEffectProgram(
       }
       if (condition['target-declared']) declaredUntil = guardedUntil;
     }
+    if (value.op === 'if' && 'source-surfaced' in condition) {
+      if (typeof condition['source-surfaced'] !== 'boolean' || Object.keys(condition).length !== 1) {
+        throw new RangeError(`${effectPath}.condition is unsupported`);
+      }
+      if (!effects.slice(0, index).some((earlier) => record(earlier).op === 'surface')) {
+        throw new RangeError(`${effectPath}.condition source-surfaced requires an earlier surface`);
+      }
+    }
+    if (value.op === 'surface') {
+      if (value.recipients !== 'source') throw new RangeError(`${effectPath}.recipients must be source`);
+      if (entry !== 'activated') {
+        throw new RangeError(`${effectPath} surface is supported only for activated programs`);
+      }
+    }
     if (asksWhetherDeclared && index >= declaredUntil
       && [value.recipients, value.striker, value.destination].includes('target')) {
       throw new RangeError(`${effectPath} uses a target that may not have been declared`);
@@ -2365,8 +2438,8 @@ function validateEffectProgram(
         && !effects.slice(0, index).some((earlier) => record(earlier).op === 'choose-unit')) {
         throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
       }
-    } else if (value.recipients === 'source' && value.op !== 'heal-units') {
-      throw new RangeError(`${effectPath}.recipients source is only for a strike or a heal`);
+    } else if (value.recipients === 'source' && value.op !== 'heal-units' && value.op !== 'surface') {
+      throw new RangeError(`${effectPath}.recipients source is only for a strike, a heal or a surfacing`);
     }
     if (value.op === 'pull') {
       if (value.toward !== 'source' && value.toward !== 'target') {
@@ -2395,8 +2468,9 @@ function validateEffectProgram(
       const counted = counts.length === 1 && counts[0]![1] === 'recipient'
         && (counts[0]![0] === 'bodyOfWater' || counts[0]![0] === 'damage');
       if (counted && counts[0]![0] === 'damage' && value.recipients !== 'source'
-        && value.recipients !== 'chosen' && !('bound' in record(value.recipients))
-        && record(record(value.recipients).query).kind !== 'minion') {
+        && (value.recipients === 'chosen' ? chosenKind : 'bound' in record(value.recipients)
+          ? boundKinds.get(record(value.recipients).bound)
+          : record(record(value.recipients).query).kind) !== 'minion') {
         throw new RangeError(`${effectPath}.amount damage requires recipients that are minions`);
       }
       if (!counted && (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
@@ -2557,10 +2631,34 @@ function validateEffectProgram(
       && value.duration !== 'until-your-next-turn') {
       throw new RangeError(`${effectPath}.duration must be this-turn or until-your-next-turn`);
     }
+    if (value.op === 'grant' && value.modifier === 'cannot-be-intercepted'
+      && (value.amount !== 1 || value.duration !== 'this-turn')) {
+      throw new RangeError(`${effectPath} cannot-be-intercepted needs amount 1 and this-turn`);
+    }
     if (value.op === 'disable' && value.duration !== 'until-your-next-turn') {
       throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
     }
+    const bound = record(value.recipients).bound;
+    if (bound !== undefined && !boundKinds.has(bound)) {
+      throw new RangeError(`${effectPath}.recipients requires an earlier bind-unit-set of that id`);
+    }
+    if (value.recipients === 'chosen' && !hasUnitChoice) {
+      throw new RangeError(`${effectPath}.recipients chosen requires a preceding choose-unit`);
+    }
+    if (value.op === 'bind-unit-set') boundKinds.set(value.id, record(value.query).kind);
+    if (value.op === 'choose-unit') {
+      hasUnitChoice = true;
+      chosenKind = value.kind;
+    }
   });
+}
+
+/** An Avatar has life and an artifact neither, so only a minion can heal all of its damage. */
+function rejectSourceDamageHeal(ability: ActivatedProgram, path: string): void {
+  if (ability.program.effects.some((effect) => effect.op === 'heal-units' && effect.recipients === 'source'
+    && typeof effect.amount === 'object' && 'damage' in effect.amount)) {
+    throw new RangeError(`${path} healing the source by its damage requires a minion source`);
+  }
 }
 
 function validateActivatedProgram(
@@ -2707,9 +2805,11 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
     throw new RangeError(`${path}.effects must contain 1-8 continuous effects`);
   }
-  if (candidate.effects.filter((effect: unknown) =>
-    (effect as { op?: unknown } | null)?.op === 'prevent-damage').length > 1) {
-    throw new RangeError(`${path}.effects can prevent damage only once`);
+  if (candidate.effects.filter((effect: unknown) => {
+    const op = (effect as { op?: unknown } | null)?.op;
+    return op === 'prevent-damage' || op === 'replace-damage';
+  }).length > 1) {
+    throw new RangeError(`${path}.effects can prevent or replace damage only once`);
   }
   candidate.effects.forEach((effect: unknown, index: number) => {
     const effectPath = `${path}.effects[${index}]`;
@@ -2718,7 +2818,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     }
     const value = effect as Record<string, unknown>;
     if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
-      && value.op !== 'prevent-damage'
+      && value.op !== 'prevent-damage' && value.op !== 'replace-damage'
       && value.op !== 'cannot' && value.op !== 'flood') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
@@ -2809,6 +2909,26 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       if (value.act !== 'strike-back') throw new RangeError(`${effectPath}.act is unsupported`);
       if (value.recipients !== 'self') {
         throw new RangeError(`${effectPath}.recipients must be self`);
+      }
+      return;
+    }
+    if (value.op === 'replace-damage') {
+      onlyKeys(value, ['op', 'recipients', 'from', 'with'], effectPath);
+      if (value.recipients !== 'self') throw new RangeError(`${effectPath}.recipients must be self`);
+      if (!isRecord(value.from)
+        || !['air', 'earth', 'fire', 'water'].includes(value.from.element as string)) {
+        throw new RangeError(`${effectPath}.from must name an element`);
+      }
+      onlyKeys(value.from, ['element'], `${effectPath}.from`);
+      const gained = value.with;
+      if (!isRecord(gained) || gained.gain !== 'power' || gained.duration !== 'this-turn'
+        || !Number.isInteger(gained.amount) || (gained.amount as number) < 1
+        || (gained.amount as number) > 100) {
+        throw new RangeError(`${effectPath}.with must gain 1-100 power this-turn`);
+      }
+      onlyKeys(gained, ['gain', 'amount', 'duration'], `${effectPath}.with`);
+      if (candidate.condition != null) {
+        throw new RangeError(`${effectPath} cannot depend on a condition`);
       }
       return;
     }
@@ -3162,6 +3282,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
     if (card.activatedProgram !== undefined) {
       validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+      rejectSourceDamageHeal(card.activatedProgram, `${path}.activatedProgram`);
     }
     if (card.replaceAdjacentRubbleWithTopAtlasSite !== undefined
       && card.replaceAdjacentRubbleWithTopAtlasSite !== true) {
@@ -3511,6 +3632,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     return;
   }
   if (card.cardType === 'aura') {
+    validateCardCharacteristics(card, path, elements);
     for (const field of ['silenceMinionsAtAffectedSites', 'silenceAffectedSitesAndArtifactsThere'] as const) {
       if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
     }
@@ -3578,6 +3700,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     return;
   }
   if (card.cardType === 'magic') {
+    validateCardCharacteristics(card, path, elements);
     if (card.burrowAllMinionsAndArtifactsAtTargetLandSite !== undefined
       && card.burrowAllMinionsAndArtifactsAtTargetLandSite !== true) {
       throw new RangeError(
@@ -4276,7 +4399,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.genesisProgram !== undefined) {
-    validateEffectProgram(card.genesisProgram, `${path}.genesisProgram`);
+    validateEffectProgram(card.genesisProgram, `${path}.genesisProgram`, undefined, 'genesis');
     if (card.genesisProgram.selection?.kind === 'location') {
       throw new RangeError(
         `${path}.genesisProgram location selection is unsupported for Genesis programs`,
@@ -4305,7 +4428,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.atEndOfControllerTurnProgram !== undefined) {
-    validateEffectProgram(card.atEndOfControllerTurnProgram, `${path}.atEndOfControllerTurnProgram`);
+    validateEffectProgram(card.atEndOfControllerTurnProgram, `${path}.atEndOfControllerTurnProgram`, undefined, 'turn-end');
     if (card.atEndOfControllerTurnProgram.selection?.kind === 'location') {
       throw new RangeError(
         `${path}.atEndOfControllerTurnProgram location selection is unsupported for end-of-turn programs`,
@@ -4319,7 +4442,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.afterSurvivingDamageProgram !== undefined) {
     const program: unknown = card.afterSurvivingDamageProgram;
-    validateEffectProgram(program, `${path}.afterSurvivingDamageProgram`);
+    validateEffectProgram(program, `${path}.afterSurvivingDamageProgram`, undefined, 'survived-damage');
     const [heal, ...others] = program.effects;
     if (heal?.op !== 'heal-units' || heal.recipients !== 'source' || typeof heal.amount !== 'object'
       || !('damage' in heal.amount) || others.length > 0 || program.selection
@@ -4330,7 +4453,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.atStartOfControllerTurnProgram !== undefined) {
-    validateEffectProgram(card.atStartOfControllerTurnProgram, `${path}.atStartOfControllerTurnProgram`);
+    validateEffectProgram(card.atStartOfControllerTurnProgram, `${path}.atStartOfControllerTurnProgram`, undefined, 'turn-start');
     if (card.atStartOfControllerTurnProgram.selection?.kind === 'location') {
       throw new RangeError(
         `${path}.atStartOfControllerTurnProgram location selection is unsupported for start-of-turn programs`,
@@ -4779,6 +4902,15 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
     || cardEntries.some(([cardId]) => !referencedCardIds.has(cardId))) {
     throw new RangeError('cards must contain exactly the deck-referenced definitions');
   }
+  if (cardEntries.some(([, card]) => card.cardType === 'magic'
+    && card.effectProgram?.selection?.kind === 'location'
+    && card.effectProgram.selection.orNear !== undefined)) {
+    for (const [cardId, card] of cardEntries) {
+      if (card.cardType === 'minion' && card.subtypes === undefined) {
+        throw new RangeError(`orNear requires subtype metadata on minion ${cardId}`);
+      }
+    }
+  }
   validateContinuousControl(cardEntries);
   if (cardEntries.some(([, card]) => card.cardType === 'minion' && card.siteProvidesNoThreshold === true)
     && cardEntries.some(([, card]) => card.cardType === 'minion'
@@ -5020,12 +5152,14 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                         true as const,
                     }),
               cardType: 'aura' as const,
+              ...(card.elements !== undefined ? { elements: [...card.elements] } : {}),
               manaCost: card.manaCost,
               thresholds: { ...card.thresholds },
             }
           : card.cardType === 'magic'
             ? {
               cardType: 'magic' as const,
+              ...(card.elements !== undefined ? { elements: [...card.elements] } : {}),
               ...(card.effectProgram !== undefined
                 ? { effectProgram: cloneEffectProgram(card.effectProgram) }
                 : card.burrowAllMinionsAndArtifactsAtTargetLandSite === true

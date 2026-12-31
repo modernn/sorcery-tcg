@@ -11,6 +11,7 @@ impl TemporaryModifierKind {
     const fn grant_event(self) -> &'static str {
         match self {
             Self::Airborne => "airborne-granted",
+            Self::CannotBeIntercepted => "cannot-be-intercepted-granted",
             Self::Charge => "charge-granted",
             Self::FirstStrike => "first-strike-granted",
             Self::Lethal => "lethal-granted",
@@ -25,6 +26,7 @@ impl TemporaryModifierKind {
     pub(super) const fn expiration_event(self) -> &'static str {
         match self {
             Self::Airborne => "airborne-expired",
+            Self::CannotBeIntercepted => "cannot-be-intercepted-expired",
             Self::Charge => "charge-expired",
             Self::FirstStrike => "first-strike-expired",
             Self::Lethal => "lethal-expired",
@@ -38,6 +40,33 @@ impl TemporaryModifierKind {
 }
 
 impl Game {
+    /// Whether an effect keeps the unit, minion or Avatar, from being intercepted. Neither
+    /// Silence nor Disable ends such an effect, because it is not an ability of the unit.
+    pub(super) fn combatant_evades_interception(
+        &self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+    ) -> Result<bool, GameError> {
+        let modifiers = match kind {
+            UnitKind::Avatar => {
+                &self.position.players[super::seat_index(seat)]
+                    .avatar
+                    .temporary_modifiers
+            }
+            UnitKind::Minion => {
+                &self
+                    .position
+                    .units
+                    .iter()
+                    .find(|unit| unit.controller == seat && unit.card.instance_id == *instance_id)
+                    .ok_or(GameError::IllegalAction)?
+                    .temporary_modifiers
+            }
+        };
+        Ok(modifiers.has(TemporaryModifierKind::CannotBeIntercepted))
+    }
+
     pub(super) fn take_expired_modifiers(
         &mut self,
         expires_at_seat: Option<Seat>,

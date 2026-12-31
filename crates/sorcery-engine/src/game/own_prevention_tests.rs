@@ -47,6 +47,7 @@ fn from(game: &Game, card: Option<&str>) -> UnitDamageSource {
         DamageOrigin::Site(CardId(index.unwrap().try_into().unwrap()))
     });
     UnitDamageSource {
+        card: CardId(0),
         origin,
         current_power: 0,
         lethal: true,

@@ -81,6 +81,65 @@ impl Game {
         Ok((total, lethal_dealt, dealt_by_source))
     }
 
+    /// Whether this damage is of an element: that of the card dealing it, or the one its
+    /// ability names.
+    fn damage_has_element(
+        &self,
+        source: UnitDamageSource,
+        element: Element,
+    ) -> Result<bool, GameError> {
+        if let DamageOrigin::Ability(named) = source.origin
+            && named.contains(element)
+        {
+            return Ok(true);
+        }
+        self.rules.cards[usize::from(source.card.0)]
+            .facts
+            .deals_element(element)
+            .ok_or(GameError::IllegalAction)
+    }
+
+    /// Turns damage of one element into power, once for each source, before a Ward or any
+    /// prevention sees it. Replaced damage is never dealt. The power counts at once, so it can
+    /// save the minion from the rest of the same damage; strikes made at that moment were
+    /// already measured. Damage that something would first raise from zero counts as replaced
+    /// too (assumed).
+    fn after_replacement<'a>(
+        &mut self,
+        index: usize,
+        sources: &'a [(u16, UnitDamageSource)],
+        replaced: Option<(Element, u8)>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<std::borrow::Cow<'a, [(u16, UnitDamageSource)]>, GameError> {
+        let mut remaining = std::borrow::Cow::Borrowed(sources);
+        let Some((element, power)) = replaced else {
+            return Ok(remaining);
+        };
+        let (instance_id, seat) = {
+            let unit = &self.position.units[index];
+            (unit.card.instance_id.clone(), unit.controller)
+        };
+        for (position, (amount, source)) in sources.iter().enumerate() {
+            if *amount == 0 || !self.damage_has_element(*source, element)? {
+                continue;
+            }
+            remaining.to_mut()[position].0 = 0;
+            outcomes.push(
+                "damage-replaced",
+                || json!({"amount": amount, "instanceId": instance_id, "seat": seat}),
+            );
+            self.grant_unit_modifier(
+                (instance_id.clone(), UnitKind::Minion, seat),
+                TemporaryModifierKind::Power,
+                u16::from(power),
+                &instance_id,
+                None,
+                outcomes,
+            )?;
+        }
+        Ok(remaining)
+    }
+
     /// Takes out what the minion's own continuous effect prevents, and records that it was dealt
     /// damage or would have been. That counts while the effect is suppressed too.
     fn after_own_prevention<'a>(
@@ -167,7 +226,20 @@ impl Game {
                 {
                     return Err(GameError::IllegalAction);
                 }
-                let remaining = self.after_own_prevention(index, sources, status.prevention)?;
+                let sources =
+                    self.after_replacement(index, sources, status.prevention.replaced, outcomes)?;
+                if amount > 0 && sources.iter().all(|(left, _)| *left == 0) {
+                    return Ok(DamageResult {
+                        lethal_damage_dealt: false,
+                        avatar_defeated: false,
+                        dealt_by_source: vec![0; sources.len()],
+                    });
+                }
+                let amount = sources
+                    .iter()
+                    .try_fold(0_u16, |total, (left, _)| total.checked_add(*left))
+                    .ok_or(GameError::IllegalAction)?;
+                let remaining = self.after_own_prevention(index, &sources, status.prevention)?;
                 let (unwarded, lethal_dealt, mut dealt_by_source) =
                     Self::damage_after_prevention(&remaining, status.prevention)?;
                 // Codex Damage lets the controller order prevention. If innate prevention
@@ -178,7 +250,6 @@ impl Game {
                         "ordering Ward and other damage prevention".to_owned(),
                     ));
                 }
-                let recovers = self.recovers_from_damage(&self.position.units[index]);
                 let unit = &mut self.position.units[index];
                 let ward_broken = unwarded > 0 && unit.warded;
                 if ward_broken {
@@ -195,7 +266,7 @@ impl Game {
                 if awakened {
                     unit.disabled_until_damaged = false;
                 }
-                if recovers && dealt > 0 {
+                if status.recovers && dealt > 0 {
                     self.position.damage_to_recover.push(instance_id.clone());
                 }
                 outcomes.push("damage-dealt", || {
@@ -443,15 +514,16 @@ impl Game {
         if let Some(unit) = minion.map(|index| &self.position.units[index])
             && let CardFacts::Minion(facts) =
                 &self.rules.cards[usize::from(unit.card.card_id.0)].facts
-            && let Some((from, limit)) = facts
-                .static_program
-                .as_ref()
-                .and_then(|program| program.damage_prevention())
+            && let Some(program) = facts.static_program.as_ref()
             && !self.minion_abilities_lost(unit)
         {
-            prevention.site_subtype = from.map(|from| from.site.subtype);
-            prevention.everything = from.is_none()
-                && (limit.is_none() || unit.last_damaged_turn != Some(self.position.turn_number));
+            prevention.replaced = program.damage_replacement();
+            if let Some((from, limit)) = program.damage_prevention() {
+                prevention.site_subtype = from.map(|from| from.site.subtype);
+                prevention.everything = from.is_none()
+                    && (limit.is_none()
+                        || unit.last_damaged_turn != Some(self.position.turn_number));
+            }
         }
         if self.rules.has_nearby_damage_prevention {
             for source in &self.position.units {
@@ -480,7 +552,13 @@ impl Game {
                 }
             }
         }
-        Ok(UnitDamageStatus { prevention, minion })
+        let recovers =
+            minion.is_some_and(|index| self.recovers_from_damage(&self.position.units[index]));
+        Ok(UnitDamageStatus {
+            prevention,
+            minion,
+            recovers,
+        })
     }
 
     pub(super) fn make_deathrite_batch(
@@ -559,7 +637,7 @@ impl Game {
     }
 
     /// Whether the minion now has an ability for surviving damage. One that is only awake again
-    /// because of the damage did not have it when it was hurt.
+    /// because of the damage, its own or a neighbour's, did not have it when it was hurt.
     fn recovers_from_damage(&self, unit: &UnitPosition) -> bool {
         matches!(
             &self.rules.cards[usize::from(unit.card.card_id.0)].facts,

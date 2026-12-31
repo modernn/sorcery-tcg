@@ -532,6 +532,10 @@ impl Game {
             pending.attacker_kind,
             pending.attacking_seat,
             &pending.attacker_instance_id,
+        )? || self.combatant_evades_interception(
+            pending.attacker_kind,
+            pending.attacking_seat,
+            &pending.attacker_instance_id,
         )? {
             return Ok(Vec::new());
         }
@@ -2165,7 +2169,7 @@ impl Game {
             {
                 continue;
             }
-            let Some(SelectionSpec::Location { relation }) = self.rules.cards
+            let Some(SelectionSpec::Location { relation, .. }) = self.rules.cards
                 [usize::from(unit.card.card_id.0)]
             .abilities
             .activated

@@ -574,6 +574,7 @@ impl Game {
         source.owner = artifact.card.owner;
         source.realm = Some(RealmReference::from_card(&artifact.card));
         source.damage = UnitDamageSource {
+            card: card_id,
             origin: DamageOrigin::Other,
             current_power: 0,
             lethal: false,
@@ -638,6 +639,13 @@ impl Game {
             .and_then(ArtifactPosition::bearer)
             .ok_or(GameError::IllegalAction)?
             .clone();
+        let artifact_card = self
+            .position
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.card.instance_id == *artifact_instance_id)
+            .map(|artifact| artifact.card.card_id)
+            .ok_or(GameError::IllegalAction)?;
         let target_location = *target_location;
 
         // The discard is a cost, so it is paid, and its mana cost read, before the shot lands.
@@ -686,6 +694,7 @@ impl Game {
             target_location,
             amount,
             UnitDamageSource {
+                card: artifact_card,
                 origin: DamageOrigin::Other,
                 current_power: 0,
                 lethal: false,
@@ -793,6 +802,7 @@ impl Game {
             .iter()
             .position(|artifact| artifact.card.instance_id == *artifact_instance_id)
             .ok_or(GameError::IllegalAction)?;
+        let artifact_card = self.position.artifacts[artifact_index].card.card_id;
         self.position.artifacts[artifact_index].placement = ArtifactPlacement::Loose {
             location: destination.cell,
             region: destination.region,
@@ -811,6 +821,7 @@ impl Game {
             });
         }
         let source = UnitDamageSource {
+            card: artifact_card,
             origin: DamageOrigin::Other,
             current_power: 0,
             lethal: false,
@@ -1491,6 +1502,7 @@ impl Game {
                 target.instance_id(),
                 CHAIN_MAGIC_DAMAGE,
                 UnitDamageSource {
+                    card: pending.card_id,
                     origin: magic_origin,
                     current_power: 0,
                     lethal: false,

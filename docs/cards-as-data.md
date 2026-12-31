@@ -171,6 +171,16 @@ Prevented damage is no damage, so it is never Lethal and triggers nothing. A car
 a site subtype loads only if every site in the game lists its subtypes. A Ward or a second
 kind of prevention on the same damage is refused as unsupported.
 
+`{"op": "replace-damage", "recipients": "self", "from": {"element": "fire"}, "with": {"gain":
+"power", "amount": 1, "duration": "this-turn"}}` gives the minion that power for each source of
+fire damage, however much it would have dealt. Such damage is never dealt: no Lethal, nothing
+that follows from being damaged, and a Ward stays unless other damage is left. The power counts
+before deaths from the same moment, but not for a strike already being made. Damage is of an
+element when the card dealing it has that element or threshold, or when the ability names it
+(`"element"` on the step); who cast or carries the card doesn't matter, and an Avatar has no
+element. Such a game loads only if every minion, Magic, artifact and Aura without a fire
+threshold lists its `elements`, even as `[]`.
+
 `{"op": "cannot", "act": "strike-back", "recipients": "self"}` leaves the source out of every
 strike window of a fight it entered by being attacked or by defending. Its attacker still
 strikes it. It strikes as usual when it attacks or intercepts, and in a fight an effect made.
@@ -246,6 +256,17 @@ Avatars, cards that are not on the surface, cards on land and large minions part
 A minion takes what it carries along. An artifact that sinks without its bearer is dropped. A
 minion that cannot live underwater then dies, which is not damage. Deathrites may not submerge.
 
+## Surfacing
+
+`{"op": "surface", "recipients": "source"}` in an activated ability brings its own minion up from
+under water, with what it carries. All of the minion must be under water sites; anywhere else the
+step does nothing and the cost is not returned. It does not enter the sites again, so nothing that
+stops or answers entering applies, and it does not end Stealth.
+
+`{"op": "if", "condition": {"source-surfaced": true}, "then": 1}` asks whether that step moved the
+minion. The answer is kept from the moment it moved, whatever the realm settling afterwards does to
+the minion. A `strike` by a source that is gone or disabled by then does nothing.
+
 ## Playing a site
 
 `"playProgram": {"allow": [{"at": "realm-corner"}]}` on a site lets that card also be played at
@@ -266,3 +287,26 @@ unit that cast the Magic, by identity: another unit on the same square still mat
 caster that left the realm and came back is a different unit. It works for recipients, bound
 sets, counts and conditions. Entries without a spellcaster refuse it, as does a query that
 also sets `excludeSource`. The default is false and is omitted from the manifest.
+
+## Locations near the caster or an ally
+
+A Magic location selection with `"relation": "nearby"` may add
+`"orNear": {"kind": "minion", "controller": "allied", "subtype": "Dragon"}`.
+It reaches locations in the caster's region near either the caster or the whole
+footprint of a matching minion in that region, controlled by the spell's controller.
+Tokens, silenced minions and disabled minions count. Every reachable minion definition,
+including opposing cards and referenced tokens, must supply a subtype list (empty is
+valid); legacy flags are insufficient. Unknown subtype membership is an error.
+
+Each location is offered once in square order; the action records no anchor.
+At resolution, any currently qualifying anchor suffices, including a replacement.
+This replacement/recheck interpretation is inferred, not settled by text. Losing all
+reach invalidates the location. Caster departure stops the spell; caster movement
+remains unsupported. A caster controller change is unsupported only for `orNear`.
+Existing location identity and Ward handling apply.
+
+The filter has exactly the three required fields above. Null, arrays, other kinds or
+controllers, other relations, unit/site selections and all non-Magic entries refuse it.
+An Avatar anchor cannot be expressed yet: data needing one must be refused, not narrowed
+to minions. Omitting `orNear` preserves existing program bytes and manifest identities.
+`excludeCaster` remains an independent recipient-query option and may be combined with it.
