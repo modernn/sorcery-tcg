@@ -723,7 +723,9 @@ impl Game {
         candidate: Location,
         profile: MovementProfile,
     ) -> bool {
+        // Coming up from below a site the unit is already at doesn't enter that site.
         if candidate.region == Region::Surface
+            && current.cell != candidate.cell
             && self.site_prevents_power_entry(candidate.cell, profile.power)
         {
             return false;

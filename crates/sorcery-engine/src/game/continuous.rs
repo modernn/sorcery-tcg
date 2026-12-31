@@ -76,7 +76,7 @@ impl<'a> EffectiveView<'a> {
 
     /// Stage-three capability: deliberately never queries conditional disability.
     fn supported_caster(&self, unit: &UnitPosition) -> CasterCapability {
-        if self.independently_disabled(unit) || self.silenced(unit) {
+        if self.independently_disabled(unit) {
             return None;
         }
         let CardFacts::Minion(facts) =
@@ -84,12 +84,13 @@ impl<'a> EffectiveView<'a> {
         else {
             return None;
         };
-        let tower = self.game.minion_atop_tower_geometry(unit);
-        if tower || (facts.spellcaster && facts.spellcaster_elements.is_none()) {
+        // Silence takes the unit's own abilities; what an artifact makes it stays (ad3816bb).
+        let own = !self.silenced(unit);
+        let tower = own && self.game.minion_atop_tower_geometry(unit);
+        if tower || (own && facts.spellcaster && facts.spellcaster_elements.is_none()) {
             return Some(None);
         }
-        let mut elements = facts
-            .spellcaster
+        let mut elements = (own && facts.spellcaster)
             .then_some(facts.spellcaster_elements)
             .flatten();
         for artifact in &self.game.position.artifacts {
@@ -186,7 +187,11 @@ impl<'a> EffectiveView<'a> {
         })
     }
 
+    /// What `unit` may cast. A silenced Spellcaster is still one for others but casts nothing.
     pub(super) fn caster(&self, unit: &UnitPosition) -> CasterCapability {
+        if self.silenced(unit) {
+            return None;
+        }
         // Build the finite unconditional witness set once per borrowed view. Each supported
         // caster supplies its own witness; unsupported Spirits never bootstrap one another.
         self.stage_three()

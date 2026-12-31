@@ -194,3 +194,36 @@ fn a_site_that_lost_its_abilities_keeps_its_rarity() {
         },
     );
 }
+
+#[test]
+fn a_minion_may_move_up_onto_a_site_it_is_too_strong_to_enter() {
+    let cards = json!({
+        "diver":minion(&json!({"submerge":true,"attack":2,"defense":2})),
+        "relic":spell("artifact", &json!({"grantsBearerPower":2})),
+        "bar":{"cardType":"site","elements":["water"],
+            "preventsUnitsWithPowerAtLeastFromEntering":3}});
+    scenario(
+        &cards,
+        &["bar", "bar", "bar", "bar", "land"],
+        &["diver", "relic", "plain"],
+        |session| {
+            play_site(session, "bar", "C4")?;
+            let diver = summon(session, "diver", "C4", Some("underwater"))?;
+            act(session, |d| {
+                d["kind"] == "cast-artifact" && d["bearer"]["instanceId"] == diver
+            })?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1").or_else(|| play_site(session, "bar", "C1"))?;
+            pass(session, "atlas")?;
+            act(session, |d| {
+                d["kind"] == "move-and-attack"
+                    && d["unitInstanceId"] == diver
+                    && d["to"] == json!({"cell":"C4","region":"surface"})
+            })
+            .expect("it is already at that site");
+            assert_eq!(unit(session, &diver)?["region"], "surface");
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

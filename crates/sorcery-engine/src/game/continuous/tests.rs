@@ -310,7 +310,9 @@ fn conditional_disability_has_self_witness_but_never_bootstraps_unsupported_spir
     game.position.auras.clear();
     silence(&mut game, "recipient-silence");
     assert!(!game.minion_is_disabled(&a)); // Conditional clause lost under Silence; basic actions persist.
-    assert!(game.minion_is_disabled(&b)); // Silenced source is not a Spellcaster witness.
+    // What the artifact makes it stays (ad3816bb), so it is a witness, but it casts nothing.
+    assert!(!game.minion_is_disabled(&b));
+    assert!(EffectiveView::new(&game).caster(&a).is_none());
 }
 #[test]
 fn source_gate_covers_ongoing_and_strike_capture_without_gating_characteristics() {
