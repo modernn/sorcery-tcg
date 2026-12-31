@@ -493,3 +493,15 @@ test('shapes the Rust engine rejects are rejected before any other check can end
     assert.throws(() => load(program), RangeError, JSON.stringify(program));
   }
 });
+
+test('cannot-be-intercepted lasts this turn and has no strength', () => {
+  const load = (extra: object) => createGameManifest(input({ effects: [
+    { op: 'choose-unit', relation: 'nearby' },
+    {
+      op: 'grant', recipients: 'chosen', modifier: 'cannot-be-intercepted', amount: 1, duration: 'this-turn', ...extra,
+    },
+  ] } as Parameters<typeof input>[0]));
+  load({});
+  assert.throws(() => load({ amount: 2 }), RangeError);
+  assert.throws(() => load({ duration: 'until-your-next-turn' }), RangeError);
+});
