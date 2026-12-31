@@ -31,6 +31,14 @@ test('a changed match arm selects the tests that name its effect', () => {
   assert.deepEqual(select(GAME, 'self.heal(1);', 5).tests, ['heal_rules']);
 });
 
+test('a change below a multi-line signature finds the function and matches test file names', () => {
+  const source = ['impl Game {', '    fn apply_tap_minion(', '        &mut self,', '    ) -> bool {', '        true', '    }', '}'];
+  assert.match(enclosingContext(source, 5), /apply_tap_minion/u);
+  const diff = `diff --git a/${GAME} b/${GAME}\n@@ -5 +5 @@\n+true`;
+  const affected = selectAffectedTests(parseDiff(diff), new Map([['tapping_rules', ''], ['minion_rules', '']]), () => source.join('\n'));
+  assert.deepEqual(affected.tests, ['minion_rules']);
+});
+
 test('changed test files and shared helpers select their users', () => {
   assert.deepEqual(select('crates/sorcery-engine/tests/other_rules.rs', '', 1).tests, ['other_rules']);
   assert.deepEqual(select('crates/sorcery-engine/tests/common/marked_death.rs', '', 1).tests, ['tap_rules']);

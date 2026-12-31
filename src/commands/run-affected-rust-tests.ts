@@ -7,6 +7,8 @@ const REPOSITORY_ROOT = resolve(import.meta.dirname, '..', '..');
 const ENGINE = 'crates/sorcery-engine';
 // An identifier named by more test files than this says nothing about which are affected.
 const COMMON_IDENTIFIER_LIMIT = 25;
+// The same for a single word in test file names, such as `site`.
+const COMMON_WORD_LIMIT = 12;
 
 export type ChangedFile = Readonly<{
   path: string;
@@ -61,6 +63,15 @@ export function identifiers(text: string): ReadonlySet<string> {
   return new Set((code.match(/[A-Za-z][A-Za-z0-9_]*/gu) ?? []).map(snakeCase).filter((name) => name.includes('_')));
 }
 
+/** Words that can match a test file name: `is_water_site` gives `water` and `site`. */
+function words(text: string): ReadonlySet<string> {
+  return new Set(
+    (text.match(/[A-Za-z][A-Za-z0-9_]*/gu) ?? [])
+      .flatMap((name) => snakeCase(name).split('_'))
+      .filter((word) => word.length >= 4),
+  );
+}
+
 /** The function and match arms that enclose a changed line, which often name the effect. */
 export function enclosingContext(source: readonly string[], position: number): string {
   const context: string[] = [];
@@ -68,7 +79,8 @@ export function enclosingContext(source: readonly string[], position: number): s
   for (let index = Math.min(position, source.length) - 1; index >= 0; index -= 1) {
     const line = source[index] ?? '';
     const indent = line.search(/\S/u);
-    if (indent < 0 || indent >= depth) continue;
+    // A lone closing parenthesis ends a multi-line signature; its `fn` line is still above.
+    if (indent < 0 || indent >= depth || /^\s*\)/u.test(line)) continue;
     depth = indent;
     const name = /^\s*(?:pub(?:\([a-z]+\))? )?(?:const )?fn (\w+)/u.exec(line)?.[1];
     if (name !== undefined) {
@@ -87,6 +99,7 @@ export function selectAffectedTests(
 ): AffectedTests {
   const tests = new Set<string>();
   const changedNames = new Set<string>();
+  const changedWords = new Set<string>();
   for (const change of changes) {
     if (/(?:^|\/)Cargo\.(?:toml|lock)$/u.test(change.path) || change.path.endsWith('build.rs')) {
       return { fullSuiteReason: `${change.path} changed`, tests: [], tooCommon: [] };
@@ -103,7 +116,9 @@ export function selectAffectedTests(
     } else if (change.path.startsWith(`${ENGINE}/src/`)) {
       const source = readSource(change.path).split('\n');
       const context = change.positions.map((position) => enclosingContext(source, position));
-      for (const name of identifiers([...change.lines, ...context].join('\n'))) changedNames.add(name);
+      const text = [...change.lines, ...context].join('\n').replace(/^\s*\/\/.*$/gmu, '');
+      for (const name of identifiers(text)) changedNames.add(name);
+      for (const word of words(text)) changedWords.add(word);
     }
   }
 
@@ -113,6 +128,10 @@ export function selectAffectedTests(
     const users = [...named].filter(([name, names]) => names.has(changed) || name.includes(changed));
     if (users.length > COMMON_IDENTIFIER_LIMIT) tooCommon.push(changed);
     else for (const [name] of users) tests.add(name);
+  }
+  for (const word of changedWords) {
+    const users = [...testSources.keys()].filter((name) => name.split('_').includes(word));
+    if (users.length <= COMMON_WORD_LIMIT) for (const name of users) tests.add(name);
   }
   return { fullSuiteReason: null, tests: [...tests].sort(), tooCommon: tooCommon.sort() };
 }
