@@ -625,18 +625,20 @@ impl Game {
             self.position.state_version += 1;
             return Ok(());
         }
-        let protects_location = matches!(
+        // These target the site or a location on it, so an opposing Ward stops what they do there.
+        // A location that is only chosen, as for destroying Undead and artifacts, passes the Ward.
+        let site_ward_stops = matches!(
             &effect,
-            MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
-                | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
-                | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
+            MagicEffect::BurrowAllMinionsAndArtifactsAtTargetLandSite
                 | MagicEffect::DamageRandomUnitAtLocation(_)
+                | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
+                | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
+                | MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
                 | MagicEffect::ReturnTargetSiteToOwnerHand
-        ) && self.protect_warded_location(
-            target_location.ok_or(GameError::IllegalAction)?,
-            seat,
-            outcomes,
-        );
+                | MagicEffect::TeleportAllyToTargetSite
+                | MagicEffect::WardEachAlliedMinionAtTargetWaterSite
+        ) && target_location
+            .is_some_and(|location| self.protect_warded_location(location, seat, outcomes));
         let leap_attack = matches!(
             effect,
             MagicEffect::LeapAttackAlly | MagicEffect::AllyStrikesEachEnemyAtItsLocation
@@ -645,12 +647,13 @@ impl Game {
         // A raised minion resolves its Magic from the free placement it still owes.
         let mut raising = false;
         match effect {
-            MagicEffect::DamageRandomUnitAtLocation(_)
-            | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
-            | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
-            | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
-            | MagicEffect::ReturnTargetSiteToOwnerHand
-                if protects_location => {}
+            // The draw does not depend on the site.
+            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
+                if site_ward_stops =>
+            {
+                self.apply_genesis_draws(seat, card_instance_id, DeckZone::Spellbook, 1, outcomes);
+            }
+            _ if site_ward_stops => {}
             MagicEffect::HealTargetMinion(amount) => {
                 let Some(UnitTarget::Minion {
                     instance_id,
