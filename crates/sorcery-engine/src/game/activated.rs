@@ -76,13 +76,24 @@ impl Game {
         frame: &EffectFrame,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<bool, GameError> {
-        let Some((instance_id, controller)) = frame.source.realm.as_ref().and_then(|source| {
-            self.position
-                .units
-                .iter()
-                .find(|unit| source.matches(&unit.card))
-                .map(|unit| (unit.card.instance_id.clone(), unit.controller))
-        }) else {
+        match &frame.source.realm {
+            Some(source) => self.end_source_stealth(source, outcomes),
+            None => Ok(false),
+        }
+    }
+
+    fn end_source_stealth(
+        &mut self,
+        source: &RealmReference,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        let Some((instance_id, controller)) = self
+            .position
+            .units
+            .iter()
+            .find(|unit| source.matches(&unit.card))
+            .map(|unit| (unit.card.instance_id.clone(), unit.controller))
+        else {
             return Ok(false);
         };
         if !self.mark_unit_interaction(UnitKind::Minion, controller, &instance_id)? {
@@ -801,6 +812,10 @@ impl Game {
             .instance_id
             .clone();
         self.pay_chosen_hand_discard(seat, discard_card_instance_id, &avatar_id, outcomes)?;
+        // For its present controller this only makes borrowed control last.
+        self.position
+            .temporary_controls
+            .retain(|effect| effect.instance_id != *minion_instance_id);
         self.apply_minion_control_change(Some(&target), seat, &avatar_id, None, false, outcomes)?;
         self.position.state_version += 1;
         Ok(())
@@ -850,6 +865,7 @@ impl Game {
             cell: source.location,
             region: source.region,
         };
+        let source_reference = RealmReference::from_card(&source.card);
         let player = &mut self.position.players[seat_index(seat)];
         let hand_index = player
             .hand_spellbook
@@ -894,8 +910,7 @@ impl Game {
             }
             payload
         });
-        self.record_unit_interaction(UnitKind::Minion, seat, source_instance_id, outcomes)?;
-
+        // Stealth ends at the damage, before any Deathrite, or once the ability has done nothing.
         if let Some(target) = selected {
             outcomes.push("discard-random-damage-allocated", || {
                 json!({
@@ -904,7 +919,15 @@ impl Game {
                     "targetInstanceId": target.0,
                 })
             });
-            self.damage_unit_and_settle_deaths(&target, amount, damage_source, outcomes)?;
+            self.damage_unit_ending_stealth(
+                &target,
+                amount,
+                damage_source,
+                Some(&source_reference),
+                outcomes,
+            )?;
+        } else if self.end_source_stealth(&source_reference, outcomes)? {
+            self.settle_static_power_deaths(outcomes)?;
         }
         self.position.state_version += 1;
         Ok(())
@@ -982,6 +1005,19 @@ impl Game {
         source: UnitDamageSource,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        self.damage_unit_ending_stealth(target, amount, source, None, outcomes)
+    }
+
+    /// As [`Self::damage_unit_and_settle_deaths`], for damage a minion's own ability deals: that
+    /// ends its Stealth before the dead are named.
+    fn damage_unit_ending_stealth(
+        &mut self,
+        target: &(IdentityHash, UnitKind, Seat),
+        amount: u16,
+        source: UnitDamageSource,
+        dealer: Option<&RealmReference>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
         let (target_instance_id, target_kind, target_seat) = target;
         let result = self.apply_simple_damage(
             *target_kind,
@@ -991,6 +1027,9 @@ impl Game {
             source,
             outcomes,
         )?;
+        if let Some(dealer) = dealer {
+            self.end_source_stealth(dealer, outcomes)?;
+        }
         let casualties = self.finish_damage_group(
             result
                 .lethal_damage_dealt
