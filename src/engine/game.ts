@@ -93,6 +93,9 @@ type StaticEffect = Readonly<{
   keyword: 'airborne' | 'charge' | 'lethal';
   op: 'grant-keyword';
   recipients: 'self' | EffectProgramUnitCohort;
+}> | Readonly<{
+  op: 'gain-control';
+  recipients: EffectProgramUnitCohort;
 }>;
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward';
@@ -2107,6 +2110,39 @@ function validateActivatedProgram(value: unknown, path: string): asserts value i
   }
 }
 
+/** Mirrors the Rust `continuous_control_orderable`: continuous control is ordered by arrival alone. */
+function validateContinuousControl(cards: readonly (readonly [string, GameCardDefinition])[]): void {
+  let controlled: string | undefined;
+  for (const [cardId, card] of cards) {
+    if (card.cardType !== 'minion') continue;
+    const effect = card.staticProgram?.effects.find(({ op }) => op === 'gain-control');
+    if (effect === undefined || effect.recipients === 'self') continue;
+    const subtype = effect.recipients.subtype!;
+    controlled ??= subtype;
+    if (controlled !== subtype) {
+      throw new RangeError('continuous control of two different subtypes is unsupported');
+    }
+    if (card.token === true || !card.subtypes?.includes(subtype)) {
+      throw new RangeError(
+        `cards.${cardId} continuous control requires a nontoken minion with the subtype it controls`,
+      );
+    }
+  }
+  if (controlled === undefined) return;
+  const other = cards.find(([, card]) => (card.cardType === 'artifact'
+      && card.sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves === true)
+    || (card.cardType === 'magic' && (card.gainControlOfTargetEnemyMinionThisTurn === true
+      || card.gainControlOfTargetEnemyMinionUntilStealthLost === true
+      || card.gainControlOfTargetNearbyMinion === true))
+    || (card.cardType === 'minion' && (card.genesisGainControlOfTappedMinionsHereUntilThisLeaves === true
+      || card.nearbyAvatarsMayDiscardCardToGainControlOfThis === true)));
+  if (other !== undefined) {
+    throw new RangeError(
+      `cards.${other[0]} continuous control with another card that changes control is unsupported`,
+    );
+  }
+}
+
 /** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
 function validateStaticProgram(program: unknown, path: string): asserts program is StaticProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
@@ -2128,7 +2164,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath} must be an object`);
     }
     const value = effect as Record<string, unknown>;
-    if (value.op !== 'mod-power' && value.op !== 'grant-keyword') {
+    if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
@@ -2183,6 +2219,27 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
         throw new RangeError(`${cohortPath}.subtype requires kind minion`);
       }
     };
+    if (value.op === 'gain-control') {
+      onlyKeys(value, ['op', 'recipients'], effectPath);
+      validateCohort(value.recipients, `${effectPath}.recipients`);
+      const query = value.recipients as Record<string, unknown>;
+      const { area } = query;
+      if (!isRecord(area) || (area.realm as Record<string, unknown>).region != null
+        || (query.controller ?? 'any') !== 'any' || query.excludeSource === true
+        || query.subtype == null || query.orSubtype != null) {
+        throw new RangeError(
+          `${effectPath}.recipients must be every minion of one subtype across the realm`,
+        );
+      }
+      if (candidate.condition != null) {
+        throw new RangeError(`${effectPath} cannot have a condition`);
+      }
+      if ((candidate.effects as readonly unknown[]).slice(0, index).some((earlier) =>
+        isRecord(earlier) && earlier.op === 'gain-control')) {
+        throw new RangeError(`${path}.effects can gain control once`);
+      }
+      return;
+    }
     if (value.op === 'grant-keyword') {
       const extra = Object.keys(value).find((key) => !['op', 'recipients', 'keyword'].includes(key));
       if (extra !== undefined) throw new RangeError(`${effectPath}.${extra} is unsupported`);
@@ -4007,6 +4064,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
       "a body of water with a minion that switches off a site's affinity is unsupported",
     );
   }
+  validateContinuousControl(cardEntries);
   validateDeck(input.decks.north, 'decks.north', input.cards);
   validateDeck(input.decks.south, 'decks.south', input.cards);
   requireCardId(input.authority.revisionId, 'authority.revisionId');

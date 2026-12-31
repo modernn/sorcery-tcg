@@ -37,6 +37,7 @@ mod bearer_strike_tests;
 mod choices;
 mod combat;
 mod continuous;
+mod control;
 mod damage;
 mod damage_order;
 #[cfg(test)]
@@ -113,6 +114,8 @@ pub struct RulesContext {
     authority_hash: IdentityHash,
     cards: Box<[CardDefinition]>,
     canonical_cards_json: String,
+    /// Whether any card controls minions continuously, so arrivals are kept in order.
+    has_continuous_control: bool,
     has_nearby_damage_prevention: bool,
     has_site_entry_effects: bool,
     first_seat: Seat,
@@ -124,6 +127,8 @@ pub struct RulesContext {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Position {
     active_seat: Seat,
+    /// Every minion in the realm in the order it entered, kept only for continuous control.
+    arrivals: Vec<control::Arrival>,
     artifacts: Vec<ArtifactPosition>,
     auras: Vec<AuraPosition>,
     decision_seat: Seat,
@@ -2096,6 +2101,7 @@ impl Game {
         ))?;
         let rules = Arc::new(RulesContext {
             authority_hash: manifest.authority.content_hash.clone(),
+            has_continuous_control: cards.iter().any(|card| continuous_control(&card.facts).is_some()),
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
             has_site_entry_effects: cards.iter().any(|card| matches!(&card.facts, CardFacts::Site(facts) if facts.site_entry_effect.is_some())),
             cards: cards.into_boxed_slice(),
@@ -2127,6 +2133,7 @@ impl Game {
             initial_random_draws: initial_random_draws.into(),
             rules,
             position: Position {
+                arrivals: Vec::new(),
                 active_seat: Seat::North,
                 artifacts: Vec::new(),
                 auras: Vec::new(),
@@ -2938,6 +2945,65 @@ fn static_programs_answerable<'a>(
     Ok(())
 }
 
+/// The subtype whose minions this card controls continuously.
+fn continuous_control(facts: &CardFacts) -> Option<&crate::ability::SubtypeName> {
+    match facts {
+        CardFacts::Minion(minion) => minion.static_program.as_deref()?.controlled_subtype(),
+        _ => None,
+    }
+}
+
+/// Whether this card changes who controls a minion in any other way.
+fn changes_control(facts: &CardFacts) -> bool {
+    match facts {
+        CardFacts::Artifact(artifact) => artifact.effect
+            == ArtifactEffect::SacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves,
+        CardFacts::Magic(magic) => matches!(
+            magic.effect,
+            MagicEffect::GainControlOfTargetEnemyMinionThisTurn
+                | MagicEffect::GainControlOfTargetEnemyMinionUntilStealthLost
+                | MagicEffect::GainControlOfTargetNearbyMinion
+        ),
+        CardFacts::Minion(minion) => {
+            minion.genesis_gain_control_of_tapped_minions_here_until_this_leaves
+                || minion.nearby_avatars_may_discard_card_to_gain_control_of_this
+        }
+        _ => false,
+    }
+}
+
+/// Continuous control is ordered by arrival alone. That is right only while nothing else changes
+/// control, every such card controls the same subtype and has it, and none arrives in a group.
+fn continuous_control_orderable<'a>(
+    cards: impl Iterator<Item = &'a str> + Clone,
+    facts: &BTreeMap<String, CardFacts>,
+) -> Result<(), GameError> {
+    let mut controlled = None;
+    for id in cards.clone() {
+        let Some(subtype) = continuous_control(&facts[id]) else {
+            continue;
+        };
+        if *controlled.get_or_insert(subtype) != subtype {
+            return Err(invalid(
+                "continuous control of two different subtypes is unsupported",
+            ));
+        }
+        if matches!(&facts[id], CardFacts::Minion(minion) if minion.token
+            || !minion.subtypes.as_ref().is_some_and(|own| own.iter().any(|own| **own == *subtype.as_str())))
+        {
+            return Err(invalid(
+                "continuous control requires a nontoken minion with the subtype it controls",
+            ));
+        }
+    }
+    if controlled.is_some() && cards.into_iter().any(|id| changes_control(&facts[id])) {
+        return Err(invalid(
+            "continuous control with another card that changes control is unsupported",
+        ));
+    }
+    Ok(())
+}
+
 fn referenced_manifest_cards<'a>(
     decks: &'a Decks,
     facts: &'a BTreeMap<String, CardFacts>,
@@ -3072,6 +3138,7 @@ fn referenced_manifest_cards<'a>(
         }
     }
     static_programs_answerable(depths.keys().copied(), facts)?;
+    continuous_control_orderable(depths.keys().copied(), facts)?;
     Ok(depths.into_keys().collect())
 }
 

@@ -250,6 +250,49 @@ impl Game {
         Ok(false)
     }
 
+    /// Whether the continuous control that `source` prints reaches the minion `unit`.
+    pub(super) fn static_control_reaches(
+        &self,
+        source: &UnitPosition,
+        unit: &UnitPosition,
+    ) -> Result<bool, GameError> {
+        let facts =
+            |unit: &UnitPosition| match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
+                CardFacts::Minion(facts) => Ok(facts),
+                _ => Err(GameError::IllegalAction),
+            };
+        let (source_facts, unit_facts) = (facts(source)?, facts(unit)?);
+        let Some(program) = source_facts.static_program.as_deref() else {
+            return Ok(false);
+        };
+        let source = StaticSource {
+            instance_id: Some(&source.card.instance_id),
+            controller: source.controller,
+            region: source.region,
+            cells: Self::unit_occupied_cells(source),
+            facts: source_facts,
+            warded: source.warded,
+            abilities_lost: false,
+        };
+        let subject = StaticSubject {
+            instance_id: Some(&unit.card.instance_id),
+            kind: UnitKind::Minion,
+            controller: unit.controller,
+            region: unit.region,
+            cells: Self::unit_occupied_cells(unit),
+            minion: Some(unit_facts),
+            incoming_site: None,
+        };
+        for effect in &program.effects {
+            if let StaticEffect::GainControl { recipients } = effect
+                && Self::static_cohort_contains(source, recipients, subject)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// What a counted continuous amount counts right now, relative to its source. A minion
     /// about to enter (`entering`) is counted where it will stand.
     fn static_count(

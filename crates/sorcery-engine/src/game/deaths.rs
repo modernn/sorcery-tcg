@@ -371,6 +371,7 @@ impl Game {
         let (mut deaths, banishments) =
             self.collect_region_settlement_removals(outcomes, (deaths, banishments));
         self.banish_units(&banishments, outcomes)?;
+        self.settle_continuous_control(outcomes)?;
         for id in self.static_power_death_ids()? {
             if !deaths.contains(&id) {
                 deaths.push(id);
@@ -508,6 +509,7 @@ impl Game {
             }
         }
         self.revert_source_bound_controls(outcomes)?;
+        self.settle_continuous_control(outcomes)?;
         let owned = self
             .position
             .pending_deathrites

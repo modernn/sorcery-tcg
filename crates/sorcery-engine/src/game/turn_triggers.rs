@@ -733,6 +733,7 @@ impl Game {
                 deaths.push(instance_id);
             }
         }
+        self.settle_continuous_control(outcomes)?;
         for instance_id in self.static_power_death_ids()? {
             if !deaths.contains(&instance_id) {
                 deaths.push(instance_id);

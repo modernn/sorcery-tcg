@@ -93,6 +93,13 @@ impl Game {
                     self.pending_deathrites_value(pending),
                 );
             }
+            if self.rules.has_continuous_control {
+                let arrivals = self.position.arrivals.iter();
+                object.insert(
+                    "arrivals".to_owned(),
+                    arrivals.map(super::control::Arrival::value).collect(),
+                );
+            }
             if let Some(programs) = &self.position.turn_programs {
                 // Checkpoints hash this view, so each boundary keeps a key of its own.
                 let key = match programs.boundary {

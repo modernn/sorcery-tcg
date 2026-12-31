@@ -482,6 +482,7 @@ impl Game {
     }
 
     pub(super) fn static_power_death_ids(&self) -> Result<Vec<IdentityHash>, GameError> {
+        self.require_settled_control()?;
         Ok(self
             .position
             .units
@@ -502,6 +503,7 @@ impl Game {
         &mut self,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        self.settle_continuous_control(outcomes)?;
         if self.position.pending_deathrites.is_some() {
             return Ok(());
         }

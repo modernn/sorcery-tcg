@@ -92,6 +92,8 @@ impl Game {
         for entry in entries {
             self.enter_token_unit(entry, outcomes)?;
         }
+        // The whole group has arrived, so continuous control reaches all of it at once.
+        self.settle_continuous_control(outcomes)?;
         self.apply_summoned_minion_site_entry_effect_group(&entered, outcomes)
     }
 
@@ -105,6 +107,7 @@ impl Game {
         let sources = sources
             .into_iter()
             .map(|(seat, instance_id, card_id)| {
+                let seat = self.settled_controller(seat, &instance_id);
                 self.unit_reference(&super::UnitTarget::Minion { seat, instance_id })
                     .map(|reference| (seat, reference, card_id))
             })
@@ -187,8 +190,11 @@ impl Game {
                 .units
                 .iter()
                 .any(|unit| reference.matches(&unit.card))
-                && let Some(trigger) =
-                    self.genesis_trigger(seat, reference.instance_id(), card_id)?
+                && let Some(trigger) = self.genesis_trigger(
+                    self.settled_controller(seat, reference.instance_id()),
+                    reference.instance_id(),
+                    card_id,
+                )?
             {
                 triggers.push(trigger);
             }

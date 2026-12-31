@@ -1128,6 +1128,7 @@ impl Game {
         &mut self,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<bool, GameError> {
+        let control_changed = self.settle_continuous_control(outcomes)?;
         // ponytail: bounded O(units²) scan keeps speculative nodes allocation-free; index only
         // if profiling shows dense Scent Hound positions are a bottleneck.
         let mut previous_source: Option<usize> = None;
@@ -1194,9 +1195,13 @@ impl Game {
             }
             previous_source = Some(source_index);
         }
-        self.revert_matching_temporary_controls_without_settlement(outcomes, |effect, stealthed| {
-            effect.expiry == TemporaryControlExpiry::UntilStealthLost && !stealthed
-        })
+        let reverted = self.revert_matching_temporary_controls_without_settlement(
+            outcomes,
+            |effect, stealthed| {
+                effect.expiry == TemporaryControlExpiry::UntilStealthLost && !stealthed
+            },
+        )?;
+        Ok(control_changed || reverted)
     }
 
     pub(super) fn avatar_current_stats(&self, seat: Seat) -> Result<(u16, u16), GameError> {
