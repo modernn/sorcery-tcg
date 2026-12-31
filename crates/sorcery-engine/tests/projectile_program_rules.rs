@@ -819,3 +819,21 @@ fn a_large_ally_is_passed_for_the_whole_flight_only_when_it_shares_the_starting_
         assert_eq!(allocated(&receipt), [(target, 2)], "{from}");
     }
 }
+
+#[test]
+fn a_declined_hit_ends_stealth_before_the_next_location_is_reached() {
+    let cards = json!({"archer":genesis(&json!([aim(),
+        {"op":"projectile","amount":[3,2,1],"piercing":true,"optionalDamage":true}]),
+        &json!({"stealth":true}))});
+    let (mut session, foes) = board(&cards, &["archer"; 3], &[("plain", "C3"), ("plain", "C2")]);
+    let archer = summon(&mut session, "archer", "C4");
+    shoot(&mut session, "south");
+    assert_eq!(offered(&session), [Some(foes[0].clone()), None]);
+    assert_eq!(unit(&session, &archer)["stealthed"], true);
+    act(&mut session, |d| {
+        d["kind"] == "choose-ability" && d["target"].is_null()
+    });
+    checkpoint(&mut session);
+    assert_eq!(offered(&session), [Some(foes[1].clone()), None]);
+    assert_eq!(unit(&session, &archer)["stealthed"], false);
+}

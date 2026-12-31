@@ -1987,7 +1987,7 @@ impl Game {
                     let DamageCasualties {
                         minions: dead_minions,
                         avatars: defeated_avatars,
-                    } = self.finish_damage_group(dead_minions, defeated_avatars)?;
+                    } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
                     let raw = self.region_settlement_removals();
                     let (raw_deaths, raw_banishments) = &raw;
                     if !raw_deaths.is_empty()

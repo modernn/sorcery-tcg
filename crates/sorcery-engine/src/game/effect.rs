@@ -1312,7 +1312,7 @@ impl Game {
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
                     let any_recipient = !targets.is_empty();
-                    let mut casualties = self.apply_area_damage(
+                    let casualties = self.apply_area_damage(
                         targets,
                         amount,
                         frame.source.damage,
@@ -1325,14 +1325,11 @@ impl Game {
                         && frame.entry == AbilityEntry::Activated
                         && self.end_activation_stealth(&frame, outcomes)?
                     {
-                        // Minions that went home can take a power bonus with them.
-                        for id in self.static_power_death_ids()? {
-                            if !casualties.minions.contains(&id) {
-                                casualties.minions.push(id);
-                            }
-                        }
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
+                    // Minions that went home took their power bonuses with them.
+                    let casualties =
+                        self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)?;
                     if frame.entry == AbilityEntry::Deathrite {
                         self.record_deathrite_casualties(&frame, &casualties, outcomes)?;
                     } else if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {

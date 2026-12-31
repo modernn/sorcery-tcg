@@ -673,12 +673,26 @@ fn damage_groups_restore_all_power_before_capturing_any_casualty() {
                         &mut OutcomeLog::Record(&mut events),
                     )
                     .unwrap();
+                let casualties = game
+                    .finish_damage_group(
+                        casualties.minions,
+                        casualties.avatars,
+                        &mut OutcomeLog::Record(&mut events),
+                    )
+                    .unwrap();
                 let silent_casualties = silent
                     .apply_area_damage(
                         targets,
                         3,
                         source(DamageOrigin::Other),
                         ("test-allocation", &provider),
+                        &mut OutcomeLog::Ignore,
+                    )
+                    .unwrap();
+                let silent_casualties = silent
+                    .finish_damage_group(
+                        silent_casualties.minions,
+                        silent_casualties.avatars,
                         &mut OutcomeLog::Ignore,
                     )
                     .unwrap();
@@ -945,6 +959,7 @@ fn positive_lethal_survives_power_recovery_but_prevented_damage_does_not_wake() 
                     vec![]
                 },
                 vec![],
+                &mut OutcomeLog::Ignore,
             )
             .unwrap();
         assert_eq!(casualties.minions.contains(&provider), !warded);

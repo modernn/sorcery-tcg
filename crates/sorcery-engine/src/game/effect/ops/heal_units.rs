@@ -30,6 +30,18 @@ impl Game {
                     u16::try_from(self.body_of_water_under(cells)?.len())
                         .map_err(|_| GameError::IllegalAction)?
                 }
+                HealAmount::Damage { .. } => {
+                    self.position
+                        .units
+                        .iter()
+                        .find(|unit| unit.card.instance_id == instance_id)
+                        .ok_or_else(|| {
+                            GameError::UnsupportedMechanic(
+                                "healing the damage on an Avatar is unresolved".to_owned(),
+                            )
+                        })?
+                        .damage
+                }
             };
             heals.push((instance_id, kind, seat, amount));
         }

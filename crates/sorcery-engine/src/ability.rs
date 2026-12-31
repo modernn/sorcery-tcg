@@ -148,9 +148,27 @@ impl AbilityProgram {
                             "{path}.recipients must not be the target: targeted healing is not built"
                         ));
                     }
-                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
-                    if let HealAmount::Fixed(amount) = amount {
-                        validate_amount(*amount, &path, "amount")?;
+                    let source = *recipients == UnitSet::Source;
+                    if !source {
+                        self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    }
+                    match amount {
+                        HealAmount::Fixed(amount) => validate_amount(*amount, &path, "amount")?,
+                        HealAmount::BodyOfWater { .. } => {}
+                        HealAmount::Damage { .. } => {
+                            if !source
+                                && !minion_only(
+                                    *recipients,
+                                    self.selection,
+                                    previous_choice,
+                                    &bound_sets,
+                                )
+                            {
+                                return Err(format!(
+                                    "{path}.amount damage requires recipients that are minions"
+                                ));
+                            }
+                        }
                     }
                 }
                 Effect::Mill { count, .. } => {
@@ -506,6 +524,25 @@ impl AbilityProgram {
         })
     }
 
+    /// Admits the one program built for the moment after a minion survived damage: it heals
+    /// itself of all of it. That needs no choice and no pause, so it is done where the damage
+    /// is dealt.
+    ///
+    /// # Errors
+    ///
+    /// Any other program.
+    pub(crate) fn validate_after_surviving_damage(&self) -> Result<(), String> {
+        match &self.effects[..] {
+            [
+                Effect::HealUnits {
+                    recipients: UnitSet::Source,
+                    amount: HealAmount::Damage { .. },
+                },
+            ] if self.selection.is_none() && !self.optional_selection => Ok(()),
+            _ => Err("only healing the source of all its damage is supported".to_owned()),
+        }
+    }
+
     /// Refuses a step that uses the target where none may have been declared. A program that
     /// asks reaches every step either way, so each use of the target must be guarded.
     fn check_undeclared_target(&self) -> Result<(), String> {
@@ -575,7 +612,9 @@ impl AbilityProgram {
                 ));
             }
             UnitSet::Source => {
-                return Err(format!("{path}.recipients source is only for a strike"));
+                return Err(format!(
+                    "{path}.recipients source is only for a strike or a heal"
+                ));
             }
             UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => {}
             UnitSet::Query(cohort) => {
@@ -972,6 +1011,9 @@ impl AbilityProgram {
                             striker: Striker::Source,
                             ..
                         } | Effect::Strike {
+                            recipients: UnitSet::Source,
+                            ..
+                        } | Effect::HealUnits {
                             recipients: UnitSet::Source,
                             ..
                         }
@@ -1520,6 +1562,11 @@ pub enum HealAmount {
         #[serde(rename = "bodyOfWater")]
         body_of_water: RecipientWord,
     },
+    /// All the damage on each minion.
+    Damage {
+        /// Whose damage, written `"recipient"`.
+        damage: RecipientWord,
+    },
 }
 
 /// Exactly the string `"recipient"`.
@@ -1534,7 +1581,7 @@ impl TryFrom<String> for RecipientWord {
         if word == "recipient" {
             Ok(Self)
         } else {
-            Err("bodyOfWater must be \"recipient\"".to_owned())
+            Err("must be \"recipient\"".to_owned())
         }
     }
 }
@@ -1565,7 +1612,7 @@ pub enum UnitSet {
     Bound(u8),
     /// The unit carrying the source artifact; empty while it lies loose or has left.
     Bearer,
-    /// The source unit itself; only for a strike.
+    /// The source unit itself; only for a strike or a heal.
     Source,
 }
 
@@ -1857,6 +1904,8 @@ pub enum EntryContext {
     SiteActivated,
     /// A minion's `deathriteProgram`.
     Deathrite,
+    /// A minion's `afterSurvivingDamageProgram`.
+    SurvivedDamage,
 }
 
 impl EntryContext {
@@ -1871,6 +1920,7 @@ impl EntryContext {
             Self::Activated => "activated",
             Self::SiteActivated => "site activated",
             Self::Deathrite => "Deathrite",
+            Self::SurvivedDamage => "after-surviving-damage",
         }
     }
 }
@@ -1909,7 +1959,8 @@ struct Admission {
 /// the order refusals are reported.
 const ADMISSION: &[Admission] = {
     use EntryContext::{
-        Activated, Deathrite, Genesis, Magic, SiteActivated, SiteGenesis, TurnEnd, TurnStart,
+        Activated, Deathrite, Genesis, Magic, SiteActivated, SiteGenesis, SurvivedDamage, TurnEnd,
+        TurnStart,
     };
     &[
         Admission {
@@ -1946,13 +1997,20 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::SourceUnit,
-            allowed: &[Genesis, TurnStart, TurnEnd, Activated],
-            refusal: "a strike with the source requires a unit source",
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, SurvivedDamage],
+            refusal: "a strike or heal of the source requires a unit source",
         },
         // Healing among the dead of one wave, or from a site, has not been worked out.
         Admission {
             need: Need::HealUnits,
-            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            allowed: &[
+                Magic,
+                Genesis,
+                TurnStart,
+                TurnEnd,
+                Activated,
+                SurvivedDamage,
+            ],
             refusal: "healing units is unsupported for {entry} programs",
         },
         Admission {

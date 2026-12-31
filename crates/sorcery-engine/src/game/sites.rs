@@ -1679,7 +1679,7 @@ impl Game {
         let DamageCasualties {
             minions: dead_minions,
             avatars: defeated_avatars,
-        } = self.finish_damage_group(dead_minions, defeated_avatars)?;
+        } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
         if !dead_minions.is_empty() || !defeated_avatars.is_empty() {
             self.begin_minion_deaths(
                 &dead_minions,

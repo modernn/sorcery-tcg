@@ -429,11 +429,14 @@ test('healing units is admitted as strictly as the Rust engine does', () => {
     createGameManifest(input(program as Parameters<typeof input>[0]));
   load({ effects: [heal(1)] });
   load({ effects: [heal({ bodyOfWater: 'recipient' })] });
+  load({ effects: [heal({ damage: 'recipient' }, { query: { area: { realm: {} }, kind: 'minion' } })] });
   for (const program of [
     { effects: [heal(0)] },
     { effects: [heal({ bodyOfWater: 'source' })] },
     { effects: [heal({ bodyOfWater: 'recipient', plus: 1 })] },
     { effects: [heal(1, 'source')] },
+    { effects: [heal({ damage: 'recipient' })] },
+    { effects: [heal({ damage: 'source' }, { query: { area: { realm: {} }, kind: 'minion' } })] },
     { effects: [{ ...heal(1), who: 'controller' }] },
     { effects: [heal(1, 'target')], selection: { kind: 'unit', relation: 'nearby' } },
   ]) {
@@ -448,4 +451,24 @@ test('a body of water query takes no relation', () => {
   createGameManifest(input(hit({}) as Parameters<typeof input>[0]));
   assert.throws(() =>
     createGameManifest(input(hit({ relation: 'nearby' }) as Parameters<typeof input>[0])), RangeError);
+});
+
+test('shapes the Rust engine rejects are rejected before any other check can end early', () => {
+  const minions = { query: { area: { realm: {} }, kind: 'minion' } };
+  const here = { query: { area: 'source', kind: 'minion' } };
+  const selection = { kind: 'unit', relation: 'nearby', unitKind: 'minion' };
+  const strike = (recipients: unknown) => ({ op: 'strike', striker: 'target', recipients });
+  const load = (program: unknown) =>
+    createGameManifest(input(program as Parameters<typeof input>[0]));
+  load({ effects: [strike(here), { op: 'damage', amount: 1, recipients: minions }], selection });
+  for (const program of [
+    { effects: [{ op: 'choose-direction' }, { op: 'projectile', speed: 2 },
+      { op: 'damage-grid', anchor: 'impact', squares: [{ forward: 0, side: 0, amount: 1 }] }] },
+    { effects: [{ op: 'strike', striker: 'target' }], selection },
+    { effects: [strike('everyone')], selection },
+    { effects: [strike({ query: here.query, bound: 1 })], selection },
+    { effects: [strike(minions), { op: 'damage', amount: 1, recipients: here }], selection },
+  ]) {
+    assert.throws(() => load(program), RangeError, JSON.stringify(program));
+  }
 });

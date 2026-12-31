@@ -137,6 +137,9 @@ pub struct Position {
     arrivals: Vec<control::Arrival>,
     artifacts: Vec<ArtifactPosition>,
     auras: Vec<AuraPosition>,
+    /// Minions with an ability for surviving it that the open group of damage has hurt. Empty
+    /// between groups, so no pause ever sees it filled.
+    damage_to_recover: Vec<IdentityHash>,
     decision_seat: Seat,
     immobile_areas: Vec<ImmobileArea>,
     pending_basic_movement: PendingField<PendingBasicMovement>,
@@ -1625,6 +1628,7 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
             )
             .chain(&minion.at_end_of_controller_turn_program)
             .chain(&minion.at_start_of_controller_turn_program)
+            .chain(&minion.after_surviving_damage_program)
             .map(std::sync::Arc::as_ref)
             .collect(),
         _ => Vec::new(),
@@ -1898,6 +1902,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         at_end_of_controller_turn_damage_each_other_unit_here: _,
         at_end_of_controller_turn_program: _,
         at_start_of_controller_turn_program: _,
+        after_surviving_damage_program: _,
         at_start_of_controller_turn_controller_gains_life: _,
         at_start_of_controller_turn_controller_gains_mana: _,
         at_start_of_controller_turn_controller_loses_life: _,
@@ -2118,6 +2123,7 @@ impl Game {
             rules,
             position: Position {
                 arrivals: Vec::new(),
+                damage_to_recover: Vec::new(),
                 active_seat: Seat::North,
                 artifacts: Vec::new(),
                 auras: Vec::new(),
