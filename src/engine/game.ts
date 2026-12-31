@@ -2250,6 +2250,9 @@ function validateEffectProgram(
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
   }
+  if (candidate.optionalSelection === true && entry === 'magic') {
+    throw new RangeError(`${path}.optionalSelection is unsupported for Magic programs`);
+  }
   if (candidate.selection !== undefined && candidate.selection !== null) {
     const selection = candidate.selection;
     if (selection === null || typeof selection !== 'object' || Array.isArray(selection)) {
@@ -2527,7 +2530,8 @@ function validateEffectProgram(
       }
     }
     if (asksWhetherDeclared && index >= declaredUntil
-      && [value.recipients, value.striker, value.destination].includes('target')) {
+      && ([value.recipients, value.striker, value.destination].includes('target')
+        || (value.op === 'choose-unit' && value.from === 'target'))) {
       throw new RangeError(`${effectPath} uses a target that may not have been declared`);
     }
     if (value.op === 'strike') {
@@ -2712,7 +2716,15 @@ function validateEffectProgram(
       }
       validateDamageGrid(value.squares, value.anchor === 'shot-origin', `${effectPath}.squares`);
     }
-    if (value.op === 'choose-location') {
+    if (value.op === 'choose-unit') {
+      const flag = ['alliedOnly', 'excludeSource', 'optional']
+        .find((key) => value[key] !== undefined && typeof value[key] !== 'boolean');
+      if (flag) throw new RangeError(`${effectPath}.${flag} must be a boolean`);
+      if (value.kind != null && value.kind !== 'avatar' && value.kind !== 'minion') {
+        throw new RangeError(`${effectPath}.kind is unsupported`);
+      }
+    }
+    if (value.op === 'choose-location' || value.op === 'choose-unit') {
       const relation = value.relation;
       const measured = relation !== null && typeof relation === 'object' && !Array.isArray(relation)
         ? (relation as Record<string, unknown>).measured : undefined;
@@ -2721,9 +2733,7 @@ function validateEffectProgram(
           || Object.keys(relation as object).length !== 1)) {
         throw new RangeError(`${effectPath}.relation is unsupported`);
       }
-      const unknown = Object.keys(value).find((key) => key !== 'op' && key !== 'relation');
-      if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
-      hasLocationChoice = true;
+      if (value.op === 'choose-location') hasLocationChoice = true;
     }
     if (value.op === 'summon-token' && 'placement' in value) {
       throw new RangeError(`${effectPath}.placement is unsupported for summon-token`);
