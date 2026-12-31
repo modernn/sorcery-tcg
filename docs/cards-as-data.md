@@ -261,7 +261,9 @@ minion that cannot live underwater then dies, which is not damage. Deathrites ma
 `{"op": "surface", "recipients": "source"}` in an activated ability brings its own minion up from
 under water, with what it carries. All of the minion must be under water sites; anywhere else the
 step does nothing and the cost is not returned. It does not enter the sites again, so nothing that
-stops or answers entering applies, and it does not end Stealth.
+stops or answers entering applies. Surfacing itself does not end Stealth; the ability does once it
+has resolved, like any other, and a strike does at once. The minion may die as it surfaces, so apart
+from its own strike no later step may be measured from it.
 
 `{"op": "if", "condition": {"source-surfaced": true}, "then": 1}` asks whether that step moved the
 minion. The answer is kept from the moment it moved, whatever the realm settling afterwards does to
