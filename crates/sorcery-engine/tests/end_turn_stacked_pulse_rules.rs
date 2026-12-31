@@ -1,4 +1,4 @@
-//! Direct proofs for stacked end-of-controller-turn pulses on one minion
+//! Direct proofs for one minion's combined end-of-controller-turn ability
 //! (RULE-CATALOG-0389–0390, RULE-CATALOG-0395–0396, RULE-CATALOG-0905,
 //! RULE-CATALOG-0915, RULE-CATALOG-0925, RULE-CATALOG-0935), and deferred
 //! end-turn here-area pulses withheld during trigger-order
@@ -23,10 +23,25 @@ fn site() -> Value {
     json!({ "cardType": "site", "elements": ["earth"] })
 }
 
+fn gain(amount: u8) -> Value {
+    json!({ "op": "heal", "who": "controller", "amount": amount })
+}
+
+fn lose(amount: u8) -> Value {
+    json!({ "op": "lose-life", "who": "controller", "amount": amount })
+}
+
+fn damage_here(amount: u8) -> Value {
+    json!({
+        "op": "damage",
+        "amount": amount,
+        "recipients": { "query": { "area": "source", "excludeSource": true } },
+    })
+}
+
 fn stacked_life() -> Value {
     json!({
-        "atEndOfControllerTurnControllerGainsLife": 3,
-        "atEndOfControllerTurnControllerLosesLife": 2,
+        "atEndOfControllerTurnProgram": { "effects": [gain(3), lose(2)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -37,8 +52,7 @@ fn stacked_life() -> Value {
 
 fn stacked_gain_here_damage() -> Value {
     json!({
-        "atEndOfControllerTurnControllerGainsLife": 2,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [gain(2), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -49,8 +63,7 @@ fn stacked_gain_here_damage() -> Value {
 
 fn stacked_partial_gain_here_damage() -> Value {
     json!({
-        "atEndOfControllerTurnControllerGainsLife": 3,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [gain(3), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -61,8 +74,7 @@ fn stacked_partial_gain_here_damage() -> Value {
 
 fn stacked_loss_here_damage() -> Value {
     json!({
-        "atEndOfControllerTurnControllerLosesLife": 2,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [lose(2), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -73,9 +85,7 @@ fn stacked_loss_here_damage() -> Value {
 
 fn stacked_triple() -> Value {
     json!({
-        "atEndOfControllerTurnControllerGainsLife": 3,
-        "atEndOfControllerTurnControllerLosesLife": 2,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [gain(3), lose(2), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -1243,14 +1253,23 @@ fn try_pending_deathrite_during_dual_end_turn_pulse(
             && descriptor["cell"] == "C4"
     })?;
     try_accept_where(&mut session, |descriptor| descriptor["kind"] == "end-turn")?;
+    // The controller of both pulses chooses which resolves first.
+    try_accept_where(&mut session, |descriptor| {
+        descriptor["kind"] == "order-triggers"
+            && descriptor["sourceInstanceId"] == first.0["cardInstanceId"]
+    })?;
     if state(&session)["phase"] != "trigger-order" {
         return None;
     }
     let first_pulser_id = first.0["cardInstanceId"].as_str()?.to_owned();
     let second_pulser_id = second.0["cardInstanceId"].as_str()?.to_owned();
     let snapshot = state(&session);
-    let remaining = snapshot["pendingDeathrites"]["continuation"]["remainingHereDamageInstanceIds"]
-        .as_array()?;
+    let waiting: Vec<_> = snapshot["pendingDeathrites"]["continuation"]["steps"]
+        .as_array()?
+        .iter()
+        .filter(|step| step["kind"] == "end-turn" && !step["frame"].is_null())
+        .map(|step| step["frame"]["source"]["instanceId"].clone())
+        .collect();
     let resolved_source = session
         .transcript()
         .iter()
@@ -1267,12 +1286,7 @@ fn try_pending_deathrite_during_dual_end_turn_pulse(
         first_pulser_id.clone()
     };
     let first_pulser_id = resolved_source.to_owned();
-    if !remaining
-        .iter()
-        .any(|id| id.as_str() == Some(deferred_pulser_id.as_str()))
-    {
-        return None;
-    }
+    assert_eq!(waiting, [json!(deferred_pulser_id)]);
     let mut resolved_sources = std::collections::BTreeSet::new();
     for event in session
         .transcript()
@@ -1419,9 +1433,7 @@ fn rule_catalog_1218_end_turn_partial_gain_then_here_damage_pulse_withheld_durin
 
 fn stacked_loss_gain_here_damage() -> Value {
     json!({
-        "atEndOfControllerTurnControllerLosesLife": 2,
-        "atEndOfControllerTurnControllerGainsLife": 3,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [gain(3), lose(2), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -1469,8 +1481,7 @@ fn rule_catalog_1220_end_turn_dual_here_damage_pulse_withheld_during_pending_dea
 
 fn stacked_heavy_loss_here_damage() -> Value {
     json!({
-        "atEndOfControllerTurnControllerLosesLife": 3,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [lose(3), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -1481,8 +1492,7 @@ fn stacked_heavy_loss_here_damage() -> Value {
 
 fn stacked_minimal_gain_here_damage() -> Value {
     json!({
-        "atEndOfControllerTurnControllerGainsLife": 1,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [gain(1), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -1493,9 +1503,7 @@ fn stacked_minimal_gain_here_damage() -> Value {
 
 fn stacked_light_loss_heavy_gain_here_damage() -> Value {
     json!({
-        "atEndOfControllerTurnControllerLosesLife": 1,
-        "atEndOfControllerTurnControllerGainsLife": 2,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [gain(2), lose(1), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,
@@ -1506,8 +1514,7 @@ fn stacked_light_loss_heavy_gain_here_damage() -> Value {
 
 fn stacked_heavy_gain_here_damage() -> Value {
     json!({
-        "atEndOfControllerTurnControllerGainsLife": 4,
-        "atEndOfControllerTurnDamageEachOtherUnitHere": 1,
+        "atEndOfControllerTurnProgram": { "effects": [gain(4), damage_here(1)] },
         "attack": 1,
         "cardType": "minion",
         "defense": 2,

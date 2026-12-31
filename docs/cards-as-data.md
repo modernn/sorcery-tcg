@@ -80,6 +80,12 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
+each compiles into a program and joins the batch. A card cannot combine them, because
+they would not say whether they are one ability or several: write one combined ability as
+a program. When no authored program is due, the facts still outside the batch keep fixed
+places: site life loss before it, then deaths, Auras, untapping and Stealth after it.
+
 ## Continuous effects
 
 `staticProgram` on a minion lists effects that never resolve. The engine reads them each
