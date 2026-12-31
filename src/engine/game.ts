@@ -1396,9 +1396,10 @@ type PendingDeathrites = Readonly<{
 }>;
 
 type PendingEndTurnAura = Readonly<{
+  after?: JsonValue;
   auraInstanceId: StateHash;
   outcomeInstanceIds?: readonly StateHash[];
-  remainingAuraInstanceIds: readonly StateHash[];
+  remainingAuraInstanceIds?: readonly StateHash[];
   seat: GameSeat;
   stage: 'move' | 'random';
 }>;
