@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use sorcery_engine::canonical::{canonical_json, identity_hash};
 use sorcery_engine::checkpoint::{create_game_checkpoint, resume_game_checkpoint};
 use sorcery_engine::contract::{ActionRequest, Receipt};
-use sorcery_engine::session::{Session, StepResult};
+pub use sorcery_engine::session::Session;
+use sorcery_engine::session::StepResult;
 
 pub fn minion(extra: &Value) -> Value {
     let mut card = json!({"cardType":"minion", "attack":1, "defense":3, "manaCost":0,
