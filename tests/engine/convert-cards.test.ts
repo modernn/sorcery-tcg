@@ -5,7 +5,7 @@ import { after, before, describe, it } from 'node:test';
 import type { JsonValue } from '../../src/authority/canonical-json.ts';
 import { convertCard } from '../../src/commands/card-checks/convert.ts';
 import type { VerifiedCard } from '../../src/commands/card-checks/generate.ts';
-import { convertCards, readNotes, settledExtensions } from '../../src/commands/convert-cards.ts';
+import { convertCards, heldCards, readNotes, settledExtensions } from '../../src/commands/convert-cards.ts';
 import { RustSessionClient } from '../../src/engine/rust-engine.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
@@ -268,6 +268,13 @@ void describe('converting checked translations to engine data', () => {
     for (const next of spoiled(ahead(turned))) refusal(next as Json, 'squares-at-once');
     assert.equal(read(row('x', 'magic', [], { notes: ['another note'] })), undefined);
     assert.match(refusal({ kind: 'spell', effects: [{ op: 'draw' }] }, 'squares-at-once'), /does not have/u);
+  });
+
+  void it('holds a card whose agreed shape has open points, even if its row converts', async () => {
+    const held = heldCards({ shapes: { a: { card: 'plain', open: ['?'] }, b: { card: 'volley', open: [] } } });
+    const { cards, refused } = await convertCards(client, [good[0]![0], good[1]![0]], {}, undefined, held);
+    assert.deepEqual([cards.map(({ name }) => name), refused.map(({ name }) => name)], [['volley'], ['plain']]);
+    assert.match(refused[0]!.reasons[0]!, /on hold/u);
   });
 
   void it('uses only extensions with nothing left open', () => {

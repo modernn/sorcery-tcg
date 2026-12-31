@@ -34,6 +34,13 @@ export function settledExtensions(value: JsonValue): Extensions {
       ? [[name, entry.shape] as const] : []));
 }
 
+/** Cards whose agreed shape still has open points. They are held even when their own row converts. */
+export function heldCards(value: JsonValue): ReadonlySet<string> {
+  if (!isObject(value) || !isObject(value.shapes)) throw new Error('the extension file has no shapes');
+  return new Set(Object.values(value.shapes).flatMap((entry) =>
+    isObject(entry) && !(Array.isArray(entry.open) && entry.open.length === 0) && typeof entry.card === 'string' ? [entry.card] : []));
+}
+
 /** Notes that a person has read. Each names the exact note, so a changed one has to be read again. */
 export function readNotes(value: JsonValue): (row: VerifiedCard) => NoteMeaning | undefined {
   if (!isObject(value)) throw new Error('the file of read notes is not an object');
@@ -78,12 +85,14 @@ export async function convertCards(
   rows: readonly (VerifiedCard & Readonly<{ cardId: string }>)[],
   extensions: Extensions,
   notes: (row: VerifiedCard) => NoteMeaning | undefined = () => undefined,
+  held: ReadonlySet<string> = new Set(),
 ): Promise<Pick<ConvertedCards, 'cards' | 'refused'>> {
   const cards: ConvertedCard[] = [];
   const refused: { name: string; reasons: readonly string[] }[] = [];
   for (const row of rows) {
     const result = convertCard(row, extensions, notes(row));
     const reasons = result.status === 'refused' ? result.reasons
+      : held.has(row.name) ? ['on hold: its agreed shape still has open rules points']
       : [await engineRefusal(client, result.facts)].filter((reason) => reason !== undefined);
     if (result.status === 'converted' && reasons.length === 0) cards.push({ cardId: row.cardId, facts: result.facts, name: row.name });
     else refused.push({ name: row.name, reasons });
@@ -121,15 +130,14 @@ export async function main(argv: readonly string[]): Promise<string> {
   };
   const rows = (await read(values.cards, 'cards')).split('\n').filter((line) => line.trim() !== '')
     .map((line) => parseJsonWithDuplicateKeyCheck(line) as unknown as VerifiedCard & { cardId: string });
-  const extensions = values.extensions === undefined ? {}
-    : settledExtensions(parseJsonWithDuplicateKeyCheck(await read(values.extensions, 'extensions')));
+  const shapes = values.extensions === undefined ? { shapes: {} } : parseJsonWithDuplicateKeyCheck(await read(values.extensions, 'extensions'));
   const notes = values.notes === undefined ? undefined : readNotes(parseJsonWithDuplicateKeyCheck(await read(values.notes, 'notes')));
   const engine = await pinned(values.engine);
   if (engine) hashes.engine = createHash('sha256').update(await readFile(engine.executablePath)).digest('hex');
   const client = await RustSessionClient.start(engine);
   let result: Pick<ConvertedCards, 'cards' | 'refused'>;
   try {
-    result = await convertCards(client, rows, extensions, notes);
+    result = await convertCards(client, rows, settledExtensions(shapes), notes, heldCards(shapes));
   } finally {
     await client.close();
   }

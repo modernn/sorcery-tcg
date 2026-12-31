@@ -230,6 +230,44 @@ describe('card checks against the engine', () => {
     assert.deepEqual([result.status, result.problems], ['pass', []]);
   });
 
+  it('should keep south off the cells north needs', async () => {
+    const result = await runScenario(client, scene({
+      mana: 3, cards: { near: minion(), far: minion(), foe: minion() },
+      realm: [{ name: 'near', seat: 'north', at: 'C3' }, { name: 'far', seat: 'north', at: 'C2' }, { name: 'foe', seat: 'south', at: 'C3' }],
+      hand: ['subject'], refuses: [{ act: 'play', card: 'subject', at: 'C2' }],
+    }), quake);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
+  it('should count named sites towards affinity', async () => {
+    const lake = { cardType: 'site', elements: ['water'] };
+    const board = { cards: { lake, pond: lake }, realm: [{ name: 'lake', seat: 'north', at: 'C4' }, { name: 'pond', seat: 'north', at: 'C3' }] };
+    // Two of three sites give water, so three water is one too many.
+    const spellFor = (water: number): Json => ({ cardType: 'magic', manaCost: 0, thresholds: { ...NONE, water }, effectProgram: { effects: [{ op: 'draw-card' }] } });
+    const cast = [{ act: 'play', card: 'subject' }];
+    for (const [water, moves] of [[2, { offers: cast }], [3, { refuses: cast }]] as const) {
+      const result = await runScenario(client, scene({ ...board, mana: 3, affinity: { water: 2 }, hand: ['subject'], ...moves }), spellFor(water));
+      assert.deepEqual([result.status, result.problems], ['pass', []]);
+    }
+    const full = await runScenario(client, scene({ ...board, mana: 2, affinity: { fire: 1 }, hand: ['subject'], offers: cast }), spellFor(0));
+    assert.equal(full.status, 'not-checked');
+    assert.match(full.problems.join(), /room for 0/u);
+  });
+
+  it('should leave cards to draw for a check over several turns', async () => {
+    const result = await runScenario(client, scene({
+      mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],
+      realm: [{ name: 'near', seat: 'north', at: 'A4' }, { name: 'far', seat: 'south', at: 'E3' }],
+      when: [
+        { act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] }, { act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] },
+        { act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] }, { act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] },
+      ],
+      then: { 'north.atlas': { by: -2 }, 'north.hand-sites': { by: 2 }, 'south.atlas': { by: -2 }, 'south.hand-sites': { by: 2 } },
+    }), minion());
+    // South's mana may differ between turns. All that matters here is that nobody ran out.
+    assert.deepEqual(result.problems.filter((problem) => !problem.startsWith('south.mana')), []);
+  });
+
   it('should call missing or refused engine data unsupported', async () => {
     assert.equal((await checkCard(start, spell, templates, undefined)).status, 'unsupported');
     assert.equal((await checkCard(start, spell, templates, { ...spark(2), inventedRule: true })).status, 'unsupported');
