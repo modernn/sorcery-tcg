@@ -88,7 +88,19 @@ impl CompiledAbilities {
                 start_of_controller_turn: None,
                 deathrite: None,
             },
-            CardFacts::Avatar(_) | CardFacts::Aura(_) | CardFacts::Site(_) => Self {
+            CardFacts::Avatar(facts) => Self {
+                magic: None,
+                genesis: None,
+                entry: None,
+                activated: facts
+                    .activated_program
+                    .as_ref()
+                    .map(|ability| Arc::clone(&ability.program)),
+                end_of_controller_turn: None,
+                start_of_controller_turn: None,
+                deathrite: None,
+            },
+            CardFacts::Aura(_) | CardFacts::Site(_) => Self {
                 magic: None,
                 genesis: None,
                 entry: None,

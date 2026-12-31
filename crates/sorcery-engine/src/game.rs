@@ -471,6 +471,7 @@ struct CardInstance {
 struct AvatarPosition {
     card: CardInstance,
     death_door_turn: Option<u64>,
+    last_activated_turn: Option<u64>,
     last_dropped_artifacts_turn: Option<u64>,
     last_interacted_turn: Option<u64>,
     last_picked_up_artifacts_turn: Option<u64>,
@@ -559,11 +560,23 @@ struct UnitPosition {
     /// Voidwalk borrowed from a Planar Gate, kept only while the unit stays in the void.
     planar_gate_voidwalk: bool,
     region: Region,
+    skips_next_untap: bool,
     stealthed: bool,
     summoning_sickness: bool,
     tapped: bool,
     temporary_modifiers: TemporaryModifiers,
     warded: bool,
+}
+
+impl UnitPosition {
+    /// Untaps the minion, unless it owes a skipped untap, which this uses up instead.
+    fn untap(&mut self) -> bool {
+        if !self.tapped || std::mem::take(&mut self.skips_next_untap) {
+            return false;
+        }
+        self.tapped = false;
+        true
+    }
 }
 
 /// The card-derived facts a freshly summoned minion needs before it becomes a realm unit.
@@ -596,6 +609,7 @@ impl SummonPlacement {
             occupied_cells: self.occupied_cells,
             planar_gate_voidwalk: false,
             region: self.region,
+            skips_next_untap: false,
             stealthed: self.stealthed,
             summoning_sickness: true,
             tapped: false,
@@ -1624,6 +1638,11 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
             MagicEffect::Program(program) => vec![program],
             _ => Vec::new(),
         },
+        CardFacts::Avatar(avatar) => avatar
+            .activated_program
+            .iter()
+            .map(|ability| ability.program.as_ref())
+            .collect(),
         CardFacts::Minion(minion) => minion
             .genesis_program
             .iter()
@@ -1674,7 +1693,7 @@ fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequir
 fn unsupported_selfplay_fact(facts: &CardFacts) -> Option<&'static str> {
     match facts {
         CardFacts::Avatar(facts) => {
-            account_for_selfplay_avatar_fields(*facts);
+            account_for_selfplay_avatar_fields(facts);
             None
         }
         CardFacts::Artifact(facts) => unsupported_selfplay_artifact(facts),
@@ -1847,8 +1866,9 @@ fn unsupported_selfplay_site(facts: &SiteFacts) -> Option<&'static str> {
     None
 }
 
-fn account_for_selfplay_avatar_fields(facts: AvatarFacts) {
+fn account_for_selfplay_avatar_fields(facts: &AvatarFacts) {
     let AvatarFacts {
+        activated_program: _,
         damage_prevention: _,
         attack: _,
         defense: _,
@@ -2464,6 +2484,9 @@ impl Game {
                 if let Some(turn) = unit.last_activated_turn {
                     value["lastActivatedTurn"] = json!(turn);
                 }
+                if unit.skips_next_untap {
+                    value["skipsNextUntap"] = json!(true);
+                }
                 if unit.carried_lance_count > 0 {
                     value["carriedLanceCount"] = json!(unit.carried_lance_count);
                 }
@@ -2597,6 +2620,9 @@ impl Game {
         }
         if !player.avatar.temporary_modifiers.is_empty() {
             value["avatar"]["temporaryModifiers"] = json!(player.avatar.temporary_modifiers);
+        }
+        if let Some(turn) = player.avatar.last_activated_turn {
+            value["avatar"]["lastActivatedTurn"] = json!(turn);
         }
         Ok(value)
     }
@@ -3117,6 +3143,7 @@ fn create_player(
     let avatar = AvatarPosition {
         card: card_instance(rules, avatar_card_id, seat, CardSource::Avatar, 0)?,
         death_door_turn: None,
+        last_activated_turn: None,
         last_dropped_artifacts_turn: None,
         last_interacted_turn: None,
         last_picked_up_artifacts_turn: None,

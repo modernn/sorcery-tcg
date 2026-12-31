@@ -193,6 +193,8 @@ pub(super) struct EffectFrame {
     location: Option<LocationBinding>,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
+    /// Thresholds of the cards banished to pay for the ability, in canonical element order.
+    pub(super) banished_thresholds: Option<[u64; 4]>,
 }
 
 impl EffectFrame {
@@ -260,7 +262,7 @@ impl Game {
         .as_ref()
     }
 
-    fn referenced_unit(&self, reference: &RealmReference) -> Option<(UnitKind, Seat)> {
+    pub(super) fn referenced_unit(&self, reference: &RealmReference) -> Option<(UnitKind, Seat)> {
         for seat in [Seat::North, Seat::South] {
             if reference.matches(&self.position.players[seat_index(seat)].avatar.card) {
                 return Some((UnitKind::Avatar, seat));
@@ -428,6 +430,7 @@ impl Game {
             }),
             magic,
             pending_settlement: None,
+            banished_thresholds: None,
         })
     }
 
@@ -1194,6 +1197,25 @@ impl Game {
                         )?;
                     }
                 }
+                Effect::SkipNextUntap { recipients } => {
+                    for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
+                        if kind != UnitKind::Minion {
+                            return Err(GameError::IllegalAction);
+                        }
+                        let unit = self
+                            .position
+                            .units
+                            .iter_mut()
+                            .find(|unit| unit.card.instance_id == id)
+                            .ok_or(GameError::IllegalAction)?;
+                        if !std::mem::replace(&mut unit.skips_next_untap, true) {
+                            let source = &frame.source.instance_id;
+                            outcomes.push("minion-skips-next-untap", || {
+                                json!({"instanceId": id, "seat": seat, "sourceInstanceId": source})
+                            });
+                        }
+                    }
+                }
                 Effect::LoseLife { who, amount } => {
                     let controller = frame.source.controller;
                     let seats: &[Seat] = match who {
@@ -1393,6 +1415,11 @@ impl Game {
     ) -> Result<u16, GameError> {
         let count = match amount {
             crate::ability::Quantity::Fixed(amount) => return Ok(amount),
+            crate::ability::Quantity::Banished { banished_threshold } => {
+                let thresholds = frame.banished_thresholds.ok_or(GameError::IllegalAction)?;
+                return u16::try_from(thresholds[banished_threshold.index()])
+                    .map_err(|_| GameError::IllegalAction);
+            }
             crate::ability::Quantity::Count { count } => {
                 self.effect_recipients(frame, UnitSet::Query(count))?.len()
             }
@@ -1789,6 +1816,9 @@ impl Game {
             "location": frame.location.as_ref().map(|binding| json!({ "location": binding.location, "site": binding.site.as_ref().map(RealmReference::value), "state": binding.state.as_str() })),
             "magic": frame.magic.as_ref().map(|card| self.card_value(card)),
         });
+        if let Some(thresholds) = frame.banished_thresholds {
+            value["banishedThresholds"] = json!(thresholds);
+        }
         if let Some(plan) = &frame.site_tokens {
             value["siteTokens"] = json!({"sites": plan.sites.iter().map(SiteDestinationReference::value).collect::<Vec<_>>(),
                 "locations": plan.locations, "next": plan.next, "originStateVersion": plan.origin_state_version});
