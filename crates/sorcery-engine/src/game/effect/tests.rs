@@ -208,7 +208,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Heal { .. }
         | Effect::LoseLife { .. }
         | Effect::Mill { .. }
-        | Effect::DrawCard
+        | Effect::DrawCard { .. }
         | Effect::If { .. }
         | Effect::May { .. }
         | Effect::Teleport { .. }
@@ -2936,7 +2936,7 @@ fn legacy_subtype_flags_answer_only_a_lowered_legacy_query() {
     let program = Arc::new(AbilityProgram {
         selection: None,
         optional_selection: false,
-        effects: vec![Effect::DrawCard].into_boxed_slice(),
+        effects: vec![Effect::DrawCard { count: 1 }].into_boxed_slice(),
     });
     // An admitted mix: a legacy Demon flag, no subtype list, an authored Genesis program.
     let facts = minion_facts_mut(&mut game, "south-spell-1");
