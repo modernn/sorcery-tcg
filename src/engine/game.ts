@@ -147,7 +147,7 @@ type EffectProgramEffect =
   | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
   | Readonly<{ op: 'choose-direction' }>
   | Readonly<{
-    amount: number | readonly number[];
+    amount: number | readonly number[] | EffectProgramBanishedQuantity;
     element?: GameElement;
     op: 'projectile';
     optionalDamage?: boolean;
@@ -1946,13 +1946,14 @@ function rejectUnknownCardFields(card: GameCardDefinition, path: string): void {
 const EFFECT_FIELDS = {
   'banish': ['recipients'],
   'bind-unit-set': ['id', 'query'],
+  'choose-direction': [],
   'choose-location': ['relation'],
   'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'recipients'],
   'destroy': ['recipients'],
   'disable': ['duration', 'recipients'],
-  'draw': ['count', 'zone'],
+  'draw': ['count', 'from', 'zone'],
   'draw-card': [],
   'give-stealth': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
@@ -1960,6 +1961,7 @@ const EFFECT_FIELDS = {
   'if': ['condition', 'then'],
   'lose-life': ['amount', 'who'],
   'mill': ['count', 'who', 'zone'],
+  'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
   'skip-next-untap': ['recipients'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
@@ -2024,7 +2026,7 @@ function validateEffectProgram(
     }
     if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
       const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
-      if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life')) {
+      if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life' && value.op !== 'projectile')) {
         throw new RangeError(`${effectPath}.amount is unsupported`);
       }
       if (banished === undefined || banishedThreshold !== banished) {
@@ -2095,9 +2097,10 @@ function validateEffectProgram(
       if (listed && value.piercing !== true) {
         throw new RangeError(`${effectPath}.amount by location requires piercing`);
       }
+      const counted = 'banishedThreshold' in record(value.amount);
       const amounts: readonly unknown[] = Array.isArray(value.amount) ? value.amount : [value.amount];
-      if (amounts.length < 1 || amounts.length > 5 || amounts.some((amount) =>
-        typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255)) {
+      if (!counted && (amounts.length < 1 || amounts.length > 5 || amounts.some((amount) =>
+        typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255))) {
         throw new RangeError(`${effectPath}.amount must be 1-255, or 1-5 such amounts by location`);
       }
     }

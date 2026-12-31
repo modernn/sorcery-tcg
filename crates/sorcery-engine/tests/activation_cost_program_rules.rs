@@ -155,6 +155,65 @@ fn the_amount_survives_a_pause() {
     checkpoint(&mut session);
 }
 
+/// The whole ability of one of the starter-deck avatars, on synthetic cards: the direction is
+/// chosen after the cost is paid, and allies where the shot starts are passed over.
+#[test]
+fn an_avatar_shoots_a_projectile_for_what_it_banished() {
+    let north = ["miller", "fiery", "framed"];
+    let effects = json!([
+        {"op":"choose-direction"},
+        {"op":"projectile","amount":{"banishedThreshold":"fire"},"element":"fire"}
+    ]);
+    let cost = json!([{"cost":"tap"}, banish_fire()]);
+    let mut session = opened(&north, &cards(&north, &cost, &effects));
+    summon(&mut session, "miller");
+    let ally = summon(&mut session, "framed");
+    assert_eq!(uses(&session), 0, "its avatar tapped to play a site");
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "spellbook"
+    });
+    act(&mut session, |d| d["kind"] == "play-site");
+    let foe = act(&mut session, |d| {
+        d["kind"] == "summon-minion" && d["cardId"] == "plain" && d["cell"] != "C4"
+    })
+    .0;
+    let (foe, cell) = (foe["cardInstanceId"].clone(), foe["cell"].clone());
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    act(&mut session, |d| {
+        d["kind"] == "play-site" && d["cell"] == "C3"
+    });
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    act(&mut session, |d| {
+        d["kind"] == "play-site" && d["cell"] == "C2"
+    });
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    assert_eq!(cell, "C1");
+    let paid = activate(&mut session);
+    assert!(types(&paid).contains(&"minion-banished"));
+    checkpoint(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "choose-ability-direction" && d["shotDirection"] == "south"
+    });
+    // South's avatar stands there too, so the shooter picks.
+    act(&mut session, |d| {
+        d["kind"] == "choose-ability" && d["target"]["instanceId"] == foe
+    });
+    assert_eq!(unit(&session, &foe).unwrap()["damage"], 2);
+    assert_eq!(unit(&session, &ally).unwrap()["damage"], 0);
+    assert!(uses(&session) == 0);
+    checkpoint(&mut session);
+}
+
 fn here(op: &str) -> Value {
     json!({"op":op,"recipients":{"query":{"area":"source","kind":"minion"}}})
 }

@@ -81,6 +81,10 @@ impl AbilityProgram {
             | Effect::LoseLife {
                 amount: Quantity::Banished { banished_threshold },
                 ..
+            }
+            | Effect::Projectile {
+                amount: ProjectileAmount::Each(Quantity::Banished { banished_threshold }),
+                ..
             } = effect
                 && banished != Some(*banished_threshold)
             {
@@ -160,6 +164,8 @@ impl AbilityProgram {
                         ProjectileAmount::Each(Quantity::Fixed(amount)) => {
                             validate_amount(*amount, &path, "amount")?;
                         }
+                        // The check above ties it to a cost that banishes.
+                        ProjectileAmount::Each(Quantity::Banished { .. }) => {}
                         ProjectileAmount::Each(_) => {
                             return Err(format!("{path}.amount cannot be counted"));
                         }
