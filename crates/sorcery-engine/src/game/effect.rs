@@ -599,7 +599,13 @@ impl Game {
                         .iter()
                         .find(|unit| unit.card.instance_id == id)
                         .ok_or(GameError::IllegalAction)?;
-                    if self.minion_has_subtype(unit, subtype.as_str())? {
+                    // Both memberships are read, so unknown metadata is never short-circuited.
+                    let first = self.minion_has_subtype(unit, subtype.as_str())?;
+                    let second = match cohort.or_subtype {
+                        Some(other) => self.minion_has_subtype(unit, other.as_str())?,
+                        None => false,
+                    };
+                    if first || second {
                         matching.push((id, kind, seat));
                     }
                 }

@@ -274,6 +274,11 @@ impl AbilityProgram {
                     validate_relation(relation)
                         .map_err(|error| format!("{path}.recipients.query.relation: {error}"))?;
                 }
+                if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
+                    return Err(format!(
+                        "{path}.recipients query orSubtype requires subtype"
+                    ));
+                }
                 if cohort.subtype.is_some() && cohort.kind != Some(UnitKind::Minion) {
                     return Err(format!(
                         "{path}.recipients query subtype requires minion kind"
@@ -520,6 +525,9 @@ pub struct UnitCohort {
     /// Restricts the query to minions with this printed subtype, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtype: Option<SubtypeName>,
+    /// Widens `subtype` to minions with either printed subtype ("Demon or Undead").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub or_subtype: Option<SubtypeName>,
 }
 
 /// A printed subtype name carried inline so that selectors stay `Copy`.
@@ -948,6 +956,21 @@ mod tests {
     }
 
     #[test]
+    fn either_subtype_requires_a_first_subtype_and_round_trips() {
+        let json = r#"{"effects":[{"op":"banish","recipients":{"query":{"area":{"realm":{"region":null}},"kind":"minion","controller":"any","excludeSource":false,"subtype":"Demon","orSubtype":"Undead"}}}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(json).expect("union cohort");
+        program.validate().expect("valid union");
+        assert!(
+            serde_json::to_string(&program)
+                .expect("serialize")
+                .contains(r#""orSubtype":"Undead""#)
+        );
+        let alone = json.replace(r#""subtype":"Demon","#, "");
+        let program = serde_json::from_str::<AbilityProgram>(&alone).expect("parse");
+        assert!(program.validate().is_err());
+    }
+
+    #[test]
     fn banish_takes_only_minion_recipients() {
         let program = serde_json::from_str::<AbilityProgram>(
             r#"{"selection":{"kind":"unit","unitKind":"minion","relation":"anywhere"},"effects":[{"op":"banish","recipients":"target"}]}"#,
@@ -1125,6 +1148,7 @@ mod tests {
                     relation: None,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
                 }),
                 modifier: TemporaryModifierKind::Silence,
                 amount: 1,
@@ -1173,6 +1197,7 @@ mod tests {
             controller: ControllerRelation::Any,
             exclude_source: false,
             subtype: None,
+            or_subtype: None,
         };
         let damage = |id| Effect::Damage {
             recipients: UnitSet::Bound(id),
@@ -1243,6 +1268,7 @@ mod tests {
             relation: None,
             exclude_source: false,
             subtype: None,
+            or_subtype: None,
         });
         let program = AbilityProgram {
             selection: None,
@@ -1266,6 +1292,7 @@ mod tests {
             relation: None,
             exclude_source: false,
             subtype: None,
+            or_subtype: None,
         });
         let valid = AbilityProgram {
             selection: None,
@@ -1289,6 +1316,7 @@ mod tests {
                     controller: ControllerRelation::Any,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
                 }),
             };
             assert!(invalid.validate().is_err());
@@ -1321,6 +1349,7 @@ mod tests {
                     relation: None,
                     exclude_source: true,
                     subtype: None,
+                    or_subtype: None,
                 }),
             }]
             .into_boxed_slice(),

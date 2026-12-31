@@ -24,6 +24,7 @@ const OTHER_UNITS_HERE: UnitSet = UnitSet::Query(UnitCohort {
     relation: None,
     exclude_source: true,
     subtype: None,
+    or_subtype: None,
 });
 const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     area: UnitArea::Location,
@@ -32,6 +33,7 @@ const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     relation: None,
     exclude_source: false,
     subtype: None,
+    or_subtype: None,
 });
 
 fn fixture_game() -> Game {
@@ -1105,6 +1107,7 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
                     relation: None,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
                 },
             },
             Effect::Damage {
@@ -1333,6 +1336,7 @@ fn departed_source_cannot_anchor_a_query_but_its_new_incarnation_can_join_realm_
                 controller: ControllerRelation::Any,
                 exclude_source: true,
                 subtype: None,
+                or_subtype: None,
             }),
         )
         .unwrap();
@@ -1404,6 +1408,7 @@ fn counted_damage_uses_the_number_of_matching_units_at_execution_and_skips_zero(
         relation: None,
         exclude_source: false,
         subtype: None,
+        or_subtype: None,
     };
     let run = |allies: usize| {
         let mut game = fixture_game();
@@ -2223,6 +2228,7 @@ fn condition_skips_only_its_guarded_operations_when_too_few_units_match() {
         relation: None,
         exclude_source: false,
         subtype: None,
+        or_subtype: None,
     };
     let drawn = |enemy_count: usize| {
         let mut game = fixture_game();
@@ -2299,6 +2305,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
         relation: None,
         exclude_source: false,
         subtype: None,
+        or_subtype: None,
     };
     let mut game = fixture_game();
     let first = minion(&game, "north-spell-48", Seat::North, "pause-first", true);
@@ -2578,6 +2585,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
         relation: None,
         exclude_source: false,
         subtype: None,
+        or_subtype: None,
     });
     let magic = install(
         &mut game,
@@ -2598,6 +2606,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 relation: None,
                 exclude_source: true,
                 subtype: None,
+                or_subtype: None,
             }),
             vec![avatar_id, ids[4].clone()],
         ),
@@ -2609,6 +2618,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 relation: None,
                 exclude_source: false,
                 subtype: None,
+                or_subtype: None,
             }),
             vec![ids[4].clone()],
         ),
@@ -2622,6 +2632,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 relation: None,
                 exclude_source: false,
                 subtype: None,
+                or_subtype: None,
             }),
             vec![ids[0].clone(), ids[3].clone(), ids[4].clone()],
         ),
@@ -2692,6 +2703,7 @@ fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metad
             relation: None,
             exclude_source: false,
             subtype: Some(crate::ability::SubtypeName::new(subtype).unwrap()),
+            or_subtype: None,
         })
     };
     let magic = install(
@@ -2739,6 +2751,114 @@ fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metad
     );
 }
 
+fn minion_facts_mut<'a>(game: &'a mut Game, card: &str) -> &'a mut crate::facts::MinionFacts {
+    let id = card_id(game, card);
+    let crate::facts::CardFacts::Minion(facts) = &mut Arc::get_mut(&mut game.rules)
+        .expect("fixture rules are uniquely owned")
+        .cards[usize::from(id.0)]
+    .facts
+    else {
+        panic!("fixture minion");
+    };
+    facts
+}
+
+#[test]
+fn either_subtype_banish_removes_the_union_as_one_group_in_instance_order() {
+    let mut game = fixture_game();
+    // A legacy Demon by flag, a listed Undead, and a legacy minion that is neither.
+    minion_facts_mut(&mut game, "south-spell-1").demon = true;
+    let demon = minion(&game, "south-spell-1", Seat::South, "union-demon", false);
+    let undead = minion(&game, "north-spell-48", Seat::North, "union-undead", false);
+    let other = minion(&game, "south-spell-3", Seat::North, "union-other", false);
+    let other_id = other.card.instance_id.clone();
+    let mut expected = vec![
+        demon.card.instance_id.clone(),
+        undead.card.instance_id.clone(),
+    ];
+    expected.sort_unstable();
+    game.position.units = vec![undead, other, demon];
+    let mut site = card(&game, "south-site-1", Seat::North, "union-site");
+    site.enter_realm().unwrap();
+    game.position.sites[Cell::parse("C3").unwrap().index()] = Some(super::super::SitePosition {
+        card: site,
+        controller: Seat::North,
+        last_flight_turn: None,
+        warded: false,
+    });
+    let name = |name| Some(crate::ability::SubtypeName::new(name).unwrap());
+    let magic = install(
+        &mut game,
+        vec![Effect::Banish {
+            recipients: UnitSet::Query(UnitCohort {
+                area: UnitArea::Realm { region: None },
+                kind: Some(super::super::UnitKind::Minion),
+                controller: ControllerRelation::Any,
+                relation: None,
+                exclude_source: false,
+                subtype: name("Demon"),
+                or_subtype: name("Undead"),
+            }),
+        }],
+    );
+    let frame = game
+        .effect_frame(
+            magic,
+            AbilityEntry::Magic,
+            source("union-spell", Seat::North, 0, None),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    let mut events = Vec::new();
+    game.run_effect_frame(frame, &mut OutcomeLog::Record(&mut events))
+        .unwrap();
+    // Nothing settles between the two members: both leave before any other event.
+    let banished: Vec<_> = events
+        .iter()
+        .take(2)
+        .map(|event| {
+            assert_eq!(event.0, "minion-banished");
+            event.1["instanceId"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        banished,
+        expected
+            .iter()
+            .map(|id| serde_json::to_value(id)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned())
+            .collect::<Vec<_>>()
+    );
+    assert!(!events.iter().any(|event| event.0 == "minion-died"));
+    assert_eq!(game.position.units.len(), 1);
+    assert_eq!(game.position.units[0].card.instance_id, other_id);
+}
+
+#[test]
+fn legacy_subtype_flags_never_answer_for_a_minion_with_an_authored_program() {
+    let mut game = fixture_game();
+    let program = Arc::new(AbilityProgram {
+        selection: None,
+        optional_selection: false,
+        effects: vec![Effect::DrawCard].into_boxed_slice(),
+    });
+    let facts = minion_facts_mut(&mut game, "south-spell-1");
+    assert!(facts.subtypes.is_none());
+    facts.genesis_program = Some(program);
+    let authored = minion(&game, "south-spell-1", Seat::South, "authored", false);
+    for subtype in ["Demon", "Mortal", "Undead", "Beast"] {
+        assert!(matches!(
+            game.minion_has_subtype(&authored, subtype),
+            Err(GameError::UnsupportedMechanic(_))
+        ));
+    }
+}
+
 #[test]
 fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
     let mut game = fixture_game();
@@ -2775,6 +2895,7 @@ fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
                     relation: None,
                     exclude_source: false,
                     subtype: Some(crate::ability::SubtypeName::new("Undead").unwrap()),
+                    or_subtype: None,
                 }),
             },
             Effect::Banish {
@@ -2785,6 +2906,7 @@ fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
                     relation: None,
                     exclude_source: false,
                     subtype: Some(crate::ability::SubtypeName::new("Undead").unwrap()),
+                    or_subtype: None,
                 }),
             },
         ],
@@ -2846,6 +2968,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
         relation: None,
         exclude_source: false,
         subtype: None,
+        or_subtype: None,
     });
     let query_magic = install(
         &mut game,
@@ -2963,6 +3086,7 @@ fn disable_settles_before_an_ordered_draw_tail() {
                     relation: None,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
                 }),
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
             },
@@ -4741,6 +4865,7 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
             relation: None,
             exclude_source: false,
             subtype: None,
+            or_subtype: None,
         });
         let magic = install(
             &mut game,

@@ -275,7 +275,9 @@ impl Game {
     }
 
     /// Current admitted minion subtype membership. Subtype-changing effects must extend
-    /// this shared query when admitted; missing legacy metadata is not a negative match.
+    /// this shared query when admitted. A minion without a subtype list is unknown, except
+    /// that legacy facts state Demon, Mortal and Undead as flags whose absence means no.
+    /// A minion carrying an authored program is never legacy and must list its subtypes.
     pub(super) fn minion_has_subtype(
         &self,
         unit: &UnitPosition,
@@ -286,8 +288,10 @@ impl Game {
             return Err(GameError::IllegalAction);
         };
         let Some(subtypes) = facts.subtypes.as_deref() else {
-            // Legacy facts state these three subtypes as flags, and an absent flag means no.
             return match required {
+                _ if facts.genesis_program.is_some() => Err(GameError::UnsupportedMechanic(
+                    "authored minion data requires complete subtype metadata".to_owned(),
+                )),
                 "Demon" => Ok(facts.demon),
                 "Mortal" => Ok(facts.mortal),
                 "Undead" => Ok(facts.undead),

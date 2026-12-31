@@ -138,23 +138,23 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
     let effect = match &facts.effect {
         MagicEffect::Program(program) => return Some(Arc::clone(program)),
         MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps => {
-            let banish = |subtype: &str| Effect::Banish {
-                recipients: UnitSet::Query(UnitCohort {
-                    area: UnitArea::Location,
-                    kind: Some(super::UnitKind::Minion),
-                    controller: ControllerRelation::Any,
-                    relation: None,
-                    exclude_source: false,
-                    subtype: Some(
-                        crate::ability::SubtypeName::new(subtype).expect("short subtype name"),
-                    ),
-                }),
-            };
+            let subtype =
+                |name| Some(crate::ability::SubtypeName::new(name).expect("short subtype name"));
             return Some(ability_with_selection(
                 Some(SelectionSpec::Location {
                     relation: SpatialRelation::Measured(2),
                 }),
-                [banish("Demon"), banish("Undead")],
+                [Effect::Banish {
+                    recipients: UnitSet::Query(UnitCohort {
+                        area: UnitArea::Location,
+                        kind: Some(super::UnitKind::Minion),
+                        controller: ControllerRelation::Any,
+                        relation: None,
+                        exclude_source: false,
+                        subtype: subtype("Demon"),
+                        or_subtype: subtype("Undead"),
+                    }),
+                }],
             ));
         }
         MagicEffect::SummonTokenToAlliedMinionThenDrawSpell(token) => {
@@ -254,6 +254,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         relation: None,
                         exclude_source: false,
                         subtype: None,
+                        or_subtype: None,
                     }),
                 },
                 Effect::Draw {
@@ -314,6 +315,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 relation: None,
                 exclude_source: false,
                 subtype: None,
+                or_subtype: None,
             }),
             amount: crate::ability::Quantity::Fixed(1),
         },
@@ -325,6 +327,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 relation: None,
                 exclude_source: false,
                 subtype: None,
+                or_subtype: None,
             }),
             amount: crate::ability::Quantity::Fixed(u16::from(*amount)),
         },
@@ -353,6 +356,7 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
                     relation: None,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
                 }),
                 amount: crate::ability::Quantity::Fixed(2),
             }],
@@ -403,6 +407,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 relation: None,
                 exclude_source: true,
                 subtype: None,
+                or_subtype: None,
             }),
             amount: crate::ability::Quantity::Fixed(1),
         }]));
