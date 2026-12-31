@@ -321,12 +321,11 @@ fn rule_catalog_0076_area_damage_should_use_bearer_lethal_without_becoming_a_str
             && descriptor["targetLocation"]["cell"] == "C1"
     });
     let types = event_types(&blanketed);
-    assert_eq!(
-        types[..2],
-        ["area-damage-activated", "stealth-lost"],
-        "tapping for the ability reveals the source before anything is allocated"
-    );
-    assert_eq!(types[2..6], ["area-damage-allocated"; 4]);
+    assert_eq!(types[0], "area-damage-activated");
+    assert_eq!(types[1..5], ["area-damage-allocated"; 4]);
+    // October 2026 Codex, entry 8dc27cdf: the damage ends the source's Stealth, before any death.
+    let at = |wanted: &str| types.iter().position(|kind| *kind == wanted);
+    assert!(at("damage-dealt") < at("stealth-lost") && at("stealth-lost") < at("minion-died"));
     assert!(
         !types.iter().any(|event_type| event_type.contains("strike")),
         "area damage is not a strike, so nothing may strike back: {types:?}"
