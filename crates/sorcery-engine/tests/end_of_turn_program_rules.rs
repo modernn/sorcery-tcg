@@ -1,196 +1,19 @@
 //! Authored end-of-turn programs share one controller-ordered batch, declare their targets
 //! while ordering, and finish before end-phase cleanup. Every fixture definition is synthetic.
 
+#[path = "common/turn_programs.rs"]
+mod turn_programs;
+
 use serde_json::{Value, json};
-use sorcery_engine::canonical::{canonical_json, identity_hash};
-use sorcery_engine::checkpoint::{create_game_checkpoint, resume_game_checkpoint};
-use sorcery_engine::contract::{ActionRequest, Receipt};
+use sorcery_engine::canonical::canonical_json;
 use sorcery_engine::game::Game;
-use sorcery_engine::session::{Session, StepResult};
+use sorcery_engine::session::Session;
+use turn_programs::*;
 
 const PROGRAM: &str = "atEndOfControllerTurnProgram";
 
-fn minion(extra: &Value) -> Value {
-    let mut card = json!({"cardType":"minion", "attack":1, "defense":3, "manaCost":0,
-        "thresholds":{"air":0,"earth":0,"fire":0,"water":0}, "summonToAnySite":true});
-    for (key, value) in extra.as_object().unwrap() {
-        card[key] = value.clone();
-    }
-    card
-}
-
 fn programmed(effects: &Value) -> Value {
     minion(&json!({ PROGRAM: { "effects": effects } }))
-}
-
-fn others_here(op: &str) -> Value {
-    json!({"op":op, "recipients":{"query":{"area":"source","excludeSource":true}}})
-}
-
-fn damage_others_here(amount: u8) -> Value {
-    let mut effect = others_here("damage");
-    effect["amount"] = json!(amount);
-    effect
-}
-
-fn draw_spell() -> Value {
-    json!({"op":"draw","zone":"spellbook","count":1})
-}
-
-/// `north` names the three opening spells; `cards` defines every nonstandard card.
-fn manifest(seed: u32, north: &[&str; 3], cards: &Value) -> String {
-    let mut all = json!({
-        "avatar":{"cardType":"avatar","attack":1,"defense":1,"life":20,"drawSpell":false},
-        "site":{"cardType":"site","elements":["earth"]},
-        "plain":minion(&json!({})),
-    });
-    for (id, card) in cards.as_object().unwrap() {
-        all[id] = card.clone();
-    }
-    let mut value = json!({
-        "schemaVersion":1, "engineVersion":"sorcery-core-v1", "firstSeat":"north", "seed":seed,
-        "authority":{"mode":"synthetic","revisionId":"synthetic-end-of-turn-program-v1",
-            "contentHash":identity_hash(&json!({"fixture":"end-of-turn-program"})).unwrap()},
-        "cards":all,
-        "decks":{
-            "north":{"avatar":"avatar","atlas":vec!["site";12],
-                "spellbook":[north[0],north[1],north[2],north[0],north[1],north[2]]},
-            "south":{"avatar":"avatar","atlas":vec!["site";12],"spellbook":vec!["plain";12]}
-        }
-    });
-    value["manifestId"] = json!(identity_hash(&value).unwrap());
-    canonical_json(&value).unwrap()
-}
-
-fn state(session: &Session) -> Value {
-    session.replay_value().unwrap()["state"].clone()
-}
-
-fn find(session: &Session, predicate: impl Fn(&Value) -> bool) -> (Value, ActionRequest) {
-    let action = session
-        .legal_actions()
-        .unwrap()
-        .into_iter()
-        .find(|action| predicate(&action.descriptor))
-        .expect("expected engine-issued action");
-    (
-        action.descriptor,
-        ActionRequest {
-            action_id: action.action_id.to_string(),
-            seat: action.seat,
-            state_version: action.state_version,
-        },
-    )
-}
-
-fn act(session: &mut Session, predicate: impl Fn(&Value) -> bool) -> (Value, Receipt) {
-    let (descriptor, request) = find(session, predicate);
-    let StepResult::Accepted(receipt) = session.step(request).unwrap() else {
-        panic!("issued action rejected");
-    };
-    (descriptor, receipt)
-}
-
-fn end_turn(session: &mut Session) -> Receipt {
-    act(session, |d| d["kind"] == "end-turn").1
-}
-
-/// Steps an action that must reach an unresolved rules question.
-fn unsupported(session: &mut Session, predicate: impl Fn(&Value) -> bool, expected: &str) {
-    let (_, request) = find(session, predicate);
-    let error = session
-        .step(request)
-        .expect_err("unresolved timing must fail closed")
-        .to_string();
-    assert!(error.contains(expected), "{error}");
-}
-
-fn checkpoint(session: &mut Session) {
-    let before = session.replay_value().unwrap();
-    *session = resume_game_checkpoint(&create_game_checkpoint(session).unwrap()).unwrap();
-    assert_eq!(before, session.replay_value().unwrap());
-    assert!(session.verify_replay().unwrap());
-}
-
-fn unit(session: &Session, id: &Value) -> Option<Value> {
-    state(session)["realm"]["units"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|unit| unit["instanceId"] == *id)
-        .cloned()
-}
-
-fn types(receipt: &Receipt) -> Vec<&str> {
-    receipt
-        .events
-        .iter()
-        .map(|event| event.event_type.as_str())
-        .collect()
-}
-
-fn position(receipt: &Receipt, event_type: &str) -> usize {
-    types(receipt)
-        .iter()
-        .position(|kind| *kind == event_type)
-        .unwrap_or_else(|| panic!("missing {event_type} in {:?}", types(receipt)))
-}
-
-/// Starts north's first turn with the three named spells in hand and a site at C4.
-fn opened(north: &[&str; 3], cards: &Value) -> Session {
-    let mut wanted = north.to_vec();
-    wanted.sort_unstable();
-    let mut session = (1..=256)
-        .find_map(|seed| {
-            let session = Session::new(&manifest(seed, north, cards)).unwrap();
-            let current = state(&session);
-            let mut hand: Vec<_> = current["players"]["north"]["hand"]["spellbook"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|card| card["cardId"].as_str().unwrap().to_owned())
-                .collect();
-            hand.sort_unstable();
-            (hand == wanted).then_some(session)
-        })
-        .expect("bounded seed with the named opening hand");
-    for _ in 0..2 {
-        act(&mut session, |d| {
-            d["kind"] == "mulligan"
-                && d["atlasOrder"] == json!([])
-                && d["spellbookOrder"] == json!([])
-        });
-    }
-    act(&mut session, |d| {
-        d["kind"] == "play-site" && d["cell"] == "C4"
-    });
-    session
-}
-
-fn summon(session: &mut Session, card_id: &str) -> Value {
-    act(session, |d| {
-        d["kind"] == "summon-minion" && d["cardId"] == card_id && d["cell"] == "C4"
-    })
-    .0["cardInstanceId"]
-        .clone()
-}
-
-fn order_first(session: &mut Session, id: &Value) -> Receipt {
-    act(session, |d| {
-        d["kind"] == "order-triggers" && d["sourceInstanceId"] == *id
-    })
-    .1
-}
-
-fn sources(receipt: &Receipt, event_type: &str) -> Vec<Value> {
-    let mut ids: Vec<Value> = receipt
-        .events
-        .iter()
-        .filter(|event| event.event_type == event_type)
-        .map(|event| event.payload["sourceInstanceId"].clone())
-        .collect();
-    ids.dedup();
-    ids
 }
 
 #[test]
@@ -260,6 +83,11 @@ fn controller_orders_programs_and_the_second_waits_for_deathrites() {
         assert!(!types(&receipt).contains(&"turn-ended"));
         assert_eq!(state(&session)["phase"], "trigger-order");
         assert_eq!(state(&session)["decisionSeat"], "north");
+        // Saved games hash this shape, so it must not change without a version bump.
+        let window = state(&session)["endTurnPrograms"].clone();
+        assert_eq!(window["batched"], true);
+        assert_eq!(window["sources"].as_array().unwrap().len(), 2);
+        assert_eq!(window.as_object().unwrap().len(), 2);
         checkpoint(&mut session);
         let first = if reversed { &draw } else { &pulse };
         let receipt = order_first(&mut session, first);
@@ -602,11 +430,6 @@ fn deck_loss_inside_a_program_ends_the_game_without_a_turn_transition() {
     assert!(session.verify_replay().unwrap());
 }
 
-fn disable_others_here() -> Value {
-    json!({"op":"disable","duration":"until-your-next-turn",
-        "recipients":{"query":{"area":"source","excludeSource":true,"kind":"minion"}}})
-}
-
 #[test]
 fn disabled_source_does_not_trigger() {
     let mut disabler = minion(&json!({}));
@@ -664,10 +487,6 @@ fn trigger_gained_during_the_end_phase_fails_closed() {
             "gained during the end phase",
         );
     }
-}
-
-fn make_token() -> Value {
-    json!({"op":"summon-token","token":"token","count":1,"destination":"source"})
 }
 
 #[test]

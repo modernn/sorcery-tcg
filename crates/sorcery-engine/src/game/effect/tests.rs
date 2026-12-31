@@ -4414,6 +4414,7 @@ mod site_token_proofs {
                 AbilityEntry::Entry,
                 AbilityEntry::Activated,
                 AbilityEntry::EndOfControllerTurn,
+                AbilityEntry::StartOfControllerTurn,
             ] {
                 let mut game = fixture(seat);
                 let id = card_id(&game, "syn:single-site");
@@ -4426,6 +4427,9 @@ mod site_token_proofs {
                     AbilityEntry::Entry => abilities.entry = program,
                     AbilityEntry::Activated => abilities.activated = program,
                     AbilityEntry::EndOfControllerTurn => abilities.end_of_controller_turn = program,
+                    AbilityEntry::StartOfControllerTurn => {
+                        abilities.start_of_controller_turn = program;
+                    }
                     AbilityEntry::Deathrite => unreachable!("runs only inside a death chain"),
                 }
                 let mut f = frame(&game, seat, "syn:single-site");
