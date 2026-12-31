@@ -41,6 +41,14 @@ function distance(left: string, right: string): number {
   return Math.abs(column(left) - column(right)) + Math.abs(Number(left[1]) - Number(right[1]));
 }
 
+/** How many blank sites must provide each element, after north's named sites have given theirs. */
+function blankAffinity(scenario: Pick<Scenario, 'affinity' | 'realm'>, cards: Json): Readonly<Record<string, number>> {
+  const named = scenario.realm.filter(({ seat }) => seat === 'north').map(({ name }) => record(cards[name]))
+    .filter(({ cardType }) => cardType === 'site');
+  return Object.fromEntries(Object.entries(scenario.affinity).map(([element, count]) =>
+    [element, Math.max(0, (count ?? 0) - named.filter(({ elements }) => list(elements).includes(element)).length)]));
+}
+
 export function scenarioManifest(
   scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject'>,
   subject: Json | undefined,
@@ -79,7 +87,7 @@ export function scenarioManifest(
   // Give the first lands exactly the affinity asked for.
   const north = deck('north');
   const south = deck('south');
-  const ordered = Object.entries(scenario.affinity).map(([name, count]) => [name, count ?? 0] as const);
+  const ordered = Object.entries(blankAffinity(scenario, cards));
   for (let index = 0; index < lands; index += 1) {
     const elements = ordered.filter(([, count]) => index < count).map(([name]) => name);
     cards[`north-land-${index}`] = { cardType: 'site', elements };
@@ -106,6 +114,7 @@ export class Table {
   readonly client: RustSessionClient;
   readonly scenario: Scenario;
   private readonly names = new Map<string, string>();
+  private affinity: Readonly<Record<string, number>> = {};
   /** Where each site is. The engine asks for a site by its cell. */
   private readonly siteCells = new Map<string, string>();
   /** The last unit that moved. An attack is declared by it, and the engine doesn't say so again. */
@@ -123,6 +132,7 @@ export class Table {
   }
 
   async open(manifest: Json): Promise<void> {
+    this.affinity = blankAffinity(this.scenario, record(manifest.cards));
     await this.client.newSession(canonicalJson(manifest));
     this.learn(await this.state());
   }
@@ -375,8 +385,8 @@ export class Table {
       const { amount, kind } = record(item);
       return kind === 'movement' || kind === 'power' ? `${kind} ${String(amount)}` : String(kind);
     }).sort();
-    const known = new Set(['card', 'cardId', 'cell', 'controller', 'damage', 'deathDoorTurn', 'instanceId', 'lastInteractedTurn',
-      'life', 'location', 'owner', 'realmEntry', 'region', 'source', 'stealthed', 'summoningSickness', 'tapped', 'temporaryModifiers', 'warded']);
+    const known = new Set(['card', 'cardId', 'cell', 'controller', 'damage', 'deathDoorTurn', 'instanceId', 'lastActivatedTurn', 'lastInteractedTurn',
+      'life', 'location', 'owner', 'realmEntry', 'region', 'skipsNextUntap', 'source', 'stealthed', 'summoningSickness', 'tapped', 'temporaryModifiers', 'warded']);
     const named = (value: JsonValue): JsonValue => {
       if (typeof value === 'string') return this.names.get(value) ?? value;
       if (Array.isArray(value)) return value.map(named);
@@ -388,6 +398,7 @@ export class Table {
     return {
       ...Object.fromEntries(Object.entries(row).filter(([key]) => !known.has(key)).map(([key, value]) => [key, named(value)])),
       ...(granted.length > 0 ? { granted } : {}),
+      ...(row.skipsNextUntap === true ? { 'skips-next-untap': true } : {}),
     };
   }
 
@@ -397,7 +408,9 @@ export class Table {
     // A card tested at the end of the turn comes in last. Waiting a round would set it off during setup.
     const last = when.length > 0 && when.every(({ act }) => act === 'end-turn') && realm.some(({ name, seat }) => name === subject && seat === 'north')
       ? subject : undefined;
-    const richTotal = Math.max(0, ...Object.values(this.scenario.affinity).map((count) => count ?? 0));
+    const richTotal = Math.max(0, ...Object.values(this.affinity));
+    const blank = mana - realm.filter((entry) => entry.seat === 'north' && this.isSite(entry.name)).length;
+    if (richTotal > blank) throw new SetupError(`the board needs ${richTotal} more sites with an element, but has room for ${blank}`);
     const waiting = new Map(realm.map((entry) => [entry.name, entry]));
     let turns = 0;
     let busy = true;
@@ -486,9 +499,13 @@ export class Table {
       && /^north-land-/u.test(String(descriptor.cardId)) && !this.isAffinityLand(String(descriptor.cardId)));
   }
 
+  private isSite(name: string): boolean {
+    return record((this.scenario.cards[name] ?? {}) as Json).cardType === 'site';
+  }
+
   private isAffinityLand(name: string): boolean {
     const index = /^north-land-(\d+)$/u.exec(name)?.[1];
-    return index !== undefined && Number(index) < Math.max(0, ...Object.values(this.scenario.affinity).map((count) => count ?? 0));
+    return index !== undefined && Number(index) < Math.max(0, ...Object.values(this.affinity));
   }
 
   private setupAction(
@@ -507,7 +524,7 @@ export class Table {
     if (named) return named;
     const lands = plays.filter(({ descriptor }) => descriptor.kind === 'play-site'
       && String(descriptor.cardId).startsWith(`${seat}-land-`));
-    const isSite = (name: string): boolean => record((this.scenario.cards[name] ?? {}) as Json).cardType === 'site';
+    const isSite = (name: string): boolean => this.isSite(name);
     const open = [...waiting.values()].filter((entry) => entry.seat === seat);
     // South stays off every cell north needs, including those whose minion is already there.
     const north = seat === 'south' ? this.scenario.realm.filter((entry) => entry.seat === 'north').map(({ at }) => at) : [];
@@ -527,10 +544,10 @@ export class Table {
       return goal * 100 + (seat === 'north' && !this.isAffinityLand(String(action.descriptor.cardId)) ? 1 : 0);
     };
     const choices = lands.filter(({ descriptor }) => !reserved.has(String(descriptor.cell)));
-    const affinityLeft = seat === 'north' && Object.values(this.scenario.affinity).some((count) => (count ?? 0) > 0);
+    const affinityLeft = seat === 'north' && Object.values(this.affinity).some((count) => count > 0);
     const plain = choices.filter(({ descriptor }) => !this.isAffinityLand(String(descriptor.cardId)));
     const rich = choices.filter(({ descriptor }) => this.isAffinityLand(String(descriptor.cardId)));
-    const richTotal = Math.max(0, ...Object.values(this.scenario.affinity).map((count) => count ?? 0));
+    const richTotal = Math.max(0, ...Object.values(this.affinity));
     // Only as many plain lands as leave room for every affinity land.
     const pool = !affinityLeft ? choices : rich.length > 0 ? rich
       : budget > richTotal - richPlaced ? plain : [];

@@ -239,6 +239,21 @@ describe('card checks against the engine', () => {
     assert.deepEqual([result.status, result.problems], ['pass', []]);
   });
 
+  it('should count named sites towards affinity', async () => {
+    const lake = { cardType: 'site', elements: ['water'] };
+    const board = { cards: { lake, pond: lake }, realm: [{ name: 'lake', seat: 'north', at: 'C4' }, { name: 'pond', seat: 'north', at: 'C3' }] };
+    // Two of three sites give water, so three water is one too many.
+    const spellFor = (water: number): Json => ({ cardType: 'magic', manaCost: 0, thresholds: { ...NONE, water }, effectProgram: { effects: [{ op: 'draw-card' }] } });
+    const cast = [{ act: 'play', card: 'subject' }];
+    for (const [water, moves] of [[2, { offers: cast }], [3, { refuses: cast }]] as const) {
+      const result = await runScenario(client, scene({ ...board, mana: 3, affinity: { water: 2 }, hand: ['subject'], ...moves }), spellFor(water));
+      assert.deepEqual([result.status, result.problems], ['pass', []]);
+    }
+    const full = await runScenario(client, scene({ ...board, mana: 2, affinity: { fire: 1 }, hand: ['subject'], offers: cast }), spellFor(0));
+    assert.equal(full.status, 'not-checked');
+    assert.match(full.problems.join(), /room for 0/u);
+  });
+
   it('should call missing or refused engine data unsupported', async () => {
     assert.equal((await checkCard(start, spell, templates, undefined)).status, 'unsupported');
     assert.equal((await checkCard(start, spell, templates, { ...spark(2), inventedRule: true })).status, 'unsupported');
