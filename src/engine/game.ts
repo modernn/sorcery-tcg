@@ -631,6 +631,7 @@ export type GameCardDefinition =
     minionsHereGainVoidwalkUntilLeavingVoid?: true;
     ordinary?: true;
     ordinaryMinionManaDiscount?: 1;
+    playProgram?: Readonly<{ allow: readonly [Readonly<{ at: 'realm-corner' }>] }>;
     preventsUnitsWithPowerAtLeastFromEntering?: number;
     rangedUnitsHereRangeBonus?: 1;
     sacrificeToDestroyNearbySite?: true;
@@ -1897,7 +1898,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
     genesisReorderNextSpells
-    isTower ordinary ordinaryMinionManaDiscount rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
+    isTower ordinary ordinaryMinionManaDiscount playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
@@ -2012,6 +2013,24 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
 }
 
 /** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
+function validatePlayProgram(program: unknown, path: string): void {
+  const onlyField = (value: unknown, field: string, at: string): unknown => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new RangeError(`${at} must be an object`);
+    }
+    const unknownField = Object.keys(value).find((key) => key !== field);
+    if (unknownField) throw new RangeError(`${at}.${unknownField} is unsupported`);
+    return (value as Record<string, unknown>)[field];
+  };
+  const allow = onlyField(program, 'allow', path);
+  if (!Array.isArray(allow) || allow.length !== 1) {
+    throw new RangeError(`${path}.allow must contain exactly one permission`);
+  }
+  if (onlyField(allow[0], 'at', `${path}.allow[0]`) !== 'realm-corner') {
+    throw new RangeError(`${path}.allow[0].at must be realm-corner`);
+  }
+}
+
 function validateStaticProgram(program: unknown, path: string): asserts program is StaticProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
@@ -2530,6 +2549,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       && card.siteEntryEffect !== 'grantStealthToEnteringMinion') {
       throw new RangeError(`${path}.siteEntryEffect is unsupported`);
     }
+    if (card.playProgram !== undefined) validatePlayProgram(card.playProgram, `${path}.playProgram`);
     if (card.siteEntryUsage !== undefined && card.siteEntryUsage !== 'firstEntry') {
       throw new RangeError(`${path}.siteEntryUsage is unsupported`);
     }
@@ -4095,6 +4115,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.sacrificeToDestroyNearbySite === true
               ? { sacrificeToDestroyNearbySite: true as const }
+              : {}),
+            ...(card.playProgram !== undefined
+              ? { playProgram: structuredClone(card.playProgram) }
               : {}),
             ...(card.siteEntryEffect === 'grantStealthToEnteringMinion'
               ? { siteEntryEffect: card.siteEntryEffect }

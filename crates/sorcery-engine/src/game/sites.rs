@@ -371,9 +371,6 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        if !self.legal_site_cells(seat).contains(&cell) {
-            return Err(GameError::IllegalAction);
-        }
         let hand_index = self.position.players[player_index]
             .hand_atlas
             .iter()
@@ -389,6 +386,9 @@ impl Game {
         else {
             return Err(GameError::IllegalAction);
         };
+        if !self.legal_site_cells(seat, &facts).contains(&cell) {
+            return Err(GameError::IllegalAction);
+        }
         if extra_site_play
             .as_ref()
             .is_some_and(|pending| facts.elements.contains(Element::Water) != pending.water)

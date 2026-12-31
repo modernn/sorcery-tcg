@@ -154,6 +154,11 @@ impl Cell {
         self.file() == 0 || self.file() == LAST_FILE
     }
 
+    /// Whether this cell is one of the four corners of the realm.
+    pub(crate) const fn is_realm_corner(self) -> bool {
+        self.in_outer_file() && (self.rank() == 0 || self.rank() == LAST_RANK)
+    }
+
     /// Returns the non-wrapping Manhattan distance between two cells.
     #[must_use]
     pub const fn manhattan_distance(self, other: Self) -> u8 {

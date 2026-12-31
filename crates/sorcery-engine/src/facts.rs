@@ -227,6 +227,8 @@ pub struct SiteFacts {
     pub minions_here_gain_voidwalk_until_leaving_void: bool,
     pub ordinary: bool,
     pub ordinary_minion_mana_discount: bool,
+    /// This card may also be played at an empty corner of the realm.
+    pub playable_at_realm_corner: bool,
     pub prevents_units_with_power_at_least_from_entering: Option<u8>,
     pub ranged_units_here_range_bonus: bool,
     pub sacrifice_to_destroy_nearby_site: bool,
@@ -1027,6 +1029,7 @@ const SITE_FIELDS: &[&str] = &[
     "minionsHereGainVoidwalkUntilLeavingVoid",
     "ordinary",
     "ordinaryMinionManaDiscount",
+    "playProgram",
     "preventsUnitsWithPowerAtLeastFromEntering",
     "rangedUnitsHereRangeBonus",
     "sacrificeToDestroyNearbySite",
@@ -1454,6 +1457,34 @@ fn parse_site_affinity(
     clippy::too_many_lines,
     reason = "the site effect list intentionally mirrors the fail-closed Site contract"
 )]
+/// Extra places a site may be played, read from the card while it is in hand. The only one
+/// is `{"allow":[{"at":"realm-corner"}]}`.
+fn parse_play_program(card: &Map<String, Value>, path: &str) -> Result<bool, FactError> {
+    let Some(value) = card.get("playProgram") else {
+        return Ok(false);
+    };
+    let path = format!("{path}.playProgram");
+    let program = object(value, &path)?;
+    reject_unknown(program, &["allow"], &path)?;
+    let Some([permission]) = program
+        .get("allow")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return Err(FactError::new(
+            format!("{path}.allow"),
+            "must contain exactly one permission",
+        ));
+    };
+    let path = format!("{path}.allow[0]");
+    let permission = object(permission, &path)?;
+    reject_unknown(permission, &["at"], &path)?;
+    if permission.get("at").and_then(Value::as_str) != Some("realm-corner") {
+        return Err(FactError::new(format!("{path}.at"), "must be realm-corner"));
+    }
+    Ok(true)
+}
+
 fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, FactError> {
     reject_unknown(object, SITE_FIELDS, path)?;
     let elements = parse_elements(object, path)?;
@@ -1562,6 +1593,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
             1,
             path,
         )?,
+        playable_at_realm_corner: parse_play_program(object, path)?,
         prevents_units_with_power_at_least_from_entering: optional_bounded_integer(
             object,
             "preventsUnitsWithPowerAtLeastFromEntering",
