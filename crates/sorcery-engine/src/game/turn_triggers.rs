@@ -524,8 +524,7 @@ impl Game {
                     profile.power,
                 )
                 && destination_cells
-                    .is_none_or(|cells| self.square_allows_power_entry(cells, profile.power))
-                && self.unit_entry_allowed(from, destination, profile));
+                    .is_none_or(|cells| self.square_allows_power_entry(cells, profile.power)));
         if legal && !stays {
             self.move_minion_to(source_instance_id, destination, destination_cells, outcomes)?;
             outcomes.push("unit-teleported", || {
@@ -1067,7 +1066,7 @@ impl Game {
             .cells
             .iter()
             .copied()
-            .filter(|cell| self.position.sites[cell.index()].is_some())
+            .filter(|cell| self.surface_location_exists(*cell))
             .collect();
         let mut candidates = Vec::new();
         for target_seat in [Seat::North, Seat::South] {

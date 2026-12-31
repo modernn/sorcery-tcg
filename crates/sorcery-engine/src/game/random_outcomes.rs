@@ -212,10 +212,7 @@ impl Game {
         Cell::ALL
             .into_iter()
             .filter_map(|cell| {
-                if self.position.rubble[cell.index()].is_some() {
-                    return None;
-                }
-                let region = if self.position.sites[cell.index()].is_some() {
+                let region = if self.surface_location_exists(cell) {
                     Region::Surface
                 } else {
                     Region::Void
@@ -261,14 +258,10 @@ impl Game {
         &self,
         cells: SquareArea,
     ) -> Option<(IdentityHash, RandomSiteOrVoidDestination)> {
-        let all_void = cells.iter().all(|cell| {
-            self.position.sites[cell.index()].is_none()
-                && self.position.rubble[cell.index()].is_none()
-        });
-        let all_surface = cells.iter().all(|cell| {
-            self.position.sites[cell.index()].is_some()
-                && self.position.rubble[cell.index()].is_none()
-        });
+        let all_void = cells
+            .iter()
+            .all(|cell| !self.surface_location_exists(*cell));
+        let all_surface = cells.iter().all(|cell| self.surface_location_exists(*cell));
         if !all_void && !all_surface {
             return None;
         }

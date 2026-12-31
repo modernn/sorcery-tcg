@@ -658,7 +658,6 @@ impl Game {
             let cells: BTreeSet<Cell> = std::iter::once(cell)
                 .chain(cell.bordering(false))
                 .chain(cell.diagonals(false))
-                .filter(|nearby| self.position.sites[nearby.index()].is_some())
                 .collect();
             self.position.immobile_areas.push(ImmobileArea {
                 cells,
