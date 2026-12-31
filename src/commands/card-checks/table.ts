@@ -455,13 +455,15 @@ export class Table {
       }
     }
     const realm = record(state.realm);
+    // The full state lists floods apart from the sites they are on.
+    const flooded = new Set(list(state.siteFloods).map((flood) => record(record(record(flood).site).reference).instanceId));
     for (const [zone, value] of Object.entries(realm)) {
       if (zone === 'sites') {
         for (const [cell, site] of Object.entries(record(value))) {
           const row = record(site);
           const name = row.rubble === true ? 'rubble' : String(row.cardId);
           if (this.entities.has(name)) {
-            put(name, { zone: 'realm', at: cell, controller: row.controller ?? null, flooded: list(row.floods).length > 0, ...this.extras(row) });
+            put(name, { zone: 'realm', at: cell, controller: row.controller ?? null, flooded: flooded.has(row.instanceId ?? null), ...this.extras(row) });
           }
           else if (!/-land-\d+$/u.test(name)) others.push(`${name}@${cell}`);
         }

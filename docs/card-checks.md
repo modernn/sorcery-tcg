@@ -68,8 +68,8 @@ because an unlisted change fails the check.
 
 - A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`, `banished`), `.at`, `.region`,
   `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`, and `.granted` for what it has been given for a time, sorted,
-  such as `["airborne", "movement 1"]`. `.skips-next-untap` is `true` while a unit owes one. `.flooded` says whether an ability has
-  flooded a named site. The engine doesn't show it for a flood that comes from an aura or a minion, so check that by what the site then allows. When a card changes zone, list only the zone.
+  such as `["airborne", "movement 1"]`. `.skips-next-untap` is `true` while a unit owes one. `.flooded` says whether an ability or a
+  spell has flooded a named site, also one that already has water. The engine doesn't show it for a flood that comes from an aura or a minion, so check that by what the site then allows. When a card changes zone, list only the zone.
 - An aura's `.at` is its cell, or a sorted list of cells when it lies on several. An aura that acts by itself every turn is
   cast from the hand, not placed in `realm`, where it would already act during setup. Where it has been isn't shown.
 - A player: `north.life`, `.mana`, `.hand-spells`, `.hand-sites`, `.spellbook`, `.atlas`,

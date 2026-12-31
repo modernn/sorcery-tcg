@@ -394,6 +394,24 @@ describe('card checks against the engine', () => {
     assert.deepEqual([result.status, result.problems], ['pass', []]);
   });
 
+  it('should show which named sites a spell flooded', async () => {
+    const tide: Json = { cardType: 'magic', elements: [], manaCost: 1, thresholds: NONE, effectProgram: {
+      effects: [{ op: 'flood-sites', sites: { query: { area: 'realm', controller: 'any', adjacentTo: 'water' } }, duration: 'this-turn' }],
+    } };
+    const board = (then: Json) => scene({
+      mana: 4, hand: ['subject'],
+      cards: { lake: { cardType: 'site', elements: ['water'] }, shore: { cardType: 'site', elements: [] }, inland: { cardType: 'site', elements: [] } },
+      realm: [{ name: 'lake', seat: 'north', at: 'A4' }, { name: 'shore', seat: 'north', at: 'B4' }, { name: 'inland', seat: 'north', at: 'D4' }],
+      when: [{ act: 'play', card: 'subject' }],
+      then: { 'north.mana': { by: -1 }, 'north.hand-spells': { by: -1 }, 'north.cemetery': { by: 1 }, 'subject.zone': { to: 'cemetery' }, ...then },
+    });
+    const right = await runScenario(client, board({ 'lake.flooded': { to: true }, 'shore.flooded': { to: true } }), tide);
+    assert.deepEqual([right.status, right.problems], ['pass', []]);
+    const missed = await runScenario(client, board({}), tide);
+    assert.equal(missed.status, 'fail');
+    assert.match(missed.problems.join(), /shore\.flooded/u);
+  });
+
   it('should leave cards to draw for a check over several turns', async () => {
     const result = await runScenario(client, scene({
       mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],
