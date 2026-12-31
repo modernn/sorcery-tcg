@@ -87,6 +87,9 @@ impl Game {
                 if let (MagicEffect::DamageRandomUnitAtLocation(_), Some(location)) =
                     (&facts.effect, target_location)
                 {
+                    if self.location_ward_stops(*location, seat) {
+                        return None;
+                    }
                     let candidates = self
                         .units_at_location(*location)
                         .into_iter()
@@ -174,6 +177,9 @@ impl Game {
                 source_instance_id,
                 target_location,
             } => {
+                if self.location_ward_stops(*target_location, seat) {
+                    return None;
+                }
                 let candidates = self
                     .random_unit_candidates_at_location(*target_location, Some(source_instance_id))
                     .into_iter()

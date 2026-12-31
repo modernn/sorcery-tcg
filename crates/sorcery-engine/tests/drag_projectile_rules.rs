@@ -1064,7 +1064,7 @@ fn a_hook_leaves_an_enemy_covering_the_shooters_square_in_place_and_may_fight_it
         assert_eq!(event_types(&receipt).contains(&"fight-started"), fights);
         let after = state(&session);
         let giant = unit_by_card(&after, "south-giant");
-        assert_eq!(giant["cells"], before["cells"]);
+        assert_eq!(giant["occupiedCells"], before["occupiedCells"]);
         assert_eq!(giant["location"], before["location"]);
         assert_eq!(giant["damage"], if fights { 5 } else { 0 });
         assert_exact_replay(&session);

@@ -2406,7 +2406,6 @@ impl Game {
             return Err(GameError::IllegalAction);
         };
         if !self.minion_is_ranged(shooter, facts)
-            || !matches!(shooter.region, Region::Surface | Region::Void)
             || movement
                 && (!facts.may_ranged_strike_once_during_basic_movement
                     || self.minion_abilities_lost(shooter))
@@ -2431,6 +2430,9 @@ impl Game {
 
     /// One or two cardinal steps: a range-bonus site under any occupied cell grants the longer shot.
     pub(super) fn ranged_projectile_range(&self, shooter: &UnitPosition) -> usize {
+        if shooter.region != Region::Surface {
+            return 1;
+        }
         if Self::unit_occupied_cells(shooter).iter().any(|cell| {
             self.position.sites[cell.index()]
                 .as_ref()

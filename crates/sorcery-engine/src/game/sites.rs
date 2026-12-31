@@ -1144,27 +1144,36 @@ impl Game {
                 "sourceInstanceId": source_site_instance_id,
             })
         });
-        outcomes.push(
-            if target_protected {
-                "site-destruction-prevented"
-            } else {
-                "site-destroyed"
-            },
-            || {
-                let mut payload = json!({
-                    "cell": target_cell,
-                    "instanceId": target_site_instance_id,
-                    "sourceInstanceId": source_site_instance_id,
-                });
-                if let Some(target) = &target_site {
-                    payload["owner"] = json!(target.card.owner);
-                }
-                payload
-            },
-        );
+        // The sacrifice is already paid when a Ward stops the destruction. Any Ward does, whoever
+        // controls the site, but nothing protects the site being sacrificed.
+        let target_warded = !target_protected
+            && source_cell != target_cell
+            && target_site.is_some()
+            && self.consume_site_ward(target_cell, target_site_instance_id, outcomes)?;
+        if !target_warded {
+            outcomes.push(
+                if target_protected {
+                    "site-destruction-prevented"
+                } else {
+                    "site-destroyed"
+                },
+                || {
+                    let mut payload = json!({
+                        "cell": target_cell,
+                        "instanceId": target_site_instance_id,
+                        "sourceInstanceId": source_site_instance_id,
+                    });
+                    if let Some(target) = &target_site {
+                        payload["owner"] = json!(target.card.owner);
+                    }
+                    payload
+                },
+            );
+        }
 
         let mut destroyed = vec![(source_cell, source)];
         if !target_protected
+            && !target_warded
             && let Some(target) = target_site
             && !destroyed
                 .iter()
