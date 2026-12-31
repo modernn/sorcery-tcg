@@ -35,6 +35,12 @@ fn minion() -> Value {
     })
 }
 
+fn charging_minion() -> Value {
+    let mut value = minion();
+    value["charge"] = json!(true);
+    value
+}
+
 fn manifest(seed: u32) -> String {
     let mut value = json!({
         "authority": {
@@ -49,7 +55,7 @@ fn manifest(seed: u32) -> String {
             "north-site": site(json!({})),
             "north-trap": site(json!({ "genesisImmobilizeNearbyUntilNextTurn": true })),
             "south-avatar": avatar(),
-            "south-minion": minion(),
+            "south-minion": charging_minion(),
             "south-site": site(json!({})),
         },
         "decks": {
@@ -234,7 +240,7 @@ fn rule_catalog_0063_site_genesis_should_immobilize_nearby_units_until_its_contr
     assert_eq!(
         immobile_areas(&session),
         json!([{
-            "cells": ["B3", "C2", "C3", "C4"],
+            "cells": ["A2", "A3", "A4", "B2", "B3", "B4", "C2", "C3", "C4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": trap,
         }])
@@ -253,6 +259,10 @@ fn rule_catalog_0063_site_genesis_should_immobilize_nearby_units_until_its_contr
         "the area must survive into the immobilized opponent's turn"
     );
     assert!(!can_relocate(&session, &south_minion));
+    // A site that arrives nearby later is covered too.
+    play_site(&mut session, "south-site", "B2");
+    let late_minion = summon(&mut session, "south-minion", "B2");
+    assert!(!can_relocate(&session, &late_minion));
     end_turn(&mut session);
 
     draw_atlas(&mut session);

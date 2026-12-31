@@ -442,8 +442,8 @@ fn site_entry_power_threshold_still_uses_destination_prospective_power() {
         "cast power is two despite attack four"
     );
     assert!(
-        !offers(&session, "cast-split", "C1"),
-        "destination entry power still blocks the high-attack split-power minion"
+        offers(&session, "cast-split", "C1"),
+        "a site compares average power too, so attack four alone does not block"
     );
     assert!(
         offers(&session, "cast-two", "C1"),

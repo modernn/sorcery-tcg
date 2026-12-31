@@ -38,7 +38,7 @@ fn minion(attack: u8, extra: Value) -> Value {
         "attack": attack,
         "cardType": "minion",
         "charge": true,
-        "defense": 2,
+        "defense": attack,
         "manaCost": 0,
         "thresholds": { "air": 0, "earth": 0, "fire": 0, "water": 0 },
     });

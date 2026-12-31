@@ -97,6 +97,7 @@ fn cast_at_enemy_site(fact: &str, element: &str, ally_cell: &str, warded: bool) 
             && d["targetLocation"]["cell"] == "C1"
             && (d["ally"].is_null() || d["ally"]["instanceId"] == ally)
             && (d["target"].is_null() || d["target"]["instanceId"] == ally)
+            && d["drawZone"] != "atlas"
     });
     position(&receipt, "magic-resolved");
     checkpoint(&mut session);

@@ -143,7 +143,8 @@ unit in the realm, an Avatar, and a minion about to enter. A card cannot mix the
 `staticProgram`.
 
 `per` may also be `{"bodyOfWater": "source"}`: the water sites joined edge to edge with the
-source's own site, whoever controls them, flooded Rubble included, and zero off water. The
+source's own site, whoever controls them, flooded Rubble included, and zero off water. A site
+whose affinity a minion switches off is not water. The
 source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
 
 `{"op": "flood", "site": "source"}` makes the site or Rubble the source is on or under a water
@@ -334,3 +335,16 @@ to minions. Omitting `orNear` preserves existing program bytes and manifest iden
 seen. The split is public and may name an empty deck, whose draw then loses the game as usual.
 Two separate `draw-card` steps are a different card: the first is seen before the second is
 chosen. In a mixed split the player picks the order card by card, which is provisional.
+
+## Sites next to water
+
+`SiteDestinationQuery` can express `"adjacentTo": "water"`: current water sites and
+sites sharing an edge with them, including Rubble on either side. It reads current
+terrain once without spreading through matched land. Water ownership does not limit
+the neighbour check; the query's area and controller still limit its results. The same
+filter serves realm, near-avatar and near-source queries; near-source counts still skip
+Rubble as a match, though it can be the water next to one. No operation admits this
+filter yet; token destinations, counted amounts and continuous counts all refuse it
+at load. A later operation will be its first user. Omitting it preserves existing
+query bytes and identities. Only the word `water` is valid; null and unknown fields
+are refused.
