@@ -119,6 +119,21 @@ impl Game {
                 "Genesis trigger during marked minion work".to_owned(),
             ));
         }
+        // An ability that must target and has nobody to declare cannot be used at all.
+        triggers.retain(|trigger| {
+            self.declared_trigger_ability(trigger)
+                .is_none_or(|ability| {
+                    ability.optional_selection
+                        || !self
+                            .selection_choices(
+                                trigger.identity().controller,
+                                Some(&trigger.source().instance_id),
+                                (trigger.source().region, &trigger.source().cells),
+                                ability.selection,
+                            )
+                            .is_empty()
+                })
+        });
         if triggers.len() == 1 && !triggers[0].needs_declaration() {
             return self.continue_resolution(
                 ResolutionContinuation::Genesis(triggers.pop().expect("one trigger")),
@@ -281,8 +296,8 @@ impl Game {
                         .ok_or(GameError::IllegalAction)?;
                     for choice in self.selection_choices(
                         source.identity().controller,
-                        source.source().region,
-                        &source.source().cells,
+                        Some(&source.source().instance_id),
+                        (source.source().region, &source.source().cells),
                         ability.selection,
                     ) {
                         if let Some(location) = choice.target_location {
@@ -393,8 +408,8 @@ impl Game {
                 ))?;
         let choices = self.selection_choices(
             source.identity().controller,
-            source.source().region,
-            &source.source().cells,
+            Some(&source.source().instance_id),
+            (source.source().region, &source.source().cells),
             ability.selection,
         );
         let valid = target.is_some_and(|target| {
@@ -471,7 +486,12 @@ impl Game {
             .compiled_ability(frame.card_id, frame.entry)
             .and_then(|ability| ability.selection);
         if !self
-            .selection_choices(seat, frame.source.region, &frame.source.cells, selection)
+            .selection_choices(
+                seat,
+                Some(&frame.source.instance_id),
+                (frame.source.region, &frame.source.cells),
+                selection,
+            )
             .iter()
             .any(|choice| choice.target_location == Some(location))
         {

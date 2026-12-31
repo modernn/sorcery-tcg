@@ -1,8 +1,11 @@
 //! Shared spatial selection for ability declarations and resolution checks.
 
 use super::ability::{SelectionSpec, SpatialRelation};
+use crate::ability::TargetPower;
+
 use super::{
-    Cell, Game, GameError, Location, MagicChoice, Region, Seat, UnitKind, UnitQuery, UnitTarget,
+    Cell, Game, GameError, IdentityHash, Location, MagicChoice, Region, Seat, UnitKind, UnitQuery,
+    UnitTarget,
 };
 
 impl Game {
@@ -76,16 +79,46 @@ impl Game {
             .collect()
     }
 
+    /// Whether a target's power allows it now. Attack and defense count by their average, and a
+    /// source that is no unit has no power to be under.
+    pub(super) fn target_power_matches(
+        &self,
+        target: &UnitTarget,
+        power: Option<TargetPower>,
+        source: Option<&IdentityHash>,
+    ) -> bool {
+        let Some(TargetPower::LessThanSource) = power else {
+            return true;
+        };
+        let current = |instance_id: &IdentityHash| {
+            let unit = self
+                .position
+                .units
+                .iter()
+                .find(|unit| unit.card.instance_id == *instance_id)?;
+            Some(self.minion_damage_stats(unit).ok()?.1.current_power)
+        };
+        source
+            .and_then(current)
+            .zip(current(target.instance_id()))
+            .is_some_and(|(source, target)| target < source)
+    }
+
+    /// Every way to declare the selection for an ability whose source stands on `anchor`.
     pub(super) fn selection_choices(
         &self,
         seat: Seat,
-        region: Region,
-        anchor: &[Cell],
+        source: Option<&IdentityHash>,
+        (region, anchor): (Region, &[Cell]),
         selection: Option<SelectionSpec>,
     ) -> Vec<MagicChoice> {
         match selection {
             None => vec![MagicChoice::default()],
-            Some(SelectionSpec::Unit { kind, relation }) => self
+            Some(SelectionSpec::Unit {
+                kind,
+                relation,
+                power,
+            }) => self
                 .selected_units(
                     UnitQuery {
                         region: Some(region),
@@ -98,6 +131,7 @@ impl Game {
                     Some(seat),
                 )
                 .into_iter()
+                .filter(|target| self.target_power_matches(target, power, source))
                 .map(|target| MagicChoice {
                     target: Some(target),
                     ..MagicChoice::default()
@@ -129,6 +163,6 @@ impl Game {
         selection: Option<SelectionSpec>,
     ) -> Result<Vec<MagicChoice>, GameError> {
         let (origin, cells) = self.spellcaster_occupied_cells(seat, caster)?;
-        Ok(self.selection_choices(seat, origin.region, cells, selection))
+        Ok(self.selection_choices(seat, None, (origin.region, cells), selection))
     }
 }

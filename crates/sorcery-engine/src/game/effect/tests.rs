@@ -187,6 +187,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
             UnitSet::Target => Some(SelectionSpec::Unit {
                 kind: None,
                 relation: SpatialRelation::Anywhere,
+                power: None,
             }),
             UnitSet::Query(UnitCohort {
                 area: UnitArea::Location,
@@ -206,6 +207,8 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Mill { .. }
         | Effect::DrawCard
         | Effect::If { .. }
+        | Effect::May { .. }
+        | Effect::Teleport { .. }
         | Effect::BindUnitSet { .. }
         | Effect::ChooseLocation { .. }
         | Effect::ChooseSite { .. }
@@ -464,6 +467,7 @@ fn selection_is_revalidated_before_protection_but_not_after_an_effect_starts() {
     .selection = Some(SelectionSpec::Unit {
         kind: Some(super::super::UnitKind::Minion),
         relation: SpatialRelation::Nearby,
+        power: None,
     });
     let frame = game
         .effect_frame(
@@ -708,6 +712,7 @@ fn magic_moved_caster_with_spatial_selection_returns_explicit_unsupported_error(
     .selection = Some(SelectionSpec::Unit {
         kind: Some(super::super::UnitKind::Minion),
         relation: SpatialRelation::Nearby,
+        power: None,
     });
     let mut effect_source = source("moved-source", Seat::North, 0, None);
     effect_source.instance_id = magic_id.clone();
@@ -2158,11 +2163,12 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
     assert!(
         game.selection_choices(
             Seat::North,
-            Region::Surface,
-            &source.cells,
+            None,
+            (Region::Surface, &source.cells),
             Some(SelectionSpec::Unit {
                 kind: Some(UnitKind::Minion),
-                relation: SpatialRelation::Anywhere
+                relation: SpatialRelation::Anywhere,
+                power: None,
             })
         )
         .is_empty()

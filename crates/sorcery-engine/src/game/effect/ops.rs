@@ -2,8 +2,10 @@
 
 mod damage_grid;
 mod heal_units;
+mod may;
 mod projectile;
 mod strike;
+mod teleport;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};
 

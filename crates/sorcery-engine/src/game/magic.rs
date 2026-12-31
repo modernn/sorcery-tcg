@@ -2276,6 +2276,30 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if self.teleport_unit(
+            ally,
+            target_location,
+            destination_cells,
+            target_site_instance_id,
+            source_instance_id,
+            outcomes,
+        )? {
+            self.settle_region_occupancy(outcomes)?;
+            self.settle_static_power_deaths(outcomes)?;
+        }
+        Ok(())
+    }
+
+    /// Relocates one unit by teleport and says whether it moved. The caller settles the rest.
+    pub(super) fn teleport_unit(
+        &mut self,
+        ally: &UnitTarget,
+        target_location: Location,
+        destination_cells: Option<SquareArea>,
+        target_site_instance_id: Option<&IdentityHash>,
+        source_instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
         let from = self.unit_target_location(ally)?;
         let occupied = self.unit_target_occupied_cells(ally)?.to_vec();
         let destination = destination_cells.map_or(target_location, |cells| Location {
@@ -2291,7 +2315,7 @@ impl Game {
                 .zip(arrival.iter())
                 .all(|(left, right)| left == right);
         if stays {
-            return Ok(());
+            return Ok(false);
         }
         let to = self.move_unit_target_to(ally, destination, outcomes)?;
         let instance_id = ally.instance_id().clone();
@@ -2312,9 +2336,7 @@ impl Game {
             }
             payload
         });
-        self.settle_region_occupancy(outcomes)?;
-        self.settle_static_power_deaths(outcomes)?;
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn move_unit_target_to(

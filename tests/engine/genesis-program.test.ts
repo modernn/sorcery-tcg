@@ -143,3 +143,43 @@ test('deathrite programs cross the manifest boundary and Rust decides which oper
     await client.close();
   }
 });
+
+test('a weaker target, a teleport to the source and a may load only where Rust admits them', () => {
+  const selection = { kind: 'unit', power: 'less-than-source', relation: 'anywhere', unitKind: 'minion' };
+  const teleport = { op: 'teleport', recipients: 'target', destination: 'source' };
+  const may = { op: 'may', then: 1 };
+  const strike = { op: 'strike', striker: 'source', recipients: 'target' };
+  const effects = [teleport, may, strike];
+  const load = (program: unknown) => createGameManifest(input(program as Parameters<typeof input>[0]));
+  load({ effects, selection });
+  for (const program of [
+    { effects },
+    { effects, selection: { ...selection, unitKind: 'avatar' } },
+    { effects, selection: { ...selection, power: 'less' } },
+    { effects, selection: { ...selection, power: null } },
+    { effects: [strike], selection: { ...selection, unitKind: null } },
+    { effects: [strike], selection: { kind: 'location', power: 'less-than-source', relation: 'nearby' } },
+    { effects: [{ ...teleport, destination: 'target' }], selection },
+    { effects: [{ ...teleport, recipients: 'source' }], selection },
+    { effects: [teleport, { op: 'may', then: 0 }, strike], selection },
+    { effects: [teleport, { op: 'may', then: 2 }, strike], selection },
+    { effects: [teleport, { ...may, who: 'opponent' }, strike], selection },
+    { effects: [may, may, strike], selection },
+    { effects: [{ op: 'destroy', recipients: 'target' }, teleport], selection },
+  ]) {
+    assert.throws(() => load(program), RangeError, JSON.stringify(program));
+  }
+  const elsewhere = (card: object) => {
+    const manifest = load({ effects: [{ op: 'draw-card' }] });
+    const cards = { ...manifest.cards, 'north-spell-1': { manaCost: 0,
+      thresholds: { air: 0, earth: 0, fire: 0, water: 0 }, ...card } };
+    return createGameManifest({ authority, cards: cards as unknown as GameManifestInput['cards'],
+      decks: manifest.decks, firstSeat: 'north', seed: 77 });
+  };
+  const draw = { effects: [may, { op: 'draw-card' }] };
+  const minion = { attack: 1, cardType: 'minion', defense: 1 };
+  elsewhere({ ...minion, atEndOfControllerTurnProgram: draw });
+  assert.throws(() => elsewhere({ ...minion, deathriteProgram: draw }), RangeError);
+  assert.throws(() => elsewhere({ cardType: 'magic', effectProgram: draw }), RangeError);
+  assert.throws(() => elsewhere({ cardType: 'magic', effectProgram: { effects: [strike], selection } }), RangeError);
+});
