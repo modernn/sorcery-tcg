@@ -2491,6 +2491,12 @@ fn parse_deathrite_program(
                 | Effect::Damage { .. }
                 | Effect::Draw { .. }
                 | Effect::DrawCard
+                | Effect::Heal { .. }
+                | Effect::LoseLife {
+                    amount: Quantity::Fixed(_) | Quantity::Sites { .. },
+                    ..
+                }
+                | Effect::Mill { .. }
                 | Effect::Untap { .. }
         ) {
             return Err(error(format!(

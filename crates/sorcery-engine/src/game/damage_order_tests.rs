@@ -696,6 +696,7 @@ fn effect_magic_completes_once_after_ordered_damage_and_ordered_deathrites() {
         panic!("minion")
     };
     facts.deathrite_heal = Some(2);
+    game.recompile_deathrites();
     game.position.players[1].avatar.life = 10;
     let magic = id("effect-magic");
     let mut initial = Vec::new();

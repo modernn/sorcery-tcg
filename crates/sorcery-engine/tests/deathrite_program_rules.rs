@@ -415,12 +415,21 @@ fn authored_body_matches_the_legacy_fact_it_replaces() {
         json!({"deathriteDamageEachUnitHere":2}),
         json!({"deathriteDrawSite":true}),
         json!({"deathriteDrawSpells":true}),
+        json!({"deathriteHeal":2}),
+        json!({"deathriteMillSites":true}),
+        json!({"deathriteMillSpells":true}),
+        json!({"deathriteLoseLifePerNearbySiteControlled":1}),
     ];
     let authored = [
         json!([{"op":"damage","amount":2,"recipients":{"query":{
             "area":"source","excludeSource":true}}}]),
         json!([{"op":"draw","zone":"atlas","count":1}]),
         json!([{"op":"draw","zone":"spellbook","count":1}]),
+        json!([{"op":"heal","who":"controller","amount":2}]),
+        json!([{"op":"mill","who":"controller","zone":"atlas","count":1}]),
+        json!([{"op":"mill","who":"controller","zone":"spellbook","count":1}]),
+        json!([{"op":"lose-life","who":"each","amount":{"sites":{
+            "area":"near-source","controller":"allied"}}}]),
     ];
     for (legacy, effects) in legacy.iter().zip(&authored) {
         let run = |facts: &Value| {

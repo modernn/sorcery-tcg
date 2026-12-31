@@ -556,3 +556,38 @@ fn end_turn_deaths_keep_the_random_draw_of_the_aura_behind_them() {
         );
     }
 }
+
+/// Declining one Aura's move leads straight into the next Aura's random target.
+#[test]
+fn aura_move_receipt_keeps_the_next_auras_random_draw() {
+    let aura = spell(
+        "aura",
+        &json!({"atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep":3}),
+    );
+    scenario(
+        &[("body", minion(&json!({"defense":9}))), ("aura", aura)],
+        &["body", "aura", "aura", "aura"],
+        &["body", "body", "body"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            summon(session, "body", "C4")?;
+            for _ in 0..2 {
+                act(session, |d| {
+                    d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+                })?;
+            }
+            act(session, |d| d["kind"] == "end-turn")?;
+            let (_, events, draws) = act_with_draws(session, |d| {
+                d["kind"] == "resolve-end-turn-aura-move" && d["cells"].is_null()
+            })?;
+            assert_order(
+                &events,
+                &["aura-move-declined", "aura-end-turn-damage-allocated"],
+            );
+            assert_eq!(draws, ["aura_end_turn_random_unit_at_affected_sites"]);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

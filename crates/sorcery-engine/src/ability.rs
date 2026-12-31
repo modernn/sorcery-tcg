@@ -327,6 +327,11 @@ impl AbilityProgram {
     /// Whether any selector is measured from where the ability's source stands.
     pub(crate) fn uses_source_geometry(&self) -> bool {
         let anchored = |set: &UnitSet| matches!(set, UnitSet::Query(cohort) if cohort.area == UnitArea::Source);
+        let measured = |amount: &Quantity| match amount {
+            Quantity::Fixed(_) => false,
+            Quantity::Count { count } => count.area == UnitArea::Source,
+            Quantity::Sites { sites } => sites.area == SiteDestinationArea::NearSource,
+        };
         self.effects.iter().any(|effect| match effect {
             Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
@@ -338,14 +343,8 @@ impl AbilityProgram {
             Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
                 *destination == TokenDestination::Source
             }
-            Effect::Damage { recipients, amount } => {
-                anchored(recipients)
-                    || match amount {
-                        Quantity::Fixed(_) => false,
-                        Quantity::Count { count } => count.area == UnitArea::Source,
-                        Quantity::Sites { .. } => true,
-                    }
-            }
+            Effect::Damage { recipients, amount } => anchored(recipients) || measured(amount),
+            Effect::LoseLife { amount, .. } => measured(amount),
             Effect::Untap { recipients }
             | Effect::Tap { recipients }
             | Effect::Banish { recipients }
