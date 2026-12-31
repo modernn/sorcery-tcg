@@ -225,6 +225,11 @@ impl AbilityProgram {
                     validate_relation(relation)
                         .map_err(|error| format!("{path}.recipients.query.relation: {error}"))?;
                 }
+                if cohort.subtype.is_some() && cohort.kind != Some(UnitKind::Minion) {
+                    return Err(format!(
+                        "{path}.recipients query subtype requires minion kind"
+                    ));
+                }
                 if matches!(cohort.area, UnitArea::Location)
                     && !matches!(self.selection, Some(SelectionSpec::Location { .. }))
                 {
@@ -461,6 +466,61 @@ pub struct UnitCohort {
     /// Excludes the source unit from the result.
     #[serde(default)]
     pub exclude_source: bool,
+    /// Restricts the query to minions with this printed subtype, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<SubtypeName>,
+}
+
+/// A printed subtype name carried inline so that selectors stay `Copy`.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct SubtypeName {
+    bytes: [u8; Self::MAX_LEN],
+    len: u8,
+}
+
+impl SubtypeName {
+    /// The longest admitted subtype name, in bytes.
+    pub const MAX_LEN: usize = 32;
+
+    /// Admits a nonempty subtype name of at most [`Self::MAX_LEN`] bytes.
+    ///
+    /// # Errors
+    /// Returns the violated length bound.
+    pub fn new(name: &str) -> Result<Self, String> {
+        if name.is_empty() || name.len() > Self::MAX_LEN {
+            return Err(format!("subtype must be 1-{} bytes", Self::MAX_LEN));
+        }
+        let mut bytes = [0; Self::MAX_LEN];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        let len = u8::try_from(name.len()).map_err(|_| "subtype is too long".to_owned())?;
+        Ok(Self { bytes, len })
+    }
+
+    /// Returns the subtype name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)])
+            .expect("constructed from a valid string")
+    }
+}
+
+impl std::fmt::Debug for SubtypeName {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_str().fmt(formatter)
+    }
+}
+
+impl Serialize for SubtypeName {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for SubtypeName {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        Self::new(&name).map_err(serde::de::Error::custom)
+    }
 }
 
 /// A recipient cohort for an effect.
@@ -682,6 +742,23 @@ mod tests {
     }
 
     #[test]
+    fn cohort_subtype_requires_minion_kind_and_round_trips() {
+        let json = r#"{"effects":[{"op":"damage","amount":2,"recipients":{"query":{"area":{"realm":{"region":null}},"kind":"minion","controller":"any","excludeSource":false,"subtype":"Undead"}}}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(json).expect("subtype cohort");
+        program.validate().expect("valid program");
+        assert!(
+            serde_json::to_string(&program)
+                .expect("serialize")
+                .contains(r#""subtype":"Undead""#)
+        );
+        let any_kind = json.replace(r#""kind":"minion","#, "");
+        let program = serde_json::from_str::<AbilityProgram>(&any_kind).expect("parse");
+        assert!(program.validate().is_err());
+        assert!(SubtypeName::new("").is_err());
+        assert!(SubtypeName::new(&"x".repeat(33)).is_err());
+    }
+
+    #[test]
     fn tap_is_a_composable_operation() {
         let program = serde_json::from_str::<AbilityProgram>(
             r#"{"selection":{"kind":"unit","unitKind":"minion","relation":"anywhere"},"effects":[{"op":"tap","recipients":"target"},{"op":"draw-card"}]}"#,
@@ -853,6 +930,7 @@ mod tests {
                     controller: ControllerRelation::Any,
                     relation: None,
                     exclude_source: false,
+                    subtype: None,
                 }),
                 modifier: TemporaryModifierKind::Silence,
                 amount: 1,
@@ -900,6 +978,7 @@ mod tests {
             kind: Some(UnitKind::Minion),
             controller: ControllerRelation::Any,
             exclude_source: false,
+            subtype: None,
         };
         let damage = |id| Effect::Damage {
             recipients: UnitSet::Bound(id),
@@ -969,6 +1048,7 @@ mod tests {
             controller: ControllerRelation::Any,
             relation: None,
             exclude_source: false,
+            subtype: None,
         });
         let program = AbilityProgram {
             selection: None,
@@ -991,6 +1071,7 @@ mod tests {
             controller: ControllerRelation::Any,
             relation: None,
             exclude_source: false,
+            subtype: None,
         });
         let valid = AbilityProgram {
             selection: None,
@@ -1013,6 +1094,7 @@ mod tests {
                     kind: None,
                     controller: ControllerRelation::Any,
                     exclude_source: false,
+                    subtype: None,
                 }),
             };
             assert!(invalid.validate().is_err());
@@ -1044,6 +1126,7 @@ mod tests {
                     controller: ControllerRelation::Allied,
                     relation: None,
                     exclude_source: true,
+                    subtype: None,
                 }),
             }]
             .into_boxed_slice(),
