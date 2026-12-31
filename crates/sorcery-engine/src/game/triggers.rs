@@ -1,5 +1,6 @@
 //! Trigger ordering shares a kernel; an interrupted death chain retains its own cleanup barrier.
 
+use super::ability::AbilityProgram;
 use super::effect::{EffectFrame, EffectSource};
 use super::{
     AbilityEntry, ActionDescriptor, CardFacts, CardId, EngineRandomDraw, Game, GameError,
@@ -187,7 +188,20 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         match trigger {
-            GenesisTrigger::Compiled(frame) => self.run_effect_frame(frame, outcomes),
+            GenesisTrigger::Compiled(frame) => {
+                if self.settle_within_turn_programs(outcomes)? {
+                    return self.continue_resolution(
+                        ResolutionContinuation::Genesis(GenesisTrigger::Compiled(frame)),
+                        outcomes,
+                    );
+                }
+                if frame.entry == AbilityEntry::EndOfControllerTurn
+                    && (frame.declined() || !self.waiting_turn_trigger_resolves(&frame.source)?)
+                {
+                    return Ok(());
+                }
+                self.run_effect_frame(frame, outcomes)
+            }
             GenesisTrigger::ReturnArtifact { source, .. } => {
                 let reference = source.realm.as_ref().ok_or(GameError::IllegalAction)?;
                 if !self.realm_reference_exists(reference) {
@@ -254,7 +268,7 @@ impl Game {
             for source in sources {
                 if source.needs_declaration() {
                     let ability = self
-                        .compiled_ability(source.card_id(), AbilityEntry::Genesis)
+                        .declared_trigger_ability(source)
                         .ok_or(GameError::IllegalAction)?;
                     for choice in self.selection_choices(
                         source.identity().controller,
@@ -289,6 +303,16 @@ impl Game {
             }
         }
         Ok(())
+    }
+
+    fn declared_trigger_ability(
+        &self,
+        trigger: &GenesisTrigger,
+    ) -> Option<&std::sync::Arc<AbilityProgram>> {
+        match trigger {
+            GenesisTrigger::Compiled(frame) => self.compiled_ability(frame.card_id, frame.entry),
+            GenesisTrigger::ReturnArtifact { .. } | GenesisTrigger::Legacy { .. } => None,
+        }
     }
 
     fn push_trigger_order_action(
@@ -346,13 +370,11 @@ impl Game {
         if !source.needs_declaration() || source.identity().controller != seat {
             return Err(GameError::IllegalAction);
         }
-        let ability = self.rules.cards[usize::from(source.card_id().0)]
-            .abilities
-            .genesis
-            .as_ref()
-            .ok_or(GameError::UnsupportedMechanic(
-                "Genesis declaration requires a compiled ability".to_owned(),
-            ))?;
+        let ability =
+            self.declared_trigger_ability(source)
+                .ok_or(GameError::UnsupportedMechanic(
+                    "trigger declaration requires a compiled ability".to_owned(),
+                ))?;
         let choices = self.selection_choices(
             source.identity().controller,
             source.source().region,
@@ -453,7 +475,11 @@ impl Game {
     pub(super) fn genesis_trigger_value(&self, trigger: &GenesisTrigger) -> Value {
         match trigger {
             GenesisTrigger::Compiled(frame) => {
-                json!({"kind":"genesis", "frame":self.effect_frame_value(frame)})
+                let kind = match frame.entry {
+                    AbilityEntry::EndOfControllerTurn => "end-turn",
+                    _ => "genesis",
+                };
+                json!({"kind":kind, "frame":self.effect_frame_value(frame)})
             }
             GenesisTrigger::ReturnArtifact { card_id, source } => json!({
                 "kind":"after-turn-artifact-return",

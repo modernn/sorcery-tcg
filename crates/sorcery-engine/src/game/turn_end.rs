@@ -16,6 +16,27 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
+        if self
+            .rules
+            .cards
+            .iter()
+            .any(|card| card.abilities.end_of_controller_turn.is_some())
+        {
+            let sources = self.end_turn_program_sources(seat);
+            let batch = TriggerBatch::new(self.end_turn_program_triggers(seat, &sources)?, seat);
+            self.position.end_turn_programs = Some(EndTurnPrograms {
+                sources: sources
+                    .into_iter()
+                    .map(|(_, reference)| reference)
+                    .collect(),
+                batched: batch.is_some(),
+            });
+            if let Some(batch) = batch {
+                self.begin_end_turn_programs(seat, batch, outcomes)?;
+                self.position.state_version += 1;
+                return Ok(());
+            }
+        }
         self.resolve_end_of_each_turn_site_controller_life_loss(seat, outcomes)?;
         self.resolve_end_of_controller_turn_controller_life(seat, outcomes)?;
         let pulses: Vec<_> = self
@@ -52,6 +73,243 @@ impl Game {
         self.continue_end_turn_effects(seat, &pulses, &triggered, outcomes, random_draws)?;
         self.position.state_version += 1;
         Ok(())
+    }
+
+    /// Minions whose authored program triggers at the end of `seat`'s turn.
+    fn end_turn_program_sources(&self, seat: Seat) -> Vec<(CardId, RealmReference)> {
+        self.position
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.controller == seat
+                    && self
+                        .compiled_ability(unit.card.card_id, AbilityEntry::EndOfControllerTurn)
+                        .is_some()
+                    && !self.minion_abilities_lost(unit)
+            })
+            .map(|unit| (unit.card.card_id, RealmReference::from_card(&unit.card)))
+            .collect()
+    }
+
+    /// Reports an end-of-turn trigger that still resolves in a fixed slot instead of the
+    /// ordered batch.
+    fn has_uncompiled_end_turn_trigger(&self, seat: Seat) -> Result<bool, GameError> {
+        for artifact in &self.position.artifacts {
+            match self.artifact_facts(artifact)?.effect {
+                ArtifactEffect::AtEndOfEachTurnSiteControllerLosesLife(_)
+                    if self.position.sites[self.artifact_location(artifact)?.cell.index()]
+                        .is_some() =>
+                {
+                    return Ok(true);
+                }
+                ArtifactEffect::AtEndOfControllerTurnUntapNearbyAllies
+                    if artifact.card.owner == seat =>
+                {
+                    return Ok(true);
+                }
+                _ => {}
+            }
+        }
+        Ok(self
+            .position
+            .auras
+            .iter()
+            .any(|aura| self.end_turn_aura_triggers(aura, seat))
+            || self.position.units.iter().any(|unit| {
+                unit.controller == seat
+                    && matches!(
+                        &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                        CardFacts::Minion(facts)
+                            if facts.at_end_of_controller_turn_controller_gains_life.is_some()
+                                || facts.at_end_of_controller_turn_controller_loses_life.is_some()
+                                || facts
+                                    .at_end_of_controller_turn_damage_each_other_unit_here
+                                    .is_some()
+                                || facts.dies_at_end_of_controller_turn
+                                // Mirrors the fixed slots: cleanup skips these two for a
+                                // silenced source, while the slots above still run.
+                                || ((facts.end_turn_stealth.is_some()
+                                    || facts.untaps_at_end_of_controller_turn)
+                                    && !self.minion_abilities_lost(unit))
+                    )
+                    && !self.minion_is_disabled(unit)
+            }))
+    }
+
+    /// Builds the triggers that can go on the batch.
+    ///
+    /// A program with a declared target and no legal candidate cannot be used, so it never
+    /// joins and never competes with another trigger.
+    fn end_turn_program_triggers(
+        &self,
+        seat: Seat,
+        sources: &[(CardId, RealmReference)],
+    ) -> Result<Vec<GenesisTrigger>, GameError> {
+        let mut triggers = Vec::with_capacity(sources.len());
+        for (card_id, reference) in sources {
+            let source = self.unit_effect_source(&UnitTarget::Minion {
+                seat,
+                instance_id: reference.instance_id().clone(),
+            })?;
+            let selection = self
+                .compiled_ability(*card_id, AbilityEntry::EndOfControllerTurn)
+                .ok_or(GameError::IllegalAction)?
+                .selection;
+            if self
+                .selection_choices(seat, source.region, &source.cells, selection)
+                .is_empty()
+            {
+                continue;
+            }
+            triggers.push(GenesisTrigger::Compiled(self.effect_frame(
+                *card_id,
+                AbilityEntry::EndOfControllerTurn,
+                source,
+                None,
+                None,
+                None,
+            )?));
+        }
+        Ok(triggers)
+    }
+
+    /// The controller orders the batch and declares its targets while ordering.
+    fn begin_end_turn_programs(
+        &mut self,
+        seat: Seat,
+        batch: TriggerBatch<GenesisTrigger>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if self.has_uncompiled_end_turn_trigger(seat)? {
+            return Err(GameError::UnsupportedMechanic(
+                "ordering an authored end-of-turn program with an uncompiled end-of-turn trigger"
+                    .to_owned(),
+            ));
+        }
+        self.continue_resolution(
+            ResolutionContinuation::TriggerBatch(Box::new(PendingTriggerOrder {
+                batch,
+                continuation: Some(ResolutionContinuation::EndTurnProgramsComplete { seat }),
+                return_phase: self.position.phase,
+                return_decision_seat: self.position.decision_seat,
+            })),
+            outcomes,
+        )
+    }
+
+    /// Closes the end-of-turn trigger window and moves on to end-phase cleanup.
+    pub(super) fn finish_end_turn_programs(
+        &mut self,
+        seat: Seat,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        self.reject_late_end_turn_triggers()?;
+        if self.settle_turn_trigger_consequences(outcomes)? {
+            return self.continue_resolution(
+                ResolutionContinuation::EndTurnProgramsComplete { seat },
+                outcomes,
+            );
+        }
+        self.reject_late_end_turn_triggers()?;
+        self.position.end_turn_programs = None;
+        self.finish_end_turn_cleanup(seat, outcomes)
+    }
+
+    /// Whether an authored end-of-turn batch is resolving.
+    pub(super) fn turn_programs_resolving(&self) -> bool {
+        self.position
+            .end_turn_programs
+            .as_ref()
+            .is_some_and(|programs| programs.batched)
+    }
+
+    /// Settles between the steps of an authored end-of-turn batch, nested Genesis included.
+    ///
+    /// Outside such a batch, and inside a death chain that settles for itself, this does nothing.
+    pub(super) fn settle_within_turn_programs(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        Ok(self.turn_programs_resolving()
+            && self.position.pending_deathrites.is_none()
+            && self.settle_turn_trigger_consequences(outcomes)?)
+    }
+
+    /// Settles what the last turn trigger changed before the turn moves past it.
+    ///
+    /// Cleanup removes damage, so a death that a trigger caused has to happen first. Returns
+    /// whether that opened work the caller must wait behind.
+    pub(super) fn settle_turn_trigger_consequences(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        let marks = |game: &Self| {
+            let units = game.position.units.iter();
+            units
+                .map(|unit| (unit.controller, unit.stealthed, unit.warded))
+                .collect::<Vec<_>>()
+        };
+        loop {
+            let before = marks(self);
+            self.settle_region_occupancy(outcomes)?;
+            self.settle_nearby_enemy_stealth(outcomes)?;
+            self.settle_static_power_deaths(outcomes)?;
+            if self.position.terminal.is_some() || self.position.pending_deathrites.is_some() {
+                return Ok(true);
+            }
+            // A death can end control of a unit whose return changes something else.
+            if marks(self) == before {
+                return Ok(false);
+            }
+        }
+    }
+
+    /// The rules do not say whether a source that arrives or regains its ability during the end
+    /// phase still triggers in it. One that has no legal target could not trigger either way.
+    ///
+    /// Runs wherever such a source can appear and before anything can remove or suppress it, so
+    /// one that is gone again by the end of the phase is still reported.
+    pub(super) fn reject_late_end_turn_triggers(&self) -> Result<(), GameError> {
+        let Some(programs) = &self.position.end_turn_programs else {
+            return Ok(());
+        };
+        let seat = self.position.active_seat;
+        let mut late = self.end_turn_program_sources(seat);
+        late.retain(|(_, reference)| !programs.sources.contains(reference));
+        if !self.end_turn_program_triggers(seat, &late)?.is_empty()
+            // An authored batch starts only when no uncompiled trigger is due.
+            || (programs.batched && self.has_uncompiled_end_turn_trigger(seat)?)
+        {
+            return Err(GameError::UnsupportedMechanic(
+                "end-of-turn trigger gained during the end phase is unresolved".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether a waiting turn trigger still resolves: a departed source leaves it ignored.
+    ///
+    /// The rules do not settle a source that stays but loses its ability or changes
+    /// controller first.
+    pub(super) fn waiting_turn_trigger_resolves(
+        &self,
+        source: &effect::EffectSource,
+    ) -> Result<bool, GameError> {
+        let Some(unit) = source.realm.as_ref().and_then(|reference| {
+            self.position
+                .units
+                .iter()
+                .find(|unit| reference.matches(&unit.card))
+        }) else {
+            return Ok(false);
+        };
+        if unit.controller != source.controller || self.minion_abilities_lost(unit) {
+            return Err(GameError::UnsupportedMechanic(
+                "turn trigger whose source lost its ability or changed controller is unresolved"
+                    .to_owned(),
+            ));
+        }
+        Ok(true)
     }
 
     pub(super) fn resolve_end_of_controller_turn_controller_life(
@@ -353,9 +611,13 @@ impl Game {
             });
         }
         self.resolve_end_of_controller_turn_untap_nearby_allies(seat, outcomes)?;
+        // Damage leaves before this-turn effects end, so a lapsing bonus cannot kill a
+        // wounded minion and open its Deathrite inside this transaction.
+        for unit in &mut self.position.units {
+            unit.damage = 0;
+        }
         self.revert_temporary_controls(outcomes)?;
         for (unit, gains_stealth) in self.position.units.iter_mut().zip(end_turn_stealth_gained) {
-            unit.damage = 0;
             if unit.controller == seat {
                 if gains_stealth {
                     unit.stealthed = true;

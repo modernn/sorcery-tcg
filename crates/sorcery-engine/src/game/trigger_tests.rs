@@ -672,3 +672,131 @@ fn untargeted_trigger_can_be_ordered_before_an_undeclared_targeted_trigger() {
     assert_eq!(game.position.phase, Phase::Main);
     assert_eq!(game.position.players[0].hand_spellbook.len(), hand_size + 1);
 }
+
+/// North controls `spells` (named by manifest slot) at C4 on its own main phase.
+fn end_turn_fixture(extra: &Value, spells: &[&str]) -> Game {
+    let cost = json!({"air": 0, "earth": 0, "fire": 0, "water": 0});
+    let manifest = selfplay_manifest_with(911, |manifest| {
+        for (slot, facts) in [
+            (
+                "north-spell-1",
+                json!({"atEndOfControllerTurnProgram": {"effects": [
+                    {"op": "draw", "zone": "spellbook", "count": 1}]}}),
+            ),
+            ("north-spell-2", extra.clone()),
+        ] {
+            let mut card = json!({"attack": 0, "cardType": "minion", "defense": 2,
+                "manaCost": 0, "thresholds": cost});
+            for (key, value) in facts.as_object().unwrap() {
+                card[key] = value.clone();
+            }
+            manifest["cards"][slot] = card;
+        }
+    });
+    let mut game = Game::from_manifest_json(&manifest).expect("end-turn fixture");
+    game.position.phase = Phase::Main;
+    game.position.active_seat = Seat::North;
+    game.position.decision_seat = Seat::North;
+    game.position.players[0].domain_established = true;
+    game.position.players[0].spellbook = (0..4)
+        .map(|ordinal| {
+            card(
+                &game,
+                "north-spell-1",
+                Seat::North,
+                &format!("end-draw-{ordinal}"),
+                CardSource::Spellbook,
+            )
+        })
+        .collect();
+    game.position.sites[Cell::parse("C4").unwrap().index()] =
+        Some(site(&game, "north-site-1", Seat::North, "end-c4"));
+    game.position.units = spells
+        .iter()
+        .enumerate()
+        .map(|(index, id)| unit(&game, id, Seat::North, &format!("end-{index}"), "C4"))
+        .collect();
+    game
+}
+
+fn end_turn_error(game: &mut Game) -> String {
+    game.apply_end_turn_action(Seat::North, &mut OutcomeLog::Ignore, None)
+        .expect_err("unresolved end-of-turn timing")
+        .to_string()
+}
+
+#[test]
+fn waiting_end_turn_program_fails_closed_when_its_source_changes_controller() {
+    let mut game = end_turn_fixture(&json!({}), &["north-spell-1", "north-spell-1"]);
+    game.apply_end_turn_action(Seat::North, &mut OutcomeLog::Ignore, None)
+        .unwrap();
+    assert_eq!(game.position.phase, Phase::TriggerOrder);
+    let first = game.position.units[0].card.instance_id.clone();
+    game.position.units[1].controller = Seat::South;
+    let error = game
+        .apply_trigger_order_action(Seat::North, &first, None, &mut OutcomeLog::Ignore, None)
+        .expect_err("changed controller")
+        .to_string();
+    assert!(error.contains("changed controller"), "{error}");
+}
+
+#[test]
+fn silenced_uncompiled_trigger_conflicts_only_when_its_fixed_slot_would_run() {
+    for (extra, conflicts) in [
+        (json!({"untapsAtEndOfControllerTurn": true}), false),
+        (json!({"gainsStealthAtEndOfTurn": true}), false),
+        (
+            json!({"gainsStealthAtEndOfTurnIfNoEnemiesNearby": true}),
+            false,
+        ),
+        (json!({"diesAtEndOfControllerTurn": true}), true),
+    ] {
+        for silenced in [false, true] {
+            let mut game = end_turn_fixture(&extra, &["north-spell-1", "north-spell-2"]);
+            if silenced {
+                let id = game.position.units[1].card.instance_id.clone();
+                game.grant_unit_modifier(
+                    (id.clone(), super::UnitKind::Minion, Seat::North),
+                    crate::ability::TemporaryModifierKind::Silence,
+                    1,
+                    &id,
+                    None,
+                    &mut OutcomeLog::Ignore,
+                )
+                .unwrap();
+                assert!(game.minion_abilities_lost(&game.position.units[1]));
+            }
+            if conflicts || !silenced {
+                let error = end_turn_error(&mut game);
+                assert!(error.contains("uncompiled end-of-turn trigger"), "{error}");
+            } else {
+                game.apply_end_turn_action(Seat::North, &mut OutcomeLog::Ignore, None)
+                    .unwrap();
+                assert_eq!(game.position.active_seat, Seat::South);
+                assert!(game.position.end_turn_programs.is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn program_regained_while_uncompiled_triggers_resolve_fails_closed() {
+    // The dying minion holds control of the program; its death hands the program back.
+    let mut game = end_turn_fixture(
+        &json!({"diesAtEndOfControllerTurn": true}),
+        &["north-spell-2", "north-spell-1"],
+    );
+    let holder = game.position.units[0].card.instance_id.clone();
+    let held = game.position.units[1].card.instance_id.clone();
+    game.position.units[1].controller = Seat::South;
+    game.position
+        .temporary_controls
+        .push(super::TemporaryControl {
+            expiry: super::TemporaryControlExpiry::UntilSourceLeaves,
+            instance_id: held,
+            revert_to: Seat::North,
+            source_instance_id: holder,
+        });
+    let error = end_turn_error(&mut game);
+    assert!(error.contains("gained during the end phase"), "{error}");
+}
