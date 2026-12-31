@@ -353,14 +353,30 @@ impl Game {
                 casualties.avatars.push(seat);
             }
         }
-        let casualties = self.finish_damage_group(casualties.minions, casualties.avatars)?;
+        let mut casualties = self.finish_damage_group(casualties.minions, casualties.avatars)?;
         // Hitting something is an interaction even when the damage is prevented; a miss is not.
-        // A caster's own interaction belongs to casting the Magic. What its Stealth held under
-        // control goes back now and is settled with the deaths, not before them.
+        // A caster's own interaction belongs to casting the Magic.
+        self.end_stealth_after_damage(frame, &mut casualties, outcomes)?;
+        Ok(casualties)
+    }
+
+    /// Ends the Stealth of a source that dealt damage, before any Deathrite. Minions that go
+    /// home then can take a power bonus with them, and whoever dies of that dies in this wave.
+    pub(super) fn end_stealth_after_damage(
+        &mut self,
+        frame: &mut EffectFrame,
+        casualties: &mut DamageCasualties,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
         if self.end_activation_stealth(frame, outcomes)? {
+            for id in self.static_power_death_ids()? {
+                if !casualties.minions.contains(&id) {
+                    casualties.minions.push(id);
+                }
+            }
             frame.pending_settlement = Some(EffectSettlement::Consequences);
         }
-        Ok(casualties)
+        Ok(())
     }
 
     /// Pauses for a direction, or for the unit hit among several at one location.
