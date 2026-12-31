@@ -3500,9 +3500,11 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       throw new RangeError(`${path}.staticProgram a body of water needs a source that occupies one site`);
     }
     if (card.disabledUnlessAdjacentAlliedSpellcaster === true && card.spellcaster !== true
+      && card.staticProgram.effects.some((effect) => effect.op === 'mod-power')
       && (card.burrowing === true || card.submerge === true || card.entersCarrying !== undefined
         || card.gainsPowerRangedAndSpellcasterAtopTower !== undefined)) {
-      throw new RangeError(`${path}.staticProgram a minion that needs a Spellcaster must have one way to enter`);
+      throw new RangeError(`${path}.staticProgram a minion that needs a Spellcaster and changes power `
+        + 'must have one way to enter');
     }
     if (card.otherNearbyAlliesPowerBonus !== undefined
       || card.otherControlledMortalsPowerBonus !== undefined) {

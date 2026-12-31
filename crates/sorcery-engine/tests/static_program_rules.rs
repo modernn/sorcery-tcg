@@ -130,6 +130,10 @@ fn a_minion_that_needs_a_spellcaster_must_have_one_way_to_enter() {
     }
     // Its own Spellcaster answers the question wherever it lands.
     needy(&json!({"submerge":true,"spellcaster":true})).unwrap();
+    // A keyword does not change the power it enters with.
+    let keyword =
+        json!({"effects":[{"op":"grant-keyword","keyword":"charge","recipients":"self"}]});
+    needy(&json!({"submerge":true,"staticProgram":keyword})).unwrap();
 }
 
 /// Whether north may summon a one-power minion with +1 power of its own at C2 and at C4, when

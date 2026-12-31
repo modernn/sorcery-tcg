@@ -1267,6 +1267,14 @@ impl StaticProgram {
         })
     }
 
+    /// Whether any effect changes power.
+    #[must_use]
+    pub fn modifies_power(&self) -> bool {
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect, StaticEffect::ModPower { .. }))
+    }
+
     /// Whether any amount counts the source's body of water.
     #[must_use]
     pub fn counts_body_of_water(&self) -> bool {

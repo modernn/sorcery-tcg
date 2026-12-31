@@ -78,6 +78,8 @@ test('a minion that needs a Spellcaster must have one way to enter', () => {
   };
   createGameManifest(input(needy));
   createGameManifest(input({ ...needy, spellcaster: true, submerge: true }));
+  const keyword = { keyword: 'charge', op: 'grant-keyword', recipients: 'self' };
+  createGameManifest(input({ ...needy, staticProgram: { effects: [keyword] }, submerge: true }));
   for (const extra of [
     { burrowing: true }, { submerge: true }, { gainsPowerRangedAndSpellcasterAtopTower: 2 },
     { entersCarrying: ['minion'] },
