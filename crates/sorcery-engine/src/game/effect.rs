@@ -501,6 +501,27 @@ impl Game {
                     Vec::new()
                 })
             }
+            UnitSet::Bearer => Ok(frame
+                .source
+                .realm
+                .as_ref()
+                .filter(|reference| self.realm_reference_exists(reference))
+                .and_then(|reference| {
+                    self.position
+                        .artifacts
+                        .iter()
+                        .find(|artifact| artifact.card.instance_id == reference.instance_id)
+                })
+                .and_then(super::ArtifactPosition::bearer)
+                .map(|bearer| {
+                    (
+                        bearer.instance_id().clone(),
+                        super::unit_target_kind(bearer),
+                        bearer.seat(),
+                    )
+                })
+                .into_iter()
+                .collect()),
             UnitSet::Bound(id) => {
                 let references = frame
                     .bound_sets
@@ -578,7 +599,16 @@ impl Game {
                         .iter()
                         .find(|unit| unit.card.instance_id == id)
                         .ok_or(GameError::IllegalAction)?;
-                    if self.minion_has_subtype(unit, subtype.as_str())? {
+                    // Both memberships are read, so unknown metadata is never short-circuited.
+                    let legacy = cohort.legacy_subtype_flags;
+                    let first = self.minion_subtype_membership(unit, subtype.as_str(), legacy)?;
+                    let second = match cohort.or_subtype {
+                        Some(other) => {
+                            self.minion_subtype_membership(unit, other.as_str(), legacy)?
+                        }
+                        None => false,
+                    };
+                    if first || second {
                         matching.push((id, kind, seat));
                     }
                 }
@@ -945,6 +975,23 @@ impl Game {
                             .combatant_damage_stats(kind, seat, &reference.instance_id)?
                             .1;
                     }
+                    let amount = match amount {
+                        crate::ability::Quantity::Fixed(amount) => amount,
+                        crate::ability::Quantity::Count { count } => u16::try_from(
+                            self.effect_recipients(&frame, UnitSet::Query(count))?.len(),
+                        )
+                        .map_err(|_| GameError::IllegalAction)?,
+                        crate::ability::Quantity::Sites { sites } => u16::try_from(
+                            self.site_destination_cells(sites, frame.source.controller)
+                                .into_iter()
+                                .filter(|cell| self.position.sites[cell.index()].is_some())
+                                .count(),
+                        )
+                        .map_err(|_| GameError::IllegalAction)?,
+                    };
+                    if amount == 0 {
+                        continue;
+                    }
                     let targets = self.effect_recipients(&frame, recipients)?;
                     let allocated = match frame.entry {
                         AbilityEntry::Entry => return Err(GameError::IllegalAction),
@@ -1007,6 +1054,20 @@ impl Game {
                         )?;
                     }
                 }
+                Effect::Banish { recipients } => {
+                    let mut victims = Vec::new();
+                    for (id, kind, _) in self.effect_recipients(&frame, recipients)? {
+                        if kind != UnitKind::Minion {
+                            return Err(GameError::IllegalAction);
+                        }
+                        victims.push(id);
+                    }
+                    victims.sort_unstable();
+                    if !victims.is_empty() {
+                        self.banish_units(&victims, outcomes)?;
+                        frame.pending_settlement = Some(EffectSettlement::Region);
+                    }
+                }
                 Effect::GiveStealth { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
                         if kind != UnitKind::Minion {
@@ -1045,6 +1106,14 @@ impl Game {
                 Effect::DrawCard => {
                     self.begin_ability_draw_choice(frame);
                     return Ok(());
+                }
+                Effect::If { condition, then } => {
+                    let crate::ability::Condition::Exists { query, at_least } = condition;
+                    if self.effect_recipients(&frame, UnitSet::Query(query))?.len()
+                        < usize::from(at_least)
+                    {
+                        frame.cursor += usize::from(then);
+                    }
                 }
                 Effect::Grant {
                     recipients,

@@ -2636,3 +2636,60 @@ fn oversized_outer_column_should_parse() {
     assert!(facts.occupies_square_area_two);
     assert!(facts.must_be_cast_to_outer_column);
 }
+
+#[test]
+fn magic_programs_reject_source_relative_queries_in_every_position() {
+    let query = |exclude: bool| {
+        json!({
+            "area": {"realm": {"region": null}},
+            "kind": "minion",
+            "controller": "enemy",
+            "excludeSource": exclude,
+        })
+    };
+    let programs = |exclude: bool| {
+        [
+            json!({"effects": [{
+                "op": "damage",
+                "amount": {"count": query(exclude)},
+                "recipients": {"query": query(false)},
+            }]}),
+            json!({"effects": [
+                {"op": "if", "condition": {"exists": {"query": query(exclude), "atLeast": 1}}, "then": 1},
+                {"op": "draw-card"},
+            ]}),
+            json!({"effects": [
+                {"op": "bind-unit-set", "id": 1, "query": query(exclude)},
+                {"op": "untap", "recipients": {"bound": 1}},
+            ]}),
+        ]
+    };
+    for program in programs(false) {
+        parse_card_definition("magic", &spell("magic", ("effectProgram", program.clone())))
+            .unwrap_or_else(|error| panic!("{program}: {error:?}"));
+    }
+    for program in programs(true) {
+        let error =
+            parse_card_definition("magic", &spell("magic", ("effectProgram", program.clone())))
+                .expect_err("Magic has no realm source to exclude");
+        assert!(
+            format!("{error:?}").contains("excludeSource"),
+            "{program}: {error:?}"
+        );
+    }
+    let bearer = json!({"effects": [{"op": "untap", "recipients": "bearer"}]});
+    let error = parse_card_definition("magic", &spell("magic", ("effectProgram", bearer)))
+        .expect_err("Magic is not carried");
+    assert!(format!("{error:?}").contains("bearer"), "{error:?}");
+}
+
+#[test]
+fn genesis_programs_reject_bearer_recipients() {
+    let mut carried = minion();
+    carried["genesisProgram"] = json!({"effects": [{"op": "untap", "recipients": "bearer"}]});
+    let error = parse_card_definition("minion", &carried).expect_err("a minion is not carried");
+    assert!(format!("{error:?}").contains("bearer"), "{error:?}");
+    let mut plain = minion();
+    plain["genesisProgram"] = json!({"effects": [{"op": "draw-card"}]});
+    parse_card_definition("minion", &plain).expect("an ordinary Genesis program loads");
+}

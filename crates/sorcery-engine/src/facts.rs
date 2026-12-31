@@ -1899,15 +1899,35 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 crate::ability::Effect::Damage { recipients, .. }
                 | crate::ability::Effect::Untap { recipients }
                 | crate::ability::Effect::Tap { recipients }
+                | crate::ability::Effect::Banish { recipients }
                 | crate::ability::Effect::GiveStealth { recipients }
                 | crate::ability::Effect::Disable { recipients, .. }
                 | crate::ability::Effect::Grant { recipients, .. } => Some(recipients),
                 _ => None,
             };
-            matches!(recipients, Some(crate::ability::UnitSet::Query(cohort)) if cohort.exclude_source)
+            let other_query = match effect {
+                crate::ability::Effect::Damage {
+                    amount: crate::ability::Quantity::Count { count },
+                    ..
+                } => Some(count),
+                crate::ability::Effect::If {
+                    condition: crate::ability::Condition::Exists { query, .. },
+                    ..
+                }
+                | crate::ability::Effect::BindUnitSet { query, .. } => Some(query),
+                _ => None,
+            };
+            other_query.is_some_and(|cohort| cohort.exclude_source)
+                || matches!(recipients, Some(crate::ability::UnitSet::Query(cohort)) if cohort.exclude_source)
         }) {
             return Err(FactError::new(format!("{path}.effectProgram"),
                 "excludeSource requires a realm unit source"));
+        }
+        if program.uses_bearer() {
+            return Err(FactError::new(
+                format!("{path}.effectProgram"),
+                "bearer requires an artifact source",
+            ));
         }
         Some(std::sync::Arc::new(program))
     } else {
@@ -2420,6 +2440,12 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         program
             .validate()
             .map_err(|error| FactError::new(format!("{path}.genesisProgram"), error))?;
+        if program.uses_bearer() {
+            return Err(FactError::new(
+                format!("{path}.genesisProgram"),
+                "bearer requires an artifact source",
+            ));
+        }
         if matches!(
             program.selection,
             Some(crate::ability::SelectionSpec::Location { .. })

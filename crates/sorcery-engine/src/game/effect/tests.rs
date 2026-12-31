@@ -24,6 +24,8 @@ const OTHER_UNITS_HERE: UnitSet = UnitSet::Query(UnitCohort {
     relation: None,
     exclude_source: true,
     subtype: None,
+    or_subtype: None,
+    legacy_subtype_flags: false,
 });
 const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     area: UnitArea::Location,
@@ -32,6 +34,8 @@ const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     relation: None,
     exclude_source: false,
     subtype: None,
+    or_subtype: None,
+    legacy_subtype_flags: false,
 });
 
 fn fixture_game() -> Game {
@@ -168,6 +172,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         Effect::Damage { recipients, .. }
         | Effect::Untap { recipients }
         | Effect::Tap { recipients }
+        | Effect::Banish { recipients }
         | Effect::Grant { recipients, .. }
         | Effect::GiveStealth { recipients }
         | Effect::Disable { recipients, .. } => match recipients {
@@ -181,10 +186,11 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
             }) => Some(SelectionSpec::Location {
                 relation: SpatialRelation::Anywhere,
             }),
-            UnitSet::Query(_) | UnitSet::Chosen | UnitSet::Bound(_) => None,
+            UnitSet::Query(_) | UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => None,
         },
         Effect::Draw { .. }
         | Effect::DrawCard
+        | Effect::If { .. }
         | Effect::BindUnitSet { .. }
         | Effect::ChooseLocation { .. }
         | Effect::ChooseUnit(_)
@@ -239,7 +245,7 @@ fn run_target_program(
         vec![
             Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: 1,
+                amount: crate::ability::Quantity::Fixed(1),
             },
             Effect::Untap {
                 recipients: UnitSet::Target,
@@ -501,7 +507,7 @@ fn magic_actor_departure_before_start_cancels_all_effects_and_releases_once() {
         vec![
             Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: 1,
+                amount: crate::ability::Quantity::Fixed(1),
             },
             Effect::Draw {
                 zone: DeckZone::Spellbook,
@@ -832,7 +838,7 @@ fn damage_cohort_orders_deathrites_then_resumes_draw_and_magic_cleanup() {
         vec![
             Effect::Damage {
                 recipients: OTHER_UNITS_HERE,
-                amount: 1,
+                amount: crate::ability::Quantity::Fixed(1),
             },
             Effect::Draw {
                 zone: DeckZone::Spellbook,
@@ -1103,11 +1109,13 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
                     relation: None,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
+                    legacy_subtype_flags: false,
                 },
             },
             Effect::Damage {
                 recipients: UnitSet::Bound(7),
-                amount: 1,
+                amount: crate::ability::Quantity::Fixed(1),
             },
             Effect::Disable {
                 recipients: UnitSet::Bound(7),
@@ -1302,7 +1310,7 @@ fn departed_source_cannot_anchor_a_query_but_its_new_incarnation_can_join_realm_
         &mut game,
         vec![Effect::Damage {
             recipients: OTHER_UNITS_HERE,
-            amount: 1,
+            amount: crate::ability::Quantity::Fixed(1),
         }],
     );
     let mut frame = game
@@ -1331,6 +1339,8 @@ fn departed_source_cannot_anchor_a_query_but_its_new_incarnation_can_join_realm_
                 controller: ControllerRelation::Any,
                 exclude_source: true,
                 subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
             }),
         )
         .unwrap();
@@ -1366,7 +1376,7 @@ fn damage_uses_current_source_power_while_its_realm_incarnation_exists() {
         &mut game,
         vec![Effect::Damage {
             recipients: UnitSet::Target,
-            amount: 1,
+            amount: crate::ability::Quantity::Fixed(1),
         }],
     );
     let frame = game
@@ -1391,6 +1401,144 @@ fn damage_uses_current_source_power_while_its_realm_incarnation_exists() {
         target.damage, 0,
         "immunity uses the source's power at damage resolution"
     );
+}
+
+#[test]
+fn counted_damage_uses_the_number_of_matching_units_at_execution_and_skips_zero() {
+    let allied = UnitCohort {
+        area: UnitArea::Realm { region: None },
+        kind: Some(super::super::UnitKind::Minion),
+        controller: ControllerRelation::Allied,
+        relation: None,
+        exclude_source: false,
+        subtype: None,
+        or_subtype: None,
+        legacy_subtype_flags: false,
+    };
+    let run = |allies: usize| {
+        let mut game = fixture_game();
+        // north-spell-48 has three defense and no damage prevention.
+        let target = minion(
+            &game,
+            "north-spell-48",
+            Seat::South,
+            "counted-target",
+            false,
+        );
+        let target_ref = UnitTarget::Minion {
+            seat: Seat::South,
+            instance_id: target.card.instance_id.clone(),
+        };
+        let mut units = vec![target];
+        for index in 0..allies {
+            units.push(minion(
+                &game,
+                "north-spell-48",
+                Seat::North,
+                &format!("counted-ally-{index}"),
+                false,
+            ));
+        }
+        game.position.units = units;
+        let magic = install(
+            &mut game,
+            vec![Effect::Damage {
+                recipients: UnitSet::Target,
+                amount: crate::ability::Quantity::Count { count: allied },
+            }],
+        );
+        let frame = game
+            .effect_frame(
+                magic,
+                AbilityEntry::Magic,
+                source("counted-damage", Seat::North, 0, None),
+                Some(&target_ref),
+                None,
+                None,
+            )
+            .unwrap();
+        let mut events = Vec::new();
+        game.run_effect_frame(frame, &mut OutcomeLog::Record(&mut events))
+            .unwrap();
+        let damage = game
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *target_ref.instance_id())
+            .map(|unit| unit.damage);
+        (damage, events.len())
+    };
+    assert_eq!(run(2).0, Some(2));
+    assert_eq!(run(1).0, Some(1));
+    // No matching unit means no damage event at all, not a zero-damage hit.
+    assert_eq!(run(0), (Some(0), 0));
+}
+
+#[test]
+fn site_counted_damage_counts_site_cards_by_controller_and_ignores_rubble() {
+    let run = |controller: ControllerRelation, rubble: bool| {
+        let mut game = fixture_game();
+        for (cell, seat, label) in [
+            ("A1", Seat::North, "count-site-a"),
+            ("B1", Seat::North, "count-site-b"),
+            ("C1", Seat::South, "count-site-c"),
+        ] {
+            let mut site = card(&game, "south-site-1", seat, label);
+            site.enter_realm().unwrap();
+            game.position.sites[Cell::parse(cell).unwrap().index()] =
+                Some(super::super::SitePosition {
+                    card: site,
+                    controller: seat,
+                    last_flight_turn: None,
+                    warded: false,
+                });
+        }
+        if rubble {
+            game.position.rubble[Cell::parse("D1").unwrap().index()] =
+                Some(identity_hash(&json!({"effect-test": "rubble"})).unwrap());
+        }
+        let mut target = minion(&game, "north-spell-48", Seat::South, "site-count", false);
+        target.location = Cell::parse("A1").unwrap();
+        let target_ref = UnitTarget::Minion {
+            seat: Seat::South,
+            instance_id: target.card.instance_id.clone(),
+        };
+        game.position.units = vec![target];
+        let magic = install(
+            &mut game,
+            vec![Effect::Damage {
+                recipients: UnitSet::Target,
+                amount: crate::ability::Quantity::Sites {
+                    sites: crate::ability::SiteDestinationQuery {
+                        area: crate::ability::SiteDestinationArea::Realm,
+                        controller,
+                    },
+                },
+            }],
+        );
+        let frame = game
+            .effect_frame(
+                magic,
+                AbilityEntry::Magic,
+                source("site-counted", Seat::North, 0, None),
+                Some(&target_ref),
+                None,
+                None,
+            )
+            .unwrap();
+        game.run_effect_frame(frame, &mut OutcomeLog::Ignore)
+            .unwrap();
+        // The target has three defense: `None` means it took lethal damage and left.
+        game.position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *target_ref.instance_id())
+            .map(|unit| unit.damage)
+    };
+    for rubble in [false, true] {
+        assert_eq!(run(ControllerRelation::Allied, rubble), Some(2));
+        assert_eq!(run(ControllerRelation::Enemy, rubble), Some(1));
+    }
 }
 
 #[test]
@@ -1629,11 +1777,11 @@ fn site_ward_protects_the_target_location_but_preserves_an_independent_draw() {
         vec![
             Effect::Damage {
                 recipients: AT_LOCATION,
-                amount: 1,
+                amount: crate::ability::Quantity::Fixed(1),
             },
             Effect::Damage {
                 recipients: AT_LOCATION,
-                amount: 1,
+                amount: crate::ability::Quantity::Fixed(1),
             },
             Effect::Draw {
                 zone: DeckZone::Spellbook,
@@ -1767,7 +1915,7 @@ fn realm_entry_prevents_rebinding_before_start_but_started_frame_survives_source
         vec![
             Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: 1,
+                amount: crate::ability::Quantity::Fixed(1),
             },
             Effect::Draw {
                 zone: DeckZone::Spellbook,
@@ -2026,6 +2174,249 @@ fn carried_conjure_uses_creator_as_owner_and_bearer_controller_as_controller() {
 }
 
 #[test]
+fn bearer_set_follows_the_source_artifact_and_is_empty_when_it_is_not_carried() {
+    let mut game = fixture_game();
+    let bearer = minion(&game, "south-spell-1", Seat::South, "set-bearer", false);
+    let bearer_id = bearer.card.instance_id.clone();
+    let bearer_ref = RealmReference::from_card(&bearer.card);
+    game.position.units.push(bearer);
+    let magic = install_carried_conjure_tail(&mut game, TokenDestination::Chosen);
+    let mut frame = game
+        .effect_frame(
+            magic,
+            AbilityEntry::Magic,
+            source("bearer-creator", Seat::North, 0, None),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    frame.chosen = Some(bearer_ref);
+    game.run_effect_frame(frame, &mut OutcomeLog::Ignore)
+        .unwrap();
+    let artifact_ref = RealmReference::from_card(&game.position.artifacts[0].card);
+
+    let recipients = |game: &Game, realm: Option<RealmReference>| {
+        let frame = game
+            .effect_frame(
+                magic,
+                AbilityEntry::Magic,
+                source("bearer-reader", Seat::North, 0, realm),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        game.effect_recipients(&frame, UnitSet::Bearer).unwrap()
+    };
+    assert_eq!(
+        recipients(&game, Some(artifact_ref.clone())),
+        vec![(bearer_id, super::super::UnitKind::Minion, Seat::South)]
+    );
+    assert!(
+        recipients(&game, None).is_empty(),
+        "a source that is not a realm artifact has no bearer"
+    );
+    game.position.artifacts.clear();
+    assert!(
+        recipients(&game, Some(artifact_ref)).is_empty(),
+        "a departed artifact has no bearer"
+    );
+}
+
+#[test]
+fn condition_skips_only_its_guarded_operations_when_too_few_units_match() {
+    let enemies = UnitCohort {
+        area: UnitArea::Realm { region: None },
+        kind: Some(super::super::UnitKind::Minion),
+        controller: ControllerRelation::Enemy,
+        relation: None,
+        exclude_source: false,
+        subtype: None,
+        or_subtype: None,
+        legacy_subtype_flags: false,
+    };
+    let drawn = |enemy_count: usize| {
+        let mut game = fixture_game();
+        game.position.units = (0..enemy_count)
+            .map(|index| {
+                minion(
+                    &game,
+                    "north-spell-48",
+                    Seat::South,
+                    &format!("condition-enemy-{index}"),
+                    false,
+                )
+            })
+            .collect();
+        let hand = |game: &Game| {
+            (
+                game.position.players[seat_index(Seat::North)]
+                    .hand_spellbook
+                    .len(),
+                game.position.players[seat_index(Seat::North)]
+                    .hand_atlas
+                    .len(),
+            )
+        };
+        let before = hand(&game);
+        let magic = install(
+            &mut game,
+            vec![
+                Effect::If {
+                    condition: crate::ability::Condition::Exists {
+                        query: enemies,
+                        at_least: 2,
+                    },
+                    then: 1,
+                },
+                Effect::Draw {
+                    zone: DeckZone::Spellbook,
+                    count: 1,
+                },
+                Effect::Draw {
+                    zone: DeckZone::Atlas,
+                    count: 1,
+                },
+            ],
+        );
+        let frame = game
+            .effect_frame(
+                magic,
+                AbilityEntry::Magic,
+                source("condition", Seat::North, 0, None),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        game.run_effect_frame(frame, &mut OutcomeLog::Ignore)
+            .unwrap();
+        let after = hand(&game);
+        (after.0 - before.0, after.1 - before.1)
+    };
+    assert_eq!(drawn(2), (1, 1));
+    assert_eq!(drawn(1), (0, 1), "the unguarded draw still happens");
+    assert_eq!(drawn(0), (0, 1));
+}
+
+#[test]
+fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a_clone() {
+    use super::super::ability::UnitChoiceSpec;
+
+    let cohort = |controller| UnitCohort {
+        area: UnitArea::Realm { region: None },
+        kind: Some(super::super::UnitKind::Minion),
+        controller,
+        relation: None,
+        exclude_source: false,
+        subtype: None,
+        or_subtype: None,
+        legacy_subtype_flags: false,
+    };
+    let mut game = fixture_game();
+    let first = minion(&game, "north-spell-48", Seat::North, "pause-first", true);
+    let second = minion(&game, "north-spell-48", Seat::North, "pause-second", true);
+    let enemy = minion(&game, "north-spell-48", Seat::South, "pause-enemy", false);
+    let enemy_id = enemy.card.instance_id.clone();
+    let late_ally = minion(&game, "north-spell-48", Seat::North, "pause-late", false);
+    let selected = UnitTarget::Minion {
+        instance_id: first.card.instance_id.clone(),
+        seat: Seat::North,
+    };
+    game.position.units = vec![first, second, enemy];
+    let source = game.unit_effect_source(&selected).expect("live source");
+    let source_id = source.instance_id.clone();
+    let id = install(
+        &mut game,
+        vec![
+            Effect::ChooseUnit(UnitChoiceSpec {
+                exclude_source: false,
+                kind: None,
+                relation: SpatialRelation::Adjacent,
+                allied_only: true,
+                optional: false,
+            }),
+            Effect::If {
+                condition: crate::ability::Condition::Exists {
+                    query: cohort(ControllerRelation::Enemy),
+                    at_least: 1,
+                },
+                then: 1,
+            },
+            Effect::Damage {
+                recipients: UnitSet::Query(cohort(ControllerRelation::Enemy)),
+                amount: crate::ability::Quantity::Count {
+                    count: cohort(ControllerRelation::Allied),
+                },
+            },
+            Effect::Draw {
+                zone: DeckZone::Atlas,
+                count: 1,
+            },
+        ],
+    );
+    let frame = game
+        .effect_frame(id, AbilityEntry::Magic, source, None, None, None)
+        .expect("program");
+    game.run_effect_frame(frame, &mut OutcomeLog::Ignore)
+        .expect("pause for choice");
+    assert_eq!(game.position.phase, Phase::AbilityChoice);
+    let atlas = |game: &Game| {
+        game.position.players[seat_index(Seat::North)]
+            .hand_atlas
+            .len()
+    };
+    let atlas_before = atlas(&game);
+    let resume = |mut game: Game| {
+        let mut outcomes = Vec::new();
+        game.apply_ability_choice_action(
+            Seat::North,
+            &source_id,
+            Some(&selected),
+            &mut OutcomeLog::Record(&mut outcomes),
+        )
+        .expect("resume");
+        let damage = game
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == enemy_id)
+            .map(|unit| unit.damage);
+        let damaged = outcomes
+            .iter()
+            .any(|(kind, _)| kind == "magic-damage-allocated");
+        (game, outcomes, damage, damaged)
+    };
+
+    // Unchanged position: two allies when the damage executes; a clone resumes identically.
+    let (resumed, outcomes, damage, damaged) = resume(game.clone());
+    let (branch, branch_outcomes, ..) = resume(game.clone());
+    assert_eq!(resumed.authoritative_state(), branch.authoritative_state());
+    assert_eq!(outcomes, branch_outcomes);
+    assert_eq!((damage, damaged), (Some(2), true));
+    assert_eq!(atlas(&resumed), atlas_before + 1);
+
+    // An ally that arrives during the pause is counted: three damage is lethal to three defense.
+    let mut grown = game.clone();
+    grown.position.units.push(late_ally);
+    let (grown, _, damage, damaged) = resume(grown);
+    assert!(damaged);
+    assert!(damage.is_none_or(|damage| damage >= 3));
+    assert_eq!(atlas(&grown), atlas_before + 1);
+
+    // An enemy that leaves during the pause fails the condition; only the guarded damage is skipped.
+    let mut emptied = game.clone();
+    emptied
+        .position
+        .units
+        .retain(|unit| unit.card.instance_id != enemy_id);
+    let (emptied, _, _, damaged) = resume(emptied);
+    assert!(!damaged);
+    assert_eq!(atlas(&emptied), atlas_before + 1);
+}
+
+#[test]
 fn carried_conjure_preserves_selected_cell_for_an_oversized_bearer() {
     let mut game = fixture_game();
     let mut bearer = minion(&game, "south-spell-1", Seat::North, "large-bearer", false);
@@ -2201,6 +2592,8 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
         relation: None,
         exclude_source: false,
         subtype: None,
+        or_subtype: None,
+        legacy_subtype_flags: false,
     });
     let magic = install(
         &mut game,
@@ -2221,6 +2614,8 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 relation: None,
                 exclude_source: true,
                 subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
             }),
             vec![avatar_id, ids[4].clone()],
         ),
@@ -2232,6 +2627,8 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 relation: None,
                 exclude_source: false,
                 subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
             }),
             vec![ids[4].clone()],
         ),
@@ -2245,6 +2642,8 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 relation: None,
                 exclude_source: false,
                 subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
             }),
             vec![ids[0].clone(), ids[3].clone(), ids[4].clone()],
         ),
@@ -2315,6 +2714,8 @@ fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metad
             relation: None,
             exclude_source: false,
             subtype: Some(crate::ability::SubtypeName::new(subtype).unwrap()),
+            or_subtype: None,
+            legacy_subtype_flags: false,
         })
     };
     let magic = install(
@@ -2353,6 +2754,230 @@ fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metad
     ));
 }
 
+fn minion_facts_mut<'a>(game: &'a mut Game, card: &str) -> &'a mut crate::facts::MinionFacts {
+    let id = card_id(game, card);
+    let crate::facts::CardFacts::Minion(facts) = &mut Arc::get_mut(&mut game.rules)
+        .expect("fixture rules are uniquely owned")
+        .cards[usize::from(id.0)]
+    .facts
+    else {
+        panic!("fixture minion");
+    };
+    facts
+}
+
+#[test]
+fn either_subtype_banish_removes_the_union_as_one_group_in_instance_order() {
+    let mut game = fixture_game();
+    // A legacy Demon by flag, a listed Undead, and a legacy minion that is neither.
+    minion_facts_mut(&mut game, "south-spell-1").demon = true;
+    let demon = minion(&game, "south-spell-1", Seat::South, "union-demon", false);
+    let undead = minion(&game, "north-spell-48", Seat::North, "union-undead", false);
+    let other = minion(&game, "south-spell-3", Seat::North, "union-other", false);
+    let other_id = other.card.instance_id.clone();
+    let mut expected = vec![
+        demon.card.instance_id.clone(),
+        undead.card.instance_id.clone(),
+    ];
+    expected.sort_unstable();
+    game.position.units = vec![undead, other, demon];
+    let mut site = card(&game, "south-site-1", Seat::North, "union-site");
+    site.enter_realm().unwrap();
+    game.position.sites[Cell::parse("C3").unwrap().index()] = Some(super::super::SitePosition {
+        card: site,
+        controller: Seat::North,
+        last_flight_turn: None,
+        warded: false,
+    });
+    let name = |name| Some(crate::ability::SubtypeName::new(name).unwrap());
+    let magic = install(
+        &mut game,
+        vec![Effect::Banish {
+            recipients: UnitSet::Query(UnitCohort {
+                area: UnitArea::Realm { region: None },
+                kind: Some(super::super::UnitKind::Minion),
+                controller: ControllerRelation::Any,
+                relation: None,
+                exclude_source: false,
+                subtype: name("Demon"),
+                or_subtype: name("Undead"),
+                legacy_subtype_flags: true,
+            }),
+        }],
+    );
+    let frame = game
+        .effect_frame(
+            magic,
+            AbilityEntry::Magic,
+            source("union-spell", Seat::North, 0, None),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    let mut events = Vec::new();
+    game.run_effect_frame(frame, &mut OutcomeLog::Record(&mut events))
+        .unwrap();
+    // Nothing settles between the two members: both leave before any other event.
+    let banished: Vec<_> = events
+        .iter()
+        .take(2)
+        .map(|event| {
+            assert_eq!(event.0, "minion-banished");
+            event.1["instanceId"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        banished,
+        expected
+            .iter()
+            .map(|id| serde_json::to_value(id)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned())
+            .collect::<Vec<_>>()
+    );
+    assert!(!events.iter().any(|event| event.0 == "minion-died"));
+    assert_eq!(game.position.units.len(), 1);
+    assert_eq!(game.position.units[0].card.instance_id, other_id);
+}
+
+#[test]
+fn legacy_subtype_flags_answer_only_a_lowered_legacy_query() {
+    let mut game = fixture_game();
+    let program = Arc::new(AbilityProgram {
+        selection: None,
+        optional_selection: false,
+        effects: vec![Effect::DrawCard].into_boxed_slice(),
+    });
+    // An admitted mix: a legacy Demon flag, no subtype list, an authored Genesis program.
+    let facts = minion_facts_mut(&mut game, "south-spell-1");
+    assert!(facts.subtypes.is_none());
+    facts.demon = true;
+    facts.genesis_program = Some(program);
+    let mixed = minion(&game, "south-spell-1", Seat::South, "mixed", false);
+    let plain = minion(&game, "south-spell-3", Seat::South, "plain", false);
+    // The lowered legacy query keeps its old meaning for both.
+    assert!(matches!(
+        game.minion_subtype_membership(&mixed, "Demon", true),
+        Ok(true)
+    ));
+    assert!(matches!(
+        game.minion_subtype_membership(&mixed, "Undead", true),
+        Ok(false)
+    ));
+    assert!(matches!(
+        game.minion_subtype_membership(&plain, "Demon", true),
+        Ok(false)
+    ));
+    assert!(
+        game.minion_subtype_membership(&plain, "Beast", true)
+            .is_err()
+    );
+    // An authored query never reads a flag, set or absent.
+    for unit in [&mixed, &plain] {
+        for subtype in ["Demon", "Mortal", "Undead", "Beast"] {
+            assert!(matches!(
+                game.minion_subtype_membership(unit, subtype, false),
+                Err(GameError::UnsupportedMechanic(_))
+            ));
+        }
+    }
+    // Card data cannot set the legacy marker.
+    let authored = json!({
+        "area": {"realm": {"region": null}},
+        "kind": "minion",
+        "subtype": "Demon",
+    });
+    let cohort: UnitCohort = serde_json::from_value(authored.clone()).unwrap();
+    assert!(!cohort.legacy_subtype_flags);
+    let mut marked = authored;
+    marked["legacySubtypeFlags"] = json!(true);
+    assert!(serde_json::from_value::<UnitCohort>(marked).is_err());
+}
+
+#[test]
+fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
+    let mut game = fixture_game();
+    let undead = minion(&game, "north-spell-48", Seat::North, "banish-own", false);
+    let enemy = minion(&game, "north-spell-48", Seat::South, "banish-enemy", false);
+    let bystander = minion(&game, "south-spell-1", Seat::South, "banish-other", false);
+    let bystander_id = bystander.card.instance_id.clone();
+    let effect_source = source("banish-spell", Seat::North, 0, None);
+    game.position.units = vec![undead, enemy, bystander];
+    let mut site = card(&game, "south-site-1", Seat::North, "banish-site");
+    site.enter_realm().unwrap();
+    game.position.sites[Cell::parse("C3").unwrap().index()] = Some(super::super::SitePosition {
+        card: site,
+        controller: Seat::North,
+        last_flight_turn: None,
+        warded: false,
+    });
+    let cemeteries = |game: &Game| {
+        game.position
+            .players
+            .iter()
+            .map(|player| player.cemetery.len())
+            .sum::<usize>()
+    };
+    let before = cemeteries(&game);
+    let magic = install(
+        &mut game,
+        vec![
+            Effect::Banish {
+                recipients: UnitSet::Query(UnitCohort {
+                    area: UnitArea::Realm { region: None },
+                    kind: Some(super::super::UnitKind::Minion),
+                    controller: ControllerRelation::Any,
+                    relation: None,
+                    exclude_source: false,
+                    subtype: Some(crate::ability::SubtypeName::new("Undead").unwrap()),
+                    or_subtype: None,
+                    legacy_subtype_flags: true,
+                }),
+            },
+            Effect::Banish {
+                recipients: UnitSet::Query(UnitCohort {
+                    area: UnitArea::Realm { region: None },
+                    kind: Some(super::super::UnitKind::Minion),
+                    controller: ControllerRelation::Any,
+                    relation: None,
+                    exclude_source: false,
+                    subtype: Some(crate::ability::SubtypeName::new("Undead").unwrap()),
+                    or_subtype: None,
+                    legacy_subtype_flags: true,
+                }),
+            },
+        ],
+    );
+    let frame = game
+        .effect_frame(magic, AbilityEntry::Magic, effect_source, None, None, None)
+        .unwrap();
+    let mut events = Vec::new();
+    game.run_effect_frame(frame, &mut OutcomeLog::Record(&mut events))
+        .unwrap();
+    assert_eq!(
+        game.position
+            .units
+            .iter()
+            .map(|unit| unit.card.instance_id.clone())
+            .collect::<Vec<_>>(),
+        vec![bystander_id]
+    );
+    assert_eq!(cemeteries(&game), before);
+    assert!(game.position.pending_deathrites.is_none());
+    // The second, now empty, banish adds nothing.
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.0 == "minion-banished")
+            .count(),
+        2
+    );
+    assert!(!events.iter().any(|event| event.0 == "minion-died"));
+}
+
 #[test]
 fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
     let mut game = fixture_game();
@@ -2383,6 +3008,8 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
         relation: None,
         exclude_source: false,
         subtype: None,
+        or_subtype: None,
+        legacy_subtype_flags: false,
     });
     let query_magic = install(
         &mut game,
@@ -2500,6 +3127,8 @@ fn disable_settles_before_an_ordered_draw_tail() {
                     relation: None,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
             },
@@ -3991,7 +4620,7 @@ mod site_token_proofs {
                     &mut game,
                     vec![Effect::Damage {
                         recipients: UnitSet::Target,
-                        amount: 1,
+                        amount: crate::ability::Quantity::Fixed(1),
                     }],
                 );
                 let f = game
@@ -4278,13 +4907,15 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
             relation: None,
             exclude_source: false,
             subtype: None,
+            or_subtype: None,
+            legacy_subtype_flags: false,
         });
         let magic = install(
             &mut game,
             vec![
                 Effect::Damage {
                     recipients,
-                    amount: 3,
+                    amount: crate::ability::Quantity::Fixed(3),
                 },
                 Effect::Draw {
                     zone: DeckZone::Spellbook,
