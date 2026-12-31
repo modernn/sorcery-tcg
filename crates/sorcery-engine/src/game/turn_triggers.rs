@@ -392,7 +392,18 @@ impl Game {
             resolved_exclusive = true;
         }
         if let Some(amount) = start_turn_here_damage {
-            self.finish_start_turn_trigger(source_instance_id, outcomes)?;
+            // The last trigger leaves its deaths to return straight to the draw. Otherwise they
+            // resolve first, because one of them may be a source that is still waiting.
+            let last = self
+                .position
+                .pending_start_turn
+                .as_ref()
+                .is_some_and(|pending| {
+                    pending.remaining_trigger_instance_ids == [source_instance_id.clone()]
+                });
+            if last {
+                self.finish_start_turn_trigger(source_instance_id, outcomes)?;
+            }
             self.apply_here_area_damage(
                 source_instance_id,
                 u16::from(amount),
@@ -402,6 +413,9 @@ impl Game {
                 false,
                 None,
             )?;
+            if !last {
+                self.complete_start_turn_trigger(source_instance_id, outcomes)?;
+            }
             self.position.state_version += 1;
             return Ok(());
         }
@@ -534,8 +548,6 @@ impl Game {
                 }
                 payload
             });
-            self.settle_region_occupancy(outcomes)?;
-            self.settle_static_power_deaths(outcomes)?;
         } else {
             outcomes.push(
                 if legal {
@@ -559,7 +571,7 @@ impl Game {
                 },
             );
         }
-        self.finish_start_turn_trigger(source_instance_id, outcomes)?;
+        self.complete_start_turn_trigger(source_instance_id, outcomes)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -910,10 +922,7 @@ impl Game {
                 "to": to,
             })
         });
-        self.settle_region_occupancy(outcomes)?;
-        self.settle_nearby_enemy_stealth(outcomes)?;
-        self.settle_static_power_deaths(outcomes)?;
-        self.finish_start_turn_trigger(source_instance_id, outcomes)?;
+        self.complete_start_turn_trigger(source_instance_id, outcomes)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -962,6 +971,25 @@ impl Game {
         }
         let site = self.position.sites[location.cell.index()].as_ref()?;
         (site.controller == seat).then(|| (amount, site.card.instance_id.clone()))
+    }
+
+    /// Finishes a trigger once everything it caused has fully resolved, so that the remaining
+    /// queue only keeps sources that are still there.
+    pub(super) fn complete_start_turn_trigger(
+        &mut self,
+        source_instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        self.settle_turn_trigger_consequences(outcomes)?;
+        if self.position.pending_deathrites.is_some() {
+            return self.continue_resolution(
+                ResolutionContinuation::StartTurnTriggerComplete {
+                    source_instance_id: source_instance_id.clone(),
+                },
+                outcomes,
+            );
+        }
+        self.finish_start_turn_trigger(source_instance_id, outcomes)
     }
 
     pub(super) fn finish_start_turn_trigger(
@@ -1100,7 +1128,7 @@ impl Game {
                 aura.card.instance_id == *instance_id && self.end_turn_aura_triggers(aura, seat)
             })
         }) else {
-            return self.finish_end_turn_cleanup(seat, outcomes);
+            return self.finish_end_turn_programs(seat, outcomes);
         };
         let aura_instance_id = aura_instance_ids[index].clone();
         let remaining_aura_instance_ids = aura_instance_ids[index + 1..].to_vec();

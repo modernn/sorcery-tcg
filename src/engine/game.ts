@@ -171,6 +171,17 @@ function returnToOwnerHandAfterEachTurn(
   }).returnToOwnerHandAfterEachTurn;
 }
 
+/** Legacy end-of-turn clauses whose order against an authored program would be a guess. */
+const LEGACY_END_OF_TURN_FIELDS = [
+  'atEndOfControllerTurnControllerGainsLife',
+  'atEndOfControllerTurnControllerLosesLife',
+  'atEndOfControllerTurnDamageEachOtherUnitHere',
+  'diesAtEndOfControllerTurn',
+  'gainsStealthAtEndOfTurn',
+  'gainsStealthAtEndOfTurnIfNoEnemiesNearby',
+  'untapsAtEndOfControllerTurn',
+] as const;
+
 /** Returns direct token references; callers follow the returned IDs transitively. */
 type TokenRequirement = Readonly<{ cardId: string; kind: 'artifact' | 'minion'; placement?: 'carried' }>;
 
@@ -200,6 +211,9 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   }
   if (card.cardType === 'minion' && card.genesisProgram !== undefined) {
     addProgramRequirements(card.genesisProgram.effects);
+  }
+  if (card.cardType === 'minion' && card.atEndOfControllerTurnProgram !== undefined) {
+    addProgramRequirements(card.atEndOfControllerTurnProgram.effects);
   }
   if (card.cardType === 'minion' && card.entersCarrying !== undefined) {
     for (const cardId of card.entersCarrying) {
@@ -847,6 +861,7 @@ export type GameCardDefinition =
     atEndOfControllerTurnControllerGainsLife?: number;
     atEndOfControllerTurnControllerLosesLife?: number;
     atEndOfControllerTurnDamageEachOtherUnitHere?: number;
+    atEndOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnControllerGainsLife?: number;
     atStartOfControllerTurnControllerGainsMana?: number;
     atStartOfControllerTurnControllerLosesLife?: number;
@@ -1809,7 +1824,7 @@ const SUPPORTED_CARD_FIELDS = {
     teleportNearbyAllyThenDrawCard teleportTargetMinionArtifactOrAuraOneDiagonal thresholds untapTargetMinion untapTargetMinionAfterDamage
   `.trim().split(/\s+/)),
   minion: new Set(`
-    disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
+    disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
     charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
@@ -3218,6 +3233,19 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       );
     }
   }
+  if (card.atEndOfControllerTurnProgram !== undefined) {
+    validateEffectProgram(card.atEndOfControllerTurnProgram, `${path}.atEndOfControllerTurnProgram`);
+    if (card.atEndOfControllerTurnProgram.selection?.kind === 'location') {
+      throw new RangeError(
+        `${path}.atEndOfControllerTurnProgram location selection is unsupported for end-of-turn programs`,
+      );
+    }
+    if (LEGACY_END_OF_TURN_FIELDS.some((field) => card[field] !== undefined)) {
+      throw new RangeError(
+        `${path}.atEndOfControllerTurnProgram cannot be mixed with legacy end-of-turn effects`,
+      );
+    }
+  }
   if (card.nearbyAvatarsMayDiscardCardToGainControlOfThis !== undefined
     && card.nearbyAvatarsMayDiscardCardToGainControlOfThis !== true) {
     throw new RangeError(
@@ -4126,6 +4154,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.burrowing === true ? { burrowing: true } : {}),
             cardType: 'minion' as const,
             ...(card.disabledUnlessAdjacentAlliedSpellcaster === true ? { disabledUnlessAdjacentAlliedSpellcaster: true as const } : {}),
+            ...(card.atEndOfControllerTurnProgram !== undefined
+              ? { atEndOfControllerTurnProgram: cloneEffectProgram(card.atEndOfControllerTurnProgram) }
+              : {}),
             ...(card.deathriteProgram !== undefined
               ? { deathriteProgram: cloneEffectProgram(card.deathriteProgram) }
               : {}),

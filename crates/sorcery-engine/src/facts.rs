@@ -473,6 +473,8 @@ pub struct MinionFacts {
     pub at_end_of_controller_turn_controller_gains_life: Option<u8>,
     pub at_end_of_controller_turn_controller_loses_life: Option<u8>,
     pub at_end_of_controller_turn_damage_each_other_unit_here: Option<u8>,
+    /// Ordered program triggered at the end of its controller's turn.
+    pub at_end_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub at_start_of_controller_turn_controller_gains_life: Option<u8>,
     pub at_start_of_controller_turn_controller_gains_mana: Option<u8>,
     pub at_start_of_controller_turn_controller_loses_life: Option<u8>,
@@ -1171,6 +1173,7 @@ const MINION_FIELDS: &[&str] = &[
     "atEndOfControllerTurnControllerGainsLife",
     "atEndOfControllerTurnControllerLosesLife",
     "atEndOfControllerTurnDamageEachOtherUnitHere",
+    "atEndOfControllerTurnProgram",
     "atStartOfControllerTurnControllerGainsLife",
     "atStartOfControllerTurnControllerGainsMana",
     "atStartOfControllerTurnControllerLosesLife",
@@ -2419,6 +2422,54 @@ fn parse_provides(object: &Map<String, Value>, path: &str) -> Result<Option<Elem
         .ok_or_else(|| FactError::new(format!("{path}.provides"), "must be a supported element"))
 }
 
+/// Legacy end-of-turn clauses whose order against an authored program would be a guess.
+const LEGACY_END_OF_TURN_FIELDS: &[&str] = &[
+    "atEndOfControllerTurnControllerGainsLife",
+    "atEndOfControllerTurnControllerLosesLife",
+    "atEndOfControllerTurnDamageEachOtherUnitHere",
+    "diesAtEndOfControllerTurn",
+    "gainsStealthAtEndOfTurn",
+    "gainsStealthAtEndOfTurnIfNoEnemiesNearby",
+    "untapsAtEndOfControllerTurn",
+];
+
+fn parse_end_of_controller_turn_program(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
+    let Some(value) = object.get("atEndOfControllerTurnProgram") else {
+        return Ok(None);
+    };
+    let path = format!("{path}.atEndOfControllerTurnProgram");
+    if LEGACY_END_OF_TURN_FIELDS
+        .iter()
+        .any(|field| object.contains_key(*field))
+    {
+        return Err(FactError::new(
+            path,
+            "cannot be mixed with legacy end-of-turn effects",
+        ));
+    }
+    let program: crate::ability::AbilityProgram = serde_json::from_value(value.clone())
+        .map_err(|error| FactError::new(path.clone(), error.to_string()))?;
+    program
+        .validate()
+        .map_err(|error| FactError::new(path.clone(), error))?;
+    if program.uses_bearer() {
+        return Err(FactError::new(path, "bearer requires an artifact source"));
+    }
+    if matches!(
+        program.selection,
+        Some(crate::ability::SelectionSpec::Location { .. })
+    ) {
+        return Err(FactError::new(
+            path,
+            "location selection is unsupported for end-of-turn programs",
+        ));
+    }
+    Ok(Some(std::sync::Arc::new(program)))
+}
+
 /// Admits only the operations whose behaviour inside a Deathrite is settled. A Deathrite
 /// resolves while its source and every other dying minion are still in the realm, so
 /// operations that enter, move or settle realm objects stay closed until they are proved here.
@@ -2572,6 +2623,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     } else {
         None
     };
+    let at_end_of_controller_turn_program = parse_end_of_controller_turn_program(object, path)?;
     let airborne = optional_bool(object, "airborne", path)?;
     let alternative_summon_payment = parse_alternative_summon_payment(object, path)?;
     let at_end_of_controller_turn_controller_gains_life = optional_bounded_integer(
@@ -2791,6 +2843,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         at_end_of_controller_turn_controller_gains_life,
         at_end_of_controller_turn_controller_loses_life,
         at_end_of_controller_turn_damage_each_other_unit_here,
+        at_end_of_controller_turn_program,
         at_start_of_controller_turn_controller_gains_life,
         at_start_of_controller_turn_controller_gains_mana,
         at_start_of_controller_turn_controller_loses_life,

@@ -20,6 +20,7 @@ pub(super) enum AbilityEntry {
     Genesis,
     Entry,
     Activated,
+    EndOfControllerTurn,
     Deathrite,
 }
 
@@ -173,6 +174,13 @@ pub(super) struct EffectFrame {
     pending_settlement: Option<EffectSettlement>,
 }
 
+impl EffectFrame {
+    /// Declining the declared target skipped every operation before the frame started.
+    pub(super) const fn declined(&self) -> bool {
+        !self.started && self.cursor > 0
+    }
+}
+
 impl CardInstance {
     pub(super) fn enter_realm(&mut self) -> Result<(), GameError> {
         // A physical card may return, but references to its previous realm object expire.
@@ -224,6 +232,7 @@ impl Game {
             AbilityEntry::Genesis => &abilities.genesis,
             AbilityEntry::Entry => &abilities.entry,
             AbilityEntry::Activated => &abilities.activated,
+            AbilityEntry::EndOfControllerTurn => &abilities.end_of_controller_turn,
             AbilityEntry::Deathrite => &abilities.deathrite,
         }
         .as_ref()
@@ -711,6 +720,7 @@ impl Game {
                 .ok_or(GameError::IllegalAction)?,
         );
         while self.position.terminal.is_none() {
+            self.reject_late_end_turn_triggers()?;
             if let Some(settlement) = frame.pending_settlement {
                 let units_before = self.position.units.len();
                 frame.pending_settlement = match settlement {
@@ -738,6 +748,17 @@ impl Game {
                     );
                 }
                 continue;
+            }
+            // Cleanup and later triggers read the realm this operation leaves behind. Entry
+            // equipment is part of arriving, so its whole group finishes before anything settles.
+            if frame.entry != AbilityEntry::Entry
+                && frame.cursor > 0
+                && self.settle_within_turn_programs(outcomes)?
+            {
+                return self.continue_resolution(
+                    ResolutionContinuation::Effect(Box::new(frame)),
+                    outcomes,
+                );
             }
             let effect = program.effects.get(frame.cursor);
             let Some(effect) = effect else {
@@ -997,6 +1018,7 @@ impl Game {
                             "artifact-damage-allocated"
                         }
                         AbilityEntry::Activated => "area-damage-allocated",
+                        AbilityEntry::EndOfControllerTurn => "end-turn-damage-allocated",
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
                     let casualties = self.apply_area_damage(
@@ -1183,6 +1205,7 @@ impl Game {
                 }
             }
         }
+        self.reject_late_end_turn_triggers()?;
         self.finish_effect_frame(frame, outcomes);
         Ok(())
     }
@@ -1591,7 +1614,7 @@ impl Game {
     pub(super) fn effect_frame_value(&self, frame: &EffectFrame) -> Value {
         let mut value = json!({
             "kind": "effect", "cardId": self.rules.cards[usize::from(frame.card_id.0)].id,
-            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite" },
+            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn" },
             "cursor": frame.cursor, "started": frame.started,
             "declarationPending": frame.declaration_pending,
             "source": frame.source.value(),
