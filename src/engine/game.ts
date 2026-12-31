@@ -57,7 +57,17 @@ type EffectProgramLocationSelection = Readonly<{
   kind: 'location';
   relation: EffectProgramRelation;
 }>;
-type EffectProgramSelection = EffectProgramUnitSelection | EffectProgramLocationSelection;
+/** A site, Rubble included; a `location` query then finds the units atop it. */
+type EffectProgramSiteSelection = Readonly<{
+  kind: 'site';
+  relation: EffectProgramRelation;
+  /** Only sites that are water now, flooded ones included; Magic only. */
+  terrain?: 'water' | null;
+}>;
+type EffectProgramSelection =
+  | EffectProgramUnitSelection
+  | EffectProgramLocationSelection
+  | EffectProgramSiteSelection;
 type EffectProgramUnitArea = 'source' | 'location' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
@@ -627,6 +637,7 @@ export type GameCardDefinition =
     genesisImmobilizeNearbyUntilNextTurn?: true;
     genesisMayBottomNextSpell?: true;
     genesisPayOneManaToSummonToken?: string;
+    genesisProgram?: EffectProgram;
     genesisReorderNextSpells?: 3;
     isTower?: true;
     minionsHereGainVoidwalkUntilLeavingVoid?: true;
@@ -1898,7 +1909,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisDiscardTopSpells genesisDrawSpellPerAdjacentSameCard genesisCastMinionsUpToPowerTwoToAnySiteThisTurn genesisEnemiesLoseStealth
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
-    genesisReorderNextSpells
+    genesisProgram genesisReorderNextSpells
     isTower ordinary ordinaryMinionManaDiscount playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid
@@ -1935,7 +1946,11 @@ const EFFECT_FIELDS = {
   'untap': ['recipients'],
 } satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
 
-function validateEffectProgram(program: unknown, path: string): asserts program is EffectProgram {
+function validateEffectProgram(
+  program: unknown,
+  path: string,
+  entry?: 'magic' | 'site-genesis',
+): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
   }
@@ -1953,8 +1968,21 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${path}.selection must be an object`);
     }
     const value = selection as Record<string, unknown>;
-    if (value.kind !== 'unit' && value.kind !== 'location') {
+    if (value.kind === 'site' && entry === undefined) {
+      throw new RangeError(`${path}.selection site is supported only for site Genesis and Magic programs`);
+    }
+    if (value.kind === 'site' && value.terrain != null
+      && (value.terrain !== 'water' || entry !== 'magic')) {
+      throw new RangeError(`${path}.selection.terrain is unsupported`);
+    }
+    if (value.kind !== 'unit' && value.kind !== 'location' && value.kind !== 'site') {
       throw new RangeError(`${path}.selection.kind is unsupported`);
+    }
+    const unknownSelectionField = Object.keys(value).find((key) =>
+      key !== 'kind' && key !== 'relation' && !(key === 'unitKind' && value.kind === 'unit')
+      && !(key === 'terrain' && value.kind === 'site'));
+    if (unknownSelectionField) {
+      throw new RangeError(`${path}.selection.${unknownSelectionField} is unsupported`);
     }
     const relation = value.relation;
     if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
@@ -2235,6 +2263,93 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       } else if (keys[0] !== 'bodyOfWater' || per.bodyOfWater !== 'source') {
         throw new RangeError(`${effectPath}.per must count units, sites, cemetery cards or a body of water`);
       }
+    }
+  });
+}
+
+/** What Rust asks of every program that targets a site, whichever card carries it. */
+function validateSiteTargetShape(
+  program: EffectProgram,
+  { relation }: EffectProgramSiteSelection,
+  path: string,
+): void {
+  if (typeof relation === 'object' && (Object.keys(relation).length !== 1
+    || !Number.isInteger(relation.measured) || relation.measured < 1 || relation.measured > 255)) {
+    throw new RangeError(`${path}.selection.relation must measure 1-255`);
+  }
+  if (program.effects.length < 1 || program.effects.length > 64) {
+    throw new RangeError(`${path}.effects must contain 1-64 operations`);
+  }
+}
+
+/** A site is not a unit, and a Magic has no realm source to leave out or count from. */
+function validateMagicSiteTarget(program: EffectProgram, path: string): void {
+  if (program.selection?.kind !== 'site') return;
+  validateSiteTargetShape(program, program.selection, path);
+  if (program.optionalSelection === true) {
+    throw new RangeError(`${path}.optionalSelection is unsupported for Magic programs`);
+  }
+  program.effects.forEach((effect, index) => {
+    const at = `${path}.effects[${index}]`;
+    if ('destination' in effect && (effect.destination === 'target' || effect.destination === 'location')) {
+      throw new RangeError(`${at}.destination ${effect.destination} is unsupported for a site target`);
+    }
+    if (!('recipients' in effect)) return;
+    const recipients: unknown = effect.recipients;
+    if (recipients === 'target') throw new RangeError(`${at}.recipients target requires unit selection`);
+    if (recipients === null || typeof recipients !== 'object' || !('query' in recipients)) return;
+    const query = recipients.query;
+    if (Object.keys(recipients).length !== 1 || query === null || typeof query !== 'object') {
+      throw new RangeError(`${at}.recipients is unsupported`);
+    }
+    const { area, controller, excludeSource, kind, orSubtype, relation, subtype, ...unknown } =
+      query as Record<string, unknown>;
+    const extra = Object.keys(unknown)[0];
+    if (extra !== undefined) throw new RangeError(`${at}.recipients.query.${extra} is unsupported`);
+    const realm = area !== null && typeof area === 'object' && Object.keys(area).length === 1
+      && 'realm' in area;
+    if (area !== 'location' && area !== 'source' && !realm) {
+      throw new RangeError(`${at}.recipients.query.area is unsupported`);
+    }
+    if ((controller !== undefined && !['any', 'allied', 'enemy'].includes(controller as string))
+      || (kind != null && kind !== 'minion' && kind !== 'avatar')
+      || (excludeSource !== undefined && excludeSource !== false)
+      || (relation != null && typeof relation !== 'string' && typeof relation !== 'object')
+      || (subtype != null && typeof subtype !== 'string')
+      || (orSubtype != null && subtype == null)) {
+      throw new RangeError(`${at}.recipients.query is unsupported`);
+    }
+  });
+}
+
+/** A site targets a site and damages the minions atop it; every other step stays refused. */
+function validateSiteGenesisProgram(
+  program: unknown,
+  path: string,
+): asserts program is EffectProgram {
+  validateEffectProgram(program, path, 'site-genesis');
+  if (program.selection?.kind !== 'site') {
+    throw new RangeError(`${path} requires site selection for site Genesis programs`);
+  }
+  if (program.optionalSelection === true) {
+    throw new RangeError(`${path}.optionalSelection is unsupported for site Genesis programs`);
+  }
+  validateSiteTargetShape(program, program.selection, path);
+  program.effects.forEach((effect, index) => {
+    const query = effect.op === 'damage' && typeof effect.amount === 'number'
+      && Number.isInteger(effect.amount) && effect.amount >= 1 && effect.amount <= 255
+      && typeof effect.recipients === 'object' && 'query' in effect.recipients
+      && Object.keys(effect.recipients).length === 1
+      ? effect.recipients.query : undefined;
+    const extra = Object.keys(query ?? {}).find((key) =>
+      !['area', 'controller', 'excludeSource', 'kind', 'relation', 'subtype'].includes(key));
+    if (extra) throw new RangeError(`${path}.effects[${index}].recipients.query.${extra} is unsupported`);
+    if (query?.area !== 'location' || query.kind !== 'minion' || query.relation != null
+      || query.subtype != null
+      || (query.excludeSource !== undefined && query.excludeSource !== false)
+      || (query.controller !== undefined
+        && !['any', 'allied', 'enemy'].includes(query.controller))) {
+      throw new RangeError(`${path}.effects[${index}] is unsupported for site Genesis programs`);
     }
   });
 }
@@ -2574,6 +2689,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.genesisReorderNextSpells !== undefined
       && card.genesisReorderNextSpells !== 3) {
       throw new RangeError(`${path}.genesisReorderNextSpells must be 3`);
+    }
+    if (card.genesisProgram !== undefined) {
+      validateSiteGenesisProgram(card.genesisProgram, `${path}.genesisProgram`);
+      if (Object.keys(card).some((field) =>
+        field.startsWith('genesis') && field !== 'genesisProgram')) {
+        throw new RangeError(`${path}.genesisProgram cannot be mixed with legacy Genesis effects`);
+      }
     }
     if (card.connectsBurrowedAllies !== undefined && typeof card.connectsBurrowedAllies !== 'boolean') {
       throw new RangeError(`${path}.connectsBurrowedAllies must be boolean`);
@@ -3234,7 +3356,8 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.teleportTargetMinionArtifactOrAuraOneDiagonal === true)
       + Number(card.untapTargetMinion === true);
     if (card.effectProgram !== undefined) {
-      validateEffectProgram(card.effectProgram, `${path}.effectProgram`);
+      validateEffectProgram(card.effectProgram, `${path}.effectProgram`, 'magic');
+      validateMagicSiteTarget(card.effectProgram, `${path}.effectProgram`);
       if (effectCount !== 0) {
         throw new RangeError(`${path}.effectProgram cannot be mixed with legacy Magic effects`);
       }
@@ -3999,6 +4122,14 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
     || cardEntries.some(([cardId]) => !referencedCardIds.has(cardId))) {
     throw new RangeError('cards must contain exactly the deck-referenced definitions');
   }
+  const earthProgram = cardEntries.find(([, card]) => card.cardType === 'site'
+    && card.genesisProgram !== undefined && card.elements.includes('earth'));
+  if (earthProgram && cardEntries.some(([, card]) => card.cardType === 'avatar'
+    && card.earthSitePlayCreatesAdjacentRubble === true)) {
+    throw new RangeError(
+      `cards.${earthProgram[0]}.genesisProgram on an earth site is unsupported beside an Avatar whose earth sites create Rubble`,
+    );
+  }
   if (cardEntries.some(([, card]) => card.cardType === 'minion' && card.siteProvidesNoThreshold === true)
     && cardEntries.some(([, card]) => card.cardType === 'minion'
       && card.staticProgram?.effects.some((effect) =>
@@ -4157,6 +4288,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.genesisPayOneManaToSummonToken
               ? { genesisPayOneManaToSummonToken: card.genesisPayOneManaToSummonToken }
+              : {}),
+            ...(card.genesisProgram !== undefined
+              ? { genesisProgram: cloneEffectProgram(card.genesisProgram) }
               : {}),
             ...(card.genesisReorderNextSpells === 3
               ? { genesisReorderNextSpells: 3 as const }

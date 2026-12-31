@@ -4,8 +4,8 @@ use super::ability::AbilityProgram;
 use super::effect::{EffectFrame, EffectSource};
 use super::{
     AbilityEntry, ActionDescriptor, CardFacts, CardId, EngineRandomDraw, Game, GameError,
-    IdentityHash, IssuedAction, OutcomeLog, Phase, ResolutionContinuation, Seat, TriggerBatch,
-    TriggerIdentity, TriggerOrderStage, TriggerSource, UnitTarget, Value, json,
+    IdentityHash, IssuedAction, Location, OutcomeLog, Phase, ResolutionContinuation, Seat,
+    TriggerBatch, TriggerIdentity, TriggerOrderStage, TriggerSource, UnitTarget, Value, json,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -207,6 +207,7 @@ impl Game {
                 {
                     return Ok(());
                 }
+                self.check_waiting_site_genesis(&frame)?;
                 self.run_effect_frame(frame, outcomes)
             }
             GenesisTrigger::ReturnArtifact { source, .. } => {
@@ -283,6 +284,13 @@ impl Game {
                         &source.source().cells,
                         ability.selection,
                     ) {
+                        if let Some(location) = choice.target_location {
+                            self.push_ability_location_choice(
+                                actions,
+                                source.identity().source_instance_id,
+                                location,
+                            );
+                        }
                         if let Some(target) = choice.target {
                             self.push_ability_choice(
                                 actions,
@@ -422,6 +430,60 @@ impl Game {
         pending.batch.commit(&trigger_instance_id)?;
         Self::emit_ability_choice(seat, source_instance_id, target, outcomes);
         self.drive_trigger_batch(pending, outcomes, None)?;
+        self.position.state_version += 1;
+        Ok(())
+    }
+
+    /// Declares the site a waiting trigger targets, and puts it first among its controller's.
+    pub(super) fn apply_genesis_location_choice(
+        &mut self,
+        seat: Seat,
+        source_instance_id: &IdentityHash,
+        location: Location,
+        outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
+    ) -> Result<(), GameError> {
+        if !matches!(
+            self.position.phase,
+            Phase::TriggerOrder | Phase::AbilityChoice
+        ) || seat != self.position.decision_seat
+        {
+            return Err(GameError::IllegalAction);
+        }
+        let mut pending = self
+            .position
+            .pending_trigger_order
+            .take()
+            .ok_or(GameError::IllegalAction)?;
+        let waiting = match pending.batch.stage {
+            TriggerOrderStage::ActiveOrder => &mut pending.batch.active_remaining,
+            TriggerOrderStage::NonActiveOrder => &mut pending.batch.non_active_remaining,
+            TriggerOrderStage::Resolve => return Err(GameError::IllegalAction),
+        };
+        let Some(GenesisTrigger::Compiled(frame)) = waiting.iter_mut().find(|trigger| {
+            trigger.needs_declaration()
+                && trigger.identity().source_instance_id == source_instance_id
+        }) else {
+            return Err(GameError::IllegalAction);
+        };
+        let selection = self
+            .compiled_ability(frame.card_id, frame.entry)
+            .and_then(|ability| ability.selection);
+        if !self
+            .selection_choices(seat, frame.source.region, &frame.source.cells, selection)
+            .iter()
+            .any(|choice| choice.target_location == Some(location))
+        {
+            return Err(GameError::IllegalAction);
+        }
+        self.declare_effect_location(frame, location)?;
+        let trigger_instance_id = frame.source.instance_id.clone();
+        pending.batch.commit(&trigger_instance_id)?;
+        outcomes.push(
+            "ability-location-choice-committed",
+            || json!({"seat": seat, "sourceInstanceId": source_instance_id, "location": location}),
+        );
+        self.drive_trigger_batch(pending, outcomes, random_draws)?;
         self.position.state_version += 1;
         Ok(())
     }

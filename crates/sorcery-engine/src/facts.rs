@@ -222,6 +222,8 @@ pub struct SiteFacts {
     pub genesis_cast_minions_up_to_power_two_to_any_site_this_turn: bool,
     pub genesis_may_bottom_next_spell: bool,
     pub genesis_pay_one_mana_to_summon_token: Option<String>,
+    /// The site's Genesis as an authored program.
+    pub genesis_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub genesis_reorder_next_spells: bool,
     pub is_tower: bool,
     pub minions_here_gain_voidwalk_until_leaving_void: bool,
@@ -1024,6 +1026,7 @@ const SITE_FIELDS: &[&str] = &[
     "genesisCastMinionsUpToPowerTwoToAnySiteThisTurn",
     "genesisMayBottomNextSpell",
     "genesisPayOneManaToSummonToken",
+    "genesisProgram",
     "genesisReorderNextSpells",
     "isTower",
     "minionsHereGainVoidwalkUntilLeavingVoid",
@@ -1481,6 +1484,57 @@ fn parse_play_program(card: &Map<String, Value>, path: &str) -> Result<bool, Fac
     Ok(true)
 }
 
+/// Admits only the operations whose behaviour with a site as the source is settled.
+fn parse_site_genesis_program(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
+    use crate::ability::{
+        Effect, EntryContext, Quantity, SelectionSpec, UnitArea, UnitKind, UnitSet,
+    };
+
+    let Some(value) = object.get("genesisProgram") else {
+        return Ok(None);
+    };
+    let error = |message: String| FactError::new(format!("{path}.genesisProgram"), message);
+    if object
+        .keys()
+        .any(|field| field.starts_with("genesis") && field != "genesisProgram")
+    {
+        return Err(error(
+            "cannot be mixed with legacy Genesis effects".to_owned(),
+        ));
+    }
+    let program: crate::ability::AbilityProgram =
+        serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
+    program.validate().map_err(error)?;
+    program.admit(EntryContext::SiteGenesis).map_err(error)?;
+    if !matches!(program.selection, Some(SelectionSpec::Site { .. })) {
+        return Err(error(
+            "requires site selection for site Genesis programs".to_owned(),
+        ));
+    }
+    for (index, effect) in program.effects.iter().enumerate() {
+        let settled = matches!(
+            effect,
+            Effect::Damage {
+                recipients: UnitSet::Query(cohort),
+                amount: Quantity::Fixed(_),
+            } if cohort.area == UnitArea::Location
+                && cohort.kind == Some(UnitKind::Minion)
+                && cohort.relation.is_none()
+                && cohort.subtype.is_none()
+                && !cohort.exclude_source
+        );
+        if !settled {
+            return Err(error(format!(
+                "effects[{index}] is unsupported for site Genesis programs"
+            )));
+        }
+    }
+    Ok(Some(std::sync::Arc::new(program)))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the site effect list intentionally mirrors the fail-closed Site contract"
@@ -1579,6 +1633,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
         genesis_cast_minions_up_to_power_two_to_any_site_this_turn,
         genesis_may_bottom_next_spell,
         genesis_pay_one_mana_to_summon_token,
+        genesis_program: parse_site_genesis_program(object, path)?,
         genesis_reorder_next_spells,
         is_tower: true_only(object, "isTower", path)?,
         minions_here_gain_voidwalk_until_leaving_void: true_only(
@@ -2595,7 +2650,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
             Effect::Draw { count, .. } if damaged => {
                 drawn_after_damage = drawn_after_damage.saturating_add(*count);
             }
-            Effect::DrawCard if damaged => {
+            Effect::DrawCard {} if damaged => {
                 drawn_after_damage = drawn_after_damage.saturating_add(1);
             }
             _ => {}
@@ -2611,7 +2666,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
                 | Effect::ChooseUnit(_)
                 | Effect::Damage { .. }
                 | Effect::Draw { .. }
-                | Effect::DrawCard
+                | Effect::DrawCard {}
                 | Effect::Heal { .. }
                 | Effect::LoseLife { .. }
                 | Effect::Mill { .. }
@@ -2643,7 +2698,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
     let can_end_game = |effect: &Effect| {
         matches!(
             effect,
-            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard
+            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard {}
         )
     };
     if program.effects.iter().any(can_end_game)

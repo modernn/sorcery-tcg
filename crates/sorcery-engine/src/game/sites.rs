@@ -704,6 +704,10 @@ impl Game {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a site's older Genesis facts apply in one fixed order"
+    )]
     pub(super) fn finish_site_genesis_tail(
         &mut self,
         continuation: SiteGenesisTail,
@@ -807,6 +811,15 @@ impl Game {
             // Adjacent rubble fills the void the same way a played site does.
             self.settle_covered_layers(rubble_cell, false);
             self.settle_region_occupancy(outcomes)?;
+        }
+        if self.position.terminal.is_none() && !abilities_lost && facts.genesis_program.is_some() {
+            if create_rubble_at.is_some() {
+                return Err(GameError::UnsupportedMechanic(
+                    "ordering a site Genesis program with the Avatar's Rubble is unresolved"
+                        .to_owned(),
+                ));
+            }
+            self.begin_site_genesis_program(seat, cell, &card_instance_id, outcomes)?;
         }
         Ok(())
     }

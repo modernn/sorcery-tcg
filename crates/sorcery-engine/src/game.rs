@@ -65,6 +65,9 @@ mod selection;
 mod site_affinity_tests;
 #[cfg(test)]
 mod site_entry_tests;
+mod site_programs;
+#[cfg(test)]
+mod site_programs_tests;
 mod site_transition;
 mod sites;
 mod state_view;
@@ -1627,6 +1630,11 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
             MagicEffect::Program(program) => vec![program],
             _ => Vec::new(),
         },
+        CardFacts::Site(site) => site
+            .genesis_program
+            .iter()
+            .map(std::sync::Arc::as_ref)
+            .collect(),
         CardFacts::Minion(minion) => minion
             .genesis_program
             .iter()
@@ -1884,6 +1892,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         genesis_cast_minions_up_to_power_two_to_any_site_this_turn: _,
         genesis_may_bottom_next_spell: _,
         genesis_pay_one_mana_to_summon_token: _,
+        genesis_program: _,
         genesis_reorder_next_spells: _,
         is_tower: _,
         minions_here_gain_voidwalk_until_leaving_void: _,
@@ -2811,6 +2820,19 @@ fn validate_manifest(
         return Err(invalid(
             "cards must contain exactly the deck-referenced definitions",
         ));
+    }
+    // The order of the site's program and the Avatar's Rubble is not settled.
+    let creates_rubble = facts.values().any(|card| {
+        matches!(card, CardFacts::Avatar(avatar) if avatar.earth_site_play_creates_adjacent_rubble)
+    });
+    let earth_program = facts.iter().find(|(_, card)| {
+        matches!(card, CardFacts::Site(site)
+            if site.genesis_program.is_some() && site.elements.contains(Element::Earth))
+    });
+    if creates_rubble && let Some((card_id, _)) = earth_program {
+        return Err(invalid(format!(
+            "cards.{card_id}.genesisProgram on an earth site is unsupported beside an Avatar whose earth sites create Rubble"
+        )));
     }
     Ok(facts)
 }
