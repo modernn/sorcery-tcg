@@ -40,7 +40,7 @@ function distance(left: string, right: string): number {
 }
 
 export function scenarioManifest(
-  scenario: Scenario,
+  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'subject'>,
   subject: Json | undefined,
   tokens: Readonly<Record<string, Json>>,
   seed = 1,

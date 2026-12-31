@@ -13,6 +13,7 @@ import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
 import { checkPrintedNumbers, runScenario, type CheckResult } from './card-checks/check.ts';
 import { generateChecks, templateSchema, type Template, type VerifiedCard } from './card-checks/generate.ts';
+import type { ConvertedCards } from './convert-cards.ts';
 import { loadPrivateScenarioCatalog } from './run-private-game-check.ts';
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -91,7 +92,16 @@ export async function checkCard(
   return { card: card.name, gaps, results, status, templates: used };
 }
 
-async function pinned(path: string | undefined): Promise<PinnedSessionJsonExecutable | undefined> {
+/** Data from the converter, by card ID. It takes the place of what the engine already has. */
+async function readConverted(authorityRoot: string, path: string): Promise<ReadonlyMap<string, Json>> {
+  const read = await readBoundedWithinAuthorityRoot(authorityRoot, path, MAX_BYTES);
+  if (read.status !== 'ok') throw new Error('--facts must be a private file from the converter');
+  const file = parseJsonWithDuplicateKeyCheck(Buffer.from(read.bytes).toString('utf8')) as unknown as ConvertedCards;
+  if (file.status !== 'unreviewed' || file.schemaVersion !== 1) throw new Error('--facts is not a file from the converter');
+  return new Map(file.cards.map(({ cardId, facts }) => [cardId, facts]));
+}
+
+export async function pinned(path: string | undefined): Promise<PinnedSessionJsonExecutable | undefined> {
   if (path === undefined) return undefined;
   const executablePath = resolve(path);
   return { executablePath, expectedSha256: createHash('sha256').update(await readFile(executablePath)).digest('hex') };
@@ -101,7 +111,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   const { values } = parseArgs({
     args: [...argv], allowPositionals: false, strict: true,
     options: {
-      cards: { type: 'string' }, decks: { type: 'string' }, engine: { type: 'string' }, only: { type: 'string' },
+      cards: { type: 'string' }, decks: { type: 'string' }, engine: { type: 'string' }, facts: { type: 'string' }, only: { type: 'string' },
       'output-id': { type: 'string' }, templates: { type: 'string', default: TEMPLATES },
     },
   });
@@ -122,6 +132,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   const authority = await loadPrivateCardSnapshot(resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), REPOSITORY_ROOT);
   const pool = await loadReviewedCardBindings(authorityRoot, authority,
     buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
+  const converted = values.facts === undefined ? new Map<string, Json>() : await readConverted(authorityRoot, values.facts);
   const templates = await readTemplates(resolve(values.templates));
   const engine = await pinned(values.engine);
 
@@ -129,7 +140,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   const queue = [...cards];
   await Promise.all(Array.from({ length: 2 }, async () => {
     for (let card = queue.shift(); card !== undefined; card = queue.shift()) {
-      const definition = pool.get(card.cardId)?.definition as unknown as Json | undefined;
+      const definition = converted.get(card.cardId) ?? pool.get(card.cardId)?.definition as unknown as Json | undefined;
       reports.push(await checkCard(() => RustSessionClient.start(engine), card, templates, definition,
         definition === undefined ? {} : tokensFor(definition, pool)));
     }
@@ -143,6 +154,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   const named = (status: CardStatus): readonly string[] => reports.filter((row) => row.status === status).map(({ card }) => card);
   return canonicalJson({
     cards: { fail: named('fail'), incomplete: named('incomplete'), pass: named('pass'), unsupported: named('unsupported') },
+    converted: reports.filter(({ card }) => cards.some(({ cardId, name }) => name === card && converted.has(cardId))).length,
     checks: reports.flatMap(({ results }) => results).reduce<Record<string, number>>((count, { status }) =>
       ({ ...count, [status]: (count[status] ?? 0) + 1 }), {}),
     outputPath: relative(REPOSITORY_ROOT, path).replaceAll('\\', '/'),

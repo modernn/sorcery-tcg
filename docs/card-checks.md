@@ -99,3 +99,20 @@ same template). `expect` is `refused` (the play must not be offered) or `changes
 gives the `then` listed there instead).
 
 `rules` lists identifiers of the rules entries used, never their text. `author` is who wrote the template.
+
+## Converting checked data into engine data
+
+`node src/commands/convert-cards.ts --cards <verified rows> --extensions <shape file> --engine <session-json> --output-id <id>`
+turns verified rows into engine data and writes `.local/authority/converted-cards/<id>.json`:
+`{schemaVersion, status: "unreviewed", sources, cards: [{cardId, name, facts}], refused: [{name, reasons}]}`.
+
+- The output is always unreviewed. It never goes into `bindings/reviewed.json`, which records that a person
+  compared a card with its text.
+- The converter (`card-checks/convert.ts`) works part by part and knows no card names. A card with one part it
+  can't say is refused with every missing part named. It is never loaded without that part.
+- Any field the converter doesn't read refuses the card, and so does a note or an open point. It can't notice
+  text that was lost before the row was written.
+- Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
+- The command also names fields that differ from reviewed data and from the card snapshot.
+- `run-card-checks.ts --facts <that file>` runs the checks on converted data. Whoever changes the converter must
+  not write the checks, so one mistake can't pass both.

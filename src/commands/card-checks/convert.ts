@@ -2,31 +2,12 @@ import { type JsonValue } from '../../authority/canonical-json.ts';
 import { matches, type VerifiedCard } from './generate.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
-type Found = Readonly<Record<string, JsonValue>>;
 
 export type Conversion = Readonly<{ card: string }> & (
   | Readonly<{ status: 'converted'; facts: Json }>
   /** Every part that has no engine form. The card must not be loaded. */
   | Readonly<{ status: 'refused'; reasons: readonly string[] }>
 );
-
-/** An ability shell, its target and its effects each match one rule exactly, or the card is refused. */
-export type EffectRule = Readonly<{ effect: JsonValue; ops: (found: Found) => readonly Json[] }>;
-export type TargetRule = Readonly<{ target: JsonValue; selection: Json }>;
-export type AbilityRule = Readonly<{
-  types: readonly string[];
-  ability: Json;
-  /** Facts for the whole ability, when its effects have no program form. */
-  facts: (found: Found) => Json;
-}>;
-export type EntryRule = Readonly<{ type: string; ability: Json; place: (program: Json, found: Found) => Json }>;
-export type Rules = Readonly<{
-  abilities: readonly AbilityRule[];
-  effects: readonly EffectRule[];
-  entries: readonly EntryRule[];
-  keywords: readonly Readonly<{ keyword: Json; facts: (found: Found) => Json }>[];
-  targets: readonly TargetRule[];
-}>;
 
 const STATS = new Set(['attack', 'cost', 'defense', 'elements', 'life', 'rarity', 'subtypes', 'threshold']);
 const ELEMENTS = ['earth', 'fire', 'water', 'air'];
@@ -52,7 +33,7 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
     return 0;
   };
   const threshold = isObject(stats.threshold) ? { ...NONE, ...stats.threshold } : NONE;
-  if (Object.keys(threshold).length !== 4 || Object.values(threshold).some((value) => !Number.isInteger(value))) fail('threshold is unreadable');
+  if (Object.keys(threshold).length !== 4 || Object.values(threshold).some((value) => !Number.isInteger(value) || Number(value) < 0)) fail('threshold is unreadable');
   const words = (key: string): string[] => {
     const value = stats[key] ?? [];
     if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) { fail(`${key} is unreadable`); return []; }
@@ -68,10 +49,19 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
       attack: number('attack'), cardType: type, defense: number('defense'), elements: inOrder, manaCost: number('cost'),
       ...ordinary, subtypes, thresholds: threshold,
     };
-    case 'site': return { cardType: type, elements: inOrder, ...ordinary, ...(subtypes.length > 0 ? { subtypes } : {}) };
+    case 'site': {
+      // A site gives one of each of its elements unless its threshold says more.
+      const given = Object.entries(threshold).filter(([, count]) => count > 0);
+      if (given.length > 0 && (given.length !== inOrder.length || given.some(([element]) => !inOrder.includes(element)))) {
+        fail('its elements and its threshold do not agree');
+      }
+      return {
+        cardType: type, elements: inOrder, ...ordinary, ...(subtypes.length > 0 ? { subtypes } : {}),
+        ...(given.some(([, count]) => count > 1) ? { siteAffinity: threshold } : {}),
+      };
+    }
     case 'avatar': return {
-      attack: number('attack'), cardType: type, defense: number('defense'), drawSpell: false,
-      ...(typeof stats.life === 'number' ? { life: stats.life } : {}),
+      attack: number('attack'), cardType: type, defense: number('defense'), drawSpell: false, life: number('life'),
     };
     case 'magic': case 'aura': return { cardType: type, manaCost: number('cost'), thresholds: threshold };
     case 'artifact': fail('artifacts have no converter yet'); return {};
@@ -79,53 +69,318 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
   }
 }
 
-export function convertCard(card: VerifiedCard, rules: Rules): Conversion {
+/** Says what is missing. Caught once per part, so that a card lists everything it lacks. */
+class NoForm extends Error {}
+function no(what: string): never { throw new NoForm(what); }
+const is = (pattern: JsonValue, value: JsonValue | undefined): boolean => matches(pattern, value, {});
+
+/** Larger numbers stand for "all" in the notation, so they are never copied as an amount. */
+function amount(value: JsonValue | undefined, what: string): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 20 ? value : no(`${what} is not a plain number`);
+}
+
+/** Every field of a part must be read. An unread one could change what the card does. */
+function only(part: Json, what: string, ...keys: readonly string[]): void {
+  const extra = Object.keys(part).find((key) => !keys.includes(key));
+  if (extra !== undefined) no(`${what} with ${extra}`);
+}
+
+const terms = (value: JsonValue | undefined, what: string): Json[] =>
+  Array.isArray(value) && value.length > 0 && value.every((item) => isObject(item) && typeof item.term === 'string')
+    ? value as Json[] : no(`${what}: unreadable selector`);
+
+type Selector = Readonly<{
+  kind?: string;
+  controller?: string;
+  place?: Json;
+  other?: true;
+  /** How many the player picks. Absent: every one. */
+  pick?: number;
+}>;
+
+/** A list of terms that must all hold, as a filter over units. */
+function units(value: JsonValue | undefined, what: string): Selector {
+  const found: { kind?: string; controller?: string; place?: Json; other?: true; pick?: number; unit?: true } = {};
+  const set = <K extends keyof typeof found>(key: K, next: (typeof found)[K]): void => {
+    if (found[key] !== undefined) no(`${what}: two terms give its ${key}`);
+    found[key] = next;
+  };
+  for (const term of terms(value, what)) {
+    if (is({ term: 'unit' }, term)) set('unit', true);
+    else if (is({ term: 'minion' }, term) || is({ term: 'avatar' }, term)) { set('unit', true); set('kind', String(term.term)); }
+    else if (is({ term: 'ally' }, term)) set('controller', 'allied');
+    else if (is({ term: 'enemy' }, term)) set('controller', 'enemy');
+    else if (is({ term: 'other' }, term)) set('other', true);
+    else if (is({ term: 'here' }, term)) set('place', { area: 'source' });
+    else if (is({ term: 'nearby' }, term) || is({ term: 'adjacent' }, term)) set('place', { area: 'source', relation: term.term! });
+    else if (is({ term: 'at', of: [{ term: 'target' }] }, term)) set('place', { area: 'location' });
+    else if (is({ term: 'n', n: '$n' }, term)) set('pick', amount(term.n, `${what}: how many`));
+    else no(`${what}: selector ${String(term.term)}`);
+  }
+  const { unit, ...rest } = found;
+  return unit ? rest : no(`${what}: selector names no kind of unit`);
+}
+
+/** The units a group effect touches. Such a group is never picked by a player. */
+function group(value: JsonValue | undefined, what: string): Json {
+  const { controller, kind, other, pick, place } = units(value, what);
+  if (pick !== undefined) no(`${what}: a player's pick`);
+  if (place === undefined) no(`${what}: a group with no place`);
+  return {
+    query: {
+      ...place, ...(kind ? { kind } : {}), ...(controller ? { controller } : {}), ...(other ? { excludeSource: true } : {}),
+    },
+  };
+}
+
+/** What the shot does where it hits, by distance when the amount falls with each step. */
+function shot(effect: Json): Json {
+  only(effect, 'projectile', 'op', 'hit', 'piercing', 'dir');
+  const piercing = effect.piercing === true ? { piercing: true } : effect.piercing === undefined ? {} : no('projectile: piercing');
+  const hits = Array.isArray(effect.hit) && effect.hit.length === 1 && isObject(effect.hit[0]) ? effect.hit[0] : no('projectile: more than one result');
+  if (is({ op: 'damage', n: '$n', recipients: [{ term: 'it' }] }, hits)) {
+    return { op: 'projectile', amount: amount(hits.n, 'projectile damage'), ...piercing };
+  }
+  const found: Record<string, JsonValue> = {};
+  const step = { quantity: 'step' };
+  if (!matches({
+    control: 'if', condition: { cond: 'compare', op: 'le', a: step, b: '$last' },
+    effects: [{ op: 'damage', n: { quantity: 'sub', a: '$first', b: step }, recipients: '$who' }],
+  }, hits, found)) no('projectile: what it does where it hits');
+  const last = amount(found.last, 'projectile range');
+  const first = amount(found.first, 'projectile damage');
+  // The shot passes its own shooter, so leaving out the caster asks for nothing more.
+  const who = terms(found.who!, 'projectile').filter((term) => !is({ term: 'other', than: [{ term: 'caster' }] }, term));
+  const optional = is([{ term: 'upTo', n: 1 }, { term: 'it' }], who);
+  if (!optional && !is([{ term: 'it' }], who)) no('projectile: who it hits');
+  // Steps count from the shooter's own location, which is step 0.
+  const amounts = Array.from({ length: last + 1 }, (_, index) => first - index);
+  if (amounts.at(-1)! < 1) no('projectile: damage that runs out before its range');
+  return { op: 'projectile', amount: amounts, ...piercing, ...(optional ? { optionalDamage: true } : {}) };
+}
+
+const MODIFIERS = new Set(['airborne', 'charge', 'lethal', 'movement', 'ranged']);
+
+/** One effect as engine operations, in order. */
+function operations(effect: JsonValue, targeted: boolean): Json[] {
+  if (!isObject(effect)) return no('unreadable effect');
+  if (effect.control === 'repeat') {
+    only(effect, 'repeat', 'control', 'n', 'effects');
+    const times = amount(effect.n, 'repeat');
+    const inner = Array.isArray(effect.effects) ? effect.effects : [];
+    // One direction is picked for the whole series.
+    if (inner.length !== 1 || !isObject(inner[0]) || inner[0].op !== 'projectile' || inner[0].dir !== 'same') return no('repeat of anything but one shot');
+    return [{ op: 'choose-direction' }, ...Array.from({ length: times }, () => shot(inner[0] as Json))];
+  }
+  if (effect.control !== undefined) return no(`"${label(effect)}"`);
+  switch (effect.op) {
+    case 'projectile':
+      if (effect.dir !== undefined) no('projectile: a direction outside a repeat');
+      return [{ op: 'choose-direction' }, shot(effect)];
+    case 'damage': {
+      only(effect, 'damage', 'op', 'n', 'recipients');
+      if (is([{ term: 'target' }], effect.recipients)) {
+        return targeted ? [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: 'target' }] : no('damage to a target it never picks');
+      }
+      return [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: group(effect.recipients, 'damage') }];
+    }
+    case 'draw': {
+      only(effect, 'draw', 'op', 'n', 'deck', 'end');
+      const count = effect.n === undefined ? 1 : amount(effect.n, 'draw');
+      if (effect.deck === undefined) {
+        return effect.end === undefined ? Array.from({ length: count }, () => ({ op: 'draw-card' })) : no('draw from an end of no deck');
+      }
+      if (effect.deck !== 'atlas' && effect.deck !== 'spellbook') no('draw: which deck');
+      if (effect.end !== undefined && effect.end !== 'bottom') no('draw: which end');
+      return [{ op: 'draw', count, zone: effect.deck, ...(effect.end ? { from: 'bottom' } : {}) }];
+    }
+    case 'grantKw': {
+      only(effect, 'grant', 'op', 'kw', 'n', 'recipients', 'duration');
+      if (!is({ until: 'thisTurn' }, effect.duration)) no('grant: how long');
+      if (typeof effect.kw !== 'string' || !MODIFIERS.has(effect.kw)) return no(`grant of ${String(effect.kw)}`);
+      if ((effect.kw === 'movement') !== (effect.n !== undefined)) no('grant: its amount');
+      const { controller, kind, other, pick, place } = units(effect.recipients, 'grant');
+      if (pick !== 1 || controller !== 'allied' || (place !== undefined && place.relation === undefined)) no('grant: who gets it');
+      return [
+        {
+          op: 'choose-unit', relation: place?.relation ?? 'anywhere', alliedOnly: true, ...(kind ? { kind } : {}),
+          ...(other ? { excludeSource: true } : {}),
+        },
+        {
+          op: 'grant', recipients: 'chosen', modifier: effect.kw, duration: 'this-turn',
+          ...(effect.n === undefined ? {} : { amount: amount(effect.n, 'grant') }),
+        },
+      ];
+    }
+    default: return no(`"${label(effect)}"`);
+  }
+}
+
+/** A declared target. */
+function selection(target: JsonValue): Json {
+  if (!Array.isArray(target) || target.length !== 1) return no('target: more than one choice of kinds');
+  const wanted = terms(target[0], 'target');
+  const found: Record<string, JsonValue> = {};
+  if (matches([{ term: 'within', n: '$n', of: [{ term: 'caster' }] }, { term: 'location' }], wanted, found)) {
+    return { kind: 'location', relation: { measured: amount(found.n, 'target distance') } };
+  }
+  const { controller, kind, other, pick, place } = units(wanted, 'target');
+  if (controller || other || pick !== undefined) no('target: whose unit it is');
+  if (place && place.relation === undefined) no('target: where it is');
+  return { kind: 'unit', relation: place?.relation ?? 'anywhere', ...(kind ? { unitKind: kind } : {}) };
+}
+
+/** What goes on without anyone doing anything. */
+function continuous(card: VerifiedCard, condition: JsonValue | undefined, effects: readonly JsonValue[]): Json {
+  const self = [{ term: 'self' }];
+  if (condition !== undefined) {
+    // Disabled while it is not somewhere: the engine knows that as being bound to that terrain.
+    for (const [terrain, fact] of [['land', 'landbound'], ['water', 'waterbound']] as const) {
+      if (card.type === 'minion' && is({ cond: 'exists', of: [{ term: 'at', of: [{ term: terrain }] }, ...self], not: true }, condition)
+        && is([{ op: 'disable' }], effects as JsonValue[])) return { [fact]: true };
+    }
+    return no('its condition');
+  }
+  const facts: Record<string, JsonValue> = {};
+  const program: Json[] = [];
+  for (const effect of effects) {
+    const water = [{ term: 'site' }, { term: 'water' }];
+    const found: Record<string, JsonValue> = {};
+    if (card.type === 'minion' && matches({
+      op: 'modPower', n: '$n', per: { quantity: 'count', of: [{ term: 'connected', via: water }, ...water] },
+    }, effect, found)) {
+      program.push({ op: 'mod-power', amount: amount(found.n, 'power'), recipients: 'self', per: { bodyOfWater: 'source' } });
+    } else if (card.type === 'site' && is({ op: 'allow', act: 'playSite', at: [{ term: 'corner' }] }, effect)) {
+      facts.playProgram = { allow: [{ at: 'realm-corner' }] };
+    } else if (card.type === 'minion' && is({
+      op: 'cant', act: 'move', at: [{ term: 'inDirection', dir: 'sideways', not: true }, { term: 'location' }],
+    }, effect)) facts.movesOnlySideways = true;
+    else if (card.type === 'minion' && is({ op: 'connectEdges', edge: 'topBottom', movers: self }, effect)) facts.connectsTopBottom = true;
+    else return no(`"${label(effect)}" all the time`);
+  }
+  if (Object.keys(facts).length + program.length !== effects.length) no('the same thing twice');
+  return { ...facts, ...(program.length > 0 ? { staticProgram: { effects: program } } : {}) };
+}
+
+/** Where a program goes on the card, by what sets it off. */
+function entry(card: VerifiedCard, shell: Json): string {
+  const you = [{ term: 'you' }];
+  if (is({ kind: 'spell' }, shell) && card.type === 'magic') return 'effectProgram';
+  if (card.type === 'minion') {
+    if (is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)) return 'genesisProgram';
+    if (is({ kind: 'triggered', trigger: [{ event: 'deathrite' }] }, shell)) return 'deathriteProgram';
+    if (is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: you }] }, shell)) return 'atStartOfControllerTurnProgram';
+    if (is({ kind: 'triggered', trigger: [{ event: 'endTurn', who: you }] }, shell)) return 'atEndOfControllerTurnProgram';
+  }
+  if ((card.type === 'minion' || card.type === 'avatar') && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell)) return 'activatedProgram';
+  return no(`how a ${card.type}'s ${label(shell)} ability starts`);
+}
+
+/** Abilities the engine has as one named fact, because their parts have no operations yet. */
+function named(card: VerifiedCard, ability: Json): Json | undefined {
+  const { effects, target, ...shell } = ability;
+  const list = Array.isArray(effects) ? effects : [];
+  // Every avatar has this. The engine offers it without being told.
+  const site = [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }];
+  if (card.type === 'avatar' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) && is([{
+    control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [{ op: 'playSite', recipients: site }]],
+  }], list)) return {};
+  if (card.type === 'minion' && is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: [{ term: 'you' }] }] }, shell)
+    && is([[{ term: 'enemy' }, { term: 'minion' }, { term: 'nearby' }]], target)
+    && is([{ op: 'move', n: 1, toward: [{ term: 'here' }], recipients: [{ term: 'target' }] }], list)) {
+    return { atStartOfControllerTurnLureNearbyEnemyMinion: true };
+  }
+  if (card.type === 'site' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell) && is([
+    { op: 'look', n: 1 },
+    { control: 'may', effects: [{ op: 'toZone', z: 'spellbook', place: 'bottom', recipients: [{ term: 'it' }] }] },
+  ], list)) return { genesisMayBottomNextSpell: true };
+  if (card.type === 'minion' && target === undefined && is({ kind: 'replacement' }, shell) && list.length === 1) {
+    const found: Record<string, JsonValue> = {};
+    if (matches({ op: 'preventDamage', from: [{ term: 'element', e: '$e' }, { term: 'magic' }] }, list[0]!, found)
+      && ELEMENTS.includes(String(found.e))) return { preventsDamageFrom: `${String(found.e)}-magic` };
+  }
+  return undefined;
+}
+
+const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'lethal', 'stealth', 'submerge', 'voidwalk', 'ward']);
+
+function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
+  const found: Record<string, JsonValue> = {};
+  if (card.type === 'minion' && matches({ keyword: '$name' }, keyword, found) && FLAGS.has(String(found.name))) return { [String(found.name)]: true };
+  if (card.type === 'minion' && is({ keyword: 'spellcaster' }, keyword)) return { spellcaster: true };
+  if (card.type === 'minion' && matches({ keyword: 'spellcaster', e: '$e' }, keyword, found) && ELEMENTS.includes(String(found.e))) {
+    return { spellcaster: true, spellcasterElements: [found.e!] };
+  }
+  return no(`keyword ${label(keyword)} on a ${card.type}`);
+}
+
+function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions): Json {
+  if (!isObject(ability)) return no('unreadable ability');
+  if (ability.kind === 'extension') {
+    only(ability, 'extension', 'kind', 'shape', 'file');
+    return extensions[String(ability.shape)] ?? no(`extension ${String(ability.shape)}`);
+  }
+  const whole = named(card, ability);
+  if (whole) return whole;
+  const { effects, target, ...shell } = ability;
+  const list = Array.isArray(effects) && effects.length > 0 ? effects : no('an ability with no effects');
+  if (shell.kind === 'static') {
+    const { condition, ...rest } = shell;
+    if (target !== undefined || !is({ kind: 'static' }, rest)) no('a static ability with more to it');
+    return continuous(card, condition, list);
+  }
+  const problems: string[] = [];
+  const attempt = <T>(work: () => T): T | undefined => {
+    try { return work(); } catch (error) {
+      if (!(error instanceof NoForm)) throw error;
+      problems.push(error.message);
+      return undefined;
+    }
+  };
+  const place = attempt(() => entry(card, shell));
+  const selected = target === undefined ? undefined : attempt(() => selection(target));
+  const ops = list.flatMap((effect) => attempt(() => operations(effect, target !== undefined)) ?? []);
+  // A target that nothing uses, or an area with no target, would quietly change what the card does.
+  const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`);
+  if (selected && !uses(selected.kind === 'location' ? 'location' : 'target')) problems.push('a target its effects do not use');
+  if (problems.length > 0) return no(problems.join('; '));
+  const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
+  return { [place!]: place === 'activatedProgram' ? { cost: [{ cost: 'tap' }], program } : program };
+}
+
+const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'keywords', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
+
+/** Engine data for shapes that the checked notation could not say, by shape name. */
+export type Extensions = Readonly<Record<string, Json>>;
+
+/**
+ * Turns one checked translation into engine data. It works part by part and knows no card names.
+ * A part with no engine form refuses the whole card: it is never loaded with that part missing.
+ */
+export function convertCard(card: VerifiedCard, extensions: Extensions = {}): Conversion {
   const reasons: string[] = [];
   const fail = (reason: string): void => { reasons.push(reason); };
   const facts: Record<string, JsonValue> = { ...characteristics(card, fail) };
-  const merge = (added: Json, from: string): void => {
-    for (const [key, value] of Object.entries(added)) {
-      if (key in facts) fail(`${from}: two parts of the card both need ${key}`);
-      else facts[key] = value;
+  const add = (name: string, work: () => Json): void => {
+    try {
+      for (const [key, value] of Object.entries(work())) {
+        if (key in facts) no(`a second ${key}`);
+        facts[key] = value;
+      }
+    } catch (error) {
+      if (!(error instanceof NoForm)) throw error;
+      fail(`${name}: ${error.message}`);
     }
   };
-
-  for (const keyword of card.keywords) {
-    const found = {};
-    const rule = rules.keywords.find((candidate) => matches(candidate.keyword, keyword, found));
-    if (rule) merge(rule.facts(found), label(keyword));
-    else fail(`keyword ${label(keyword)}: no engine form`);
-  }
-
-  card.abilities.forEach((ability, index) => {
-    const name = `ability ${index + 1}`;
-    if (!isObject(ability)) { fail(`${name} is unreadable`); return; }
-    for (const rule of rules.abilities) {
-      const found = {};
-      if (rule.types.includes(card.type) && matches(rule.ability, ability, found)) { merge(rule.facts(found), name); return; }
-    }
-    const { effects, target, ...shell } = ability;
-    const shellFound = {};
-    const entry = rules.entries.find((rule) => rule.type === card.type && matches(rule.ability, shell, shellFound));
-    if (!entry) fail(`${name} (${label(shell)}): no engine form for how it starts`);
-    const selected = target === undefined ? undefined : rules.targets.find((rule) => matches(rule.target, target, {}));
-    if (target !== undefined && !selected) fail(`${name}: no engine form for its target`);
-    const ops: Json[] = [];
-    for (const effect of Array.isArray(effects) ? effects : []) {
-      const found = {};
-      const rule = rules.effects.find((candidate) => matches(candidate.effect, effect, found));
-      if (rule) ops.push(...rule.ops(found));
-      else fail(`${name} ${label(effect)}: no engine form`);
-    }
-    if (ops.length === 0 && reasons.length === 0) fail(`${name} has no effects`);
-    // A target that no operation uses would quietly change what the card does.
-    if (selected && !JSON.stringify(ops).includes('"target"') && !JSON.stringify(ops).includes('"location"')) {
-      fail(`${name}: its target is not used by its effects`);
-    }
-    if (entry && ops.length > 0) {
-      const program: Json = { ...(selected ? { selection: selected.selection } : {}), effects: ops };
-      merge(entry.place(program, shellFound), name);
-    }
-  });
+  const unread = Object.keys(card).find((key) => !ROW.has(key));
+  if (unread !== undefined) fail(`its row has an unknown field, ${unread}`);
+  const said = (value: JsonValue | undefined): boolean => value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
+  if (said(card.notes)) fail('it has a note that a person must read');
+  // Open points are only closed by a supplied extension. Those with open points of their own are never supplied.
+  const extended = card.abilities.some((ability) => isObject(ability) && ability.kind === 'extension');
+  if (!extended && isObject(card.provenance)
+    && ['newShapes', 'openPoints', 'unsettledClauses'].some((key) => said((card.provenance as Json)[key]))) fail('its translation has open points');
+  card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
+  card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions)); });
   return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : { card: card.name, facts, status: 'converted' };
 }

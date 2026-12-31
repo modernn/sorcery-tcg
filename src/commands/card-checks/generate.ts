@@ -10,6 +10,9 @@ export type VerifiedCard = Readonly<{
   stats: Json;
   keywords: readonly JsonValue[];
   abilities: readonly JsonValue[];
+  /** What the notation could not say. */
+  notes?: JsonValue;
+  provenance?: JsonValue;
 }>;
 type Json = Readonly<Record<string, JsonValue>>;
 type Values = Readonly<Record<string, JsonValue>>;
