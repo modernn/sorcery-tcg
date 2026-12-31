@@ -176,6 +176,8 @@ const MODIFIERS = new Set(['airborne', 'charge', 'lethal', 'movement', 'ranged']
 
 /** What "it" means to the next effect: the site just chosen, or the units just affected. */
 type Before = { it?: 'site' | 'units' };
+/** Minions and artifacts together, which only submerging can name. */
+const THINGS = { anyOf: [{ term: 'artifact' }, { term: 'minion' }] };
 /** The size of the body of water that "it" is in. */
 const HELD_WATER = {
   quantity: 'count', of: [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }], of: [{ term: 'it' }] }, { term: 'site' }, { term: 'water' }],
@@ -233,6 +235,15 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     case 'skipUntap':
       if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
       return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
+    case 'submerge': {
+      only(effect, 'submerge', 'op', 'recipients');
+      if (is([{ term: 'target' }], effect.recipients)) {
+        return targeted === 'unit' || targeted === 'minion-or-artifact' ? [{ op: 'submerge', recipients: 'target' }] : no('submerge: a target it never picks');
+      }
+      const area = is([THINGS, { term: 'at', of: [{ term: 'target' }] }], effect.recipients) && targeted === 'location' ? 'location'
+        : is([THINGS, { term: 'atop', of: [{ term: 'site' }, { term: 'water' }] }], effect.recipients) ? 'realm' : no('submerge: what');
+      return [{ op: 'submerge', recipients: { query: { area, kind: 'minion-or-artifact' } } }];
+    }
     case 'heal':
       // A minion heals no more than its damage, so 99 is all of it.
       if (!is({ op: 'heal', n: 99, recipients: [{ term: 'self' }] }, effect)) no('heal: whom, or how much');
@@ -282,6 +293,7 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
 /** A declared target. */
 function selection(target: JsonValue): Json {
   if (!Array.isArray(target) || target.length !== 1) return no('target: more than one choice of kinds');
+  if (is([THINGS], target[0])) return { kind: 'minion-or-artifact', relation: 'anywhere' };
   const wanted = terms(target[0], 'target');
   const found: Record<string, JsonValue> = {};
   if (matches([{ term: 'within', n: '$n', of: [{ term: 'caster' }] }, { term: 'location' }], wanted, found)) {
@@ -323,6 +335,11 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
     for (const [terrain, fact] of [['land', 'landbound'], ['water', 'waterbound']] as const) {
       if (card.type === 'minion' && is({ cond: 'exists', of: [{ term: 'at', of: [{ term: terrain }] }, ...self], not: true }, condition)
         && is([{ op: 'disable' }], effects as JsonValue[])) return { [fact]: true };
+    }
+    // It is the attacked or defending minion itself that doesn't strike back. The engine knows when that is.
+    if (card.type === 'minion' && is({ cond: 'exists', of: [{ term: 'defending' }, ...self] }, condition)
+      && is([{ op: 'cant', act: 'strikeBack' }], effects as JsonValue[])) {
+      return { staticProgram: { effects: [{ op: 'cannot', act: 'strike-back', recipients: 'self' }] } };
     }
     return no('its condition');
   }
@@ -505,7 +522,7 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
   const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
     || ops.some((op) => op.op === 'damage-grid' && op.anchor === 'target');
-  if (selected && !uses(selected.kind === 'unit' ? 'target' : 'location')) problems.push('a target its effects do not use');
+  if (selected && !uses(selected.kind === 'unit' || selected.kind === 'minion-or-artifact' ? 'target' : 'location')) problems.push('a target its effects do not use');
   if (problems.length > 0) return no(problems.join('; '));
   const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
   return { [place!]: place === 'activatedProgram' ? { ...(card.type === 'site' ? { limit: 'once-per-turn' } : { cost: [{ cost: 'tap' }] }), program } : program };
