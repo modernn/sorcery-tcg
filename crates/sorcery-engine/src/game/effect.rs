@@ -632,15 +632,27 @@ impl Game {
                     .collect())
             }
             UnitSet::Query(cohort) => {
-                let anchor = matches!(cohort.area, super::ability::UnitArea::Source)
-                    .then(|| self.effect_anchor(&frame.source))
-                    .transpose()?;
+                let anchor = matches!(
+                    cohort.area,
+                    super::ability::UnitArea::Source | super::ability::UnitArea::SourceBodyOfWater
+                )
+                .then(|| self.effect_anchor(&frame.source))
+                .transpose()?;
                 let chosen_site_cell;
+                let water;
                 let (region, cells) = match cohort.area {
                     super::ability::UnitArea::Realm { region } => (region, None),
                     super::ability::UnitArea::Source => {
                         let (region, cells) = anchor.as_ref().ok_or(GameError::IllegalAction)?;
                         (Some(*region), Some(cells.as_slice()))
+                    }
+                    super::ability::UnitArea::SourceBodyOfWater => {
+                        let (_, cells) = anchor.as_ref().ok_or(GameError::IllegalAction)?;
+                        water = self
+                            .body_of_water_under(cells)?
+                            .into_iter()
+                            .collect::<Vec<_>>();
+                        (None, Some(water.as_slice()))
                     }
                     super::ability::UnitArea::ChosenSite => {
                         let Some(cell) = frame

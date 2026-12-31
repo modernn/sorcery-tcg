@@ -440,3 +440,12 @@ test('healing units is admitted as strictly as the Rust engine does', () => {
     assert.throws(() => load(program), RangeError, JSON.stringify(program));
   }
 });
+
+test('a body of water query takes no relation', () => {
+  const hit = (query: object) => ({ effects: [{
+    op: 'damage', amount: 1, recipients: { query: { area: 'source-body-of-water', kind: 'minion', ...query } },
+  }] });
+  createGameManifest(input(hit({}) as Parameters<typeof input>[0]));
+  assert.throws(() =>
+    createGameManifest(input(hit({ relation: 'nearby' }) as Parameters<typeof input>[0])), RangeError);
+});
