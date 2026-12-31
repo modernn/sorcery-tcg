@@ -456,6 +456,7 @@ fn compile_end_of_turn(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 exclude_source: true,
                 subtype: None,
                 or_subtype: None,
+                without_keyword: None,
                 legacy_subtype_flags: false,
             }),
             amount: Quantity::Fixed(u16::from(
