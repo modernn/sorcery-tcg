@@ -148,12 +148,20 @@ impl Game {
                 "stealth-lost",
                 || json!({"instanceId": group.source.instance_id(), "seat": group.source.seat()}),
             );
-            self.revert_matching_temporary_controls_without_settlement(
+            let moved_control = self.revert_matching_temporary_controls_without_settlement(
                 outcomes,
                 |effect, stealthed| {
                     effect.expiry == super::TemporaryControlExpiry::UntilStealthLost && !stealthed
                 },
             )?;
+            // A minion that goes home can strip others, and every one of them is home before
+            // the deaths of this group are collected.
+            let mut settled = !moved_control;
+            while !settled {
+                let marks = self.settle_lost_ability_marks_without_settlement(outcomes)?;
+                let stealth = self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+                settled = !marks && !stealth;
+            }
         }
         self.consume_strike_artifacts(&group.strike, group.source.instance_id(), outcomes)?;
         let current_seat = match kind {
