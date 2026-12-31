@@ -237,6 +237,8 @@ pub(super) struct EffectFrame {
     surfaced: bool,
     /// The pull whose landing squares are being chosen.
     pull: Option<PullPlan>,
+    /// Sites and spells still to draw for the `draw-card` whose split was declared.
+    draw_split: Option<(u8, u8)>,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
     /// Thresholds of the cards banished to pay for the ability, in canonical element order.
@@ -482,6 +484,7 @@ impl Game {
             impact: None,
             surfaced: false,
             pull: None,
+            draw_split: None,
             magic,
             pending_settlement: None,
             banished_thresholds: None,
@@ -1661,8 +1664,14 @@ impl Game {
                     )?;
                     frame.pending_settlement = Some(EffectSettlement::Region);
                 }
-                Effect::DrawCard => {
-                    self.begin_ability_draw_choice(frame);
+                Effect::DrawCard { count } => {
+                    if let Some((zone, left)) = Self::single_deck_left(&mut frame) {
+                        let (seat, source) = (frame.source.controller, &frame.source.instance_id);
+                        self.apply_genesis_draws(seat, source, zone, left, outcomes);
+                        self.record_deathrite_deck_loss(&frame)?;
+                        continue;
+                    }
+                    self.begin_ability_draw_choice(frame, count);
                     return Ok(());
                 }
                 Effect::If { condition, then } => {
@@ -2235,6 +2244,9 @@ impl Game {
         }
         if let Some(pull) = &frame.pull {
             value["pull"] = pull.value();
+        }
+        if let Some((sites, spells)) = frame.draw_split {
+            value["drawSplit"] = json!({"sites": sites, "spells": spells});
         }
         if !frame.bound_sets.is_empty() {
             value["boundUnitSets"] = json!(frame.bound_sets.iter().map(|(id, references)| json!({
