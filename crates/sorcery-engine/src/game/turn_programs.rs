@@ -5,6 +5,7 @@
 
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
+use effect::EffectSource;
 
 impl Game {
     /// Opens the window for `seat`'s turn boundary; true when an authored batch now owns it.
@@ -15,12 +16,10 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
         random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<bool, GameError> {
-        if !self
-            .rules
-            .cards
-            .iter()
-            .any(|card| card.abilities.turn_program(boundary).is_some())
-        {
+        if !self.rules.cards.iter().any(|card| {
+            card.abilities.turn_program(boundary).is_some()
+                || (boundary == TurnBoundary::End && Self::wanders(&card.facts))
+        }) {
             return Ok(false);
         }
         let sources = self.turn_program_sources(boundary, seat);
@@ -88,15 +87,28 @@ impl Game {
         })
     }
 
-    /// Whether the card's end-of-turn program comes from older facts rather than an authored one.
+    /// Whether the card is an Aura that burns its square and moves on at the end of every turn.
+    pub(super) const fn wanders(facts: &CardFacts) -> bool {
+        matches!(
+            facts,
+            CardFacts::Aura(facts) if matches!(
+                facts.effect,
+                AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
+            )
+        )
+    }
+
+    /// Whether the card's end-of-turn trigger comes from older facts rather than an authored
+    /// program.
     fn is_older_end_turn_trigger(&self, card_id: CardId) -> bool {
         matches!(
             &self.rules.cards[usize::from(card_id.0)].facts,
             CardFacts::Minion(facts) if facts.at_end_of_controller_turn_program.is_none()
-        )
+        ) || Self::wanders(&self.rules.cards[usize::from(card_id.0)].facts)
     }
 
-    /// Minions whose authored program triggers at this boundary of `seat`'s turn.
+    /// Minions whose program triggers at this boundary of `seat`'s turn, and the Auras of either
+    /// player that trigger at the end of every turn.
     fn turn_program_sources(
         &self,
         boundary: TurnBoundary,
@@ -112,7 +124,18 @@ impl Game {
                         .is_some()
                     && !self.minion_abilities_lost(unit)
             })
-            .map(|unit| (unit.card.card_id, RealmReference::from_card(&unit.card)))
+            .map(|unit| &unit.card)
+            .chain(
+                self.position
+                    .auras
+                    .iter()
+                    .map(|aura| &aura.card)
+                    .filter(|card| {
+                        boundary == TurnBoundary::End
+                            && Self::wanders(&self.rules.cards[usize::from(card.card_id.0)].facts)
+                    }),
+            )
+            .map(|card| (card.card_id, RealmReference::from_card(card)))
             .collect()
     }
 
@@ -141,6 +164,31 @@ impl Game {
     ) -> Result<Vec<GenesisTrigger>, GameError> {
         let mut triggers = Vec::with_capacity(sources.len());
         for (card_id, reference) in sources {
+            if let Some(aura) = self
+                .position
+                .auras
+                .iter()
+                .find(|aura| reference.matches(&aura.card))
+            {
+                triggers.push(GenesisTrigger::WanderingAura {
+                    card_id: *card_id,
+                    source: EffectSource {
+                        instance_id: aura.card.instance_id.clone(),
+                        owner: aura.card.owner,
+                        controller: aura.controller,
+                        realm: Some(reference.clone()),
+                        actor: None,
+                        region: Region::Surface,
+                        cells: aura.cells.clone(),
+                        damage: UnitDamageSource {
+                            origin: DamageOrigin::Other,
+                            current_power: 0,
+                            lethal: false,
+                        },
+                    },
+                });
+                continue;
+            }
             let source = self.unit_effect_source(&UnitTarget::Minion {
                 seat,
                 instance_id: reference.instance_id().clone(),

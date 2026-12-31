@@ -674,7 +674,7 @@ impl Game {
             }
             ResolutionContinuation::EndTurnAuraDispel(continuation) => {
                 restore();
-                self.finish_wildfire_damage(continuation, outcomes, random_draws)
+                self.finish_wildfire_damage(continuation, outcomes)
             }
             ResolutionContinuation::EndTurnStart(continuation) => {
                 restore();
