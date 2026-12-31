@@ -142,6 +142,11 @@ type EffectProgramEffect =
   | Readonly<{ op: 'skip-next-untap'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'banish'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'destroy'; recipients: EffectProgramRecipients }>
+  | Readonly<{
+    amount: number | Readonly<{ bodyOfWater: 'recipient' }>;
+    op: 'heal-units';
+    recipients: EffectProgramRecipients;
+  }>
   | Readonly<{ amount: number; op: 'heal'; who: 'controller' | 'opponent' }>
   | Readonly<{ count: number; op: 'mill'; who: 'controller' | 'opponent'; zone: DeckZone }>
   | Readonly<{
@@ -1987,6 +1992,7 @@ const EFFECT_FIELDS = {
   'give-stealth': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
   'heal': ['amount', 'who'],
+  'heal-units': ['amount', 'recipients'],
   'if': ['condition', 'then'],
   'lose-life': ['amount', 'who'],
   'mill': ['count', 'who', 'zone'],
@@ -2173,6 +2179,20 @@ function validateEffectProgram(
       }
     } else if (value.recipients === 'source') {
       throw new RangeError(`${effectPath}.recipients source is only for a strike`);
+    }
+    if (value.op === 'heal-units') {
+      if (entry === 'site-genesis') {
+        throw new RangeError(`${effectPath} healing units is unsupported for site Genesis programs`);
+      }
+      if (value.recipients === 'target') {
+        throw new RangeError(`${effectPath}.recipients must not be the target for a heal`);
+      }
+      const { bodyOfWater, ...unknown } = record(value.amount);
+      const counted = bodyOfWater === 'recipient' && Object.keys(unknown).length === 0;
+      if (!counted && (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
+        || value.amount < 1 || value.amount > 255)) {
+        throw new RangeError(`${effectPath}.amount must be 1-255 or {"bodyOfWater":"recipient"}`);
+      }
     }
     if (value.op === 'choose-direction') hasDirectionChoice = true;
     if (value.op === 'projectile') {
@@ -3846,6 +3866,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   if (card.deathriteProgram !== undefined) {
     // The Rust engine owns which operations a Deathrite admits.
     validateEffectProgram(card.deathriteProgram, `${path}.deathriteProgram`);
+    if (card.deathriteProgram.effects.some((effect) => effect.op === 'heal-units'
+      || (effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source')))) {
+      throw new RangeError(`${path}.deathriteProgram healing units or striking with the source is unsupported`);
+    }
     if (card.deathriteProgram.selection) {
       throw new RangeError(
         `${path}.deathriteProgram declared selection is unsupported for Deathrite programs`,

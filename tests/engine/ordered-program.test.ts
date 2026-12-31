@@ -421,3 +421,22 @@ test('strikes are admitted as strictly as the Rust engine does', () => {
     assert.throws(() => load(program), RangeError, JSON.stringify(program));
   }
 });
+
+test('healing units is admitted as strictly as the Rust engine does', () => {
+  const allies = { query: { area: { realm: {} }, controller: 'allied' } };
+  const heal = (amount: unknown, recipients: unknown = allies) => ({ op: 'heal-units', amount, recipients });
+  const load = (program: unknown) =>
+    createGameManifest(input(program as Parameters<typeof input>[0]));
+  load({ effects: [heal(1)] });
+  load({ effects: [heal({ bodyOfWater: 'recipient' })] });
+  for (const program of [
+    { effects: [heal(0)] },
+    { effects: [heal({ bodyOfWater: 'source' })] },
+    { effects: [heal({ bodyOfWater: 'recipient', plus: 1 })] },
+    { effects: [heal(1, 'source')] },
+    { effects: [{ ...heal(1), who: 'controller' }] },
+    { effects: [heal(1, 'target')], selection: { kind: 'unit', relation: 'nearby' } },
+  ]) {
+    assert.throws(() => load(program), RangeError, JSON.stringify(program));
+  }
+});
