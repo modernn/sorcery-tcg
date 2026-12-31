@@ -847,8 +847,7 @@ impl Game {
             MagicEffect::DestroyOwnArtifactAtLocationForAreaDamage(_) => {
                 self.own_artifact_at_location_choices(seat)?
             }
-            MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
-            | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
+            MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
             | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
             | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps => {
                 let (origin, cells) = self.spellcaster_occupied_cells(seat, caster_instance_id)?;
@@ -1095,6 +1094,7 @@ impl Game {
             | MagicEffect::DamageTargetUnit { .. }
             | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
+            | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
             | MagicEffect::DrawSites(_)
             | MagicEffect::DrawSpells(_)
             | MagicEffect::DamageEachAbovegroundMinionOne

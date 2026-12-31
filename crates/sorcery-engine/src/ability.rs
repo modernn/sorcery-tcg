@@ -45,11 +45,36 @@ impl AbilityProgram {
             let path = format!("effects[{index}]");
             match effect {
                 Effect::Damage { recipients, amount } => {
-                    validate_amount(*amount, &path, "damage")?;
+                    match *amount {
+                        Quantity::Fixed(amount) => validate_amount(amount, &path, "damage")?,
+                        Quantity::Count { count } => self.validate_recipients(
+                            UnitSet::Query(count),
+                            previous_choice,
+                            &bound_sets,
+                            &format!("{path}.amount"),
+                        )?,
+                        Quantity::Sites { .. } => {}
+                    }
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
-                Effect::Untap { recipients } | Effect::Tap { recipients } => {
+                Effect::Untap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                }
+                Effect::Tap { recipients } => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
+                        return Err(format!(
+                            "{path}.recipients requires a minion-only recipient"
+                        ));
+                    }
+                }
+                Effect::Banish { recipients } => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
+                        return Err(format!(
+                            "{path}.recipients requires a minion-only recipient"
+                        ));
+                    }
                 }
                 Effect::Draw { count, .. } => {
                     if *count == 0 || *count > 32 {
@@ -57,6 +82,38 @@ impl AbilityProgram {
                     }
                 }
                 Effect::DrawCard => {}
+                Effect::If { condition, then } => {
+                    let Condition::Exists { query, at_least } = *condition;
+                    if at_least == 0 {
+                        return Err(format!("{path}.condition.atLeast must be positive"));
+                    }
+                    self.validate_recipients(
+                        UnitSet::Query(query),
+                        previous_choice,
+                        &bound_sets,
+                        &format!("{path}.condition"),
+                    )?;
+                    let guarded = self
+                        .effects
+                        .get(index + 1..index + 1 + usize::from(*then))
+                        .filter(|guarded| !guarded.is_empty())
+                        .ok_or_else(|| {
+                            format!("{path}.then must cover 1 or more following operations")
+                        })?;
+                    if guarded.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            Effect::ChooseUnit(_)
+                                | Effect::ChooseLocation { .. }
+                                | Effect::BindUnitSet { .. }
+                                | Effect::If { .. }
+                        )
+                    }) {
+                        return Err(format!(
+                            "{path}.then cannot guard a choice, a binding or another condition"
+                        ));
+                    }
+                }
                 Effect::BindUnitSet { id, query } => {
                     if bound_sets.insert(*id, *query).is_some() {
                         return Err(format!("{path}.id duplicates an earlier binding"));
@@ -214,7 +271,7 @@ impl AbilityProgram {
                     "{path}.recipients bound set {id} has no preceding binding"
                 ));
             }
-            UnitSet::Chosen | UnitSet::Bound(_) => {}
+            UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => {}
             UnitSet::Query(cohort) => {
                 if let Some(relation) = cohort.relation {
                     if matches!(cohort.area, UnitArea::Realm { .. }) {
@@ -224,6 +281,11 @@ impl AbilityProgram {
                     }
                     validate_relation(relation)
                         .map_err(|error| format!("{path}.recipients.query.relation: {error}"))?;
+                }
+                if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
+                    return Err(format!(
+                        "{path}.recipients query orSubtype requires subtype"
+                    ));
                 }
                 if cohort.subtype.is_some() && cohort.kind != Some(UnitKind::Minion) {
                     return Err(format!(
@@ -240,6 +302,29 @@ impl AbilityProgram {
             }
         }
         Ok(())
+    }
+
+    /// Whether any operation acts on the unit carrying the source. Only an artifact source
+    /// has a bearer, so every other admission path must reject such a program.
+    #[must_use]
+    pub fn uses_bearer(&self) -> bool {
+        self.effects.iter().any(|effect| match effect {
+            Effect::Damage { recipients, .. }
+            | Effect::Untap { recipients }
+            | Effect::Tap { recipients }
+            | Effect::Banish { recipients }
+            | Effect::GiveStealth { recipients }
+            | Effect::Disable { recipients, .. }
+            | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
+            Effect::Draw { .. }
+            | Effect::DrawCard
+            | Effect::If { .. }
+            | Effect::BindUnitSet { .. }
+            | Effect::ChooseLocation { .. }
+            | Effect::ChooseUnit(_)
+            | Effect::SummonToken { .. }
+            | Effect::ConjureToken { .. } => false,
+        })
     }
 
     /// Card definitions required by this program, including multiple token kinds.
@@ -321,6 +406,8 @@ fn minion_only(
             .get(&id)
             .is_some_and(|cohort| cohort.kind == Some(UnitKind::Minion)),
         UnitSet::Query(cohort) => cohort.kind == Some(UnitKind::Minion),
+        // A bearer may be an Avatar.
+        UnitSet::Bearer => false,
     }
 }
 
@@ -469,6 +556,14 @@ pub struct UnitCohort {
     /// Restricts the query to minions with this printed subtype, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtype: Option<SubtypeName>,
+    /// Widens `subtype` to minions with either printed subtype ("Demon or Undead").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub or_subtype: Option<SubtypeName>,
+    /// Set only by the lowering of a legacy fact, never by card data: a minion without a
+    /// subtype list then answers Demon, Mortal and Undead from its legacy flags, where an
+    /// absent flag means no. An authored query always requires the subtype list.
+    #[serde(skip)]
+    pub legacy_subtype_flags: bool,
 }
 
 /// A printed subtype name carried inline so that selectors stay `Copy`.
@@ -523,6 +618,44 @@ impl<'de> Deserialize<'de> for SubtypeName {
     }
 }
 
+/// A condition evaluated when its operation executes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Condition {
+    /// At least `at_least` distinct units match the query.
+    #[serde(rename_all = "camelCase")]
+    Exists {
+        /// The units to look for.
+        query: UnitCohort,
+        /// The smallest number of matches that satisfies the condition.
+        at_least: u8,
+    },
+}
+
+/// An amount that is either printed or computed when its operation executes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Quantity {
+    /// A printed constant.
+    Fixed(u16),
+    /// The number of distinct units matching a query when the operation executes.
+    Count {
+        /// The units to count.
+        count: UnitCohort,
+    },
+    /// The number of site cards matching a query when the operation executes; Rubble is not a site.
+    Sites {
+        /// The sites to count.
+        sites: SiteDestinationQuery,
+    },
+}
+
+impl From<u16> for Quantity {
+    fn from(amount: u16) -> Self {
+        Self::Fixed(amount)
+    }
+}
+
 /// A recipient cohort for an effect.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -535,6 +668,8 @@ pub enum UnitSet {
     Query(UnitCohort),
     /// The identities captured by an earlier bind-unit-set operation.
     Bound(u8),
+    /// The unit carrying the source artifact; empty while it lies loose or has left.
+    Bearer,
 }
 
 /// Temporary keyword modifiers that an authored program may grant.
@@ -668,7 +803,7 @@ pub enum Effect {
         /// The cohort receiving damage.
         recipients: UnitSet,
         /// The damage amount.
-        amount: u16,
+        amount: Quantity,
     },
     /// Untaps a recipient cohort.
     Untap {
@@ -678,6 +813,11 @@ pub enum Effect {
     /// Taps a minion recipient cohort.
     Tap {
         /// The cohort receiving tap.
+        recipients: UnitSet,
+    },
+    /// Banishes a minion recipient cohort: each leaves the game without dying.
+    Banish {
+        /// The minions banished, in instance order.
         recipients: UnitSet,
     },
     /// Draws cards from a specific deck.
@@ -707,6 +847,13 @@ pub enum Effect {
     },
     /// Draws one card from either deck according to runtime rules.
     DrawCard,
+    /// Runs the next `then` operations only when the condition holds as this executes.
+    If {
+        /// The condition checked when this operation executes.
+        condition: Condition,
+        /// How many following operations the condition guards.
+        then: u8,
+    },
     /// Captures the current identities matching a query for later operations.
     BindUnitSet {
         /// Small program-local identifier referenced by `UnitSet::Bound`.
@@ -759,6 +906,77 @@ mod tests {
     }
 
     #[test]
+    fn damage_amount_is_a_constant_or_a_count_of_matching_units() {
+        let fixed = r#"{"effects":[{"op":"damage","amount":2,"recipients":{"query":{"area":{"realm":{"region":null}},"kind":"minion","controller":"enemy","excludeSource":false}}}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(fixed).expect("fixed amount");
+        program.validate().expect("valid");
+        assert!(
+            serde_json::to_string(&program)
+                .expect("serialize")
+                .contains(r#""amount":2"#)
+        );
+
+        let counted = fixed.replace(
+            r#""amount":2"#,
+            r#""amount":{"count":{"area":{"realm":{"region":null}},"kind":"minion","controller":"allied","excludeSource":false}}"#,
+        );
+        let program = serde_json::from_str::<AbilityProgram>(&counted).expect("counted amount");
+        program.validate().expect("valid");
+        assert!(matches!(
+            program.effects[0],
+            Effect::Damage {
+                amount: Quantity::Count { .. },
+                ..
+            }
+        ));
+        let sites = fixed.replace(
+            r#""amount":2"#,
+            r#""amount":{"sites":{"area":"realm","controller":"allied"}}"#,
+        );
+        let program = serde_json::from_str::<AbilityProgram>(&sites).expect("site count");
+        program.validate().expect("valid");
+        assert!(matches!(
+            program.effects[0],
+            Effect::Damage {
+                amount: Quantity::Sites { .. },
+                ..
+            }
+        ));
+        let extra = counted.replacen(r#"{"count":"#, r#"{"multiply":2,"count":"#, 1);
+        assert_ne!(extra, counted);
+        assert!(
+            serde_json::from_str::<AbilityProgram>(&extra).is_err(),
+            "an unknown operand must be rejected at load"
+        );
+        let zero = fixed.replace(r#""amount":2"#, r#""amount":0"#);
+        let program = serde_json::from_str::<AbilityProgram>(&zero).expect("parse");
+        assert!(program.validate().is_err());
+    }
+
+    #[test]
+    fn condition_guards_following_operations_and_rejects_guarded_choices() {
+        let query = r#"{"area":{"realm":{"region":null}},"kind":"minion","controller":"enemy","excludeSource":false}"#;
+        let json = format!(
+            r#"{{"effects":[{{"op":"if","condition":{{"exists":{{"query":{query},"atLeast":2}}}},"then":1}},{{"op":"draw-card"}},{{"op":"draw-card"}}]}}"#
+        );
+        let program = serde_json::from_str::<AbilityProgram>(&json).expect("conditional program");
+        program.validate().expect("valid");
+        for invalid in [
+            json.replace(r#""then":1"#, r#""then":0"#),
+            json.replace(r#""then":1"#, r#""then":3"#),
+            json.replace(r#""atLeast":2"#, r#""atLeast":0"#),
+            json.replacen(
+                r#"{"op":"draw-card"}"#,
+                r#"{"op":"choose-unit","relation":"adjacent"}"#,
+                1,
+            ),
+        ] {
+            let program = serde_json::from_str::<AbilityProgram>(&invalid).expect("parse");
+            assert!(program.validate().is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
     fn tap_is_a_composable_operation() {
         let program = serde_json::from_str::<AbilityProgram>(
             r#"{"selection":{"kind":"unit","unitKind":"minion","relation":"anywhere"},"effects":[{"op":"tap","recipients":"target"},{"op":"draw-card"}]}"#,
@@ -771,6 +989,46 @@ mod tests {
                 recipients: UnitSet::Target
             }
         ));
+        let avatar = serde_json::from_str::<AbilityProgram>(
+            r#"{"selection":{"kind":"unit","unitKind":"avatar","relation":"anywhere"},"effects":[{"op":"tap","recipients":"target"}]}"#,
+        )
+        .expect("parse");
+        assert!(avatar.validate().is_err());
+    }
+
+    #[test]
+    fn either_subtype_requires_a_first_subtype_and_round_trips() {
+        let json = r#"{"effects":[{"op":"banish","recipients":{"query":{"area":{"realm":{"region":null}},"kind":"minion","controller":"any","excludeSource":false,"subtype":"Demon","orSubtype":"Undead"}}}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(json).expect("union cohort");
+        program.validate().expect("valid union");
+        assert!(
+            serde_json::to_string(&program)
+                .expect("serialize")
+                .contains(r#""orSubtype":"Undead""#)
+        );
+        let alone = json.replace(r#""subtype":"Demon","#, "");
+        let program = serde_json::from_str::<AbilityProgram>(&alone).expect("parse");
+        assert!(program.validate().is_err());
+    }
+
+    #[test]
+    fn banish_takes_only_minion_recipients() {
+        let program = serde_json::from_str::<AbilityProgram>(
+            r#"{"selection":{"kind":"unit","unitKind":"minion","relation":"anywhere"},"effects":[{"op":"banish","recipients":"target"}]}"#,
+        )
+        .expect("banish parses");
+        program.validate().expect("minion target");
+        let any_unit = serde_json::from_str::<AbilityProgram>(
+            r#"{"selection":{"kind":"unit","relation":"anywhere"},"effects":[{"op":"banish","recipients":"target"}]}"#,
+        )
+        .expect("parse");
+        assert!(any_unit.validate().is_err());
+        assert!(
+            serde_json::from_str::<AbilityProgram>(
+                r#"{"effects":[{"op":"banish","recipients":"bearer","zone":"hand"}]}"#,
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -832,7 +1090,7 @@ mod tests {
             optional_selection: false,
             effects: vec![Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: 1,
+                amount: Quantity::Fixed(1),
             }]
             .into_boxed_slice(),
         };
@@ -931,6 +1189,8 @@ mod tests {
                     relation: None,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
                 modifier: TemporaryModifierKind::Silence,
                 amount: 1,
@@ -979,10 +1239,12 @@ mod tests {
             controller: ControllerRelation::Any,
             exclude_source: false,
             subtype: None,
+            or_subtype: None,
+            legacy_subtype_flags: false,
         };
         let damage = |id| Effect::Damage {
             recipients: UnitSet::Bound(id),
-            amount: 1,
+            amount: Quantity::Fixed(1),
         };
         let bind = || Effect::BindUnitSet { id: 7, query };
         let valid = AbilityProgram {
@@ -1049,6 +1311,8 @@ mod tests {
             relation: None,
             exclude_source: false,
             subtype: None,
+            or_subtype: None,
+            legacy_subtype_flags: false,
         });
         let program = AbilityProgram {
             selection: None,
@@ -1072,6 +1336,8 @@ mod tests {
             relation: None,
             exclude_source: false,
             subtype: None,
+            or_subtype: None,
+            legacy_subtype_flags: false,
         });
         let valid = AbilityProgram {
             selection: None,
@@ -1095,6 +1361,8 @@ mod tests {
                     controller: ControllerRelation::Any,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
             };
             assert!(invalid.validate().is_err());
@@ -1127,6 +1395,8 @@ mod tests {
                     relation: None,
                     exclude_source: true,
                     subtype: None,
+                    or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
             }]
             .into_boxed_slice(),
