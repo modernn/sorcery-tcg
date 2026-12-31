@@ -37,7 +37,9 @@ export class CanonicalJsonError extends Error {
   }
 }
 
-type State = {
+type Limits = Readonly<{ maxNodes: number; maxStringBytes: number }>;
+
+type State = Limits & {
   nodes: number;
   stringBytes: number;
   readonly stack: WeakSet<object>;
@@ -67,7 +69,7 @@ function serializeString(value: string, path: string, state: State): string {
   }
 
   state.stringBytes += Buffer.byteLength(value, 'utf8');
-  if (state.stringBytes > MAX_CANONICAL_STRING_BYTES) {
+  if (state.stringBytes > state.maxStringBytes) {
     fail('max_string_bytes', path, 'canonical strings exceed byte limit');
   }
 
@@ -77,7 +79,7 @@ function serializeString(value: string, path: string, state: State): string {
 function serialize(value: unknown, depth: number, path: string, state: State): string {
   if (depth > MAX_CANONICAL_DEPTH) fail('max_depth', path, 'canonical value exceeds depth limit');
   state.nodes += 1;
-  if (state.nodes > MAX_CANONICAL_NODES) fail('max_nodes', path, 'canonical value exceeds node limit');
+  if (state.nodes > state.maxNodes) fail('max_nodes', path, 'canonical value exceeds node limit');
 
   if (value === null) return 'null';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
@@ -96,7 +98,7 @@ function serialize(value: unknown, depth: number, path: string, state: State): s
   state.stack.add(value);
   try {
     if (Array.isArray(value)) {
-      if (value.length >= MAX_CANONICAL_NODES) fail('max_nodes', path, 'array exceeds node limit');
+      if (value.length >= state.maxNodes) fail('max_nodes', path, 'array exceeds node limit');
       const ownKeys = Reflect.ownKeys(value);
       for (const key of ownKeys) {
         if (key === 'length') continue;
@@ -122,7 +124,7 @@ function serialize(value: unknown, depth: number, path: string, state: State): s
     }
 
     const ownKeys = Reflect.ownKeys(value);
-    if (ownKeys.length + state.nodes > MAX_CANONICAL_NODES) {
+    if (ownKeys.length + state.nodes > state.maxNodes) {
       fail('max_nodes', path, 'object exceeds node limit');
     }
     const entries: Array<readonly [string, unknown]> = [];
@@ -151,8 +153,15 @@ function serialize(value: unknown, depth: number, path: string, state: State): s
   }
 }
 
-export function canonicalJson(value: JsonValue): string {
-  return serialize(value, 0, '', { nodes: 0, stringBytes: 0, stack: new WeakSet<object>() });
+/** Stored and hashed records keep the default limits. Raise them only for transient data. */
+export function canonicalJson(value: JsonValue, limits: Partial<Limits> = {}): string {
+  return serialize(value, 0, '', {
+    maxNodes: limits.maxNodes ?? MAX_CANONICAL_NODES,
+    maxStringBytes: limits.maxStringBytes ?? MAX_CANONICAL_STRING_BYTES,
+    nodes: 0,
+    stringBytes: 0,
+    stack: new WeakSet<object>(),
+  });
 }
 
 export function parseJsonWithDuplicateKeyCheck(text: string, options: Readonly<{
@@ -286,7 +295,7 @@ export function parseJsonWithDuplicateKeyCheck(text: string, options: Readonly<{
 
   try {
     const parsed = JSON.parse(text) as JsonValue;
-    if (options.validateCanonical !== false) canonicalJson(parsed);
+    if (options.validateCanonical !== false) canonicalJson(parsed, { maxNodes, maxStringBytes });
     return parsed;
   } catch (error: unknown) {
     if (error instanceof CanonicalJsonError) throw error;

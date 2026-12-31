@@ -34,6 +34,7 @@ fn cards(north: &[&str; 3], south: &Value) -> Value {
         "return-minion":magic("returnTargetMinionToOwnerHand", &json!(true)),
         "return-site":magic("returnTargetSiteToOwnerHand", &json!(true)),
         "scout":minion(&json!({"spellcaster":true})),
+        "silence":magic("silenceAndTapNearbyMinionThenMayDrawSpell", &json!(true)),
         "site":{"cardType":"site","elements":[if north.contains(&"digger") { "earth" } else { "water" }]},
         "tap-enemies":tap_all("enemy"),
         "tap-target":magic("tapTargetMinion", &json!(true)),
@@ -414,4 +415,33 @@ fn a_defended_attack_leaves_the_sites_ward() {
     assert!(!types(&receipt).contains(&"undefended-site-struck"));
     assert_eq!(site_at(&session, "C4")["warded"], true);
     assert_eq!(state(&session)["players"]["north"]["avatar"]["life"], 20);
+}
+
+#[test]
+fn a_minions_ward_stops_the_silence_but_not_the_draw_after_it() {
+    let mut session = started(
+        &["silence", "scout", "tap-target"],
+        &minion(&json!({"ward":true})),
+    );
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    act(&mut session, |d| {
+        d["kind"] == "play-site" && d["cell"] == "C1"
+    });
+    let enemy = summon_at(&mut session, "plain", "C4");
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    let (_, receipt) = act(&mut session, |d| {
+        d["cardId"] == "silence"
+            && d["target"]["instanceId"] == enemy
+            && d["drawZone"] == "spellbook"
+    });
+    assert!(position(&receipt, "ward-broken") < position(&receipt, "spell-drawn"));
+    assert_eq!(unit(&session, &enemy).unwrap()["warded"], false);
+    assert_eq!(unit(&session, &enemy).unwrap()["tapped"], false);
+    checkpoint(&mut session);
 }

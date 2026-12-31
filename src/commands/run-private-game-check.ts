@@ -3,7 +3,9 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { canonicalJson, parseJsonWithDuplicateKeyCheck, type JsonValue } from '../authority/canonical-json.ts';
+import { loadCorrectedCards } from '../authority/card-corrections.ts';
 import { identityHash } from '../authority/hash.ts';
+import { assertOfficialDetailsCovered } from '../authority/private-cards.ts';
 import {
   canonicalArtifactSchema,
   formatArtifactSchema,
@@ -1874,7 +1876,11 @@ async function readPrivateInputs(path: string): Promise<Readonly<{
     || identityHash(artifact.identity as unknown as JsonValue) !== artifact.contentHash) {
     throw new Error('private normalized card artifact identity is invalid');
   }
-  const snapshot = normalizedCardSnapshotSchema.parse(artifact.identity.payload);
+  const snapshot = await loadCorrectedCards(resolve(REPOSITORY_ROOT, '.local', 'authority'), {
+    authorityHash: artifact.contentHash,
+    revisionId: config.revisionId,
+    cards: normalizedCardSnapshotSchema.parse(artifact.identity.payload).cards,
+  });
   const blankOrdinarySite = (
     name: string,
     stableId: string,
@@ -4366,7 +4372,7 @@ async function readPrivateInputs(path: string): Promise<Readonly<{
     arcLightning,
     autumnRiver,
     autumnUnicorn,
-    authorityHash: artifact.contentHash,
+    authorityHash: snapshot.authorityHash,
     bladderblimp,
     bedrock,
     blink,
@@ -4695,6 +4701,7 @@ function gameDefinition(
   nearbyAvatarsMayDiscardCardToGainControlOfThis = false,
   genesisEachPlayerControlledByPreviousPlayerNextTurn = false,
 ): GameCardDefinition {
+  assertOfficialDetailsCovered(card, 'game definition');
   if (card.cardType === 'avatar'
     && card.attack !== null
     && card.defense !== null

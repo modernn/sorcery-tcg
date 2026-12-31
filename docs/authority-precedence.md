@@ -31,6 +31,36 @@ exercised scenario evidence. A passing test establishes observed behavior; revie
 against the applicable source establishes whether its expected outcome is correct.
 Title matches, test filename matches, and broad family links are discovery aids only.
 
+## Corrections to official card data
+
+The official card file sometimes leaves out a value that the card has. The snapshot
+keeps the file exactly as downloaded. Reviewed fixes go in one private file,
+`.local/authority/corrections/<revisionId>.json`, and are applied in memory when the
+snapshot is loaded:
+
+    {
+      "schemaVersion": 1,
+      "revisionId": "<revision>",
+      "authorityHash": "<contentHash of that revision's cards.normalized.json>",
+      "corrections": [{
+        "cardId": "card:...",
+        "name": "...",
+        "sourceCardHash": "<identityHash of the untouched card record>",
+        "defense": 3,
+        "addSubtypes": ["..."],
+        "reason": "why the official value is wrong or missing",
+        "sources": [{ "kind": "printed-card", "locator": "where it was read", "contentHash": null }]
+      }]
+    }
+
+Give `defense`, `addSubtypes` or both. A correction may only fill a blank defense beside
+an attack, or add a missing subtype. It can't replace a value the file does give. Each one
+names its evidence: `printed-card`, or `earlier-snapshot` with that snapshot's hash. Card
+images are looked at, never kept. If the official record changes, loading fails until the
+correction is reviewed again. A corrected snapshot has its own authority hash, so its
+results can't be mistaken for ones from the official data alone. Deleting the file undoes
+every correction.
+
 ## Normative authority
 
 Only records whose `authorityClass` is `official` can determine an outcome. The five normative source classes are:
