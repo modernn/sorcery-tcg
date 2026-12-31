@@ -259,7 +259,8 @@ close squares. Only different results are asked about, and every choice comes be
 
 For recipients found with `source-body-of-water`, the way leads through that water. Where the
 straight way and the connected way differ, the rules are not settled and the game stops as
-unsupported instead of skipping the pull. `target` needs a site selection and Magic; an enemy Ward
+unsupported instead of skipping the pull. For a chosen target in an open layer, an equally short
+way across a square with no site is ignored (a provisional reading). `target` needs a site selection and Magic; an enemy Ward
 on the site stops the pull and later steps still happen. `source` is refused everywhere until sites
 can trigger at the start of a turn.
 

@@ -203,7 +203,16 @@ impl Game {
                     .collect::<BTreeSet<_>>()
             };
             let routes = closer(distances);
-            if routes != closer(&straight) {
+            let direct = closer(&straight);
+            // A pull never leads through the void, so with a whole layer open a straight way that
+            // has no site is no way at all. Any other difference is a detour, which is not settled.
+            let only_void_differs = plan.water.is_none()
+                && distances[square.index()] == straight[square.index()]
+                && routes.is_subset(&direct)
+                && direct
+                    .difference(&routes)
+                    .all(|cell| !self.location_exists_in_region(*cell, from.region));
+            if routes != direct && !only_void_differs {
                 return Err(GameError::UnsupportedMechanic(
                     "a pull whose straight and connected routes differ is unresolved".to_owned(),
                 ));

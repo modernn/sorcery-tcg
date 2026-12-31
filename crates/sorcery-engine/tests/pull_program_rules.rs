@@ -242,3 +242,39 @@ fn a_pull_loads_only_where_it_is_worked_out() {
     let site = json!({"cardType":"site","elements":["water"]});
     assert!(load("genesisProgram", site, &toward_source).is_err());
 }
+
+/// One of the large minion's squares could also lead over an empty corner to the target.
+#[test]
+fn a_large_unit_beside_the_target_ignores_ways_through_the_void() {
+    let cards = json!({"tow":tow(), "lake":lake(),
+        "whale":minion(&json!({"occupiesSquareArea":2}))});
+    let atlas = [
+        "land", "land", "land", "land", "lake", "land", "land", "land",
+    ];
+    scenario(&cards, &atlas, &["tow", "whale", "plain"], |session| {
+        play_site(session, "land", "C4")?;
+        for (site, cell, theirs) in [
+            ("land", "C3", "C1"),
+            ("land", "B3", "B1"),
+            ("land", "B4", "D1"),
+            ("lake", "D3", "A1"),
+        ] {
+            pass(session, "atlas")?;
+            play_site(session, "land", theirs).or_else(|| play_site(session, "lake", theirs))?;
+            pass(session, "atlas")?;
+            play_site(session, site, cell)?;
+        }
+        let whale = act(session, |d| {
+            d["kind"] == "summon-minion" && d["cardId"] == "whale"
+        })?
+        .0["cardInstanceId"]
+            .clone();
+        let before = at(session, &whale);
+        let events = cast_tow(session, "D3", &whale)?;
+        // The square beside D3 can't bring the whole minion along: D4 has no site.
+        assert_eq!(pulled(&events), 0);
+        assert_eq!(at(session, &whale), before);
+        checkpoint(session);
+        Some(())
+    });
+}
