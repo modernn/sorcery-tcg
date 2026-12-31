@@ -1336,7 +1336,7 @@ type PendingDeathriteBatch = Readonly<{
   stage: 'active-order' | 'non-active-order' | 'resolve';
 }>;
 
-type GamePhase = 'allocate' | 'attack' | 'cemetery-summon' | 'chain-magic' | 'damage-order' | 'trigger-order' | 'ability-choice' | 'defend' | 'discard-card' | 'draw' | 'end-turn-aura' | 'filtered-site-play' | 'genesis' | 'intercept' | 'main' | 'movement' | 'mulligan' | 'random-choice' | 'ranged-step' | 'start-turn' | 'terminal';
+type GamePhase = 'allocate' | 'attack' | 'cemetery-summon' | 'chain-magic' | 'damage-order' | 'trigger-order' | 'ability-choice' | 'defend' | 'discard-card' | 'draw' | 'end-turn-aura' | 'filtered-site-play' | 'genesis' | 'intercept' | 'main' | 'movement' | 'mulligan' | 'random-choice' | 'ranged-step' | 'route' | 'start-turn' | 'terminal';
 
 type LeapAttackContinuation = Readonly<{
   ally: GameUnitRef;
@@ -1423,6 +1423,12 @@ type PendingEndTurnAura = Readonly<{
   remainingAuraInstanceIds?: readonly StateHash[];
   seat: GameSeat;
   stage: 'move' | 'random';
+}>;
+
+type PendingRoute = Readonly<{
+  path: readonly GameLocation[];
+  purpose: 'defend' | 'move-and-attack';
+  unitInstanceId: StateHash;
 }>;
 
 type PendingBasicMovement = Readonly<{
@@ -1514,6 +1520,7 @@ export type GameState = Readonly<{
   decisionSeat: GameSeat;
   engine: EngineState;
   pendingBasicMovement?: PendingBasicMovement | null;
+  pendingRoute?: PendingRoute;
   pendingCemeterySummon?: PendingCemeterySummon;
   pendingChainMagic?: PendingChainMagic | null;
   pendingCombat: PendingCombat | null;
@@ -1769,6 +1776,11 @@ type GameActionDescriptor =
     kind: 'move-and-attack';
     path: readonly GameLocation[];
     to: GameLocation;
+    unitInstanceId: StateHash;
+  }>
+  | Readonly<{
+    kind: 'plan-route';
+    path: readonly GameLocation[];
     unitInstanceId: StateHash;
   }>
   | Readonly<{

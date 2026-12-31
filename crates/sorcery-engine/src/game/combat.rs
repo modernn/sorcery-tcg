@@ -1220,10 +1220,7 @@ impl Game {
             .find(|(_, candidate, _, _)| candidate == unit_instance_id)
             .ok_or(GameError::IllegalAction)?;
         if start != from.cell
-            || !self
-                .movement_paths(unit_instance_id, from, profile)
-                .iter()
-                .any(|candidate| candidate == path)
+            || !self.route_is_allowed(unit_instance_id, from, profile, path)
             || profile
                 .occupied_cells
                 .map_or(final_anchor.cell != pending_cell, |area| {

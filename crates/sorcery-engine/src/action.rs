@@ -534,6 +534,13 @@ pub enum ActionDescriptor {
         /// Authoritative moving unit identity.
         unit_instance_id: IdentityHash,
     },
+    /// Choose the next step of a route when a unit has too many to list. Nothing moves yet.
+    PlanRoute {
+        /// The route so far, including the starting location.
+        path: Vec<Location>,
+        /// Authoritative moving or defending unit identity.
+        unit_instance_id: IdentityHash,
+    },
     /// Advance one edge, or finish, an already committed basic movement path.
     ContinueBasicMovement {
         /// Authoritative moving minion identity.
@@ -973,6 +980,21 @@ impl ActionDescriptor {
                     .join(" → ");
                 format!("Move {}… {path}", short_identity(unit_instance_id))
             }),
+            Self::PlanRoute {
+                path,
+                unit_instance_id,
+            } => {
+                let path = path
+                    .iter()
+                    .copied()
+                    .map(location_label)
+                    .collect::<Vec<_>>()
+                    .join(" → ");
+                Some(format!(
+                    "Plan {}… {path} → …",
+                    short_identity(unit_instance_id)
+                ))
+            }
             Self::ShootProjectile { direction, hit, .. }
             | Self::ShootDamageProjectile { direction, hit, .. } => Some(format!(
                 "Shoot {} at {}",
@@ -1638,6 +1660,17 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                 .cmp(right_from)
                 .then_with(|| compare_json_array(left_path, right_path, Location::cmp))
                 .then_with(|| left_to.cmp(right_to))
+                .then_with(|| left_unit.cmp(right_unit)),
+            (
+                ActionDescriptor::PlanRoute {
+                    path: left_path,
+                    unit_instance_id: left_unit,
+                },
+                ActionDescriptor::PlanRoute {
+                    path: right_path,
+                    unit_instance_id: right_unit,
+                },
+            ) => compare_json_array(left_path, right_path, Location::cmp)
                 .then_with(|| left_unit.cmp(right_unit)),
             (
                 ActionDescriptor::Defend {
@@ -2478,7 +2511,7 @@ const fn action_kind(action: &ActionDescriptor) -> u8 {
         ActionDescriptor::ChooseAbilityDirection { .. } => 14,
         ActionDescriptor::ChooseAbilityDraw { .. } => 15,
         ActionDescriptor::ChooseAbilityLocation { .. } => 16,
-        ActionDescriptor::PickUpArtifacts { .. } => 33,
+        ActionDescriptor::PickUpArtifacts { .. } | ActionDescriptor::PlanRoute { .. } => 33,
         ActionDescriptor::ReplaceRubbleWithTopAtlasSite { .. } => 34,
         ActionDescriptor::ResolveChainMagic => 35,
         ActionDescriptor::ResolveGenesisSpell { .. } => 36,

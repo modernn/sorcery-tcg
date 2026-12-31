@@ -67,6 +67,7 @@ mod random_outcomes;
 mod resolution;
 #[cfg(test)]
 mod resolution_tests;
+mod routes;
 mod selection;
 #[cfg(test)]
 mod site_affinity_tests;
@@ -107,6 +108,7 @@ pub(crate) use outcome_log::AppliedMove;
 use outcome_log::{CauseTrace, OutcomeLog};
 pub use outcome_log::{EventSource, MoveCauses, ProgramStep, StateChange};
 use resolution::{SiteGenesisTail, TokenEntryContinuation};
+use routes::PendingRoute;
 use site_transition::SiteTransition;
 use trigger_order::{TriggerBatch, TriggerIdentity, TriggerOrderStage, TriggerSource};
 use triggers::{GenesisTrigger, PendingTriggerOrder};
@@ -175,6 +177,7 @@ pub struct Position {
     pending_player_controllers: [Option<PendingPlayerControl>; 2],
     pending_random_outcome: Option<PendingRandomOutcome>,
     pending_ranged_step: PendingField<PendingRangedStep>,
+    pending_route: Option<PendingRoute>,
     pending_start_turn: Option<PendingStartTurn>,
     phase: Phase,
     players: [PlayerPosition; 2],
@@ -1239,6 +1242,7 @@ enum Phase {
     Mulligan,
     RandomChoice,
     RangedStep,
+    Route,
     StartTurn,
     Terminal,
 }
@@ -1288,6 +1292,7 @@ impl Phase {
             Self::Mulligan => "mulligan",
             Self::RandomChoice => "random-choice",
             Self::RangedStep => "ranged-step",
+            Self::Route => "route",
             Self::StartTurn => "start-turn",
             Self::Terminal => "terminal",
         }
@@ -2183,6 +2188,7 @@ impl Game {
                 pending_player_controllers: [None, None],
                 pending_random_outcome: None,
                 pending_ranged_step: PendingField::Absent,
+                pending_route: None,
                 pending_start_turn: None,
                 phase: Phase::Mulligan,
                 players: [north, south],

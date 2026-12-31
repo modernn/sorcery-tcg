@@ -3,6 +3,13 @@
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
 
+/// What a minion that must attack is held to.
+#[derive(Clone, Copy)]
+pub(super) enum RequiredAttack {
+    ForcedSource,
+    AnyUnit,
+}
+
 impl Game {
     /// Enumerates typed legal actions in canonical order.
     ///
@@ -31,6 +38,7 @@ impl Game {
             Phase::Movement => self.append_basic_movement_actions(&mut actions)?,
             Phase::RandomChoice => self.append_random_choice_actions(&mut actions)?,
             Phase::RangedStep => self.append_ranged_step_actions(&mut actions)?,
+            Phase::Route => self.append_route_actions(&mut actions)?,
             Phase::StartTurn => self.append_start_turn_actions(&mut actions)?,
             Phase::Terminal => {}
         }
@@ -260,11 +268,7 @@ impl Game {
             region: unit.region,
         };
         let profile = self.minion_movement_profile(unit, facts, MovementCause::BasicMovement, 1)?;
-        for path in self
-            .movement_paths(&pending.source_instance_id, from, profile)
-            .into_iter()
-            .filter(|path| path.len() == 2)
-        {
+        for path in self.single_steps(&pending.source_instance_id, from, profile) {
             let to = *path.last().ok_or(GameError::IllegalAction)?;
             descriptors.push(ActionDescriptor::ResolveRangedStep {
                 choice: RangedStepChoice::Step,
@@ -428,48 +432,7 @@ impl Game {
             .original_target
             .as_ref()
             .ok_or(GameError::IllegalAction)?;
-        let destination = Location {
-            cell: pending.cell,
-            region: pending.region,
-        };
-        for (_kind, instance_id, start, profile) in self.defender_candidates()? {
-            for path in self
-                .movement_paths(
-                    &instance_id,
-                    Location {
-                        cell: start,
-                        region: Region::Surface,
-                    },
-                    profile,
-                )
-                .into_iter()
-                .filter(|path| {
-                    let Some(end) = path.last() else {
-                        return false;
-                    };
-                    profile.occupied_cells.map_or(end == &destination, |area| {
-                        Self::translate_footprint(
-                            area,
-                            start,
-                            end.cell,
-                            profile.connects_top_bottom,
-                        )
-                        .is_some_and(|cells| cells.contains(&destination.cell))
-                    })
-                })
-            {
-                let descriptor = ActionDescriptor::Defend {
-                    from: path[0],
-                    path,
-                    to: destination,
-                    unit_instance_id: instance_id.clone(),
-                };
-                let label = descriptor
-                    .state_independent_label()
-                    .ok_or_else(|| invalid("defend action requires a label"))?;
-                self.push_action(actions, descriptor, label);
-            }
-        }
+        self.append_all_defender_actions(actions, None)?;
         let choices: &[bool] =
             if pending.target_removed || matches!(target, CombatTarget::Site { .. }) {
                 &[false]
@@ -1630,26 +1593,8 @@ impl Game {
         self.append_discard_random_damage_actions(actions, seat);
         self.append_discard_to_gain_control_actions(actions, seat)?;
         if !player.avatar.tapped {
-            self.append_unit_move_actions(
-                actions,
-                &player.avatar.card.instance_id,
-                Location {
-                    cell: player.avatar.location,
-                    region: Region::Surface,
-                },
-                MovementProfile {
-                    airborne: false,
-                    cause: MovementCause::BasicMovement,
-                    connects_top_bottom: false,
-                    maximum_cost: Some(Self::avatar_basic_movement_steps(&player.avatar)?),
-                    moving_minion: false,
-                    occupied_cells: None,
-                    power: self.avatar_entry_power(seat),
-                    regions: RegionAbilities::default(),
-                    restriction: None,
-                    seat,
-                },
-            )?;
+            let avatar = &player.avatar.card.instance_id;
+            self.append_unit_move_actions(actions, seat, avatar, &[], &|_| true)?;
         }
         for unit in self
             .position
@@ -1657,25 +1602,8 @@ impl Game {
             .iter()
             .filter(|unit| self.minion_can_move_and_attack(unit, seat))
         {
-            let CardFacts::Minion(facts) =
-                &self.rules.cards[usize::from(unit.card.card_id.0)].facts
-            else {
-                return Err(invalid("realm minion lacks Minion facts"));
-            };
-            self.append_unit_move_actions(
-                actions,
-                &unit.card.instance_id,
-                Location {
-                    cell: unit.location,
-                    region: unit.region,
-                },
-                self.minion_movement_profile(
-                    unit,
-                    facts,
-                    MovementCause::BasicMovement,
-                    self.minion_basic_movement_steps(unit, facts)?,
-                )?,
-            )?;
+            let minion = &unit.card.instance_id;
+            self.append_unit_move_actions(actions, seat, minion, &[], &|_| true)?;
         }
         self.append_artifact_actions(actions, seat)?;
         if !player.avatar.tapped {
@@ -1693,14 +1621,13 @@ impl Game {
             }
         }
         self.push_action(actions, ActionDescriptor::EndTurn, "End turn".to_owned());
-        self.retain_mandatory_actions(actions);
-        Ok(())
+        self.retain_mandatory_actions(actions)
     }
 
     /// A required action that is possible comes before anything else its player could do: an
     /// attack a minion must make, or a site under an Avatar in the void. With both, the player
     /// picks the order.
-    fn retain_mandatory_actions(&self, actions: &mut Vec<IssuedAction>) {
+    fn retain_mandatory_actions(&self, actions: &mut Vec<IssuedAction>) -> Result<(), GameError> {
         let avatar_cell = self.position.players[seat_index(self.position.decision_seat)]
             .avatar
             .location;
@@ -1716,18 +1643,22 @@ impl Game {
                 .cloned()
                 .collect()
         };
-        let offered = actions.len();
-        self.retain_mandatory_unit_attacks(actions);
+        let attack_required = self.retain_mandatory_unit_attacks(actions)?;
         if under_avatar.is_empty() {
-            return;
+            return Ok(());
         }
-        if actions.len() == offered {
+        if !attack_required {
             actions.clear();
         }
         actions.extend(under_avatar);
+        Ok(())
     }
 
-    pub(super) fn retain_mandatory_unit_attacks(&self, actions: &mut Vec<IssuedAction>) {
+    /// Returns whether some minion must attack.
+    pub(super) fn retain_mandatory_unit_attacks(
+        &self,
+        actions: &mut Vec<IssuedAction>,
+    ) -> Result<bool, GameError> {
         let seat = self.position.decision_seat;
         let mandatory: Vec<_> = self
             .position
@@ -1737,7 +1668,7 @@ impl Game {
             .map(|unit| unit.card.instance_id.clone())
             .collect();
         if mandatory.is_empty() {
-            return;
+            return Ok(false);
         }
         let forced_movers: Vec<_> = mandatory
             .iter()
@@ -1749,9 +1680,90 @@ impl Game {
             .filter(|instance_id| self.mover_has_printed_unit_attack_path(instance_id, actions))
             .cloned()
             .collect();
+        // Which routes still lead to the attack is only known to the search, so a minion with
+        // too many to list gets its list again with that duty in mind.
+        let planners: Vec<_> = mandatory
+            .iter()
+            .filter(|instance_id| Self::mover_plans_routes(instance_id, actions))
+            .collect();
         actions.retain(|action| {
-            self.keep_mandatory_attack_action(action, &mandatory, &forced_movers, &unit_movers)
+            !matches!(&action.descriptor,
+                ActionDescriptor::MoveAndAttack { unit_instance_id, .. }
+                    if planners.contains(&unit_instance_id))
+                && self.keep_mandatory_attack_action(
+                    action,
+                    &mandatory,
+                    &forced_movers,
+                    &unit_movers,
+                )
         });
+        for unit in &self.position.units {
+            let minion = &unit.card.instance_id;
+            if planners.contains(&minion) {
+                let required = self.required_attack(unit);
+                self.append_unit_move_actions(actions, seat, minion, &[], &|end| {
+                    required.is_none_or(|required| self.attack_is_required(unit, required, end))
+                })?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn mover_plans_routes(instance_id: &IdentityHash, actions: &[IssuedAction]) -> bool {
+        actions.iter().any(|action| {
+            matches!(&action.descriptor,
+                ActionDescriptor::PlanRoute { unit_instance_id, .. }
+                    if unit_instance_id == instance_id)
+        })
+    }
+
+    /// Whether some move of the minion, listed or still to be planned, ends where `ends` allows.
+    fn mover_can_end(
+        &self,
+        unit: &UnitPosition,
+        actions: &[IssuedAction],
+        ends: &dyn Fn(Location) -> bool,
+    ) -> bool {
+        let instance_id = &unit.card.instance_id;
+        actions.iter().any(|action| {
+            matches!(&action.descriptor,
+                ActionDescriptor::MoveAndAttack { unit_instance_id, to, .. }
+                    if unit_instance_id == instance_id && ends(*to))
+        }) || Self::mover_plans_routes(instance_id, actions)
+            && self.minion_route_can_end(unit, ends)
+    }
+
+    /// The attack a minion that must make one is held to, when only some squares allow it.
+    pub(super) fn required_attack(&self, unit: &UnitPosition) -> Option<RequiredAttack> {
+        let CardFacts::Minion(facts) = &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+        else {
+            return None;
+        };
+        if self.minion_route_can_end(unit, &|end| {
+            self.attack_is_required(unit, RequiredAttack::ForcedSource, end)
+        }) {
+            Some(RequiredAttack::ForcedSource)
+        } else if facts.must_attack_a_unit_if_able
+            && self.minion_route_can_end(unit, &|end| {
+                self.attack_is_required(unit, RequiredAttack::AnyUnit, end)
+            })
+        {
+            Some(RequiredAttack::AnyUnit)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn attack_is_required(
+        &self,
+        unit: &UnitPosition,
+        required: RequiredAttack,
+        end: Location,
+    ) -> bool {
+        match required {
+            RequiredAttack::ForcedSource => self.minion_would_attack_forced_source(unit, end),
+            RequiredAttack::AnyUnit => self.minion_would_have_unit_attack_target(unit, end),
+        }
     }
 
     pub(super) fn minion_must_attack_now(
@@ -1766,16 +1778,8 @@ impl Game {
         self.mover_has_forced_attack_path(&unit.card.instance_id, actions)
             || self.mover_has_printed_unit_attack_path(&unit.card.instance_id, actions)
             || (self.minion_is_nearby_must_attack_artifact(unit)
-                && actions.iter().any(|action| {
-                    matches!(
-                        &action.descriptor,
-                        ActionDescriptor::MoveAndAttack {
-                            unit_instance_id,
-                            to,
-                            ..
-                        } if unit_instance_id == &unit.card.instance_id
-                            && self.minion_would_have_any_attack_target(unit, *to)
-                    )
+                && self.mover_can_end(unit, actions, &|end| {
+                    self.minion_would_have_any_attack_target(unit, end)
                 }))
     }
 
@@ -1792,16 +1796,8 @@ impl Game {
         else {
             return false;
         };
-        actions.iter().any(|action| {
-            matches!(
-                &action.descriptor,
-                ActionDescriptor::MoveAndAttack {
-                    unit_instance_id,
-                    to,
-                    ..
-                } if unit_instance_id == instance_id
-                    && self.minion_would_attack_forced_source(unit, *to)
-            )
+        self.mover_can_end(unit, actions, &|end| {
+            self.minion_would_attack_forced_source(unit, end)
         })
     }
 
@@ -1823,16 +1819,8 @@ impl Game {
             return false;
         };
         facts.must_attack_a_unit_if_able
-            && actions.iter().any(|action| {
-                matches!(
-                    &action.descriptor,
-                    ActionDescriptor::MoveAndAttack {
-                        unit_instance_id,
-                        to,
-                        ..
-                    } if unit_instance_id == instance_id
-                        && self.minion_would_have_unit_attack_target(unit, *to)
-                )
+            && self.mover_can_end(unit, actions, &|end| {
+                self.minion_would_have_unit_attack_target(unit, end)
             })
     }
 

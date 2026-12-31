@@ -111,32 +111,6 @@ impl Game {
         }
     }
 
-    pub(super) fn append_unit_move_actions(
-        &self,
-        actions: &mut Vec<IssuedAction>,
-        instance_id: &IdentityHash,
-        start: Location,
-        profile: MovementProfile,
-    ) -> Result<(), GameError> {
-        for path in self.movement_paths(instance_id, start, profile) {
-            let from = path[0];
-            let to = *path
-                .last()
-                .ok_or_else(|| invalid("movement path is empty"))?;
-            let descriptor = ActionDescriptor::MoveAndAttack {
-                from,
-                path,
-                to,
-                unit_instance_id: instance_id.clone(),
-            };
-            let label = descriptor
-                .state_independent_label()
-                .ok_or_else(|| invalid("move-and-attack action requires a label"))?;
-            self.push_action(actions, descriptor, label);
-        }
-        Ok(())
-    }
-
     /// A minion's movement as it stands now. Silence takes away the printed abilities here,
     /// helpful or not; whatever another card gave the minion stays.
     pub(super) fn minion_movement_profile(
@@ -202,7 +176,7 @@ impl Game {
     ///
     /// `None` means it takes no further step: it became disabled or held in place there. Extra
     /// movement is compared with the steps already taken, so losing it can end the path.
-    fn step_profile(
+    pub(super) fn step_profile(
         &self,
         mover: &UnitPosition,
         start: Location,
@@ -243,160 +217,6 @@ impl Game {
             .ok()?;
         step.maximum_cost?;
         Some(step)
-    }
-
-    /// Every path the mover can walk. Each step is judged from where the mover then stands,
-    /// not from where the path began.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "movement path search keeps wrap footprint translation inline"
-    )]
-    pub(super) fn movement_paths(
-        &self,
-        mover_instance_id: &IdentityHash,
-        start: Location,
-        profile: MovementProfile,
-    ) -> Vec<Vec<Location>> {
-        if !self.footprint_location_exists(
-            profile.occupied_cells,
-            start.cell,
-            start,
-            profile.connects_top_bottom,
-        ) {
-            return Vec::new();
-        }
-        let flood = profile
-            .regions
-            .changes_own_terrain
-            .then(|| self.carried_terrain(mover_instance_id))
-            .flatten();
-        let flood = flood.as_ref();
-        let mut paths = vec![vec![start]];
-        if profile.maximum_cost.is_none() {
-            return paths;
-        }
-        let mover = self
-            .position
-            .units
-            .iter()
-            .find(|unit| profile.moving_minion && unit.card.instance_id == *mover_instance_id);
-        let mut step_profiles: Vec<(Location, Option<MovementProfile>)> = Vec::new();
-        let mut frontier = vec![(0_usize, vec![start], profile.regions.planar_gate_voidwalk)];
-        while !frontier.is_empty() {
-            let mut next_frontier = Vec::new();
-            for (cost, path, borrowed_voidwalk) in frontier {
-                let current = *path.last().expect("movement path starts nonempty");
-                if self.footprint_is_immobilized(
-                    profile.occupied_cells,
-                    start.cell,
-                    current,
-                    profile.moving_minion,
-                    profile.connects_top_bottom,
-                ) {
-                    continue;
-                }
-                let known = step_profiles
-                    .iter()
-                    .find_map(|(location, step)| (*location == current).then_some(*step));
-                let step = known.unwrap_or_else(|| {
-                    let step = mover.map_or(Some(profile), |mover| {
-                        self.step_profile(mover, start, current, profile)
-                    });
-                    step_profiles.push((current, step));
-                    step
-                });
-                let Some((step, maximum_cost)) =
-                    step.and_then(|step| Some((step, step.maximum_cost?)))
-                else {
-                    continue;
-                };
-                let can_voidwalk = step.regions.voidwalk
-                    || borrowed_voidwalk
-                    || profile.moving_minion
-                        && self.cells_at_planar_gate(
-                            &Self::translated_footprint(
-                                profile.occupied_cells,
-                                start.cell,
-                                current.cell,
-                                profile.connects_top_bottom,
-                            ),
-                            current.region,
-                        );
-                let occupied = Self::translated_footprint(
-                    profile.occupied_cells,
-                    start.cell,
-                    current.cell,
-                    profile.connects_top_bottom,
-                );
-                let tunnel_hops = self.burrowed_connection_locations(step, current.cell, &occupied);
-                for candidate in
-                    self.movement_step_candidates(current, step, can_voidwalk, &occupied, flood)
-                {
-                    let tunnel_hop =
-                        current.region == Region::Underground && tunnel_hops.contains(&candidate);
-                    let footprint_allowed = profile.occupied_cells.map_or_else(
-                        || {
-                            self.location_exists_along_flood(flood, current.cell, candidate)
-                                && self.unit_entry_allowed(current, candidate, step)
-                        },
-                        |area| {
-                            let Some(current_area) = Self::translate_footprint(
-                                area,
-                                start.cell,
-                                current.cell,
-                                profile.connects_top_bottom,
-                            ) else {
-                                return false;
-                            };
-                            let Some(candidate_area) = Self::translate_footprint(
-                                area,
-                                start.cell,
-                                candidate.cell,
-                                profile.connects_top_bottom,
-                            ) else {
-                                return false;
-                            };
-                            candidate_area.into_iter().all(|entered| {
-                                self.location_exists_in_region(entered, candidate.region)
-                                    && (current_area.contains(&entered)
-                                        || self.unit_entry_allowed(
-                                            current,
-                                            Location {
-                                                cell: entered,
-                                                region: candidate.region,
-                                            },
-                                            step,
-                                        ))
-                            })
-                        },
-                    );
-                    if !footprint_allowed
-                        || !(tunnel_hop
-                            || Self::movement_restriction_allows(step, current, candidate))
-                        || path
-                            .windows(2)
-                            .any(|edge| edge[0] == current && edge[1] == candidate)
-                    {
-                        continue;
-                    }
-                    let next_cost =
-                        cost + self.movement_step_cost(current, candidate, step, &occupied);
-                    if next_cost > maximum_cost {
-                        continue;
-                    }
-                    let mut next = path.clone();
-                    next.push(candidate);
-                    next_frontier.push((
-                        next_cost,
-                        next,
-                        !step.regions.voidwalk && candidate.region == Region::Void && can_voidwalk,
-                    ));
-                }
-            }
-            frontier = next_frontier;
-            paths.extend(frontier.iter().map(|(_, path, _)| path.clone()));
-        }
-        paths
     }
 
     /// The cells a footprint anchored at `start` covers once it stands on `current`.

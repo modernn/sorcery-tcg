@@ -166,10 +166,7 @@ impl Game {
         };
         if !ready
             || current_location != from
-            || !self
-                .movement_paths(unit_instance_id, current_location, profile)
-                .iter()
-                .any(|candidate| candidate == path)
+            || !self.route_is_allowed(unit_instance_id, current_location, profile, path)
         {
             return Err(GameError::IllegalAction);
         }

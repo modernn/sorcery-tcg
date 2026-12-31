@@ -435,6 +435,16 @@ Sites that cannot be modified retain their printed classification, affinity, and
 abilities under terrain overlays, including water-only flooding and ability
 loss. The same protection prevents site-production suppression.
 
+## Routes with free steps
+
+A move or defence may use each edge once in each direction, so a few free steps can make tens of
+thousands of routes. `game/routes.rs` lists at most 256 complete routes for one unit. When there are
+more, it lists the shorter ones and offers `plan-route` for each next step that leads to the rest.
+The plan is only a choice in progress: phase `route`, `pendingRoute` in the state, no event, nothing
+taps or moves, and no way back. It ends with an ordinary `move-and-attack` or `defend` that carries
+the whole path. Only steps from which some allowed end is still in reach are offered, so a defender
+always arrives and a minion that must attack still can. Different paths are never merged.
+
 ## Minion site entry
 
 `siteEntryEffect: "grantStealthToEnteringMinion"` is a deliberately narrow

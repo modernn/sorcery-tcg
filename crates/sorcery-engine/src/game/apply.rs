@@ -156,6 +156,20 @@ impl Game {
             };
             return self.begin_random_choice(action, &request, random_draws);
         }
+        if let ActionDescriptor::MoveAndAttack {
+            path,
+            unit_instance_id,
+            ..
+        }
+        | ActionDescriptor::Defend {
+            path,
+            unit_instance_id,
+            ..
+        } = &action.descriptor
+            && !self.close_route(path, unit_instance_id)
+        {
+            return Err(GameError::IllegalAction);
+        }
         let magic_completion = match &action.descriptor {
             ActionDescriptor::CastMagic {
                 card_instance_id, ..
@@ -268,6 +282,10 @@ impl Game {
             ActionDescriptor::ContinueBasicMovement { unit_instance_id } => {
                 self.apply_continue_basic_movement(action.seat, unit_instance_id, outcomes)
             }
+            ActionDescriptor::PlanRoute {
+                path,
+                unit_instance_id,
+            } => self.apply_plan_route(path, unit_instance_id),
             ActionDescriptor::DeclareAttack { target } => {
                 self.apply_declare_attack_action(action.seat, target, outcomes)
             }
