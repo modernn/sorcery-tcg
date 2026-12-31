@@ -741,12 +741,12 @@ impl Game {
         while self.position.terminal.is_none() {
             self.reject_late_turn_triggers()?;
             if let Some(settlement) = frame.pending_settlement {
-                let units_before = self.position.units.len();
+                let units_before = self.realm_units();
                 frame.pending_settlement = match settlement {
                     EffectSettlement::Region => {
                         self.settle_region_occupancy(outcomes)?;
                         if self.position.pending_deathrites.is_some()
-                            || self.position.units.len() != units_before
+                            || self.realm_units() != units_before
                         {
                             Some(EffectSettlement::Region)
                         } else {
@@ -756,7 +756,7 @@ impl Game {
                     EffectSettlement::StaticPower => {
                         self.settle_static_power_deaths(outcomes)?;
                         (self.position.pending_deathrites.is_some()
-                            || self.position.units.len() != units_before)
+                            || self.realm_units() != units_before)
                             .then_some(EffectSettlement::Region)
                     }
                 };

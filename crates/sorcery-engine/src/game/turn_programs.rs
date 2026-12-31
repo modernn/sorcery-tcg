@@ -162,14 +162,13 @@ impl Game {
     ) -> Result<bool, GameError> {
         Ok(self.turn_programs_resolving()
             && self.position.pending_deathrites.is_none()
-            && self.settle_turn_trigger_consequences(outcomes)?)
+            && self.settle_consequences(outcomes)?)
     }
 
-    /// Settles what the last turn trigger changed before the turn moves past it.
+    /// Settles everything the last step changed: regions, lost marks, control and power.
     ///
-    /// Cleanup removes damage, so a death that a trigger caused has to happen first. Returns
-    /// whether that opened work the caller must wait behind.
-    pub(super) fn settle_turn_trigger_consequences(
+    /// Returns whether that opened work the caller must wait behind.
+    pub(super) fn settle_consequences(
         &mut self,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<bool, GameError> {

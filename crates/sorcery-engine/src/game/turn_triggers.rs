@@ -980,7 +980,7 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        self.settle_turn_trigger_consequences(outcomes)?;
+        self.settle_consequences(outcomes)?;
         if self.position.pending_deathrites.is_some() {
             return self.continue_resolution(
                 ResolutionContinuation::StartTurnTriggerComplete {
