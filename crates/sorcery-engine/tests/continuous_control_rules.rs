@@ -61,6 +61,10 @@ fn library() -> Value {
         "muster": magic("effectProgram", &json!({"effects":[
             {"op":"choose-location","relation":"anywhere"},
             {"op":"summon-token","token":"recruit","count":2,"destination":"chosen-location"}]})),
+        "lend": magic("effectProgram", &json!({"effects":[
+            {"op":"choose-location","relation":"anywhere"},
+            {"op":"summon-token","token":"recruit","count":1,"destination":"chosen-location",
+                "controller":"opponent"}]})),
         "recruit": minion(&json!({"token":true,"genesisProgram":drawing})),
         "quiet": {"cardType":"aura","silenceMinionsAtAffectedSites":true,"manaCost":0,
             "thresholds":{"air":0,"earth":0,"fire":0,"water":0}},
@@ -76,7 +80,7 @@ fn manifest(seed: u32, north: [&str; 3], south: [&str; 3], library: &Value) -> S
     });
     for id in north.iter().chain(&south) {
         cards[*id] = library[*id].clone();
-        if *id == "muster" {
+        if ["muster", "lend"].contains(id) {
             cards["recruit"] = library["recruit"].clone();
         }
     }
@@ -225,6 +229,37 @@ fn a_source_takes_the_mortals_already_there_and_the_ones_that_arrive_later() {
     assert_eq!(unit(&session, &herald).unwrap()["summoningSickness"], true);
     pass(&mut session);
     assert_eq!(unit(&session, &herald).unwrap()["summoningSickness"], false);
+}
+
+/// No continuous control here: sickness ends with the turn for both players' minions.
+#[test]
+fn a_token_that_enters_for_the_other_player_can_act_on_their_next_turn() {
+    let mut session = opened(["lend", "beast", "beast"], ["beast", "beast", "beast"]);
+    let (beast, _) = summon(&mut session, "beast");
+    cast(&mut session, "lend");
+    act(&mut session, |d| d["location"]["cell"] == "C4");
+    let units = state(&session)["realm"]["units"].clone();
+    let recruit = units
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["cardId"] == "recruit")
+        .unwrap()["instanceId"]
+        .clone();
+    assert_eq!(side(&session, &recruit), "south");
+    for id in [&beast, &recruit] {
+        assert_eq!(unit(&session, id).unwrap()["summoningSickness"], true);
+    }
+    pass(&mut session);
+    for id in [&beast, &recruit] {
+        assert_eq!(unit(&session, id).unwrap()["summoningSickness"], false);
+    }
+    checkpoint(&mut session);
+    let (_, request) = common::find(&session, |d| {
+        d["kind"] == "move-and-attack" && d["unitInstanceId"] == recruit
+    });
+    session.step(request).unwrap();
+    assert_eq!(unit(&session, &recruit).unwrap()["tapped"], true);
 }
 
 #[test]
