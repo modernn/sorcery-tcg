@@ -1532,9 +1532,6 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        if self.consume_site_ward(cell, target_site_instance_id, outcomes)? {
-            return Ok(());
-        }
         let target_site = self.position.sites[cell.index()]
             .as_ref()
             .filter(|site| site.card.instance_id == *target_site_instance_id)
