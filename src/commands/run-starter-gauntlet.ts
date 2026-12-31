@@ -18,7 +18,7 @@ import { createCardNameIndex } from '../ingestion/card-name-index.ts';
 import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
-import { playCoverageGame, timesPlayed, type CoverageGame, type CoverageTally } from '../simulator/card-coverage.ts';
+import { finishedWinner, playCoverageGame, timesPlayed, type CoverageGame, type CoverageTally } from '../simulator/card-coverage.ts';
 import { loadPrivateScenarioCatalog } from './run-private-game-check.ts';
 import {
   BETA_STARTER_IDS,
@@ -60,7 +60,8 @@ export type GameJob = Readonly<{ manifest: GameManifest; north: string; seed: nu
 export type GameReport = Readonly<{
   acceptedActionCount: number;
   replayVerified: boolean;
-  terminal: Readonly<{ winner: 'north' | 'south' }> | Readonly<{ result: 'draw' }>;
+  terminal: Readonly<{ loser: 'north' | 'south'; status: 'finished'; winner: 'north' | 'south' }>
+    | Readonly<{ result: 'draw'; status: 'finished' }>;
   turnCount: number;
 }>;
 
@@ -78,7 +79,12 @@ export type GameStop = Readonly<{
   south: string;
 }>;
 
-type Finished = Readonly<{ job: GameJob; report: Pick<GameReport, 'acceptedActionCount' | 'terminal'> & { turnCount?: number } }>;
+type Finished = Readonly<{
+  acceptedActionCount: number;
+  job: GameJob;
+  turnCount?: number;
+  winner: 'north' | 'south' | null;
+}>;
 /** A failure that did not come back when its games were played again. Names every game it may have been. */
 export type BatchFailure = Readonly<{
   games: readonly Pick<GameJob, 'north' | 'seed' | 'south'>[];
@@ -187,16 +193,13 @@ export function classifyStop(error: string): Pick<GameStop, 'kind' | 'reason'> {
 }
 
 /** The engine's output is only trusted as a result once it has the shape of a finished game. */
-function checkedReport(value: unknown): GameReport {
+function checkedWinner(value: unknown): 'north' | 'south' | null {
   const row = value as Partial<GameReport> | null | undefined;
-  const terminal = row?.terminal as Readonly<{ result?: unknown; winner?: unknown }> | null | undefined;
   const count = (number: unknown): boolean => Number.isSafeInteger(number) && (number as number) >= 0;
-  const won = terminal?.winner === 'north' || terminal?.winner === 'south';
-  if (typeof row?.replayVerified !== 'boolean' || !count(row.acceptedActionCount) || !count(row.turnCount)
-    || won === (terminal?.result === 'draw')) {
+  if (typeof row?.replayVerified !== 'boolean' || !count(row.acceptedActionCount) || !count(row.turnCount)) {
     throw new Error('the engine reported a game without a valid result');
   }
-  return row as GameReport;
+  return finishedWinner(row.terminal);
 }
 
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
@@ -213,13 +216,14 @@ export async function playIsolated(
   const stop = ({ north, seed, south }: GameJob, error: string): GameStop =>
     ({ ...classifyStop(error), north, seed, south });
   let outcome: BatchOutcome;
+  let winners: readonly ('north' | 'south' | null)[] = [];
   try {
     outcome = await runBatch(jobs);
     if (outcome.ok) {
       if (!Array.isArray(outcome.reports) || outcome.reports.length !== jobs.length) {
         throw new Error('the engine did not report every game in the batch');
       }
-      for (const row of outcome.reports) checkedReport(row);
+      winners = outcome.reports.map(checkedWinner);
     }
   } catch (error) {
     // The process or its output is broken, not one game, so splitting would only repeat the failure.
@@ -229,8 +233,8 @@ export async function playIsolated(
     const finished: Finished[] = [];
     const stops: GameStop[] = [];
     for (const [index, job] of jobs.entries()) {
-      const report = outcome.reports[index]!;
-      if (report.replayVerified) finished.push({ job, report });
+      const { acceptedActionCount, replayVerified, turnCount } = outcome.reports[index]!;
+      if (replayVerified) finished.push({ acceptedActionCount, job, turnCount, winner: winners[index]! });
       else stops.push(stop(job, 'the game did not replay identically'));
     }
     return { batchFailures: [], finished, stops };
@@ -247,7 +251,7 @@ export async function playIsolated(
   const suspects = (blamed === undefined ? jobs : [blamed]).map(({ north, seed, south }) => ({ north, seed, south }));
   const later = [...stops.map((row) => ({ ...row, games: [row] })), ...batchFailures];
   const explained = later.some(({ games, kind, reason }) => kind === cause.kind && reason === cause.reason
-    && games.some((game) => suspects.some(({ north, seed, south }) =>
+    && games.every((game) => suspects.some(({ north, seed, south }) =>
       game.north === north && game.seed === seed && game.south === south)));
   if (!explained) batchFailures.push({ ...cause, games: suspects });
   return { batchFailures, finished: [...left.finished, ...right.finished], stops };
@@ -299,10 +303,7 @@ export async function playForCoverage(
       } else if (game.status === 'action-limit') {
         stops.push({ ...classifyStop('did not terminate'), north, seed, south });
       } else {
-        finished.push({ job, report: {
-          acceptedActionCount: game.acceptedActionCount,
-          terminal: game.winner === null ? { result: 'draw' } : { winner: game.winner },
-        } });
+        finished.push({ acceptedActionCount: game.acceptedActionCount, job, winner: game.winner });
       }
     }
   } finally {
@@ -316,9 +317,9 @@ function summarize(ids: readonly [string, string], finished: readonly Finished[]
     [ids[0]]: { first: 0, second: 0 }, [ids[1]]: { first: 0, second: 0 },
   };
   let draws = 0;
-  for (const { job, report } of finished) {
-    if (!('winner' in report.terminal)) draws += 1;
-    else if (report.terminal.winner === 'north') wins[job.north]!.first += 1;
+  for (const { job, winner } of finished) {
+    if (winner === null) draws += 1;
+    else if (winner === 'north') wins[job.north]!.first += 1;
     else wins[job.south]!.second += 1;
   }
   const spread = (values: readonly number[]) => {
@@ -327,9 +328,9 @@ function summarize(ids: readonly [string, string], finished: readonly Finished[]
       : { max: sorted.at(-1)!, median: sorted[Math.floor(sorted.length / 2)]!, min: sorted[0]! };
   };
   return {
-    actions: spread(finished.map(({ report }) => report.acceptedActionCount)),
+    actions: spread(finished.map(({ acceptedActionCount }) => acceptedActionCount)),
     draws,
-    turns: spread(finished.flatMap(({ report }) => report.turnCount ?? [])),
+    turns: spread(finished.flatMap(({ turnCount }) => turnCount ?? [])),
     wins,
   };
 }
@@ -412,7 +413,7 @@ export async function runStarterGauntlet(input: Readonly<{
     classification: 'unranked_partial_rules_unverified_authority' as const,
     ...(coverage === undefined ? {} : { coverage }),
     decks: decks.map(({ distinctCards, id, label, missing }) =>
-      ({ distinctCards, id, label, missing, playable: missing.length === 0 })),
+      ({ allCardsBound: missing.length === 0, distinctCards, id, label, missing })),
     missingPieces: [...byPiece].map(([piece, cards]) => ({ cards: [...cards].sort(), piece }))
       .sort((a, b) => b.cards.length - a.cards.length || (a.piece < b.piece ? -1 : 1)),
     pairings,

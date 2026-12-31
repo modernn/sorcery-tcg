@@ -21,7 +21,7 @@ export type CoverageGame = Readonly<{
 }> & (
   | Readonly<{ status: 'finished'; winner: 'north' | 'south' | null }>
   | Readonly<{ status: 'action-limit' }>
-  | Readonly<{ actionKind: string; cardId: string | null; error: string; sessionLost: boolean; status: 'stopped' }>
+  | Readonly<{ cardId: string | null; error: string; sessionLost: boolean; status: 'stopped' }>
 );
 
 const PLAY_KINDS = new Set([
@@ -33,7 +33,7 @@ const PLAY_EVENTS = new Set([
 ]);
 /** Decisions that name no card and do not continue anyone's effect. */
 const TURN_KINDS = new Set([
-  'discard-card', 'draw', 'draw-site', 'draw-spell', 'end-turn', 'mulligan', 'replace-rubble-with-top-atlas-site',
+  'draw', 'draw-site', 'draw-spell', 'end-turn', 'mulligan', 'replace-rubble-with-top-atlas-site',
 ]);
 
 type Json = Readonly<Record<string, JsonValue>>;
@@ -149,6 +149,18 @@ export function attributeAction(
   };
 }
 
+/** The winner of a finished game, or null for a draw. Any other shape is refused, not guessed at. */
+export function finishedWinner(value: unknown): 'north' | 'south' | null {
+  const { loser, result, status, winner } = record(value);
+  if (status === 'finished') {
+    if (result === undefined && ((winner === 'north' && loser === 'south') || (winner === 'south' && loser === 'north'))) {
+      return winner;
+    }
+    if (result === 'draw' && winner === undefined && loser === undefined) return null;
+  }
+  throw new Error('the engine reported a game without a valid result');
+}
+
 /** Plays one game through engine-issued actions only. The tallies carry over to the next game. */
 export async function playCoverageGame(
   client: RustSessionClient,
@@ -159,47 +171,47 @@ export async function playCoverageGame(
   await client.newSession(canonicalJson(manifest as unknown as JsonValue));
   const random = generator(manifest.seed);
   const cardByInstance = new Map<string, string>();
-  let lastCard: string | null = null;
-  for (let accepted = 0; ; accepted += 1) {
-    const view = record((await client.publicView('north')).view);
-    learnInstances(view, cardByInstance);
-    const terminal = record(view.terminal);
-    if (terminal.status === 'finished') {
-      const winner = terminal.winner === 'north' || terminal.winner === 'south' ? terminal.winner : null;
-      if (winner === null && terminal.result !== 'draw') throw new Error('the engine reported an unknown result');
-      return { acceptedActionCount: accepted, replayVerified: await client.verifyReplay(), status: 'finished', winner };
-    }
-    if (accepted >= maxActions) {
-      return { acceptedActionCount: accepted, replayVerified: await client.verifyReplay(), status: 'action-limit' };
-    }
-    // One player can control the other's turn, so ask who holds the actions instead of trusting the view.
-    const north = await client.legalActions('north');
-    const actions = north.length > 0 ? north : await client.legalActions('south');
-    const action = chooseCoverageAction(actions, tallies.chosen, cardByInstance, random);
-    const actionKind = String(action.descriptor.kind);
-    const { cardId, deckSeat, named } = attributeAction(action, view, cardByInstance, lastCard);
-    let played: string | null;
-    try {
+  let accepted = 0;
+  /** The card in use, kept for a stop anywhere from its action to the next decision. */
+  let card: string | null = null;
+  try {
+    for (; ; accepted += 1) {
+      const view = record((await client.publicView('north')).view);
+      learnInstances(view, cardByInstance);
+      const over = record(view.terminal).status === 'finished';
+      if (over || accepted >= maxActions) {
+        card = null;
+        const winner = over ? finishedWinner(view.terminal) : null;
+        const replayVerified = await client.verifyReplay();
+        return over ? { acceptedActionCount: accepted, replayVerified, status: 'finished', winner }
+          : { acceptedActionCount: accepted, replayVerified, status: 'action-limit' };
+      }
+      // One player can control the other's turn, so ask who holds the actions instead of trusting the view.
+      const north = await client.legalActions('north');
+      const actions = north.length > 0 ? north : await client.legalActions('south');
+      const action = chooseCoverageAction(actions, tallies.chosen, cardByInstance, random);
+      const { cardId, deckSeat, named } = attributeAction(action, view, cardByInstance, card);
+      card = cardId;
       const step = await client.step({
         actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion,
       });
       if (!step.accepted) throw new Error('the engine rejected an action it had issued');
-      played = recordPlays(step.receipt, tallies);
-    } catch (error) {
-      return {
-        acceptedActionCount: accepted,
-        actionKind,
-        cardId,
-        error: error instanceof Error ? error.message : String(error),
-        replayVerified: false,
-        // Anything but a refusal in the protocol leaves the session in an unknown state.
-        sessionLost: !(error instanceof RustSessionRpcError),
-        status: 'stopped',
-      };
+      card = recordPlays(step.receipt, tallies) ?? cardId;
+      const kind = String(action.descriptor.kind);
+      add(tallies.chosen, named ?? '', kind);
+      // On a controlled turn the controller acts, but the cards are the decision seat's.
+      if (named !== null) add(tallies[deckSeat], named, kind);
     }
-    add(tallies.chosen, named ?? '', actionKind);
-    if (named !== null) add(tallies[deckSeat], named, actionKind);
-    lastCard = played ?? cardId;
+  } catch (error) {
+    return {
+      acceptedActionCount: accepted,
+      cardId: card,
+      error: error instanceof Error ? error.message : String(error),
+      replayVerified: false,
+      // Anything but a refusal in the protocol leaves the session in an unknown state.
+      sessionLost: !(error instanceof RustSessionRpcError),
+      status: 'stopped',
+    };
   }
 }
 

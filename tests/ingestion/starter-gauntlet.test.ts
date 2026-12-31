@@ -52,7 +52,7 @@ const deck = (spells: Record<string, number>, label = 'Synthetic') => ({
   atlas: { 'Synthetic site': 16 }, avatar: 'Synthetic avatar', label, spellbook: spells,
 });
 const report: GameReport = {
-  acceptedActionCount: 10, replayVerified: true, terminal: { winner: 'north' }, turnCount: 5,
+  acceptedActionCount: 10, replayVerified: true, terminal: { loser: 'south', status: 'finished', winner: 'north' }, turnCount: 5,
 };
 
 test('every published starter list has the printed deck size', () => {
@@ -126,13 +126,22 @@ test('a batch failure that does not come back is still reported', async () => {
   });
   assert.deepEqual(other.stops.map(({ seed }) => seed), [3]);
   assert.deepEqual(other.batchFailures.map(({ games }) => games), [[{ north: 'a', seed: 0, south: 'b' }]]);
+  // A vaguer retry failure does not replace the game the engine first named.
+  const vague = await playIsolated(jobs, async (batch): Promise<BatchOutcome> => {
+    if (batch.length === 1 || batch[0]!.seed === 2) return { ok: true, reports: batch.map(() => report) };
+    const cause = 'exercised rule mechanic is not yet supported: example';
+    return { ok: false, error: batch.length === 4 ? `batch job 0 failed: ${cause}` : cause };
+  });
+  assert.deepEqual(vague.batchFailures.map(({ games }) => games.map(({ seed }) => seed)), [[0, 1], [0]]);
 });
 
 test('malformed reports are stops, never finished games', async () => {
   const job = { north: 'a', seed: 1, south: 'b' } as GameJob;
   for (const bad of [
-    null, { ...report, terminal: { result: 'stopped' } }, { ...report, terminal: null }, { ...report, turnCount: -1 },
-    { ...report, replayVerified: 'true' }, { ...report, terminal: { result: 'draw', winner: 'north' } },
+    null, { ...report, terminal: { result: 'stopped', status: 'finished' } }, { ...report, terminal: null },
+    { ...report, terminal: { ...report.terminal, result: 'stopped' } }, { ...report, terminal: { ...report.terminal, loser: 'north' } },
+    { ...report, terminal: { result: 'draw', status: 'finished', winner: 'east' } }, { ...report, turnCount: -1 },
+    { ...report, replayVerified: 'true' }, { ...report, terminal: { result: 'draw', status: 'finished', winner: 'north' } },
   ]) {
     const played = await playIsolated([job], async () => ({ ok: true, reports: [bad as GameReport] }));
     assert.deepEqual([played.finished, played.stops.length], [[], 1], JSON.stringify(bad));
@@ -274,6 +283,20 @@ test('a broken session costs one coverage game, not the campaign', async () => {
   assert.deepEqual(restarted.stops.map(({ reason, seed }) => [reason, seed]), [['no session', 1]]);
   assert.deepEqual(restarted.finished.map(({ job: { seed } }) => seed), [2]);
 
+  const unread = await playForCoverage([job(good, 1)], new Map(), new Map(), (id) => id, async () => {
+    const session = await RustSessionClient.start();
+    const step = session.step.bind(session);
+    session.step = async (request) => {
+      const accepted = await step(request);
+      if (JSON.stringify(accepted.receipt).includes('"site-played"')) {
+        session.publicView = async () => { throw new Error('view lost'); };
+      }
+      return accepted;
+    };
+    return session;
+  });
+  assert.deepEqual(unread.stops.map(({ card, reason }) => [card, reason]), [['site', 'view lost']]);
+
   let sessions = 0;
   const dropped = await playForCoverage([job(good, 1), job(good, 2)], new Map(), new Map(), (id) => id, async () => {
     const session = await RustSessionClient.start();
@@ -323,6 +346,7 @@ test('combat choices name the attacker, and controlled turns credit the deck bei
   const combat = { decisionSeat: 'north', pendingCombat: { attacker: { instanceId: 'a' } } };
   assert.equal(attributeAction(act({ kind: 'resolve-strike' }), combat, cards, 'defender').cardId, 'attacker');
   assert.equal(attributeAction(act({ kind: 'choose' }), { pendingCombat: null }, cards, 'spell').cardId, 'spell');
+  assert.equal(attributeAction(act({ kind: 'discard-card' }), { pendingCombat: null }, cards, 'spell').cardId, 'spell');
   assert.equal(attributeAction(act({ kind: 'end-turn' }), { pendingCombat: null }, cards, 'spell').cardId, null);
   assert.deepEqual(
     attributeAction(act({ kind: 'cast-magic', cardId: 'spell' }, 'south'), { decisionSeat: 'north' }, cards, null),
