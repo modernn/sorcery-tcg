@@ -2219,15 +2219,6 @@ function validateEffectProgram(
       }
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
-    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
-    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
-    if (fields.includes('recipients') && !isEffectRecipients(value.recipients)) {
-      throw new RangeError(`${effectPath}.recipients is unsupported`);
-    }
-    if (mayHaveKilledSource && needsSourceLocation(value)) {
-      throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
-    }
-    if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
     const member = (object: unknown, key: string): unknown =>
       object !== null && typeof object === 'object' && !Array.isArray(object)
         ? (object as Record<string, unknown>)[key] : undefined;
@@ -2237,6 +2228,15 @@ function validateEffectProgram(
       value.op === 'damage' ? member(value.amount, 'count') : undefined,
       value.op === 'if' ? member(member(value.condition, 'exists'), 'query') : undefined,
     ]);
+    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
+    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
+    if (fields.includes('recipients') && !isEffectRecipients(value.recipients)) {
+      throw new RangeError(`${effectPath}.recipients is unsupported`);
+    }
+    if (mayHaveKilledSource && needsSourceLocation(value)) {
+      throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
+    }
+    if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
     if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
       const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
       if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life' && value.op !== 'projectile')) {
