@@ -15,6 +15,10 @@ const it1 = [{ term: 'it' }];
 const water = [{ term: 'site' }, { term: 'water' }];
 const damage = (n: number, recipients: JsonValue): Json => ({ op: 'damage', n, recipients });
 const shot = (n: number, extra: Json = {}): Json => ({ op: 'projectile', hit: [damage(n, it1)], ...extra });
+const strikeOr = (term: string): Json => ({
+  control: 'if', condition: { cond: 'exists', of: [{ term: 'target' }] },
+  effects: [{ op: 'strike', what: [{ term: 'target' }] }], else: [{ op: 'strike', what: [{ term }] }],
+});
 const when = (event: string, who?: JsonValue): Json => ({ kind: 'triggered', trigger: [{ event, ...(who ? { who } : {}) }] });
 
 function row(name: string, type: string, abilities: readonly JsonValue[], extra: Partial<Row> = {}): Row {
@@ -22,6 +26,7 @@ function row(name: string, type: string, abilities: readonly JsonValue[], extra:
     minion: { attack: 1, cost: 2, defense: 3, elements: ['Fire'], rarity: 'Ordinary', subtypes: ['Mortal', 'Beast'], threshold: { fire: 1 } },
     magic: { cost: 2, elements: ['Fire'], threshold: { fire: 1 } },
     site: { elements: ['Water'], rarity: 'Elite', threshold: { water: 1 } },
+    aura: { cost: 2, elements: ['Water'], threshold: { water: 1 } },
     avatar: { attack: 1, defense: 1, elements: [], life: 20 },
   }[type]!;
   return { abilities, cardId: `invented-${name}`, keywords: [], name, notes: [], stats, type, ...extra };
@@ -115,6 +120,47 @@ const good: readonly (readonly [Row, Json])[] = [
       { op: 'bind-unit-set', id: 0, query: { area: 'chosen-site', kind: 'minion', withoutKeyword: 'submerge' } }, { op: 'tap', recipients: { bound: 0 } },
     ] } },
   }],
+  [row('sluice', 'site', [{
+    kind: 'activated', condition: { cond: 'turnOf', who: you }, limit: { limit: 'oncePerTurn' }, effects: [
+      { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'nearby', of: [...water.slice(0, 1), { term: 'connected', via: water }] }, { term: 'n', n: 1 }] }],
+  }]), {
+    cardType: 'site', elements: ['water'], activatedProgram: { limit: 'once-per-turn', program: { effects: [
+      { op: 'choose-site', area: 'near-source-body-of-water' }, { op: 'flood-site', site: 'chosen', duration: 'this-turn' }] } },
+  }],
+  [row('tide', 'aura', [{ kind: 'static', effects: [{ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'site' }, { term: 'affected' }] }] }]), {
+    affectedSitesAreFlooded: true, cardType: 'aura', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 1 },
+  }],
+  [row('balm', 'magic', [{
+    kind: 'spell', effects: [{ control: 'foreach', of: [{ term: 'minion' }, { term: 'enemy' }], effects: [{
+      op: 'heal', recipients: it1, n: { quantity: 'count', of: [...water, { term: 'connected', via: water, of: it1 }] },
+    }] }],
+  }]), {
+    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: { effects: [{
+      op: 'heal-units', amount: { bodyOfWater: 'recipient' }, recipients: { query: { area: { realm: {} }, controller: 'enemy', kind: 'minion' } },
+    }] },
+  }],
+  [row('ring', 'magic', [{
+    kind: 'spell', target: [[{ term: 'within', n: 2, of: [{ term: 'caster' }] }, { term: 'location' }]],
+    effects: [damage(1, [{ term: 'unit' }, { term: 'other', than: [{ term: 'caster' }] }, { term: 'at', of: [{ term: 'target' }] }])],
+  }]), {
+    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+      effects: [{ op: 'damage', amount: 1, recipients: { query: { area: 'location', excludeCaster: true } } }],
+      selection: { kind: 'location', relation: { measured: 2 } },
+    },
+  }],
+  [row('sparring partner', 'minion', [{
+    ...when('startTurn', you), target: [[{ term: 'minion' }, { term: 'nearby' }, { term: 'other' }, { term: 'upTo', n: 1 }]],
+    effects: [strikeOr('self')],
+  }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, atStartOfControllerTurnProgram: {
+      effects: [
+        { op: 'if', condition: { 'target-declared': true }, then: 1 }, { op: 'strike', striker: 'source', recipients: 'target' },
+        { op: 'if', condition: { 'target-declared': false }, then: 1 }, { op: 'strike', striker: 'source', recipients: 'source' },
+      ],
+      optionalSelection: true, selection: { kind: 'unit', relation: 'nearby', unitKind: 'minion' },
+    },
+  }],
   [row('host', 'avatar', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [
       { op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] },
@@ -142,6 +188,15 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     { ...when('genesis'), effects: [{ op: 'draw' }] }, { ...when('genesis'), effects: [shot(1)] }]), /a second genesisProgram/u],
   ['an unsettled extension', row('x', 'avatar', [{ kind: 'extension', shape: 'later', file: 'f' }]), /extension later/u],
   ['a skipped untap that follows nothing', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'skipUntap', recipients: it1 }] }]), /whose/u],
+  ['a strike on another unit when none is picked', row('x', 'minion', [{
+    ...when('endTurn', you), target: [[{ term: 'unit' }, { term: 'nearby' }, { term: 'upTo', n: 1 }]], effects: [strikeOr('caster')] }]), /"if"/u],
+  ['a strike whose target must be picked', row('x', 'minion', [{
+    ...when('endTurn', you), target: [[{ term: 'unit' }, { term: 'nearby' }]], effects: [strikeOr('self')] }]), /must be picked/u],
+  ['a caster left out where nothing was cast', row('x', 'minion', [{
+    ...when('genesis'), effects: [damage(1, [{ term: 'nearby' }, { term: 'unit' }, { term: 'other', than: [{ term: 'caster' }] }])] }]), /selector other/u],
+  ['a flood around nothing in particular', row('x', 'minion', [{ kind: 'activated', cost: [{ cost: 'tap' }], effects: [
+    { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'n', n: 1 }] }] }]), /which site/u],
+  ['a site ability with no limit', row('x', 'site', [{ kind: 'activated', effects: [{ op: 'draw' }] }]), /how a site/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
 
@@ -254,6 +309,14 @@ void describe('converting checked translations to engine data', () => {
     assert.deepEqual(await grid(ahead(turned)), { effects: [{ op: 'choose-direction' }, { op: 'damage-grid', anchor: 'shot-origin', squares: [
       { amount: 9, forward: 2, side: -1 }, { amount: 9, forward: 2, side: 0 }, { amount: 9, forward: 2, side: 1 },
     ] }] });
+  });
+
+  void it('takes a note as read only while it says the same', async () => {
+    const card = row('x', 'minion', [], { notes: NOTE });
+    const said = (note: readonly string[]) => readNotes({ x: { means: 'nothing-more', notesSha256: createHash('sha256').update(JSON.stringify(note)).digest('hex') } });
+    assert.equal((await convertCards(client, [card], {}, said(NOTE))).cards.length, 1);
+    assert.equal((await convertCards(client, [card], {}, said(['another']))).cards.length, 0);
+    assert.throws(() => readNotes({ x: { means: 'whatever', notesSha256: '' } }), /unknown meaning/u);
   });
 
   void it('refuses a pattern that differs between directions, or that no note says lands at once', () => {

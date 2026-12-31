@@ -115,7 +115,8 @@ turns verified rows into engine data and writes `.local/authority/converted-card
   can't say is refused with every missing part named. It is never loaded without that part.
 - Any field the converter doesn't read refuses the card, and so does a note or an open point. It can't notice
   text that was lost before the row was written.
-- `--notes` names the notes a person has read, `{"<card>": {"notesSha256", "means": "squares-at-once"}}`. Damage written
+- `--notes` names the notes a person has read, `{"<card>": {"notesSha256", "means"}}`. `means` is `squares-at-once`, or
+  `nothing-more` when the note only says what the abilities already say. Damage written
   square by square becomes one operation only with that note.
 - Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
 - Whatever loads this file must not fall back to an older entry for a card in `refused`. The command lists the

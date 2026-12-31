@@ -125,8 +125,12 @@ function units(value: JsonValue | undefined, what: string): Selector {
 }
 
 /** The units a group effect touches. Such a group is never picked by a player. */
-function group(value: JsonValue | undefined, what: string, targeted: string | undefined): Json {
-  const { controller, kind, other, pick, place } = units(value, what);
+function group(value: JsonValue | undefined, what: string, targeted: string | undefined, magic: boolean): Json {
+  // Only a spell has a caster to leave out.
+  const caster = (term: JsonValue): boolean => is({ term: 'other', than: [{ term: 'caster' }] }, term);
+  const listed = terms(value, what);
+  const spared = magic && listed.filter(caster).length === 1;
+  const { controller, kind, other, pick, place } = units(spared ? listed.filter((term) => !caster(term)) : value, what);
   if (pick !== undefined) no(`${what}: a player's pick`);
   if (place === undefined) return no(`${what}: a group with no place`);
   const { atop, ...area } = place;
@@ -135,6 +139,7 @@ function group(value: JsonValue | undefined, what: string, targeted: string | un
   return {
     query: {
       ...area, ...(kind ? { kind } : {}), ...(controller ? { controller } : {}), ...(other ? { excludeSource: true } : {}),
+      ...(spared ? { excludeCaster: true } : {}),
     },
   };
 }
@@ -169,10 +174,14 @@ const MODIFIERS = new Set(['airborne', 'charge', 'lethal', 'movement', 'ranged']
 
 /** What "it" means to the next effect: the site just chosen, or the units just affected. */
 type Before = { it?: 'site' | 'units' };
+/** The size of the body of water that "it" is in. */
+const HELD_WATER = {
+  quantity: 'count', of: [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }], of: [{ term: 'it' }] }, { term: 'site' }, { term: 'water' }],
+};
 const BODY = [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }] }, { term: 'site' }];
 
 /** One effect as engine operations, in order. */
-function operations(effect: JsonValue, targeted: string | undefined, before: Before): Json[] {
+function operations(effect: JsonValue, targeted: string | undefined, before: Before, magic: boolean): Json[] {
   if (!isObject(effect)) return no('unreadable effect');
   if (effect.control === 'repeat') {
     only(effect, 'repeat', 'control', 'n', 'effects');
@@ -182,6 +191,16 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     if (inner.length !== 1 || !isObject(inner[0]) || inner[0].op !== 'projectile' || inner[0].dir !== 'same') return no('repeat of anything but one shot');
     return [{ op: 'choose-direction' }, ...Array.from({ length: times }, () => shot(inner[0] as Json))];
   }
+  if (effect.control === 'foreach') {
+    const found: Record<string, JsonValue> = {};
+    if (!matches({ control: 'foreach', of: '$who', effects: [{ op: 'heal', n: HELD_WATER, recipients: [{ term: 'it' }] }] }, effect, found)) return no('"foreach"');
+    const { controller, kind, other, pick, place } = units(found.who, 'heal');
+    if (other || pick !== undefined || place) no('heal: whom');
+    return [{
+      op: 'heal-units', amount: { bodyOfWater: 'recipient' },
+      recipients: { query: { area: { realm: {} }, ...(kind ? { kind } : {}), ...(controller ? { controller } : {}) } },
+    }];
+  }
   if (effect.control !== undefined) return no(`"${label(effect)}"`);
   const { it } = before;
   delete before.it;
@@ -189,11 +208,12 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     case 'setTerrain': {
       const found: Record<string, JsonValue> = {};
       if (!matches({ op: 'setTerrain', t: 'flooded', recipients: '$who', duration: { until: '$until' } }, effect, found)) no('terrain: what it becomes');
-      if (!is([{ term: 'n', n: 1 }, { term: 'nearby', of: BODY }, { term: 'site' }], found.who)) no('terrain: which site');
+      const area = is([{ term: 'n', n: 1 }, { term: 'nearby', of: BODY }, { term: 'site' }], found.who) ? 'near-source-body-of-water'
+        : is([{ term: 'n', n: 1 }, { term: 'adjacent' }, { term: 'site' }], found.who) ? 'adjacent-to-source' : no('terrain: which site');
       if (found.until !== 'untilUsedAgain' && found.until !== 'thisTurn') no('terrain: how long');
       before.it = 'site';
       return [
-        { op: 'choose-site', area: 'near-source-body-of-water' },
+        { op: 'choose-site', area },
         { op: 'flood-site', site: 'chosen', duration: found.until === 'thisTurn' ? 'this-turn' : 'until-used-again' },
       ];
     }
@@ -219,7 +239,7 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
       if (is([{ term: 'target' }], effect.recipients)) {
         return targeted === 'unit' ? [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: 'target' }] : no('damage to a target it never picks');
       }
-      return [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: group(effect.recipients, 'damage', targeted) }];
+      return [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: group(effect.recipients, 'damage', targeted, magic) }];
     }
     case 'draw': {
       only(effect, 'draw', 'op', 'n', 'deck', 'end');
@@ -271,6 +291,24 @@ function selection(target: JsonValue): Json {
   return { kind: 'unit', relation: place?.relation ?? 'anywhere', ...(kind ? { unitKind: kind } : {}) };
 }
 
+/** A minion strikes the unit its player may pick, and itself when none is picked. */
+function strikeOrSelf(card: VerifiedCard, target: JsonValue | undefined, effects: readonly JsonValue[]): Json | undefined {
+  const strike = (term: string): Json => ({ op: 'strike', what: [{ term }] });
+  if (card.type !== 'minion' || target === undefined || !is([{
+    control: 'if', condition: { cond: 'exists', of: [{ term: 'target' }] }, effects: [strike('target')], else: [strike('self')],
+  }], effects as JsonValue[])) return undefined;
+  if (!Array.isArray(target) || target.length !== 1) return no('target: more than one choice of kinds');
+  const wanted = terms(target[0], 'target');
+  if (wanted.filter((term) => is({ term: 'upTo', n: 1 }, term)).length !== 1) no('strike: a target that must be picked');
+  // The engine also offers the minion itself. That does the same as picking nothing, so "other" is safe to leave out here only.
+  const selected = selection([wanted.filter((term) => !is({ term: 'upTo', n: 1 }, term) && !is({ term: 'other' }, term))]);
+  if (selected.kind !== 'unit') no('strike: whom');
+  const hit = (declared: boolean): Json[] => [
+    { op: 'if', condition: { 'target-declared': declared }, then: 1 }, { op: 'strike', striker: 'source', recipients: declared ? 'target' : 'source' },
+  ];
+  return { effects: [...hit(true), ...hit(false)], optionalSelection: true, selection: selected };
+}
+
 /** What goes on without anyone doing anything. */
 function continuous(card: VerifiedCard, condition: JsonValue | undefined, effects: readonly JsonValue[]): Json {
   const self = [{ term: 'self' }];
@@ -296,12 +334,18 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
     } else if (card.type === 'minion' && is({
       op: 'cant', act: 'move', at: [{ term: 'inDirection', dir: 'sideways', not: true }, { term: 'location' }],
     }, effect)) facts.movesOnlySideways = true;
+    else if (card.type === 'aura' && is({ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'affected' }, { term: 'site' }] }, effect)) {
+      facts.affectedSitesAreFlooded = true;
+    }
     else if (card.type === 'minion' && is({ op: 'connectEdges', edge: 'topBottom', movers: self }, effect)) facts.connectsTopBottom = true;
     else return no(`"${label(effect)}" all the time`);
   }
   if (Object.keys(facts).length + program.length !== effects.length) no('the same thing twice');
   return { ...facts, ...(program.length > 0 ? { staticProgram: { effects: program } } : {}) };
 }
+
+/** Free, so a limit is what stops it. Every activated ability waits for its controller's own turn. */
+const EACH_TURN = { limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: [{ term: 'you' }] } };
 
 /** Where a program goes on the card, by what sets it off. */
 function entry(card: VerifiedCard, shell: Json): string {
@@ -315,6 +359,7 @@ function entry(card: VerifiedCard, shell: Json): string {
   }
   if (card.type === 'site' && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)) return 'genesisProgram';
   if ((card.type === 'minion' || card.type === 'avatar') && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell)) return 'activatedProgram';
+  if (card.type === 'site' && is({ kind: 'activated', ...EACH_TURN }, shell)) return 'activatedProgram';
   return no(`how a ${card.type}'s ${label(shell)} ability starts`);
 }
 
@@ -413,22 +458,24 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
     }
   };
   const place = attempt(() => entry(card, shell));
+  const strikes = attempt(() => strikeOrSelf(card, target, list));
+  if (strikes && place !== undefined && place !== 'activatedProgram') return { [place]: strikes };
   const selected = target === undefined ? undefined : attempt(() => selection(target));
   const before: Before = {};
-  const ops = attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected && String(selected.kind), before)) ?? []);
+  const ops = attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected && String(selected.kind), before, place === 'effectProgram')) ?? []);
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
   const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
     || ops.some((op) => op.op === 'damage-grid' && op.anchor === 'target');
   if (selected && !uses(selected.kind === 'unit' ? 'target' : 'location')) problems.push('a target its effects do not use');
   if (problems.length > 0) return no(problems.join('; '));
   const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
-  return { [place!]: place === 'activatedProgram' ? { cost: [{ cost: 'tap' }], program } : program };
+  return { [place!]: place === 'activatedProgram' ? { ...(card.type === 'site' ? { limit: 'once-per-turn' } : { cost: [{ cost: 'tap' }] }), program } : program };
 }
 
 const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'keywords', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
 
-/** What a person found a card's note to say, when the converter can act on it. */
-export type NoteMeaning = 'squares-at-once';
+/** What a person found a card's note to say: something the converter acts on, or nothing that its abilities don't say. */
+export type NoteMeaning = 'nothing-more' | 'squares-at-once';
 
 /** Engine data for shapes that the checked notation could not say, by shape name. */
 export type Extensions = Readonly<Record<string, Json>>;

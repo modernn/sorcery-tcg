@@ -45,12 +45,12 @@ export function heldCards(value: JsonValue): ReadonlySet<string> {
 export function readNotes(value: JsonValue): (row: VerifiedCard) => NoteMeaning | undefined {
   if (!isObject(value)) throw new Error('the file of read notes is not an object');
   for (const entry of Object.values(value)) {
-    if (!isObject(entry) || entry.means !== 'squares-at-once' || Object.keys(entry).length !== 2) throw new Error('unknown meaning for a note');
+    if (!isObject(entry) || (entry.means !== 'squares-at-once' && entry.means !== 'nothing-more') || Object.keys(entry).length !== 2) throw new Error('unknown meaning for a note');
   }
   return ({ name, notes }) => {
     const entry = value[name];
     const hash = createHash('sha256').update(JSON.stringify(notes) ?? '').digest('hex');
-    return isObject(entry) && entry.notesSha256 === hash ? 'squares-at-once' : undefined;
+    return isObject(entry) && entry.notesSha256 === hash ? entry.means as NoteMeaning : undefined;
   };
 }
 
