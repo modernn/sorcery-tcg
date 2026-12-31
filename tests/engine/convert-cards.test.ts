@@ -102,6 +102,19 @@ const good: readonly (readonly [Row, Json])[] = [
       selection: { kind: 'site', relation: 'adjacent' },
     },
   }],
+  [row('reed caller', 'minion', [{
+    kind: 'activated', cost: [{ cost: 'tap' }], effects: [
+      { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [
+        { term: 'n', n: 1 }, { term: 'nearby', of: [{ term: 'connected', via: water }, { term: 'site' }] }, { term: 'site' }] },
+      { op: 'tap', recipients: [{ term: 'minion' }, { term: 'at', of: it1 }, { term: 'kw', kw: 'submerge', not: true }] },
+    ],
+  }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, activatedProgram: { cost: [{ cost: 'tap' }], program: { effects: [
+      { op: 'choose-site', area: 'near-source-body-of-water' }, { op: 'flood-site', site: 'chosen', duration: 'this-turn' },
+      { op: 'bind-unit-set', id: 0, query: { area: 'chosen-site', kind: 'minion', withoutKeyword: 'submerge' } }, { op: 'tap', recipients: { bound: 0 } },
+    ] } },
+  }],
   [row('host', 'avatar', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [
       { op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] },
@@ -128,6 +141,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['two abilities for one place', row('x', 'minion', [
     { ...when('genesis'), effects: [{ op: 'draw' }] }, { ...when('genesis'), effects: [shot(1)] }]), /a second genesisProgram/u],
   ['an unsettled extension', row('x', 'avatar', [{ kind: 'extension', shape: 'later', file: 'f' }]), /extension later/u],
+  ['a skipped untap that follows nothing', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'skipUntap', recipients: it1 }] }]), /whose/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
 

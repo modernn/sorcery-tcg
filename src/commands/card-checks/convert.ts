@@ -167,8 +167,12 @@ function shot(effect: Json): Json {
 
 const MODIFIERS = new Set(['airborne', 'charge', 'lethal', 'movement', 'ranged']);
 
+/** What "it" means to the next effect: the site just chosen, or the units just affected. */
+type Before = { it?: 'site' | 'units' };
+const BODY = [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }] }, { term: 'site' }];
+
 /** One effect as engine operations, in order. */
-function operations(effect: JsonValue, targeted: string | undefined): Json[] {
+function operations(effect: JsonValue, targeted: string | undefined, before: Before): Json[] {
   if (!isObject(effect)) return no('unreadable effect');
   if (effect.control === 'repeat') {
     only(effect, 'repeat', 'control', 'n', 'effects');
@@ -179,7 +183,34 @@ function operations(effect: JsonValue, targeted: string | undefined): Json[] {
     return [{ op: 'choose-direction' }, ...Array.from({ length: times }, () => shot(inner[0] as Json))];
   }
   if (effect.control !== undefined) return no(`"${label(effect)}"`);
+  const { it } = before;
+  delete before.it;
   switch (effect.op) {
+    case 'setTerrain': {
+      const found: Record<string, JsonValue> = {};
+      if (!matches({ op: 'setTerrain', t: 'flooded', recipients: '$who', duration: { until: '$until' } }, effect, found)) no('terrain: what it becomes');
+      if (!is([{ term: 'n', n: 1 }, { term: 'nearby', of: BODY }, { term: 'site' }], found.who)) no('terrain: which site');
+      if (found.until !== 'untilUsedAgain' && found.until !== 'thisTurn') no('terrain: how long');
+      before.it = 'site';
+      return [
+        { op: 'choose-site', area: 'near-source-body-of-water' },
+        { op: 'flood-site', site: 'chosen', duration: found.until === 'thisTurn' ? 'this-turn' : 'until-used-again' },
+      ];
+    }
+    case 'tap': {
+      // Bound, because the same minions may be named again after they are tapped.
+      const who = [{ term: 'kw', kw: '$kw', not: true }, { term: 'at', of: [{ term: 'it' }] }, { term: 'minion' }];
+      const found: Record<string, JsonValue> = {};
+      if (it !== 'site' || !matches({ op: 'tap', recipients: who }, effect, found) || !FLAGS.has(String(found.kw))) return no('tap: whom');
+      before.it = 'units';
+      return [
+        { op: 'bind-unit-set', id: 0, query: { area: 'chosen-site', kind: 'minion', withoutKeyword: found.kw! } },
+        { op: 'tap', recipients: { bound: 0 } },
+      ];
+    }
+    case 'skipUntap':
+      if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
+      return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
     case 'projectile':
       if (effect.dir !== undefined) no('projectile: a direction outside a repeat');
       return [{ op: 'choose-direction' }, shot(effect)];
@@ -383,7 +414,8 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   };
   const place = attempt(() => entry(card, shell));
   const selected = target === undefined ? undefined : attempt(() => selection(target));
-  const ops = attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected === undefined ? undefined : String(selected.kind))) ?? []);
+  const before: Before = {};
+  const ops = attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected && String(selected.kind), before)) ?? []);
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
   const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
     || ops.some((op) => op.op === 'damage-grid' && op.anchor === 'target');
