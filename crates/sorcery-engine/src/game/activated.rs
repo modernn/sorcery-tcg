@@ -1466,12 +1466,7 @@ impl Game {
             }
             payload
         });
-        self.record_unit_interaction(
-            caster_kind,
-            action.seat,
-            &pending.caster_instance_id,
-            outcomes,
-        )?;
+        self.record_spellcast(caster_kind, action.seat, &pending.caster_instance_id)?;
         let targets = pending
             .targets
             .iter()

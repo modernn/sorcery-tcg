@@ -70,7 +70,7 @@ impl Game {
             .air_thresholds_cast_this_turn
             .map(|cast_air| cast_air.checked_add(air).ok_or(GameError::IllegalAction))
             .transpose()?;
-        self.record_unit_interaction(caster_kind, seat, caster_instance_id, outcomes)?;
+        self.record_spellcast(caster_kind, seat, caster_instance_id)?;
         let instance_id = card.instance_id.clone();
         let owner = card.owner;
         if holds_immobilizing_area {
