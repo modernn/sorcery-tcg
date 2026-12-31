@@ -76,15 +76,18 @@ impl Game {
         if region == Region::Void {
             return Vec::new();
         }
-        let mut sites = self.selected_locations(Region::Surface, anchor, relation);
-        sites.retain(|site| {
-            self.location_exists_in_region(site.cell, region)
-                && match terrain {
-                    None => true,
-                    Some(SiteTerrain::Water) => self.is_water_site(site.cell),
-                }
-        });
-        sites
+        // Distance is counted through the source's own layer.
+        self.selected_locations(region, anchor, relation)
+            .into_iter()
+            .map(|location| Location {
+                region: Region::Surface,
+                ..location
+            })
+            .filter(|site| match terrain {
+                None => true,
+                Some(SiteTerrain::Water) => self.is_water_site(site.cell),
+            })
+            .collect()
     }
 
     /// Shared declaration/resolution reach, in square order with no anchor in the action.

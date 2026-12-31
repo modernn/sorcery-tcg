@@ -178,7 +178,10 @@ impl Game {
                         controller: aura.controller,
                         realm: Some(reference.clone()),
                         actor: None,
-                        region: Region::Surface,
+                        region: aura
+                            .cells
+                            .first()
+                            .map_or(Region::Surface, |cell| self.wandering_region(*cell)),
                         cells: aura.cells.clone(),
                         damage: UnitDamageSource {
                             card: aura.card.card_id,
