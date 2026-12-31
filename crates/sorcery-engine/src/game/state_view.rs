@@ -310,6 +310,9 @@ impl Game {
     }
 
     pub(super) fn insert_pending_movement_state(&self, object: &mut Map<String, Value>) {
+        if let Some(route) = &self.position.pending_route {
+            object.insert("pendingRoute".to_owned(), route.value());
+        }
         match &self.position.pending_basic_movement {
             PendingField::Absent => {}
             PendingField::Pending(pending) => {
