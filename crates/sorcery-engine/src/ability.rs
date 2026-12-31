@@ -900,7 +900,7 @@ pub enum SiteDestinationArea {
     Realm,
     /// Sites near the captured controller's Avatar, across regions.
     NearControllerAvatar,
-    /// Sites at or near any cell the source occupies, in the source's region. Only a
+    /// Sites at or near any cell the source occupies, across regions. Only a
     /// counted amount may use this; a token destination may not.
     NearSource,
 }
