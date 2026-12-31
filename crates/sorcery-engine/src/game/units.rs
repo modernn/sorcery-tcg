@@ -467,17 +467,17 @@ impl Game {
 
     /// Airborne availability; movement qualifies the region at the start of each step.
     pub(super) fn minion_has_airborne(&self, unit: &UnitPosition, facts: &MinionFacts) -> bool {
-        (facts.airborne
-            || unit
-                .temporary_modifiers
-                .has(TemporaryModifierKind::Airborne))
-            && !self.minion_abilities_lost(unit)
-            && !Self::unit_occupied_cells(unit).iter().any(|cell| {
-                self.location_suppresses_airborne(Location {
-                    cell: *cell,
-                    region: unit.region,
-                })
+        self.minion_has_keyword(
+            unit,
+            facts.airborne,
+            unit.temporary_modifiers
+                .has(TemporaryModifierKind::Airborne),
+        ) && !Self::unit_occupied_cells(unit).iter().any(|cell| {
+            self.location_suppresses_airborne(Location {
+                cell: *cell,
+                region: unit.region,
             })
+        })
     }
 
     pub(super) fn minion_is_disabled(&self, unit: &UnitPosition) -> bool {
@@ -488,13 +488,31 @@ impl Game {
         continuous::EffectiveView::new(self).silenced(unit)
     }
 
+    /// Whether the minion has lost its printed abilities: it is disabled or silenced.
+    ///
+    /// Silence removes only printed abilities and spellcasting (October 2026 rulebook, p. 35).
+    /// Abilities granted by another effect and existing Ward or Stealth marks survive it, so
+    /// ask [`Self::minion_is_disabled`] about those: Disable removes every ability (p. 33).
     pub(super) fn minion_abilities_lost(&self, unit: &UnitPosition) -> bool {
         let view = continuous::EffectiveView::new(self);
         view.disabled(unit) || view.silenced(unit)
     }
 
+    /// Whether the minion has a keyword that it prints, that an effect granted, or both.
+    /// Silence removes only the printed one; Disable removes both.
+    pub(super) fn minion_has_keyword(
+        &self,
+        unit: &UnitPosition,
+        printed: bool,
+        granted: bool,
+    ) -> bool {
+        (printed && !self.minion_abilities_lost(unit))
+            || (granted && !self.minion_is_disabled(unit))
+    }
+
+    /// A Stealth mark the minion already has survives Silence but not Disable.
     pub(super) fn minion_has_active_stealth(&self, unit: &UnitPosition) -> bool {
-        unit.stealthed && !self.minion_abilities_lost(unit)
+        unit.stealthed && !self.minion_is_disabled(unit)
     }
 
     /// Printed Tower is a characteristic; legacy qualification is an ability.
@@ -532,10 +550,11 @@ impl Game {
     }
 
     pub(super) fn minion_is_ranged(&self, unit: &UnitPosition, facts: &MinionFacts) -> bool {
-        !self.minion_abilities_lost(unit)
-            && (facts.ranged
-                || unit.temporary_modifiers.has(TemporaryModifierKind::Ranged)
-                || self.minion_atop_tower(unit))
+        self.minion_has_keyword(
+            unit,
+            facts.ranged || self.minion_atop_tower(unit),
+            unit.temporary_modifiers.has(TemporaryModifierKind::Ranged),
+        )
     }
 
     pub(super) fn has_nearby_enemy(&self, unit: &UnitPosition) -> bool {
@@ -1230,9 +1249,16 @@ impl Game {
                 &unit.card.instance_id,
             )?)
             .ok_or(GameError::IllegalAction)?;
-        let lethal = facts.lethal
-            || unit.temporary_modifiers.has(TemporaryModifierKind::Lethal)
-            || self.carried_lethal(UnitKind::Minion, unit.controller, &unit.card.instance_id)?;
+        let lethal = self.minion_has_keyword(
+            unit,
+            facts.lethal,
+            unit.temporary_modifiers.has(TemporaryModifierKind::Lethal)
+                || self.carried_lethal(
+                    UnitKind::Minion,
+                    unit.controller,
+                    &unit.card.instance_id,
+                )?,
+        );
         Ok((
             u16::from(facts.attack)
                 .checked_add(bonus)
@@ -1240,7 +1266,7 @@ impl Game {
             u16::from(facts.defense)
                 .checked_add(bonus)
                 .ok_or(GameError::IllegalAction)?,
-            !self.minion_abilities_lost(unit) && lethal,
+            lethal,
         ))
     }
 
@@ -1258,10 +1284,16 @@ impl Game {
         unit: &UnitPosition,
         facts: &MinionFacts,
     ) -> Result<usize, GameError> {
-        if self.minion_abilities_lost(unit) {
+        if self.minion_is_disabled(unit) {
             return Ok(1);
         }
-        Ok(1 + usize::from(facts.movement_bonus.unwrap_or(0))
+        // Silence removes the printed bonus and keeps a granted one.
+        let printed = if self.minion_abilities_lost(unit) {
+            0
+        } else {
+            facts.movement_bonus.unwrap_or(0)
+        };
+        Ok(1 + usize::from(printed)
             + usize::from(
                 unit.temporary_modifiers
                     .amount(TemporaryModifierKind::Movement)
