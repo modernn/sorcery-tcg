@@ -21,7 +21,7 @@ export type CoverageGame = Readonly<{
 }> & (
   | Readonly<{ status: 'finished'; winner: 'north' | 'south' | null }>
   | Readonly<{ status: 'action-limit' }>
-  | Readonly<{ actionKind: string; cardId: string | null; error: string; status: 'stopped' }>
+  | Readonly<{ actionKind: string; cardId: string | null; error: string; sessionLost: boolean; status: 'stopped' }>
 );
 
 const PLAY_KINDS = new Set([
@@ -110,9 +110,13 @@ function add(tally: CoverageTally, cardId: string, kind: string): void {
   tally.set(cardId, kinds.set(kind, (kinds.get(kind) ?? 0) + 1));
 }
 
-/** Staged and deferred actions are accepted before the card is played, so only events are evidence. */
-export function recordPlays(receipt: unknown, tallies: Omit<CoverageTallies, 'chosen'>): void {
+/**
+ * Staged and deferred actions are accepted before the card is played, so only events are evidence.
+ * Returns the last card played, which any follow-up choice continues even if its action named no card.
+ */
+export function recordPlays(receipt: unknown, tallies: Omit<CoverageTallies, 'chosen'>): string | null {
   const { events } = record(receipt);
+  let last: string | null = null;
   for (const value of Array.isArray(events) ? events : []) {
     const event = record(value);
     const payload = record(event.payload);
@@ -120,8 +124,10 @@ export function recordPlays(receipt: unknown, tallies: Omit<CoverageTallies, 'ch
     if (PLAY_EVENTS.has(String(event.type)) && payload.sourceInstanceId === undefined
       && typeof payload.cardId === 'string' && (payload.seat === 'north' || payload.seat === 'south')) {
       add(tallies[payload.seat], payload.cardId, PLAYED);
+      last = payload.cardId;
     }
   }
+  return last;
 }
 
 /** Whose card an accepted action uses, and which deck gets the credit. */
@@ -160,6 +166,7 @@ export async function playCoverageGame(
     const terminal = record(view.terminal);
     if (terminal.status === 'finished') {
       const winner = terminal.winner === 'north' || terminal.winner === 'south' ? terminal.winner : null;
+      if (winner === null && terminal.result !== 'draw') throw new Error('the engine reported an unknown result');
       return { acceptedActionCount: accepted, replayVerified: await client.verifyReplay(), status: 'finished', winner };
     }
     if (accepted >= maxActions) {
@@ -171,21 +178,28 @@ export async function playCoverageGame(
     const action = chooseCoverageAction(actions, tallies.chosen, cardByInstance, random);
     const actionKind = String(action.descriptor.kind);
     const { cardId, deckSeat, named } = attributeAction(action, view, cardByInstance, lastCard);
+    let played: string | null;
     try {
       const step = await client.step({
         actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion,
       });
       if (!step.accepted) throw new Error('the engine rejected an action it had issued');
-      recordPlays(step.receipt, tallies);
+      played = recordPlays(step.receipt, tallies);
     } catch (error) {
-      if (!(error instanceof RustSessionRpcError)) throw error;
       return {
-        acceptedActionCount: accepted, actionKind, cardId, error: error.message, replayVerified: false, status: 'stopped',
+        acceptedActionCount: accepted,
+        actionKind,
+        cardId,
+        error: error instanceof Error ? error.message : String(error),
+        replayVerified: false,
+        // Anything but a refusal in the protocol leaves the session in an unknown state.
+        sessionLost: !(error instanceof RustSessionRpcError),
+        status: 'stopped',
       };
     }
     add(tallies.chosen, named ?? '', actionKind);
     if (named !== null) add(tallies[deckSeat], named, actionKind);
-    lastCard = cardId;
+    lastCard = played ?? cardId;
   }
 }
 

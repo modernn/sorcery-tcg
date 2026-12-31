@@ -137,7 +137,7 @@ pieces, and `--output-id` saves the report under `.local/authority/reports/`.
 
 The report's `passed` is true only when all of these hold:
 
-- no pairing is blocked, so every card in every selected deck has a binding;
+- no pairing is blocked, so every card in every selected deck has a binding and the cards fit together;
 - every scheduled game finished with a win or draw, with no stop of any kind;
 - every finished game replayed identically (a replay mismatch is a stop);
 - no batch failed for a reason that did not come back when its games were played again (`batchFailures`);

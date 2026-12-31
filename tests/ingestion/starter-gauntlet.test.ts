@@ -107,7 +107,9 @@ test('a batch failure that does not come back is still reported', async () => {
   const played = await playIsolated(jobs, async (batch): Promise<BatchOutcome> =>
     batch.length === 4 ? { ok: false, error: 'killed' } : { ok: true, reports: batch.map(() => report) });
   assert.deepEqual([played.finished.length, played.stops], [4, []]);
-  assert.deepEqual(played.batchFailures, [{ games: 4, kind: 'engine-error', reason: 'killed' }]);
+  assert.deepEqual(played.batchFailures, [{
+    games: jobs.map(({ north, seed, south }) => ({ north, seed, south })), kind: 'engine-error', reason: 'killed',
+  }]);
   // The same cause found in one game explains every larger batch that held it, whatever its position was.
   const explained = await playIsolated(jobs, async (batch): Promise<BatchOutcome> => {
     const index = batch.findIndex(({ seed }) => seed === 3);
@@ -115,6 +117,45 @@ test('a batch failure that does not come back is still reported', async () => {
       : { ok: false, error: `batch job ${index} failed: broken` };
   });
   assert.deepEqual([explained.stops.length, explained.batchFailures], [1, []]);
+  // The same error in another game does not excuse the one the engine first named.
+  const other = await playIsolated(jobs, async (batch): Promise<BatchOutcome> => {
+    if (batch.length === 4) return { ok: false, error: 'batch job 0 failed: broken' };
+    const index = batch.findIndex(({ seed }) => seed === 3);
+    return index < 0 ? { ok: true, reports: batch.map(() => report) }
+      : { ok: false, error: `batch job ${index} failed: broken` };
+  });
+  assert.deepEqual(other.stops.map(({ seed }) => seed), [3]);
+  assert.deepEqual(other.batchFailures.map(({ games }) => games), [[{ north: 'a', seed: 0, south: 'b' }]]);
+});
+
+test('malformed reports are stops, never finished games', async () => {
+  const job = { north: 'a', seed: 1, south: 'b' } as GameJob;
+  for (const bad of [
+    null, { ...report, terminal: { result: 'stopped' } }, { ...report, terminal: null }, { ...report, turnCount: -1 },
+    { ...report, replayVerified: 'true' }, { ...report, terminal: { result: 'draw', winner: 'north' } },
+  ]) {
+    const played = await playIsolated([job], async () => ({ ok: true, reports: [bad as GameReport] }));
+    assert.deepEqual([played.finished, played.stops.length], [[], 1], JSON.stringify(bad));
+  }
+});
+
+test('decks whose cards do not fit together are blocked without losing other pairings', async () => {
+  const misfit = new Map(pool);
+  misfit.set('caller', { definition: { ...facts.caller!, summonTokenToAlliedMinionThenDrawSpell: 'small' } as GameCardDefinition,
+    presetIds: ['synthetic'] });
+  const result = await runStarterGauntlet({
+    authority,
+    decks: {
+      small: deck({ 'Synthetic small': 36 }), large: deck({ 'Synthetic large': 36 }), misfit: deck({ 'Synthetic caller': 36 }),
+    },
+    pool: misfit,
+    runBatch: async (jobs) => ({ ok: true, reports: jobs.map(() => report) }),
+    seeds: [1],
+  });
+  assert.deepEqual(result.pairings.map(({ status }) => status), ['attempted', 'blocked', 'blocked']);
+  const [, blocked] = result.pairings;
+  assert.ok(blocked?.status === 'blocked' && 'reason' in blocked && blocked.reason);
+  assert.equal(result.passed, false);
 });
 
 test('a process failure lists its games and keeps the batches before it', async () => {
@@ -232,6 +273,24 @@ test('a broken session costs one coverage game, not the campaign', async () => {
   });
   assert.deepEqual(restarted.stops.map(({ reason, seed }) => [reason, seed]), [['no session', 1]]);
   assert.deepEqual(restarted.finished.map(({ job: { seed } }) => seed), [2]);
+
+  let sessions = 0;
+  const dropped = await playForCoverage([job(good, 1), job(good, 2)], new Map(), new Map(), (id) => id, async () => {
+    const session = await RustSessionClient.start();
+    sessions += 1;
+    if (sessions === 1) {
+      const step = session.step.bind(session);
+      session.step = async (request) => {
+        const accepted = await step(request);
+        const receipt = JSON.stringify(accepted.receipt);
+        if (receipt.includes('"site-played"')) throw new Error('session ended');
+        return accepted;
+      };
+    }
+    return session;
+  });
+  assert.deepEqual(dropped.stops.map(({ card, reason, seed }) => [card, reason, seed]), [['site', 'session ended', 1]]);
+  assert.deepEqual([dropped.finished.map(({ job: { seed } }) => seed), sessions], [[2], 2]);
 });
 
 test('a batch larger than the stored-record limit still reaches the engine', async () => {
@@ -273,7 +332,7 @@ test('combat choices name the attacker, and controlled turns credit the deck bei
 test('only a card that left its owner\'s hand counts as played, and only for that deck', () => {
   const tallies = { north: new Map() as CoverageTally, south: new Map() as CoverageTally };
   const event = (type: string, payload: object) => ({ events: [{ type, payload }] });
-  recordPlays(event('magic-cast', { cardId: 'shared', seat: 'south' }), tallies);
+  assert.equal(recordPlays(event('magic-cast', { cardId: 'shared', seat: 'south' }), tallies), 'shared');
   recordPlays(event('minion-summoned', { cardId: 'raised', seat: 'south', sourceInstanceId: 'spell' }), tallies);
   recordPlays(event('random-choice-started', { cardId: 'deferred', seat: 'north' }), tallies);
   assert.equal(timesPlayed(tallies.south, 'shared'), 1);

@@ -60,7 +60,7 @@ export type GameJob = Readonly<{ manifest: GameManifest; north: string; seed: nu
 export type GameReport = Readonly<{
   acceptedActionCount: number;
   replayVerified: boolean;
-  terminal: Readonly<{ winner: 'north' | 'south' }> | Readonly<{ result: string }>;
+  terminal: Readonly<{ winner: 'north' | 'south' }> | Readonly<{ result: 'draw' }>;
   turnCount: number;
 }>;
 
@@ -79,8 +79,12 @@ export type GameStop = Readonly<{
 }>;
 
 type Finished = Readonly<{ job: GameJob; report: Pick<GameReport, 'acceptedActionCount' | 'terminal'> & { turnCount?: number } }>;
-/** A batch that failed for a reason none of its games showed when played again, so no game can be blamed. */
-export type BatchFailure = Readonly<{ games: number; kind: GameStop['kind']; reason: string }>;
+/** A failure that did not come back when its games were played again. Names every game it may have been. */
+export type BatchFailure = Readonly<{
+  games: readonly Pick<GameJob, 'north' | 'seed' | 'south'>[];
+  kind: GameStop['kind'];
+  reason: string;
+}>;
 type Played = Readonly<{
   batchFailures: readonly BatchFailure[];
   finished: readonly Finished[];
@@ -182,6 +186,19 @@ export function classifyStop(error: string): Pick<GameStop, 'kind' | 'reason'> {
   return { kind: 'engine-error', reason: error.replace(/batch job \d+ /u, 'batch job ').trim() || 'the engine failed without a message' };
 }
 
+/** The engine's output is only trusted as a result once it has the shape of a finished game. */
+function checkedReport(value: unknown): GameReport {
+  const row = value as Partial<GameReport> | null | undefined;
+  const terminal = row?.terminal as Readonly<{ result?: unknown; winner?: unknown }> | null | undefined;
+  const count = (number: unknown): boolean => Number.isSafeInteger(number) && (number as number) >= 0;
+  const won = terminal?.winner === 'north' || terminal?.winner === 'south';
+  if (typeof row?.replayVerified !== 'boolean' || !count(row.acceptedActionCount) || !count(row.turnCount)
+    || won === (terminal?.result === 'draw')) {
+    throw new Error('the engine reported a game without a valid result');
+  }
+  return row as GameReport;
+}
+
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 /**
@@ -198,8 +215,11 @@ export async function playIsolated(
   let outcome: BatchOutcome;
   try {
     outcome = await runBatch(jobs);
-    if (outcome.ok && outcome.reports.length !== jobs.length) {
-      throw new Error('the engine did not report every game in the batch');
+    if (outcome.ok) {
+      if (!Array.isArray(outcome.reports) || outcome.reports.length !== jobs.length) {
+        throw new Error('the engine did not report every game in the batch');
+      }
+      for (const row of outcome.reports) checkedReport(row);
     }
   } catch (error) {
     // The process or its output is broken, not one game, so splitting would only repeat the failure.
@@ -223,9 +243,13 @@ export async function playIsolated(
   const batchFailures = [...left.batchFailures, ...right.batchFailures];
   const cause = classifyStop(outcome.error);
   // A failure that did not come back on replay must stay visible, or a flaky engine would pass.
-  if (![...stops, ...batchFailures].some(({ kind, reason }) => kind === cause.kind && reason === cause.reason)) {
-    batchFailures.push({ ...cause, games: jobs.length });
-  }
+  const blamed = jobs[Number(/batch job (\d+)/u.exec(outcome.error)?.[1] ?? NaN)];
+  const suspects = (blamed === undefined ? jobs : [blamed]).map(({ north, seed, south }) => ({ north, seed, south }));
+  const later = [...stops.map((row) => ({ ...row, games: [row] })), ...batchFailures];
+  const explained = later.some(({ games, kind, reason }) => kind === cause.kind && reason === cause.reason
+    && games.some((game) => suspects.some(({ north, seed, south }) =>
+      game.north === north && game.seed === seed && game.south === south)));
+  if (!explained) batchFailures.push({ ...cause, games: suspects });
   return { batchFailures, finished: [...left.finished, ...right.finished], stops };
 }
 
@@ -266,6 +290,10 @@ export async function playForCoverage(
       if (game.status === 'stopped') {
         const card = game.cardId === null ? null : nameOf(game.cardId);
         stops.push({ ...classifyStop(game.error), card, north, seed, south });
+        if (game.sessionLost) {
+          await client.close();
+          client = undefined;
+        }
       } else if (!game.replayVerified) {
         stops.push({ kind: 'engine-error', north, reason: 'the game did not replay identically', seed, south });
       } else if (game.status === 'action-limit') {
@@ -331,7 +359,14 @@ export async function runStarterGauntlet(input: Readonly<{
         pairings.push({ ...base, blockedBy, status: 'blocked' as const });
         continue;
       }
-      const jobs = pairingJobs(left, right, input.authority, input.pool, input.seeds);
+      let jobs: readonly GameJob[];
+      try {
+        jobs = pairingJobs(left, right, input.authority, input.pool, input.seeds);
+      } catch (error) {
+        // Cards can each be bound and still not fit together. Other pairings keep their results.
+        pairings.push({ ...base, blockedBy: [left.id, right.id], reason: message(error), status: 'blocked' as const });
+        continue;
+      }
       const finished: Finished[] = [];
       const stops: GameStop[] = [];
       const batchFailures: BatchFailure[] = [];
