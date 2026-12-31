@@ -373,8 +373,8 @@ function entry(card: VerifiedCard, shell: Json): string {
   return no(`how ${/^[aeiou]/u.test(card.type) ? 'an' : 'a'} ${card.type}'s ${label(shell)} ability starts`);
 }
 
-/** Kinds that only a site is. Any other kind could also be a minion's. */
-const SITE_SUBTYPES = new Set(['Desert', 'River', 'Tower']);
+/** Kinds that only a site is, as the engine writes them. Any other kind could also be a minion's. */
+const SITE_SUBTYPES: Readonly<Record<string, string>> = { desert: 'Desert', river: 'River', tower: 'Tower' };
 const prevention = (which: Json): Json => ({ staticProgram: { effects: [{ op: 'prevent-damage', recipients: 'self', ...which }] } });
 
 /** Abilities the engine has as one named fact, because their parts have no operations yet. */
@@ -400,8 +400,9 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
     if (matches({ op: 'preventDamage', from: [{ term: 'element', e: '$e' }, { term: 'magic' }] }, list[0]!, found)
       && ELEMENTS.includes(String(found.e))) return { preventsDamageFrom: `${String(found.e)}-magic` };
     // With no number the notation means all of the damage, and with no one named the minion itself.
-    if (matches({ op: 'preventDamage', from: [{ term: 'sub', type: '$type' }] }, list[0]!, found) && SITE_SUBTYPES.has(String(found.type))) {
-      return prevention({ from: { site: { subtype: found.type! } } });
+    if (matches({ op: 'preventDamage', from: [{ term: 'sub', type: '$type' }] }, list[0]!, found)) {
+      const subtype = SITE_SUBTYPES[String(found.type).toLowerCase()];
+      if (subtype !== undefined) return prevention({ from: { site: { subtype } } });
     }
   }
   const firstTime = { kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: 'self' }] }], limit: { limit: 'nth', n: 1 } };

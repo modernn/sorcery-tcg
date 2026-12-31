@@ -172,7 +172,7 @@ const good: readonly (readonly [Row, Json])[] = [
     subtypes: ['Beast', 'Mortal'], thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
     afterSurvivingDamageProgram: { effects: [{ op: 'heal-units', recipients: 'source', amount: { damage: 'recipient' } }] },
   }],
-  [row('river proof', 'minion', [{ kind: 'replacement', effects: [{ op: 'preventDamage', from: [{ term: 'sub', type: 'River' }] }] }]), {
+  [row('river proof', 'minion', [{ kind: 'replacement', effects: [{ op: 'preventDamage', from: [{ term: 'sub', type: 'river' }] }] }]), {
     attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
     thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
     staticProgram: { effects: [{ op: 'prevent-damage', recipients: 'self', from: { site: { subtype: 'River' } } }] },
