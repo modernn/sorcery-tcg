@@ -279,8 +279,13 @@ fn carried_bonus_and_first_strike_apply_to_avatar_bearers() {
         .expect("avatar strike stats");
     assert_eq!(strike.amount, 4);
     assert!(
-        game.combatant_strikes_first(UnitKind::Avatar, Seat::North, &avatar_id, true)
-            .expect("avatar first strike")
+        game.combatant_strikes_first(
+            UnitKind::Avatar,
+            Seat::North,
+            &avatar_id,
+            Some(crate::game::combat::FightRole::Attacker)
+        )
+        .expect("avatar first strike")
     );
 }
 
@@ -768,8 +773,13 @@ fn carried_first_strike_survives_bearer_silence_but_disabled_minion_does_not_str
         &bearer,
     )];
     assert!(
-        game.combatant_strikes_first(UnitKind::Minion, Seat::North, &unit_id, true)
-            .expect("carried first strike")
+        game.combatant_strikes_first(
+            UnitKind::Minion,
+            Seat::North,
+            &unit_id,
+            Some(crate::game::combat::FightRole::Attacker)
+        )
+        .expect("carried first strike")
     );
 
     game.position.units[0].disabled_until_damaged = true;

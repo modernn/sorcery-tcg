@@ -1267,8 +1267,8 @@ fn duel_descriptors_order_and_transitions_should_match_typescript() {
                 "burrowing": true,
                 "cardType": "minion",
                 "defense": 6,
+                "lanceCount": 1,
                 "manaCost": 0,
-                "strikesFirstWhileAttacking": true,
                 "thresholds": { "air": 0, "earth": 0, "fire": 0, "water": 0 },
             },
             "synthetic-underground-fragile": {
