@@ -678,6 +678,9 @@ fn malformed_or_misplaced_projectiles_are_rejected_at_load() {
         json!([shot(1), aim()]),
         json!([aim(), shot(0)]),
         json!([aim(), {"op":"projectile"}]),
+        json!([aim(), {"op":"if","then":3,"condition":{"exists":{"atLeast":1,
+            "query":{"area":{"realm":{}}}}}}, {"op":"if","then":1,"condition":{"exists":{"atLeast":1,
+            "query":{"area":{"realm":{}}}}}}, {"op":"draw","zone":"atlas","count":1}, shot(1)]),
         json!([aim(), {"op":"projectile","amount":256}]),
         json!([aim(), {"op":"projectile","amount":1,"range":2}]),
         json!([aim(), {"op":"projectile","amount":[3,2,1]}]),
@@ -695,7 +698,7 @@ fn malformed_or_misplaced_projectiles_are_rejected_at_load() {
     ] {
         assert!(load(magic(&effects)).is_err(), "{effects}");
     }
-    for element in [json!("metal"), json!({"fire":null})] {
+    for element in [json!("metal"), json!({"fire":null}), Value::Null] {
         let effects = json!([aim(), {"op":"projectile","amount":1,"element":element}]);
         assert!(load(genesis(&effects, &json!({}))).is_err(), "{effects}");
     }
@@ -771,4 +774,22 @@ fn a_minion_that_dies_of_a_returning_shooters_lost_bonus_joins_the_death_wave() 
         ["site-drawn", "site-drawn", "minion-died", "minion-died"]
     );
     checkpoint(&mut session);
+}
+
+#[test]
+fn a_hit_whose_damage_is_declined_still_ends_the_shooters_stealth() {
+    let cards = json!({"archer":genesis(&json!([aim(),
+        {"op":"projectile","amount":2,"piercing":true,"optionalDamage":true}]),
+        &json!({"stealth":true}))});
+    let (mut session, _) = board(&cards, &["archer"; 3], &[("plain", "C2")]);
+    let archer = summon(&mut session, "archer", "C3");
+    let mut receipt = shoot(&mut session, "south");
+    while state(&session)["phase"] == "ability-choice" {
+        checkpoint(&mut session);
+        receipt = act(&mut session, |d| {
+            d["kind"] == "choose-ability" && d["target"].is_null()
+        });
+    }
+    assert_eq!(allocated(&receipt), []);
+    assert_eq!(unit(&session, &archer)["stealthed"], false);
 }
