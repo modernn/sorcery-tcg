@@ -12,19 +12,13 @@ impl Game {
         let ActionDescriptor::CastArtifact {
             bearer,
             bearer_cell,
-            card_id,
-            card_instance_id,
-            caster_instance_id,
             cell,
-            mana_cost,
+            ..
         } = &action.descriptor
         else {
             return Err(GameError::IllegalAction);
         };
         let seat = action.seat;
-        let caster_kind = self
-            .spellcaster_kind(seat, caster_instance_id)
-            .ok_or(GameError::IllegalAction)?;
         if self.position.phase != Phase::Main
             || !self
                 .artifact_cast_descriptors(seat)
@@ -41,7 +35,115 @@ impl Game {
                 location: *cell,
                 region: Region::Surface,
             },
-            (None, None) => return Err(GameError::IllegalAction),
+            // Only a card whose entry the opponent chooses is offered without a place.
+            (None, None) => {
+                self.position.pending_artifact_entry = Some(Box::new(PendingArtifactEntry {
+                    seat,
+                    cast: action.descriptor.clone(),
+                }));
+                self.position.phase = Phase::ArtifactEntry;
+                self.position.decision_seat = other_seat(seat);
+                self.position.state_version += 1;
+                return Ok(());
+            }
+        };
+        self.pay_and_conjure_artifact(seat, &action.descriptor, placement, outcomes)
+    }
+
+    /// Water sites the caster controls, flooded ones included.
+    pub(super) fn artifact_entry_cells(&self, seat: Seat) -> impl Iterator<Item = Cell> + '_ {
+        self.controlled_site_cells(seat)
+            .filter(|cell| self.is_water_site(*cell))
+    }
+
+    pub(super) fn append_artifact_entry_actions(
+        &self,
+        actions: &mut Vec<IssuedAction>,
+    ) -> Result<(), GameError> {
+        let Some(PendingArtifactEntry {
+            seat,
+            cast:
+                ActionDescriptor::CastArtifact {
+                    card_instance_id, ..
+                },
+        }) = self.position.pending_artifact_entry.as_deref()
+        else {
+            return Err(invalid("artifact-entry phase lacks a pending Artifact"));
+        };
+        for cell in self.artifact_entry_cells(*seat) {
+            let descriptor = ActionDescriptor::ChooseArtifactEntry {
+                artifact_instance_id: card_instance_id.clone(),
+                cell,
+            };
+            let label = descriptor
+                .state_independent_label()
+                .ok_or_else(|| invalid("artifact entry requires a label"))?;
+            self.push_action(actions, descriptor, label);
+        }
+        Ok(())
+    }
+
+    /// The site is chosen as the card is cast, so the cost is paid only now.
+    pub(super) fn apply_choose_artifact_entry_action(
+        &mut self,
+        chooser: Seat,
+        artifact_instance_id: &IdentityHash,
+        cell: Cell,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let pending = self
+            .position
+            .pending_artifact_entry
+            .take()
+            .ok_or(GameError::IllegalAction)?;
+        if self.position.phase != Phase::ArtifactEntry
+            || chooser != other_seat(pending.seat)
+            || !matches!(&pending.cast, ActionDescriptor::CastArtifact { card_instance_id, .. }
+                if card_instance_id == artifact_instance_id)
+            || !self
+                .artifact_entry_cells(pending.seat)
+                .any(|entry| entry == cell)
+        {
+            return Err(GameError::IllegalAction);
+        }
+        self.position.phase = Phase::Main;
+        self.position.decision_seat = pending.seat;
+        self.pay_and_conjure_artifact(
+            pending.seat,
+            &pending.cast,
+            ArtifactPlacement::Loose {
+                location: cell,
+                region: Region::Underwater,
+            },
+            outcomes,
+        )
+    }
+
+    fn pay_and_conjure_artifact(
+        &mut self,
+        seat: Seat,
+        cast: &ActionDescriptor,
+        placement: ArtifactPlacement,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let ActionDescriptor::CastArtifact {
+            bearer,
+            bearer_cell,
+            card_id,
+            card_instance_id,
+            caster_instance_id,
+            mana_cost,
+            ..
+        } = cast
+        else {
+            return Err(GameError::IllegalAction);
+        };
+        let caster_kind = self
+            .spellcaster_kind(seat, caster_instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        let loose = match placement {
+            ArtifactPlacement::Loose { location, region } => Some((location, region)),
+            ArtifactPlacement::Carried { .. } => None,
         };
         let player_index = seat_index(seat);
         let hand_index = self.position.players[player_index]
@@ -85,20 +187,17 @@ impl Game {
                 "owner": owner,
                 "seat": seat,
             });
-            match (bearer, cell) {
-                (Some(bearer), _) => {
-                    payload["bearerInstanceId"] = json!(bearer.instance_id());
-                    payload["bearerKind"] = json!(bearer.kind());
-                    payload["bearerSeat"] = json!(bearer.seat());
-                    if let Some(cell) = bearer_cell {
-                        payload["cell"] = json!(cell);
-                    }
-                }
-                (None, Some(cell)) => {
+            if let Some(bearer) = bearer {
+                payload["bearerInstanceId"] = json!(bearer.instance_id());
+                payload["bearerKind"] = json!(bearer.kind());
+                payload["bearerSeat"] = json!(bearer.seat());
+                if let Some(cell) = bearer_cell {
                     payload["cell"] = json!(cell);
-                    payload["region"] = json!(Region::Surface);
                 }
-                (None, None) => {}
+            }
+            if let Some((cell, region)) = loose {
+                payload["cell"] = json!(cell);
+                payload["region"] = json!(region);
             }
             payload
         });
