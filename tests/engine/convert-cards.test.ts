@@ -99,8 +99,8 @@ const good: readonly (readonly [Row, Json])[] = [
     attack: 1, cardType: 'minion', defense: 3, elements: ['water'], manaCost: 2, subtypes: ['Beast'],
     thresholds: { air: 0, earth: 0, fire: 0, water: 0 }, waterbound: true,
   }],
-  [row('rich lake', 'site', [], { stats: { elements: ['Water'], rarity: 'Elite', subtypes: ['Pond', 'Marsh'], threshold: { water: 2 } } }), {
-    cardType: 'site', subtypes: ['Marsh', 'Pond'], elements: ['water'], siteAffinity: { air: 0, earth: 0, fire: 0, water: 2 },
+  [row('rich lake', 'site', [], { stats: { elements: ['Water'], rarity: 'Unique', subtypes: ['Pond', 'Marsh'], threshold: { water: 2 } } }), {
+    cardType: 'site', subtypes: ['Marsh', 'Pond'], elements: ['water'], siteAffinity: { air: 0, earth: 0, fire: 0, water: 2 }, uniqueOrLegendary: true,
   }],
   [row('quake', 'site', [{
     ...when('genesis'), target: [[{ term: 'site' }, { term: 'adjacent' }]],

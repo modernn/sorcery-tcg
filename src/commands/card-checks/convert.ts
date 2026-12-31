@@ -61,6 +61,7 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
       }
       return {
         cardType: type, elements: inOrder, ...ordinary, subtypes,
+        ...(String(stats.rarity).toLowerCase() === 'unique' ? { uniqueOrLegendary: true } : {}),
         ...(given.some(([, count]) => count > 1) ? { siteAffinity: threshold } : {}),
       };
     }
