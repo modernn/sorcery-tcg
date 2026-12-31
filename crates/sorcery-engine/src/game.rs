@@ -2807,12 +2807,13 @@ fn referenced_manifest_cards<'a>(
                         .any(|(id, _)| id == token_id)
                     && (ability::genesis_clause_count(token) > 0
                         || !token.enters_carrying.is_empty()
+                        || token.stealth
                         || token.other_nearby_allies_power_bonus
                         || token.other_controlled_mortals_power_bonus
                         || token.nearby_enemies_permanently_lose_stealth)
                 {
                     return Err(invalid(
-                        "a token created by a Deathrite cannot have a Genesis, enter carrying items, or change allied power or nearby Stealth",
+                        "a token created by a Deathrite cannot have a Genesis or Stealth, enter carrying items, or change allied power or nearby Stealth",
                     ));
                 }
                 pending.push((token_id, false));

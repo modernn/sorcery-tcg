@@ -1202,6 +1202,12 @@ fn token_makers_that_would_need_unsettled_timing_fail_to_load() {
             "change allied power or nearby Stealth",
         ),
         (
+            // A dying enemy that strips Stealth would leave before it affected this token.
+            program(json!([summon])),
+            token(&json!({"stealth":true})),
+            "cannot have a Genesis or Stealth",
+        ),
+        (
             program(json!([summon])),
             token(&json!({"otherControlledMortalsPowerBonus":1})),
             "change allied power or nearby Stealth",
