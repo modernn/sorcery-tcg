@@ -53,11 +53,21 @@ test('a real game links up, and any reply from elsewhere is refused', async () =
     for (const bad of [
       { accepted: true }, altered({ preStateHash: receipt.postStateHash! }), altered({ receiptSequence: 2 }),
       altered({ actionId: `sha256:${'1'.repeat(64)}` }), altered({ events: null }), altered({ seat: 'south' }),
+      altered({ nextStateVersion: 0 }), altered({ nextStateVersion: 1.5 }), altered({ nextStateVersion: null }),
       altered({ events: [{ ...event, cause: { actionId: `sha256:${'1'.repeat(64)}`, receiptSequence: 1 } }] }),
       { accepted: true, receipt: { ...receipt, events: [] } },
     ] as RustStepResult[]) assert.throws(() => chain.advance(action, bad), JSON.stringify(bad).slice(0, 200));
 
+    // An action with a trigger can raise the version by two, and the next view must agree.
+    const triggered = new SessionChain(manifest, opened);
+    triggered.advance(action, altered({ nextStateVersion: 2 }));
+    const after = await client.publicView('north');
+    const twoOn = { ...after, view: { ...after.view as Record<string, JsonValue>, stateVersion: 2 } };
+    assert.throws(() => triggered.view(after, 'north'), /different position/);
+    triggered.view(twoOn, 'north');
+
     chain.advance(action, step);
+    assert.throws(() => chain.view(twoOn, 'north'), /different position/);
     assert.throws(() => chain.advance(action, step), /something else/);
     assert.throws(() => chain.view(first, 'north'), /different position/);
     chain.view(await client.publicView('north'), 'north');

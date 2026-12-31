@@ -60,7 +60,9 @@ export class SessionChain {
     const receipt: unknown = step.receipt;
     if (step.rejection !== undefined || !isRow(receipt) || receipt.actionId !== action.actionId
       || receipt.seat !== action.seat || receipt.stateVersion !== this.stateVersion
-      || receipt.nextStateVersion !== this.stateVersion + 1 || receipt.preStateHash !== this.stateHash
+      // One action can move the version on by more than one, as when a trigger resolves before the turn ends.
+      || !Number.isSafeInteger(receipt.nextStateVersion) || (receipt.nextStateVersion as number) <= this.stateVersion
+      || receipt.preStateHash !== this.stateHash
       || !isHash(receipt.postStateHash) || receipt.receiptSequence !== this.sequence + 1
       || !Array.isArray(receipt.events) || !Array.isArray(receipt.randomDraws)) {
       throw new Error('the engine returned a receipt for something else');
@@ -76,7 +78,7 @@ export class SessionChain {
     if (identityHash(body as JsonValue) !== receiptId) throw new Error('the engine returned an altered receipt');
     this.sequence += 1;
     this.stateHash = receipt.postStateHash;
-    this.stateVersion += 1;
+    this.stateVersion = receipt.nextStateVersion as number;
     return receipt as unknown as EngineReceipt;
   }
 }
