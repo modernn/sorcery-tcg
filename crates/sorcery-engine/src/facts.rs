@@ -550,6 +550,8 @@ pub struct MinionFacts {
     pub ordinary: bool,
     pub other_controlled_mortals_power_bonus: bool,
     pub other_nearby_allies_power_bonus: bool,
+    /// Continuous effects authored as card data.
+    pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub provides: Option<Element>,
     pub ranged: bool,
     pub required_cast_region: Option<RequiredCastRegion>,
@@ -1252,6 +1254,7 @@ const MINION_FIELDS: &[&str] = &[
     "ordinary",
     "otherControlledMortalsPowerBonus",
     "otherNearbyAlliesPowerBonus",
+    "staticProgram",
     "preventsDamageFromUnitsWithPowerAtLeast",
     "preventsDamageFrom",
     "nearbyDamagePrevention",
@@ -2711,6 +2714,27 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let demon = subtype_predicate(object, subtypes.as_deref(), "demon", "Demon", path)?;
     let mortal = subtype_predicate(object, subtypes.as_deref(), "mortal", "Mortal", path)?;
     let undead = subtype_predicate(object, subtypes.as_deref(), "undead", "Undead", path)?;
+    let static_program = if let Some(value) = object.get("staticProgram") {
+        // One representation per card: the legacy continuous power facts lower into the
+        // same effects, so a card that authors a program must author all of them there.
+        if [
+            "otherControlledMortalsPowerBonus",
+            "otherNearbyAlliesPowerBonus",
+        ]
+        .iter()
+        .any(|field| object.contains_key(*field))
+        {
+            return Err(FactError::new(
+                format!("{path}.staticProgram"),
+                "cannot be mixed with legacy continuous power effects",
+            ));
+        }
+        let program = crate::ability::StaticProgram::from_json(value)
+            .map_err(|error| FactError::new(format!("{path}.staticProgram"), error))?;
+        Some(std::sync::Arc::new(program))
+    } else {
+        None
+    };
     let genesis_program = if let Some(value) = object.get("genesisProgram") {
         if object
             .keys()
@@ -3107,6 +3131,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             1,
             path,
         )?,
+        static_program,
         provides: parse_provides(object, path)?,
         ranged,
         required_cast_region,

@@ -93,6 +93,33 @@ its own minion Stealth, because the rules do not say whether the minion would ke
 the source leaves partway through, the remaining steps still happen, but the engine reports
 an unsupported mechanic for a step that needs the source's location.
 
+## Continuous effects
+
+`staticProgram` on a minion lists effects that never resolve. The engine reads them each
+time it computes the value they change, from every source in the realm that still has
+its printed abilities. The first effect is `mod-power`: each unit matching `recipients`
+has `amount` more power. `"recipients": "self"` means the source alone. With `per`
+(`{"count": <units>}` or `{"sites": <sites>}`) the amount is multiplied by what is counted
+at that moment; `{"cemetery": {"subtype"?, "cardId"?}}` counts cards in the cemetery of
+the source's controller. `grant-keyword` gives each matching minion `airborne`, `charge`
+or `lethal` as a granted ability: the recipient's Silence leaves it, the source's Silence
+ends it. A program-level `"condition": "source-has-ward"` switches every effect of the
+program on only while the source holds a Ward mark. Amounts are positive; lowering power
+waits for a rule on when a minion that falls to its damage dies. A minion about to enter is asked as if it already stood there: it is its own source and
+every count includes it. A minion that will arrive disabled or under Silence brings no effects, and
+one being summoned from a cemetery is no longer counted there. The manifest must make
+every query answerable: an effect that reads subtypes needs subtype metadata on every
+minion in the game, or only on the named card when a cemetery count gives a `cardId`. A
+`cardId` that is not in the game counts zero. Each shape has one spelling: no arrays in
+place of objects, no objects in place of words. A continuous effect has no declared location, so `recipients`
+is either near the source (`"area": "source", "relation": "nearby"`, the source's own
+region) or across the realm (`"area": {"realm": {...}}`).
+
+The legacy facts `otherNearbyAlliesPowerBonus` and `otherControlledMortalsPowerBonus`
+are lowered into the same effects when read, so one rule decides who is affected, for a
+unit in the realm, an Avatar, and a minion about to enter. A card cannot mix them with
+`staticProgram`.
+
 ## Rules update of 2026-10-12
 
 Mana availability, Silence, Stealth, Ward and Lance changed. Build or lift those
