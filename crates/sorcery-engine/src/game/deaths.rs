@@ -525,14 +525,28 @@ impl Game {
         let new_banishment = banishments
             .iter()
             .any(|instance_id| !prior_banishments.contains(instance_id));
-        if new_region_death || new_banishment {
+        // A flood leaves with the minion that carried it, and what is below may die of that.
+        let mut following_deaths = Vec::new();
+        if self.rules.has_continuous_flood && new_region_death && !new_banishment {
+            let new = regional_deaths
+                .iter()
+                .filter(|id| !prior_region_deaths.contains(id))
+                .cloned()
+                .collect();
+            (following_deaths, _) =
+                self.collect_region_settlement_removals(outcomes, (new, Vec::new()));
+        } else if new_region_death || new_banishment {
             return Err(GameError::UnsupportedMechanic(
                 "regional exit discovered after marked minion finalization".to_owned(),
             ));
         }
-        let static_deaths = self.static_power_death_ids()?;
-        if !static_deaths.is_empty() {
-            let (sources, marked) = self.collect_minion_deaths(&static_deaths)?;
+        for id in self.static_power_death_ids()? {
+            if !following_deaths.contains(&id) {
+                following_deaths.push(id);
+            }
+        }
+        if !following_deaths.is_empty() {
+            let (sources, marked) = self.collect_minion_deaths(&following_deaths)?;
             pending.marked.extend(marked);
             if let Some(batch) = self.make_deathrite_batch(sources) {
                 pending.batches.insert(0, batch);

@@ -125,6 +125,8 @@ pub struct RulesContext {
     canonical_cards_json: String,
     /// Whether any card controls minions continuously, so arrivals are kept in order.
     has_continuous_control: bool,
+    /// Whether any minion floods the site it is at, so their ages are kept.
+    has_continuous_flood: bool,
     has_nearby_damage_prevention: bool,
     has_site_entry_effects: bool,
     first_seat: Seat,
@@ -138,6 +140,7 @@ pub struct Position {
     active_seat: Seat,
     /// Every minion in the realm in the order it entered, kept only for continuous control.
     arrivals: Vec<control::Arrival>,
+    flood_sources: Vec<floods::FloodSource>,
     artifacts: Vec<ArtifactPosition>,
     auras: Vec<AuraPosition>,
     /// Minions with an ability for surviving it that the open group of damage has hurt. Empty
@@ -1545,6 +1548,8 @@ enum RegionDisposition {
 )]
 struct RegionAbilities {
     burrowing: bool,
+    /// The mover floods the site it is at, so its path carries water along.
+    floods_own_site: bool,
     /// Voidwalk the mover already borrowed from a Planar Gate before this path began.
     planar_gate_voidwalk: bool,
     submerge: bool,
@@ -1552,9 +1557,13 @@ struct RegionAbilities {
 }
 
 impl RegionAbilities {
-    const fn of_unit(minion: &MinionFacts, planar_gate_voidwalk: bool) -> Self {
+    fn of_unit(minion: &MinionFacts, planar_gate_voidwalk: bool) -> Self {
         Self {
             burrowing: minion.burrowing,
+            floods_own_site: minion
+                .static_program
+                .as_deref()
+                .is_some_and(crate::ability::StaticProgram::floods_own_site),
             planar_gate_voidwalk,
             submerge: minion.submerge,
             voidwalk: minion.voidwalk,
@@ -2094,6 +2103,7 @@ impl Game {
         let rules = Arc::new(RulesContext {
             authority_hash: manifest.authority.content_hash.clone(),
             has_continuous_control: cards.iter().any(|card| continuous_control(&card.facts).is_some()),
+            has_continuous_flood: cards.iter().any(|card| floods::floods_own_site(&card.facts)),
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
             has_site_entry_effects: cards.iter().any(|card| matches!(&card.facts, CardFacts::Site(facts) if facts.site_entry_effect.is_some())),
             cards: cards.into_boxed_slice(),
@@ -2126,6 +2136,7 @@ impl Game {
             rules,
             position: Position {
                 arrivals: Vec::new(),
+                flood_sources: Vec::new(),
                 damage_to_recover: Vec::new(),
                 active_seat: Seat::North,
                 artifacts: Vec::new(),
@@ -2394,6 +2405,7 @@ impl Game {
                         }).collect::<Vec<_>>(),
                         "instanceId": site.card.instance_id,
                         "owner": site.card.owner,
+                        "water": self.is_water_site(cell),
                     });
                     if let Some(subtypes) = &facts.subtypes {
                         site_value["subtypes"] = json!(subtypes);
@@ -2423,6 +2435,7 @@ impl Game {
                             "elements": [],
                             "instanceId": instance_id,
                             "rubble": true,
+                            "water": self.is_water_site(cell),
                         });
                         if let Some(floods) = self.site_floods_public_value(cell) {
                             rubble["floods"] = floods;

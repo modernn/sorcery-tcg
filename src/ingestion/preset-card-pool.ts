@@ -2,7 +2,11 @@ import { z } from 'zod';
 
 import { canonicalJson, type JsonValue } from '../authority/canonical-json.ts';
 import { identityHash } from '../authority/hash.ts';
-import type { PrivateCardSnapshot } from '../authority/private-cards.ts';
+import {
+  assertOfficialDetailsCovered,
+  type PrivateCardSnapshot,
+  type ReviewedOfficialDetails,
+} from '../authority/private-cards.ts';
 import type { NormalizedCard } from '../authority/schemas.ts';
 import {
   createGameManifest,
@@ -22,7 +26,9 @@ export function assertPrintedCardFacts(
   source: NormalizedCard,
   definition: GameCardDefinition,
   context: string,
+  reviewedDetails?: ReviewedOfficialDetails,
 ): void {
+  assertOfficialDetailsCovered(source, context, reviewedDetails);
   const fields = ['cardType', ...(source.cardType === 'site' ? ['elements']
     : source.cardType === 'avatar' ? ['attack', 'defense', 'life']
       : source.cardType === 'minion' ? ['attack', 'defense', 'manaCost', 'thresholds']

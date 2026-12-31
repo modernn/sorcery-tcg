@@ -28,6 +28,8 @@ pub(super) enum AbilityChoiceSpec {
     Site(crate::ability::ChoiceSiteArea),
     TokenLocation(RealmReference),
     SiteTokenLocation,
+    /// Where the next pulled unit ends up, when more than one place is possible.
+    PullLanding,
     DrawCard,
     Direction,
     ProjectileHit,
@@ -118,6 +120,7 @@ impl Game {
             }
             AbilityChoiceSpec::SiteTokenLocation => self.site_token_location_choices(frame)?,
             AbilityChoiceSpec::TeleportPlace => self.teleport_choices(frame)?,
+            AbilityChoiceSpec::PullLanding => self.pull_landing_choices(frame)?,
             AbilityChoiceSpec::Site(area) => self
                 .choice_sites(&frame.source, *area)?
                 .into_iter()
@@ -159,7 +162,9 @@ impl Game {
                 frame.token_location = Some(ResolvedTokenLocation { location: None });
             }
             AbilityChoiceSpec::Site(_) => frame.chosen_site = None,
-            AbilityChoiceSpec::SiteTokenLocation | AbilityChoiceSpec::TeleportPlace => {}
+            AbilityChoiceSpec::SiteTokenLocation
+            | AbilityChoiceSpec::TeleportPlace
+            | AbilityChoiceSpec::PullLanding => {}
             _ => return Err(GameError::IllegalAction),
         }
         if self.ability_location_choices(&frame, &spec)?.is_empty() {
@@ -224,6 +229,7 @@ impl Game {
             AbilityChoiceSpec::TeleportPlace => {
                 self.answer_teleport_choice(&mut pending.frame, location, outcomes)?;
             }
+            AbilityChoiceSpec::PullLanding => Self::decide_pull(&mut pending.frame, location.cell)?,
             AbilityChoiceSpec::TokenLocation(_) => {
                 pending.frame.token_location = Some(ResolvedTokenLocation {
                     location: Some(location),
@@ -293,6 +299,7 @@ impl Game {
             | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::TeleportPlace
+            | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::SiteTokenLocation => {
                 for location in self.ability_location_choices(&pending.frame, &pending.spec)? {
                     self.push_ability_location_choice(
@@ -491,6 +498,7 @@ impl Game {
             | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::TeleportPlace
+            | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::SiteTokenLocation => self
                 .ability_location_choices(&pending.frame, &pending.spec)?
                 .is_empty(),
@@ -518,6 +526,8 @@ impl Game {
                 }
                 AbilityChoiceSpec::ProjectileHit => Self::reopen_projectile(&mut pending.frame),
                 AbilityChoiceSpec::May => self.decline_may(&mut pending.frame)?,
+                // A pulled unit always has a place to be, even if only its own.
+                AbilityChoiceSpec::PullLanding => return Err(GameError::IllegalAction),
                 AbilityChoiceSpec::DrawCard
                 | AbilityChoiceSpec::Direction
                 | AbilityChoiceSpec::TeleportPlace => {}
@@ -553,6 +563,7 @@ impl Game {
                 AbilityChoiceSpec::SiteTokenLocation => "site-token-location",
                 AbilityChoiceSpec::May => "may",
                 AbilityChoiceSpec::TeleportPlace => "teleport-place",
+                AbilityChoiceSpec::PullLanding => "pull-landing",
             },
             "locationReference": match &pending.spec { AbilityChoiceSpec::TokenLocation(reference) => Some(reference.value()), _ => None },
             "returnPhase": pending.return_phase.as_str(),

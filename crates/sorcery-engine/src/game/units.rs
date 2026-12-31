@@ -883,6 +883,18 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let old_sites = self.minion_occupied_site_incarnations(instance_id)?;
+        self.relocate_minion(instance_id, location, destination_footprint)?;
+        self.apply_minion_site_entry_effects(instance_id, &old_sites, outcomes)
+    }
+
+    /// Moves one minion with all it carries and settles nothing. The caller owes the site entry
+    /// effects, so several minions can move before any of them arrives.
+    pub(super) fn relocate_minion(
+        &mut self,
+        instance_id: &IdentityHash,
+        location: Location,
+        destination_footprint: Option<SquareArea>,
+    ) -> Result<(), GameError> {
         let retains = self.retains_planar_gate_voidwalk(instance_id, location);
         let unit_index = self
             .position
@@ -910,7 +922,7 @@ impl Game {
         unit.planar_gate_voidwalk = retains;
         unit.region = location.region;
         self.translate_carried_artifact_cells(&instance_id, from, location.cell);
-        self.apply_minion_site_entry_effects(&instance_id, &old_sites, outcomes)
+        Ok(())
     }
 
     pub(super) fn minion_occupied_site_incarnations(

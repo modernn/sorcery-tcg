@@ -734,6 +734,7 @@ impl Game {
             return Ok(());
         }
         self.settle_lost_ability_marks(outcomes)?;
+        self.settle_carried_flood_layers();
         let raw = self.region_settlement_removals();
         let (raw_deaths, raw_banishments) = &raw;
         if !raw_deaths.is_empty()

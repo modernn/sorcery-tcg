@@ -159,6 +159,11 @@ impl Game {
         ) {
             return Vec::new();
         }
+        let flood = profile
+            .regions
+            .floods_own_site
+            .then(|| self.carried_flood(start, profile.seat))
+            .flatten();
         let mut paths = vec![vec![start]];
         let Some(maximum_cost) = profile.maximum_cost else {
             return paths;
@@ -198,13 +203,13 @@ impl Game {
                 let tunnel_hops =
                     self.burrowed_connection_locations(profile, current.cell, &occupied);
                 for candidate in
-                    self.movement_step_candidates(current, profile, can_voidwalk, &occupied)
+                    self.movement_step_candidates(current, profile, can_voidwalk, &occupied, flood)
                 {
                     let tunnel_hop =
                         current.region == Region::Underground && tunnel_hops.contains(&candidate);
                     let footprint_allowed = profile.occupied_cells.map_or_else(
                         || {
-                            self.location_exists_in_region(candidate.cell, candidate.region)
+                            self.location_exists_along_flood(flood, current.cell, candidate)
                                 && self.unit_entry_allowed(current, candidate, profile)
                         },
                         |area| {
@@ -293,6 +298,7 @@ impl Game {
         profile: MovementProfile,
         can_voidwalk: bool,
         occupied: &[Cell],
+        flood: Option<&RealmReference>,
     ) -> Vec<Location> {
         let bordering = |region: Region| {
             current
@@ -318,11 +324,14 @@ impl Game {
                         region: Region::Underground,
                     });
                 }
-                if profile.regions.submerge && self.is_water_site(current.cell) {
-                    candidates.push(Location {
-                        cell: current.cell,
-                        region: Region::Underwater,
-                    });
+                let below = Location {
+                    cell: current.cell,
+                    region: Region::Underwater,
+                };
+                if profile.regions.submerge
+                    && self.location_exists_along_flood(flood, current.cell, below)
+                {
+                    candidates.push(below);
                 }
                 if can_voidwalk {
                     candidates.extend(bordering(Region::Void));
@@ -964,7 +973,20 @@ impl Game {
     /// affected sites are not Water sites and provide no Water threshold. Official Atlantean Fate
     /// floods only non-Ordinary sites. Later-entered Auras win when both cover the same cell.
     pub(super) fn is_water_site(&self, cell: Cell) -> bool {
-        match self.site_water_overlay(cell) {
+        self.is_water_site_with(cell, None)
+    }
+
+    /// [`Self::is_water_site`] with one flooding minion standing somewhere else.
+    pub(super) fn is_water_site_with(
+        &self,
+        cell: Cell,
+        moved: Option<super::floods::MovedFlood<'_>>,
+    ) -> bool {
+        match self
+            .site_water_overlays_with(cell, moved)
+            .last()
+            .unwrap_or(SiteWaterOverlay::None)
+        {
             SiteWaterOverlay::Printed => self
                 .position
                 .sites
@@ -991,12 +1013,20 @@ impl Game {
         &self,
         cell: Cell,
     ) -> impl Iterator<Item = SiteWaterOverlay> + '_ {
+        self.site_water_overlays_with(cell, None)
+    }
+
+    fn site_water_overlays_with(
+        &self,
+        cell: Cell,
+        moved: Option<super::floods::MovedFlood<'_>>,
+    ) -> impl Iterator<Item = SiteWaterOverlay> + use<'_> {
         let (initial, ordinary, protected) = self.terrain_traits(cell);
         // Floods put on this very site sit among the Auras by age.
         let floods = if protected {
             Vec::new()
         } else {
-            self.site_flood_ages(cell)
+            self.site_flood_ages(cell, moved)
         };
         let auras = self.position.auras.iter().map(Some).chain([None]);
         let floods_and_auras = auras.enumerate().flat_map(move |(index, aura)| {
@@ -1063,13 +1093,6 @@ impl Game {
                 | AuraEffect::SilenceMinionsAtAffectedSites
                 | AuraEffect::SilenceAffectedSitesAndArtifactsThere => None,
             }
-    }
-
-    /// Later-timestamp terrain overlay on a Site or Rubble location, if any Aura covers it.
-    pub(super) fn site_water_overlay(&self, cell: Cell) -> SiteWaterOverlay {
-        self.site_water_overlays(cell)
-            .last()
-            .unwrap_or(SiteWaterOverlay::None)
     }
 
     /// Official Fate is a Lose effect: a covered non-Ordinary site has no printed abilities.

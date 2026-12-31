@@ -4,11 +4,13 @@ mod damage_grid;
 mod heal_units;
 mod may;
 mod projectile;
+mod pull;
 mod strike;
 mod submerge;
 mod teleport;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};
+pub(in crate::game) use pull::PullPlan;
 
 use super::{
     EffectFrame, Game, GameError, IdentityHash, OutcomeLog, ResolutionContinuation, Seat, UnitKind,

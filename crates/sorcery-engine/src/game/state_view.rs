@@ -95,6 +95,13 @@ impl Game {
                     ),
                 );
             }
+            if !self.position.flood_sources.is_empty() {
+                let sources = self.position.flood_sources.iter();
+                object.insert(
+                    "floodSources".to_owned(),
+                    sources.map(floods::FloodSource::value).collect(),
+                );
+            }
             if !self.position.site_floods.is_empty() {
                 object.insert(
                     "siteFloods".to_owned(),

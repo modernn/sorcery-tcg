@@ -341,6 +341,18 @@ impl AbilityProgram {
                         self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     }
                 }
+                Effect::Pull {
+                    recipients,
+                    toward,
+                    through: PullRoute::Region,
+                } => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if *toward == PullToward::Target
+                        && !matches!(self.selection, Some(SelectionSpec::Site { .. }))
+                    {
+                        return Err(format!("{path}.toward target requires site selection"));
+                    }
+                }
                 Effect::BindUnitSet { id, query } => {
                     if bound_sets.insert(*id, *query).is_some() {
                         return Err(format!("{path}.id duplicates an earlier binding"));
@@ -505,6 +517,12 @@ impl AbilityProgram {
         self.check_source_location_after(|effect| {
             matches!(effect, Effect::Destroy { .. } | Effect::Strike { .. })
         })
+    }
+
+    fn pulls(&self, destination: PullToward) -> bool {
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Pull { toward, .. } if *toward == destination))
     }
 
     /// Whether the program goes on when its controller declares no target. Otherwise declining
@@ -742,6 +760,7 @@ impl AbilityProgram {
             | Effect::GiveStealth { recipients }
             | Effect::HealUnits { recipients, .. }
             | Effect::Strike { recipients, .. }
+            | Effect::Pull { recipients, .. }
             | Effect::Disable { recipients, .. }
             | Effect::Grant { recipients, .. } => match recipients {
                 UnitSet::Query(query) => Some(query),
@@ -846,6 +865,7 @@ impl AbilityProgram {
             | Effect::Grant { recipients, .. }
             | Effect::GiveStealth { recipients }
             | Effect::Strike { recipients, .. }
+            | Effect::Pull { recipients, .. }
             | Effect::Disable { recipients, .. } => anchored(recipients),
             Effect::If {
                 condition: Condition::TargetDeclared(_),
@@ -890,6 +910,7 @@ impl AbilityProgram {
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. }
             | Effect::Strike { recipients, .. }
+            | Effect::Pull { recipients, .. }
             | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
             Effect::Draw { .. }
             | Effect::Heal { .. }
@@ -970,6 +991,7 @@ impl AbilityProgram {
                 | Effect::GiveStealth { recipients }
                 | Effect::Disable { recipients, .. }
                 | Effect::Strike { recipients, .. }
+                | Effect::Pull { recipients, .. }
                 | Effect::Grant { recipients, .. } => Some(recipients),
                 _ => None,
             };
@@ -1018,6 +1040,8 @@ impl AbilityProgram {
                 Need::CardSelection => {
                     matches!(self.selection, Some(SelectionSpec::MinionOrArtifact { .. }))
                 }
+                Need::PullToTarget => self.pulls(PullToward::Target),
+                Need::PullToSource => self.pulls(PullToward::Source),
                 Need::Submerge => self
                     .effects
                     .iter()
@@ -1309,7 +1333,7 @@ impl UnitKind {
 
 /// A spatial relationship used by selectors.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", try_from = "RelationSpelling")]
 pub enum SpatialRelation {
     /// Any legal distance.
     Anywhere,
@@ -1319,6 +1343,40 @@ pub enum SpatialRelation {
     Adjacent,
     /// A bounded measured range.
     Measured(u8),
+}
+
+/// The only spellings of a relation: a word, or `{"measured": n}`. The derived enum reader
+/// would also take a word as an object, such as `{"nearby": null}`.
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "relation must be anywhere, nearby, adjacent or {\"measured\": 1-255}"
+)]
+enum RelationSpelling {
+    Word(String),
+    Measured(MeasuredRelation),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeasuredRelation {
+    measured: u8,
+}
+
+impl TryFrom<RelationSpelling> for SpatialRelation {
+    type Error = String;
+
+    fn try_from(spelling: RelationSpelling) -> Result<Self, String> {
+        match spelling {
+            RelationSpelling::Word(word) => match word.as_str() {
+                "anywhere" => Ok(Self::Anywhere),
+                "nearby" => Ok(Self::Nearby),
+                "adjacent" => Ok(Self::Adjacent),
+                _ => Err(format!("unknown relation `{word}`")),
+            },
+            RelationSpelling::Measured(range) => Ok(Self::Measured(range.measured)),
+        }
+    }
 }
 
 /// The area from which a query derives its units.
@@ -1426,6 +1484,7 @@ impl Effect {
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
             | Self::GiveStealth { recipients }
+            | Self::Pull { recipients, .. }
             | Self::Disable { recipients, .. } => *recipients == UnitSet::Target,
             Self::Strike {
                 striker,
@@ -1471,6 +1530,7 @@ impl Effect {
             | Self::Grant { recipients, .. }
             | Self::GiveStealth { recipients }
             | Self::Strike { recipients, .. }
+            | Self::Pull { recipients, .. }
             | Self::Disable { recipients, .. } => at_source(recipients),
             Self::If {
                 condition: Condition::TargetDeclared(_),
@@ -1887,6 +1947,24 @@ pub enum FloodDuration {
     UntilUsedAgain,
 }
 
+/// Where a pull leads.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum PullToward {
+    /// The site that owns the ability.
+    Source,
+    /// The declared target site.
+    Target,
+}
+
+/// What a pull leads through.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum PullRoute {
+    /// The layer each unit is in; for units found in one body of water, only that water.
+    Region,
+}
+
 /// Reads a unit enum from exactly its word, so `{"word": null}` is refused.
 macro_rules! strict_words {
     ($name:ident { $($variant:ident = $word:literal),+ $(,)? }) => {
@@ -1915,6 +1993,11 @@ strict_words!(ChoiceSiteArea {
     AdjacentToSource = "adjacent-to-source",
     NearSourceBodyOfWater = "near-source-body-of-water",
 });
+strict_words!(PullToward {
+    Source = "source",
+    Target = "target",
+});
+strict_words!(PullRoute { Region = "region" });
 strict_words!(SiteTerrain { Water = "water" });
 strict_words!(TargetPower {
     LessThanSource = "less-than-source",
@@ -2026,6 +2109,8 @@ enum Need {
     SiteSelection,
     CardSelection,
     SiteTerrain,
+    PullToTarget,
+    PullToSource,
     ExcludeSource,
     ExcludeCaster,
     Bearer,
@@ -2139,6 +2224,18 @@ const ADMISSION: &[Admission] = {
             need: Need::SiteTerrain,
             allowed: &[Magic],
             refusal: "site terrain is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::PullToTarget,
+            allowed: &[Magic],
+            refusal: "a pull toward the target is unsupported for {entry} programs",
+        },
+        // For a site at the start of its controller's turn, which no card can carry yet. A unit
+        // source can move or leave before its own pull; that has not been worked out.
+        Admission {
+            need: Need::PullToSource,
+            allowed: &[],
+            refusal: "a pull toward the source is unsupported for {entry} programs",
         },
         Admission {
             need: Need::SiteChoice,
@@ -2271,6 +2368,11 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<PreventionLimit>,
     },
+    /// The site or Rubble the source is on or under is a water site in addition to what it was.
+    Flood {
+        /// Always the source's own site, written `"source"`.
+        site: SourceWord,
+    },
     /// The source may not do this.
     Cannot {
         /// What is forbidden.
@@ -2346,7 +2448,7 @@ impl TryFrom<String> for SourceWord {
         if word == "source" {
             Ok(Self)
         } else {
-            Err("bodyOfWater must be \"source\"".to_owned())
+            Err("must be the word \"source\"".to_owned())
         }
     }
 }
@@ -2473,7 +2575,7 @@ impl StaticProgram {
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
-            StaticEffect::Cannot { .. } => false,
+            StaticEffect::Flood { .. } | StaticEffect::Cannot { .. } => false,
             StaticEffect::PreventDamage { .. } => false,
         })
     }
@@ -2500,6 +2602,14 @@ impl StaticProgram {
     #[must_use]
     pub fn gains_control(&self) -> bool {
         self.controlled_subtype().is_some()
+    }
+
+    /// Whether the source floods the site it is at.
+    #[must_use]
+    pub fn floods_own_site(&self) -> bool {
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect, StaticEffect::Flood { .. }))
     }
 
     /// Whether any amount counts the source's body of water.
@@ -2607,6 +2717,14 @@ impl StaticProgram {
                     }
                     if self.condition.is_some() {
                         return Err(format!("{path} cannot depend on a condition"));
+                    }
+                }
+                StaticEffect::Flood { .. } => {
+                    // It is read while the terrain is worked out, which other effects ask about.
+                    if self.effects.len() > 1 || self.condition.is_some() {
+                        return Err(format!(
+                            "{path} must be the only effect, without a condition"
+                        ));
                     }
                 }
                 StaticEffect::Cannot { .. } => {}
@@ -2970,6 +3088,19 @@ pub enum Effect {
         striker: Striker,
         /// The units it strikes, which may include itself.
         recipients: UnitSet,
+    },
+    /// Pulls every unit one square up, down, left or right, closer to one place, all at once and
+    /// before anything they cause. It is forced: Immobile and disabled units move too, nobody
+    /// changes layer, and nobody attacks or defends because of it. A unit already there, or kept
+    /// out of the closer square, stays. The ability's controller picks the square a large unit is
+    /// pulled by, and breaks ties.
+    Pull {
+        /// The units pulled.
+        recipients: UnitSet,
+        /// Where they are pulled.
+        toward: PullToward,
+        /// What they are pulled through. The straight way and the connected way must agree.
+        through: PullRoute,
     },
     /// Damages every unit on the numbered squares around an anchor, all at once. A unit on
     /// several of them takes the sum. Only the anchor's region is reached; squares outside the

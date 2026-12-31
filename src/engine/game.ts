@@ -136,6 +136,9 @@ type StaticEffect = Readonly<{
   act: 'strike-back';
   op: 'cannot';
   recipients: 'self';
+}> | Readonly<{
+  op: 'flood';
+  site: 'source';
 }>;
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward';
@@ -207,6 +210,12 @@ type EffectProgramEffect =
     anchor: 'target' | 'impact' | 'shot-origin';
     op: 'damage-grid';
     squares: readonly Readonly<{ amount: number; forward: number; side: number }>[];
+  }>
+  | Readonly<{
+    op: 'pull';
+    recipients: EffectProgramRecipients;
+    through: 'region';
+    toward: 'source' | 'target';
   }>
   | SummonTokenEffect
   | ConjureTokenEffect
@@ -1520,6 +1529,11 @@ type ObservedPlayer = Readonly<{
   spellbookCount: number;
 }>;
 
+type ObservedFlood = Readonly<{
+  duration: 'this-turn' | 'until-used-again';
+  sourceInstanceId: StateHash;
+}>;
+
 export type GameObservation = Readonly<{
   activeSeat: GameSeat;
   decisionSeat: GameSeat;
@@ -1552,16 +1566,21 @@ export type GameObservation = Readonly<{
         cardId: 'rubble';
         controller: null;
         elements: readonly [];
+        floods?: readonly ObservedFlood[];
         instanceId: StateHash;
         rubble: true;
+        water: boolean;
       }>
       | Readonly<{
         cardId: string;
         controller: GameSeat;
         elements: readonly GameElement[];
+        floods?: readonly ObservedFlood[];
         subtypes?: readonly string[];
         instanceId: StateHash;
         owner: GameSeat;
+        /** Whether it is a water site now, after every effect on it. */
+        water: boolean;
       }>>>>;
     units: readonly Readonly<{
       airborne: boolean;
@@ -2036,6 +2055,7 @@ const EFFECT_FIELDS = {
   'may': ['then'],
   'mill': ['count', 'who', 'zone'],
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
+  'pull': ['recipients', 'through', 'toward'],
   'skip-next-untap': ['recipients'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
@@ -2219,15 +2239,6 @@ function validateEffectProgram(
       }
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
-    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
-    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
-    if (fields.includes('recipients') && !isEffectRecipients(value.recipients)) {
-      throw new RangeError(`${effectPath}.recipients is unsupported`);
-    }
-    if (mayHaveKilledSource && needsSourceLocation(value)) {
-      throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
-    }
-    if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
     const member = (object: unknown, key: string): unknown =>
       object !== null && typeof object === 'object' && !Array.isArray(object)
         ? (object as Record<string, unknown>)[key] : undefined;
@@ -2237,6 +2248,15 @@ function validateEffectProgram(
       value.op === 'damage' ? member(value.amount, 'count') : undefined,
       value.op === 'if' ? member(member(value.condition, 'exists'), 'query') : undefined,
     ]);
+    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
+    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
+    if (fields.includes('recipients') && !isEffectRecipients(value.recipients)) {
+      throw new RangeError(`${effectPath}.recipients is unsupported`);
+    }
+    if (mayHaveKilledSource && needsSourceLocation(value)) {
+      throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
+    }
+    if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
     if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
       const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
       if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life' && value.op !== 'projectile')) {
@@ -2347,6 +2367,22 @@ function validateEffectProgram(
       }
     } else if (value.recipients === 'source' && value.op !== 'heal-units') {
       throw new RangeError(`${effectPath}.recipients source is only for a strike or a heal`);
+    }
+    if (value.op === 'pull') {
+      if (value.toward !== 'source' && value.toward !== 'target') {
+        throw new RangeError(`${effectPath}.toward must be source or target`);
+      }
+      if (value.through !== 'region') throw new RangeError(`${effectPath}.through must be region`);
+      if (value.toward === 'target' && record(candidate.selection).kind !== 'site') {
+        throw new RangeError(`${effectPath}.toward target requires site selection`);
+      }
+      if (value.recipients === 'target') {
+        throw new RangeError(`${effectPath}.recipients target requires unit selection`);
+      }
+      // A pull toward the source waits for sites that trigger at the start of a turn.
+      if (value.toward === 'source' || !hasSpellcaster) {
+        throw new RangeError(`${effectPath} a pull toward the ${value.toward} is unsupported here`);
+      }
     }
     if (value.op === 'heal-units') {
       if (entry === 'site-genesis') {
@@ -2629,7 +2665,7 @@ function validateContinuousControl(cards: readonly (readonly [string, GameCardDe
   for (const [cardId, card] of cards) {
     if (card.cardType !== 'minion') continue;
     const effect = card.staticProgram?.effects.find(({ op }) => op === 'gain-control');
-    if (effect === undefined || effect.recipients === 'self') continue;
+    if (effect?.op !== 'gain-control') continue;
     const subtype = effect.recipients.subtype!;
     controlled ??= subtype;
     if (controlled !== subtype) {
@@ -2683,7 +2719,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     const value = effect as Record<string, unknown>;
     if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
       && value.op !== 'prevent-damage'
-      && value.op !== 'cannot') {
+      && value.op !== 'cannot' && value.op !== 'flood') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
@@ -2757,6 +2793,14 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       if ((candidate.effects as readonly unknown[]).slice(0, index).some((earlier) =>
         isRecord(earlier) && earlier.op === 'gain-control')) {
         throw new RangeError(`${path}.effects can gain control once`);
+      }
+      return;
+    }
+    if (value.op === 'flood') {
+      onlyKeys(value, ['op', 'site'], effectPath);
+      if (value.site !== 'source') throw new RangeError(`${effectPath}.site must be source`);
+      if ((candidate.effects as readonly unknown[]).length > 1 || candidate.condition != null) {
+        throw new RangeError(`${effectPath} must be the only effect, without a condition`);
       }
       return;
     }
@@ -2897,6 +2941,7 @@ function validateSiteGenesisProgram(
     const query = effect.op === 'damage' && typeof effect.amount === 'number'
       && Number.isInteger(effect.amount) && effect.amount >= 1 && effect.amount <= 255
       && typeof effect.recipients === 'object' && 'query' in effect.recipients
+      && Object.keys(effect.recipients).length === 1
       ? effect.recipients.query : undefined;
     const extra = Object.keys(query ?? {}).find((key) =>
       !['area', 'controller', 'excludeCaster', 'excludeSource', 'kind', 'orSubtype', 'relation', 'subtype',
@@ -4216,6 +4261,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.occupiesSquareArea !== undefined && card.staticProgram.effects.some((effect) =>
       effect.op === 'mod-power' && effect.per != null && 'bodyOfWater' in effect.per)) {
       throw new RangeError(`${path}.staticProgram a body of water needs a source that occupies one site`);
+    }
+    if (card.staticProgram.effects.some((effect) => effect.op === 'flood')
+      && (card.occupiesSquareArea !== undefined || card.burrowing === true || card.waterbound === true
+        || card.landbound === true || card.disabledUnlessAdjacentAlliedSpellcaster === true)) {
+      throw new RangeError(`${path}.staticProgram a flood needs a source that occupies one site, `
+        + 'cannot burrow, and does not depend on where it is');
     }
     if (card.otherNearbyAlliesPowerBonus !== undefined
       || card.otherControlledMortalsPowerBonus !== undefined) {

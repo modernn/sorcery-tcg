@@ -208,6 +208,10 @@ fn the_newer_of_a_flood_and_a_drought_wins() {
                 drought(session)?;
                 assert!(!wet(session, "C4"));
             }
+            for seat in [Seat::North, Seat::South] {
+                let view = session.public_view(seat).unwrap();
+                assert_eq!(view["realm"]["sites"]["C4"]["water"], !flood_first);
+            }
             checkpoint(session);
             Some(())
         });
@@ -325,6 +329,52 @@ fn destroying_flooded_rubble_dries_it() {
             },
         );
     }
+}
+
+#[test]
+fn an_aura_that_destroys_its_site_dries_flooded_rubble() {
+    let lasting = flooder("adjacent-to-source", "until-used-again", &[]);
+    let cards = json!({"avatar":lasting, "lake":lake(),
+        "swimmer":swimmer(&json!({"charge":true})),
+        "wreck":spell("magic", &json!({"destroyTargetSite":true})),
+        "doom":spell("aura", &json!({
+            "atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf":true}))});
+    let spells = ["swimmer", "wreck", "doom", "plain"];
+    scenario(&cards, &MIXED, &spells, |session| {
+        play_site(session, "lake", "C4")?;
+        pass(session, "atlas")?;
+        play_site(session, "land", "C1")?;
+        pass(session, "atlas")?;
+        play_site(session, "land", "C3")?;
+        act(session, |d| {
+            d["kind"] == "cast-aura" && d["cardId"] == "doom" && d["cells"] == json!(["C3"])
+        })?;
+        act(session, |d| {
+            d["kind"] == "cast-magic" && d["cardId"] == "wreck" && d.to_string().contains("\"C3\"")
+        })?;
+        activate(session)?;
+        choose(session, "C3")?;
+        let below = summon(session, "swimmer", "C4", Some("underwater"))?;
+        act(session, |d| {
+            d["kind"] == "move-and-attack"
+                && d["unitInstanceId"] == below
+                && d["to"] == json!({"cell":"C3","region":"underwater"})
+        })?;
+        act(session, |d| d["kind"] == "decline-attack")?;
+        pass(session, "atlas")?;
+        act(session, |d| d["kind"] == "end-turn")?;
+        while state(session)["phase"] != "draw" {
+            act(session, |_| true)?;
+        }
+        assert!(state(session)["realm"].get("auras").is_none());
+        assert_eq!(floods(session), 0);
+        assert!(
+            unit(session, &below).is_none(),
+            "nothing swims in dry Rubble"
+        );
+        checkpoint(session);
+        Some(())
+    });
 }
 
 #[test]
