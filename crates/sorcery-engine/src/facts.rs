@@ -2447,6 +2447,9 @@ fn parse_end_of_controller_turn_program(
     program
         .validate()
         .map_err(|error| FactError::new(path.clone(), error))?;
+    if program.uses_bearer() {
+        return Err(FactError::new(path, "bearer requires an artifact source"));
+    }
     if matches!(
         program.selection,
         Some(crate::ability::SelectionSpec::Location { .. })

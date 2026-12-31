@@ -501,6 +501,8 @@ fn trigger_gained_and_lost_again_during_the_end_phase_fails_closed() {
     let cases = [
         json!([make_token(), damage_others_here(1)]),
         json!([make_token(), disable_others_here()]),
+        json!([make_token(), {"op":"banish",
+            "recipients":{"query":{"area":"source","excludeSource":true,"kind":"minion"}}}]),
         json!([make_token(), {"op":"draw","zone":"spellbook","count":4}]),
     ];
     for token in [
@@ -643,6 +645,10 @@ fn admission_rejects_mixed_malformed_and_unsupported_programs() {
     let mut location = programmed(&json!([draw_spell()]));
     location[PROGRAM]["selection"] = json!({"kind":"location","relation":"nearby"});
     rejected(location, "location selection is unsupported");
+    rejected(
+        programmed(&json!([{"op":"untap","recipients":"bearer"}])),
+        "bearer requires an artifact source",
+    );
     rejected(
         programmed(&json!([
             {"op":"summon-token","token":"plain","count":1,"destination":"source"}])),
