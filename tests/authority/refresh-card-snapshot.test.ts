@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 
 import { canonicalJson, type JsonValue } from '../../src/authority/canonical-json.ts';
 import { identityHash, sha256 } from '../../src/authority/hash.ts';
+import { adaptOfficialCardApiSnapshot } from '../../src/authority/official-card-api-adapter.ts';
 import { AuthorityValidationError, type AuthorityBundle } from '../../src/authority/schemas.ts';
 import { importAuthority } from '../../src/commands/import-authority.ts';
 import {
@@ -219,6 +220,100 @@ test('DATA-02 a refresh reports values the new card file leaves blank and never 
   const stored = snapshot.cards.find(({ name }) => name === 'Synthetic Card 0');
   assert.equal(stored?.attack, 1);
   assert.equal(stored?.defense, null);
+});
+
+type CurrentPrinting = readonly [code: string, printedAt: string];
+
+/** The card API shape used since late 2026. */
+function currentCard(index: number, printings: readonly CurrentPrinting[], engine: Record<string, unknown> = {}) {
+  const meta = {
+    finish: 'Standard', product: 'Synthetic', typeline: '', flavor: null, artist: { name: 'Synthetic', slug: 'synthetic' },
+  };
+  return {
+    id: `a${index}`,
+    name: `Synthetic Card ${index}`,
+    slug: `synthetic_card_${index}`,
+    engine: {
+      type: 'Minion', category: 'Spell', rarity: 'Ordinary', slot: 'Ordinary', rules: 'Line one\r\nLine two',
+      cost: 1, attack: 1, defense: 1, life: null, air: 0, earth: 0, fire: 1, water: 0,
+      elements: ['Fire'], subtypes: [], keywords: [], umbrellas: [], back: null, ...engine,
+    },
+    printings: printings.map(([code, printedAt], printing) => ({
+      id: `c${index}-${printing}`,
+      slug: `${code}-synthetic_card_${index}-b-s`,
+      printedAt,
+      set: { name: `Set ${code}`, code, releasedAt: '2026-08-25T00:00:00.000Z' },
+      meta: { ...meta, back: null },
+    })),
+  };
+}
+
+const EARLY = '2023-04-01T00:00:00.000Z';
+const LATE = '2026-11-13T00:00:00.000Z';
+
+test('DATA-02 the current API shape keeps the card identities of the older shape', async (t) => {
+  // Printed as a promo and in Gothic. The old file dated the promo first; the new file dates it last.
+  const old = card(0, 'Line one\nLine two', '999-synthetic_card_0-b-s');
+  old.sets.push({
+    ...old.sets[0]!,
+    releasedAt: '2026-02-01T00:00:00.000Z',
+    variants: [{ ...old.sets[0]!.variants[0]!, slug: '006-synthetic_card_0-b-s' }],
+  });
+  const back: Record<string, unknown> = { ...currentCard(9, [['008', LATE]]).engine };
+  delete back.back;
+  const next = [
+    currentCard(1, [['008', LATE]], {
+      attack: 3, defense: null, elements: ['None'], subtypes: ['Spirit', 'Beast'],
+      back,
+    }),
+    currentCard(0, [['006', EARLY], ['999', LATE], ['008', LATE]]),
+  ];
+  const { args } = await workspace(t, 1, next, [old]);
+
+  const { changes, revisionPath, twoSided } = await refreshCardSnapshot(args);
+
+  assert.deepEqual(changes.added, ['Synthetic Card 1']);
+  assert.deepEqual(changes.changed, [{ name: 'Synthetic Card 0', fields: ['printingSlugs'], lostFields: [] }]);
+  assert.deepEqual(changes.attackWithoutDefense, ['Synthetic Card 1']);
+  assert.deepEqual(twoSided, ['Synthetic Card 1']);
+  const snapshot = (await readBundle(revisionPath)).identity.payload.artifacts
+    .find(({ identity }) => identity.artifactKind === 'card-snapshot')!.identity.payload as unknown as {
+      cards: Record<string, unknown>[];
+    };
+  const { stableId, ...added } = snapshot.cards.find(({ name }) => name === 'Synthetic Card 1')!;
+  assert.match(String(stableId), /^card:/);
+  assert.deepEqual(added, {
+    officialSourceId: '008-synthetic_card_1-b-s', name: 'Synthetic Card 1', cardType: 'minion', elements: [],
+    rarity: 'ordinary', manaCost: 1, attack: 3, defense: null, life: null,
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, rulesText: 'Line one\nLine two',
+    subtypes: ['Beast', 'Spirit'], printingSlugs: ['008-synthetic_card_1-b-s'],
+  });
+});
+
+test('DATA-02 the current API shape fails closed on anything unreviewed', () => {
+  const valid = currentCard(0, [['001', EARLY]]);
+  const codes = (value: unknown) => {
+    try {
+      adaptOfficialCardApiSnapshot([value]);
+    } catch (error: unknown) {
+      if (error instanceof AuthorityValidationError) return error.diagnostics.map(({ path, code }) => `${path} ${code}`);
+      throw error;
+    }
+    return [];
+  };
+  assert.deepEqual(codes(valid), []);
+  assert.deepEqual(codes(currentCard(0, [['010', LATE]])), ['/0/printings/0/set/code unknown_set_code']);
+  assert.deepEqual(
+    codes({ ...valid, printings: [{ ...valid.printings[0]!, slug: '002-synthetic_card_0-b-s' }] }),
+    ['/0/printings/0/slug printing_set_mismatch'],
+  );
+  assert.deepEqual(codes({ ...valid, extra: 1 }), ['/0/extra unrecognized_key']);
+  assert.deepEqual(codes(currentCard(0, [['001', EARLY]], { extra: 1 })), ['/0/engine/extra unrecognized_key']);
+  assert.equal(codes(currentCard(0, [['001', EARLY]], { elements: ['None', 'Fire'] })).length, 1);
+  assert.equal(codes(currentCard(0, [['001', EARLY]], { elements: [] })).length, 1);
+  assert.deepEqual(codes(currentCard(0, [['001', EARLY]], { defense: undefined })), ['/0/engine/defense invalid_type']);
+  assert.throws(() => adaptOfficialCardApiSnapshot([valid, card(1)]), AuthorityValidationError);
+  assert.throws(() => adaptOfficialCardApiSnapshot([card(1), valid]), AuthorityValidationError);
 });
 
 test('DATA-02 a refresh refuses a wrong count, wrong base and existing revision', async (t) => {

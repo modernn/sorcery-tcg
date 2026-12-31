@@ -11,6 +11,11 @@ const MAX_OFFICIAL_CARDS = 2_000;
 const MAX_SETS_PER_CARD = 50;
 const MAX_SUBTYPES_PER_CARD = 100;
 const MAX_VARIANTS_PER_SET = 100;
+/**
+ * Set codes, oldest first, as the 2026-08-27 snapshot dated them; 999 is promotional printings.
+ * Changing the order of existing codes changes card IDs. Append a new set at the end.
+ */
+const SET_ORDER: readonly string[] = ['001', '002', '004', '005', '999', '006', '008'];
 const PRINTING_ID_PATTERN = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 const SUBTYPE_PATTERN = /^[A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)*$/;
 
@@ -155,7 +160,122 @@ function adaptCard(card: OfficialCard): RawCard {
   };
 }
 
+/**
+ * The card API changed shape after the 2026-08-27 snapshot: characteristics moved to `engine` and
+ * every printing is a flat row. Fields we do not keep are still checked, so a further change fails.
+ */
+const boundedText = z.string().max(1_000);
+const printingFinishSchema = {
+  finish: boundedText,
+  product: boundedText,
+  typeline: boundedText,
+  flavor: z.string().max(20_000).nullable(),
+  artist: z.strictObject({ name: boundedText, slug: boundedText }),
+};
+const engineFields = {
+  type: metadataSchema.shape.type,
+  category: boundedText,
+  rarity: metadataSchema.shape.rarity,
+  slot: boundedText.nullable(),
+  rules: metadataSchema.shape.rulesText,
+  cost: nullableNonnegativeInteger,
+  attack: nullableNonnegativeInteger,
+  defense: nullableNonnegativeInteger,
+  life: nullableNonnegativeInteger,
+  air: nonnegativeInteger,
+  earth: nonnegativeInteger,
+  fire: nonnegativeInteger,
+  water: nonnegativeInteger,
+  elements: z.array(z.enum([...elementNames, 'None'])).min(1).max(elementNames.length).refine(
+    (elements) => elements.length === 1 || !elements.includes('None'),
+    'None may not be combined with an element',
+  ),
+  subtypes: z.array(boundedText).max(MAX_SUBTYPES_PER_CARD),
+  keywords: z.array(boundedText).max(100),
+  umbrellas: z.array(boundedText).max(100),
+};
+const currentCardSchema = z.strictObject({
+  id: boundedText,
+  name: z.string().min(1).max(300),
+  slug: boundedText,
+  engine: z.strictObject({ ...engineFields, back: z.strictObject(engineFields).nullable() }),
+  printings: z.array(z.strictObject({
+    id: boundedText,
+    slug: z.string().min(1).max(200).regex(PRINTING_ID_PATTERN),
+    printedAt: z.iso.datetime({ offset: true }),
+    set: z.strictObject({ name: boundedText, code: boundedText, releasedAt: z.iso.datetime({ offset: true }) }),
+    meta: z.strictObject({ ...printingFinishSchema, back: z.strictObject(printingFinishSchema).nullable() }),
+  }).superRefine((printing, context) => {
+    if (!SET_ORDER.includes(printing.set.code)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['set', 'code'],
+        message: 'set code has no reviewed place in the set order',
+        params: { diagnosticCode: 'unknown_set_code' },
+      });
+    }
+    if (!printing.slug.startsWith(`${printing.set.code}-`)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['slug'],
+        message: 'printing slug must start with its set code',
+        params: { diagnosticCode: 'printing_set_mismatch' },
+      });
+    }
+  })).min(1).max(MAX_SETS_PER_CARD),
+});
+const currentCardApiSchema = z.array(currentCardSchema).min(1).max(MAX_OFFICIAL_CARDS);
+
+type CurrentCard = z.infer<typeof currentCardSchema>;
+
+/** Stable card IDs come from the first printing, so the order lives here, not in the file's dates. */
+function firstPrinting(card: CurrentCard): CurrentCard['printings'][number] {
+  return [...card.printings].sort((left, right) =>
+    SET_ORDER.indexOf(left.set.code) - SET_ORDER.indexOf(right.set.code)
+      || compareText(left.slug, right.slug))[0]!;
+}
+
+function adaptCurrentCard(card: CurrentCard): RawCard {
+  const { engine } = card;
+  const first = firstPrinting(card);
+  return {
+    sourceCardId: first.slug,
+    name: card.name,
+    cardType: cardTypeMap[engine.type],
+    elements: engine.elements.flatMap((element) => element === 'None' ? [] : [elementMap[element]]),
+    rarity: engine.rarity === null ? null : rarityMap[engine.rarity],
+    manaCost: engine.cost,
+    attack: engine.attack,
+    defense: engine.defense,
+    life: engine.life,
+    thresholds: { air: engine.air, earth: engine.earth, fire: engine.fire, water: engine.water },
+    // The file mixes CRLF and LF from card to card, so only the words are kept as meaningful.
+    rulesText: engine.rules.replaceAll('\r\n', '\n'),
+    subtypes: [...engine.subtypes].sort(compareText),
+    printingSlugs: card.printings.map(({ slug }) => slug).sort(compareText),
+    releasedAt: new Date(first.printedAt).toISOString().slice(0, 10),
+  };
+}
+
+function usesCurrentShape(input: unknown): boolean {
+  const first: unknown = Array.isArray(input) ? input[0] : undefined;
+  return typeof first === 'object' && first !== null && Object.hasOwn(first, 'engine');
+}
+
+/** Cards with a second face. The snapshot holds the front only, so callers must report these. */
+export function twoSidedOfficialCards(input: unknown): readonly string[] {
+  if (!usesCurrentShape(input)) return [];
+  const parsed = currentCardApiSchema.safeParse(input);
+  if (!parsed.success) raiseZodValidationError(parsed.error);
+  return parsed.data.filter(({ engine }) => engine.back !== null).map(({ name }) => name).sort(compareText);
+}
+
 export function adaptOfficialCardApiSnapshot(input: unknown): RawCardSnapshot {
+  if (usesCurrentShape(input)) {
+    const parsed = currentCardApiSchema.safeParse(input);
+    if (!parsed.success) raiseZodValidationError(parsed.error);
+    return validateRawCardSnapshot({ cards: parsed.data.map(adaptCurrentCard) });
+  }
   const parsed = officialCardApiSchema.safeParse(input);
   if (!parsed.success) raiseZodValidationError(parsed.error);
   return validateRawCardSnapshot({ cards: parsed.data.map(adaptCard) });

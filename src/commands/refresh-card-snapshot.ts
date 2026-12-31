@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { canonicalJson, type JsonValue } from '../authority/canonical-json.ts';
 import { identityHash, sha256 } from '../authority/hash.ts';
 import { normalizeCards } from '../authority/normalize-cards.ts';
+import { twoSidedOfficialCards } from '../authority/official-card-api-adapter.ts';
 import {
   AuthorityValidationError,
   DEFAULT_AUTHORITY_JSON_LIMITS,
@@ -63,6 +64,7 @@ export type CardSnapshotChanges = Readonly<{
     /** Fields that held a value before and are now blank, or lists that lost an entry. */
     lostFields: readonly string[];
   }>[];
+  /** Includes cards whose rules text differs only in line endings. */
   unchangedCount: number;
   /** Cards that print an attack but no defense. The blank is kept, never filled in. */
   attackWithoutDefense: readonly string[];
@@ -71,6 +73,8 @@ export type CardSnapshotChanges = Readonly<{
 export type RefreshCardSnapshotResult = ImportAuthorityResult & Readonly<{
   cardCount: number;
   changes: CardSnapshotChanges;
+  /** Cards with a second face, which the snapshot does not hold. */
+  twoSided: readonly string[];
 }>;
 
 function fail(path: string, code: string, message: string): never {
@@ -170,6 +174,10 @@ function baseFormatInput(bundle: AuthorityBundle): Uint8Array {
   return bytes;
 }
 
+function comparable(value: JsonValue): string {
+  return canonicalJson(typeof value === 'string' ? value.replaceAll('\r\n', '\n') : value);
+}
+
 function lostValue(previous: JsonValue, current: JsonValue): boolean {
   if (Array.isArray(previous) && Array.isArray(current)) {
     return previous.some((entry) => !current.includes(entry));
@@ -201,7 +209,7 @@ export function compareCardSnapshots(
     }
     const fields = (Object.keys(card) as (keyof NormalizedCard)[])
       .filter((field) =>
-        canonicalJson(card[field] as JsonValue) !== canonicalJson(previous[field] as JsonValue))
+        comparable(card[field] as JsonValue) !== comparable(previous[field] as JsonValue))
       .sort(compareText);
     if (fields.length > 0) {
       const lostFields = fields.filter((field) =>
@@ -248,6 +256,7 @@ export async function refreshCardSnapshot(
   if (cards.length !== args.expectedCardCount) {
     fail('/cards', 'unexpected_card_count', `card file holds ${cards.length} cards, not the expected ${args.expectedCardCount}`);
   }
+  const twoSided = twoSidedOfficialCards(parseAuthorityJson(cardsBytes, DEFAULT_AUTHORITY_JSON_LIMITS));
   const changes = compareCardSnapshots(
     validateNormalizedCardSnapshot(baseCards[0]!.identity.payload).cards,
     cards,
@@ -297,7 +306,7 @@ export async function refreshCardSnapshot(
       outputRoot: args.outputRoot,
       revisionId: args.revisionId,
     });
-    return Object.freeze({ ...imported, cardCount: cards.length, changes });
+    return Object.freeze({ ...imported, cardCount: cards.length, changes, twoSided });
   } catch (error: unknown) {
     await rm(inputRoot, { recursive: true, force: true });
     throw error;
@@ -353,7 +362,7 @@ export async function runRefreshCardSnapshotCommand(
   },
 ): Promise<number> {
   try {
-    const { bundleId, bundleRootHash, cardCount, changes, verifiedInputRootHash } =
+    const { bundleId, bundleRootHash, cardCount, changes, twoSided, verifiedInputRootHash } =
       await refreshCardSnapshot(parseArguments(argv));
     const tally = (fields: readonly string[]): Record<string, number> => {
       const counts: Record<string, number> = {};
@@ -370,6 +379,7 @@ export async function runRefreshCardSnapshotCommand(
       changedFields: tally(changes.changed.flatMap(({ fields }) => fields)),
       inputRootHash: verifiedInputRootHash,
       lostFields: tally(changes.changed.flatMap(({ lostFields }) => lostFields)),
+      twoSidedCount: twoSided.length,
       unchangedCount: changes.unchangedCount,
     }));
     return 0;
