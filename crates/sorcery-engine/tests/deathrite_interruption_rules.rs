@@ -1199,12 +1199,17 @@ fn token_makers_that_would_need_unsettled_timing_fail_to_load() {
         (
             program(json!([summon])),
             token(&json!({"otherNearbyAlliesPowerBonus":1})),
-            "change nearby power or Stealth",
+            "change allied power or nearby Stealth",
+        ),
+        (
+            program(json!([summon])),
+            token(&json!({"otherControlledMortalsPowerBonus":1})),
+            "change allied power or nearby Stealth",
         ),
         (
             program(json!([summon])),
             token(&json!({"nearbyEnemiesPermanentlyLoseStealth":true})),
-            "change nearby power or Stealth",
+            "change allied power or nearby Stealth",
         ),
         (
             program(json!([summon])),
@@ -1441,6 +1446,32 @@ fn genesis_and_deathrite_tokens_from_one_action_stay_distinct() {
                 damage.sort_unstable();
                 assert_eq!(damage, [1, 2]);
                 assert_settled(session);
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn genesis_and_end_of_turn_tokens_from_consecutive_actions_stay_distinct() {
+    for destination in ["source", "each-adjacent-to-source"] {
+        let program = json!({"effects":[
+            {"op":"summon-token","token":"token","count":1,"destination":destination}]});
+        let maker =
+            minion(&json!({"genesisProgram":program, "atEndOfControllerTurnProgram":program}));
+        scenario(
+            &[("maker", maker), ("token", token(&json!({})))],
+            &["maker", "maker", "maker"],
+            &["maker", "maker", "maker"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                summon(session, "maker", "C4")?;
+                act(session, |d| d["kind"] == "end-turn")?;
+                let tokens = units(session, "token");
+                assert_eq!(tokens.len(), 2);
+                assert_ne!(tokens[0]["instanceId"], tokens[1]["instanceId"]);
                 checkpoint(session);
                 Some(())
             },

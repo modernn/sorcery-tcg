@@ -25,17 +25,18 @@ pub(super) enum AbilityEntry {
 }
 
 impl AbilityEntry {
-    /// Keeps token identities apart when one minion's Genesis kills it and its Deathrite
-    /// then creates the same token within the same action.
+    /// Keeps token identities apart when several abilities of one source create the same
+    /// token at one state version: a Genesis that kills its minion and then the Deathrite,
+    /// or a Genesis and the end-of-turn program that directly follows it.
     const fn token_ordinal_base(self) -> usize {
-        match self {
-            Self::Deathrite => 1 << 20,
-            Self::Magic
-            | Self::Genesis
-            | Self::Entry
-            | Self::Activated
-            | Self::EndOfControllerTurn => 0,
-        }
+        let range = match self {
+            Self::Magic | Self::Genesis => 0,
+            Self::Deathrite => 1,
+            Self::EndOfControllerTurn => 2,
+            Self::Entry => 3,
+            Self::Activated => 4,
+        };
+        range << 20
     }
 }
 
@@ -1416,7 +1417,7 @@ impl Game {
                     token,
                     entry_source.as_ref().unwrap_or(&frame.source.instance_id),
                     location.cell,
-                    (frame.cursor - 1) * 32 + ordinal,
+                    frame.entry.token_ordinal_base() + (frame.cursor - 1) * 32 + ordinal,
                     self.position.state_version,
                 )?;
                 if !matches!(
