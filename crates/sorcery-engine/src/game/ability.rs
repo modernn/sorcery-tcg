@@ -162,6 +162,7 @@ fn ally_grant(
         Effect::ChooseUnit(UnitChoiceSpec {
             kind,
             relation: SpatialRelation::Anywhere,
+            from: crate::ability::ChoiceAnchor::Source,
             exclude_source: false,
             allied_only: true,
             optional: false,
@@ -255,6 +256,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Effect::ChooseUnit(UnitChoiceSpec {
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
+                    from: crate::ability::ChoiceAnchor::Source,
                     allied_only: true,
                     exclude_source: false,
                     optional: false,
@@ -608,6 +610,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             Effect::ChooseUnit(UnitChoiceSpec {
                 kind: None,
                 relation: SpatialRelation::Adjacent,
+                from: crate::ability::ChoiceAnchor::Source,
                 exclude_source: false,
                 allied_only: true,
                 optional: false,
@@ -930,6 +933,7 @@ mod tests {
                 Effect::ChooseUnit(UnitChoiceSpec {
                     kind: None,
                     relation: SpatialRelation::Adjacent,
+                    from: crate::ability::ChoiceAnchor::Source,
                     exclude_source: false,
                     allied_only: true,
                     optional: false,

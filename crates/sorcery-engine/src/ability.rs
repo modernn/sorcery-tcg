@@ -455,6 +455,17 @@ impl AbilityProgram {
                 }
                 Effect::ChooseUnit(spec) => {
                     validate_relation(spec.relation)?;
+                    if spec.from == ChoiceAnchor::Target
+                        && (spec.relation == SpatialRelation::Anywhere
+                            || !matches!(
+                                self.selection,
+                                Some(SelectionSpec::Location { .. } | SelectionSpec::Site { .. })
+                            ))
+                    {
+                        return Err(format!(
+                            "{path}.from target needs a distance from a declared location or site"
+                        ));
+                    }
                     previous_choice = Some(*spec);
                 }
                 Effect::Grant {
@@ -818,7 +829,7 @@ impl AbilityProgram {
             Quantity::Banished { .. } => false,
         };
         self.effects.iter().any(|effect| match effect {
-            Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Effect::ChooseUnit(spec) => spec.is_at_source(),
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Effect::ChooseSite { .. } | Effect::ChooseDirection {} | Effect::Projectile { .. } => {
                 true
@@ -1003,10 +1014,8 @@ impl AbilityProgram {
 
     /// Everything this program asks of the place it is written, in table order.
     fn needs(&self) -> impl Iterator<Item = Need> + '_ {
-        ADMISSION
-            .iter()
-            .map(|row| row.need)
-            .filter(|need| match need {
+        ADMISSION.iter().map(|row| row.need).filter(|need| {
+            match need {
                 Need::OptionalSelection => self.optional_selection,
                 Need::DeclaredSelection => self.selection.is_some(),
                 Need::LocationSelection => {
@@ -1078,7 +1087,11 @@ impl AbilityProgram {
                 Need::UnitsAtNearbySites => self
                     .cohorts()
                     .any(|cohort| cohort.area == UnitArea::SitesNearSource),
-            })
+                Need::ChoiceNearTarget => self.effects.iter().any(|effect| {
+                    matches!(effect, Effect::ChooseUnit(spec) if spec.from == ChoiceAnchor::Target)
+                }),
+            }
+        })
     }
 
     /// Admits the program for one place a card can carry it, by the single table
@@ -1267,6 +1280,28 @@ impl SelectionSpec {
     }
 }
 
+/// What a choice of a unit is measured from.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum ChoiceAnchor {
+    /// The source, or the caster of a Magic.
+    #[default]
+    Source,
+    /// The declared location or site, in its own region wherever the source is. Nobody can be
+    /// chosen once that target is gone or a Ward protected it.
+    Target,
+}
+
+impl ChoiceAnchor {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde skip predicate signature"
+    )]
+    fn is_source(&self) -> bool {
+        *self == Self::Source
+    }
+}
+
 /// A unit choice performed during an ability program.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1276,6 +1311,9 @@ pub struct UnitChoiceSpec {
     pub kind: Option<UnitKind>,
     /// Restricts the chosen unit's distance.
     pub relation: SpatialRelation,
+    /// Where that distance is measured from.
+    #[serde(default, skip_serializing_if = "ChoiceAnchor::is_source")]
+    pub from: ChoiceAnchor,
     /// Restricts the choice to allied units.
     #[serde(default)]
     pub allied_only: bool,
@@ -1285,6 +1323,13 @@ pub struct UnitChoiceSpec {
     /// Allows declining the choice.
     #[serde(default)]
     pub optional: bool,
+}
+
+impl UnitChoiceSpec {
+    /// Whether the choice is measured from where the source stands.
+    pub(crate) fn is_at_source(&self) -> bool {
+        self.from == ChoiceAnchor::Source && self.relation != SpatialRelation::Anywhere
+    }
 }
 
 /// Unit kinds understood by authored selectors.
@@ -1483,8 +1528,8 @@ impl Effect {
             | Self::Projectile { .. }
             | Self::DamageGrid { .. }
             | Self::ChooseSite { .. }
-            | Self::FloodSite { .. }
-            | Self::ChooseUnit(_) => false,
+            | Self::FloodSite { .. } => false,
+            Self::ChooseUnit(spec) => spec.from == ChoiceAnchor::Target,
         }
     }
 
@@ -1527,7 +1572,7 @@ impl Effect {
                 )
             }
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
-            Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Self::ChooseUnit(spec) => spec.is_at_source(),
             Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
             Self::Teleport { .. } => true,
@@ -1953,6 +1998,10 @@ strict_words!(SiteTerrain { Water = "water" });
 strict_words!(TargetPower {
     LessThanSource = "less-than-source",
 });
+strict_words!(ChoiceAnchor {
+    Source = "source",
+    Target = "target",
+});
 strict_words!(ChosenSite {
     Chosen = "chosen"
 });
@@ -2072,6 +2121,7 @@ enum Need {
     SiteChoice,
     Submerge,
     UnitsAtNearbySites,
+    ChoiceNearTarget,
 }
 
 /// One row of the admission table.
@@ -2195,6 +2245,12 @@ const ADMISSION: &[Admission] = {
             need: Need::UnitsAtNearbySites,
             allowed: &[SiteActivated],
             refusal: "sites-near-source is unsupported for {entry} programs",
+        },
+        // A trigger can go on without its target, and what is near it then is not settled.
+        Admission {
+            need: Need::ChoiceNearTarget,
+            allowed: &[Magic, Activated],
+            refusal: "choosing a unit near the target is unsupported for {entry} programs",
         },
     ]
 };
