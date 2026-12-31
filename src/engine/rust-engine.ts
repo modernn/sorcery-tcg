@@ -277,10 +277,12 @@ export type RustEventSource = Readonly<{
   step?: RustProgramStep;
 }>;
 
-/** A value missing from `before` was created, and one missing from `after` is gone. */
+/** A value missing from `before` was created, and one missing from `after` is gone. A change with
+ * `order` has neither: it gives a list's new order by instance id, after the list's other changes. */
 export type RustStateChange = Readonly<{
   after?: JsonValue;
   before?: JsonValue;
+  order?: readonly string[];
   path: readonly string[];
   rule?: string;
   step?: RustProgramStep;
@@ -296,7 +298,7 @@ function validCauseOwner(value: Record<string, unknown>): boolean {
   return (rule === undefined || typeof rule === 'string')
     && (step === undefined || isRecord(step)
       && ['ability', 'cardId', 'instanceId', 'operation'].every((key) => typeof step[key] === 'string')
-      && Number.isSafeInteger(step.position));
+      && Number.isSafeInteger(step.position) && (step.position as number) >= 0);
 }
 
 function parseMoveCauses(value: unknown): RustMoveCauses {
@@ -307,6 +309,10 @@ function parseMoveCauses(value: unknown): RustMoveCauses {
   const validChange = (change: unknown): boolean => isRecord(change)
     && Array.isArray(change.path)
     && change.path.every((key) => typeof key === 'string')
+    && (change.order === undefined
+      ? change.before !== undefined || change.after !== undefined
+      : change.before === undefined && change.after === undefined
+        && Array.isArray(change.order) && change.order.every((id) => typeof id === 'string'))
     && validCauseOwner(change);
   if (!isRecord(value)
     || !Array.isArray(value.events) || !value.events.every(validEvent)
@@ -747,14 +753,22 @@ export class RustSessionClient {
       seat: request.seat,
       stateVersion: request.stateVersion,
     });
-    if (!isRecord(result) || typeof result.accepted !== 'boolean') {
-      throw new Error('Rust session step result was invalid');
+    const fail = (): never => { throw new Error('Rust session step result was invalid'); };
+    if (!isRecord(result) || typeof result.accepted !== 'boolean') return fail();
+    const { accepted, receipt, rejection } = result;
+    if (!isRecord(accepted ? receipt : rejection) || (accepted ? rejection : receipt) !== undefined) return fail();
+    if ((result.causes !== undefined) !== (accepted && method === 'stepExplained')) return fail();
+    const causes = result.causes === undefined ? undefined : parseMoveCauses(result.causes);
+    if (causes !== undefined) {
+      const events = (receipt as Record<string, unknown>).events;
+      if (!Array.isArray(events) || events.length !== causes.events.length
+        || events.some((event, index) => !isRecord(event) || event.type !== causes.events[index]!.eventType)) return fail();
     }
     return Object.freeze({
-      accepted: result.accepted,
-      ...(result.receipt === undefined ? {} : { receipt: result.receipt as JsonValue }),
-      ...(result.rejection === undefined ? {} : { rejection: result.rejection as JsonValue }),
-      ...(result.causes === undefined ? {} : { causes: parseMoveCauses(result.causes) }),
+      accepted,
+      ...(receipt === undefined ? {} : { receipt: receipt as JsonValue }),
+      ...(rejection === undefined ? {} : { rejection: rejection as JsonValue }),
+      ...(causes === undefined ? {} : { causes }),
     });
   }
 

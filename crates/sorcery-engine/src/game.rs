@@ -1036,6 +1036,17 @@ enum ResolutionContinuation {
     },
 }
 
+impl ResolutionContinuation {
+    /// The paused card program that runs first, if one is waiting here.
+    fn effect_frame(&self) -> Option<&EffectFrame> {
+        match self {
+            Self::Effect(frame) => Some(frame),
+            Self::Sequence(steps) => steps.first()?.effect_frame(),
+            _ => None,
+        }
+    }
+}
+
 /// The private draw Blink still owes its caster once interrupting Deathrites finish.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct BlinkContinuation {

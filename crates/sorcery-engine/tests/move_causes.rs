@@ -5,9 +5,11 @@ mod turn_programs;
 
 use serde_json::{Value, json};
 use sorcery_engine::contract::ActionRequest;
-use sorcery_engine::game::MoveCauses;
+use sorcery_engine::game::{MoveCauses, StateChange};
 use sorcery_engine::session::{Session, StepResult};
-use turn_programs::{act, damage_others_here, draw_spell, end_turn, minion, opened, state, summon};
+use turn_programs::{
+    act, damage_others_here, draw_spell, end_turn, manifest, minion, opened, state, summon,
+};
 
 fn pulse_cards() -> Value {
     json!({"pulse": minion(&json!({"defense":9, "atEndOfControllerTurnProgram":
@@ -19,46 +21,35 @@ fn entry<'a>(list: &'a mut [Value], key: &str) -> Option<&'a mut Value> {
 }
 
 /// Replays one reported change onto a state. Written apart from the engine's own comparison.
-fn patch(root: &mut Value, path: &[String], after: Option<&Value>) {
+fn patch(root: &mut Value, path: &[String], change: &StateChange) {
     let Some((key, rest)) = path.split_first() else {
-        *root = after.expect("the root always exists").clone();
+        if let Some(order) = &change.order {
+            let items = root.as_array_mut().unwrap();
+            items.sort_by_key(|item| order.iter().position(|id| item["instanceId"] == **id));
+            assert_eq!(items.len(), order.len());
+        } else {
+            *root = change.after.clone().expect("the value still exists");
+        }
         return;
     };
-    match (root, rest.is_empty(), after) {
-        (Value::Array(items), true, None) => items.retain(|item| item["instanceId"] != **key),
-        (Value::Array(items), true, Some(value)) => match entry(items, key) {
+    match (root, change.after.as_ref().filter(|_| rest.is_empty())) {
+        (Value::Array(items), Some(value)) => match entry(items, key) {
             Some(item) => *item = value.clone(),
             None => items.push(value.clone()),
         },
-        (Value::Array(items), false, _) => patch(entry(items, key).unwrap(), rest, after),
-        (Value::Object(fields), true, None) => drop(fields.remove(key)),
-        (Value::Object(fields), true, Some(value)) => {
+        (Value::Array(items), None) if rest.is_empty() => {
+            items.retain(|item| item["instanceId"] != **key);
+        }
+        (Value::Array(items), None) => patch(entry(items, key).unwrap(), rest, change),
+        (Value::Object(fields), Some(value)) => {
             fields.insert(key.clone(), value.clone());
         }
-        (Value::Object(fields), false, _) => patch(fields.get_mut(key).unwrap(), rest, after),
-        (other, ..) => panic!("{path:?} does not lead into {other}"),
-    }
-}
-
-/// Engine counters are left out of the record, and list order is not part of this check.
-fn comparable(mut value: Value) -> Value {
-    fn sort(value: &mut Value) {
-        match value {
-            Value::Array(items) => {
-                items.iter_mut().for_each(sort);
-                if items.iter().all(|item| item["instanceId"].is_string()) {
-                    items.sort_by_key(|item| item["instanceId"].to_string());
-                }
-            }
-            Value::Object(fields) => fields.values_mut().for_each(sort),
-            _ => {}
+        (Value::Object(fields), None) if rest.is_empty() && change.order.is_none() => {
+            drop(fields.remove(key));
         }
+        (Value::Object(fields), None) => patch(fields.get_mut(key).unwrap(), rest, change),
+        (other, _) => panic!("{path:?} does not lead into {other}"),
     }
-    let fields = value.as_object_mut().unwrap();
-    fields.remove("engine");
-    fields.remove("cards");
-    sort(&mut value);
-    value
 }
 
 fn check_session(session: &Session) -> Vec<MoveCauses> {
@@ -95,9 +86,13 @@ fn check_session(session: &Session) -> Vec<MoveCauses> {
         };
         assert_eq!(again, *receipt);
         for change in &causes.changes {
-            patch(&mut patched, &change.path, change.after.as_ref());
+            patch(&mut patched, &change.path, change);
         }
-        assert_eq!(comparable(patched), comparable(state(&replayed)));
+        assert_eq!(
+            patched,
+            state(&replayed),
+            "changes must rebuild the exact state"
+        );
     }
     explained
 }
@@ -214,4 +209,52 @@ fn a_rejected_request_should_have_no_causes() {
     let (result, causes) = session.step_explained(request).unwrap();
     assert!(matches!(result, StepResult::Rejected(_)));
     assert_eq!(causes, None);
+}
+
+#[test]
+fn a_mulligan_should_report_the_new_deck_order() {
+    let mut session = Session::new(&manifest(1, &["plain", "plain", "plain"], &json!({}))).unwrap();
+    act(&mut session, |d| {
+        d["kind"] == "mulligan" && d["spellbookOrder"].as_array().unwrap().len() == 2
+    });
+    // Rebuilding the exact state is the proof: the returned cards sit at the bottom.
+    let causes = check_session(&session).pop().unwrap();
+    assert!(causes.changes.iter().any(|change| change.order.is_some()));
+}
+
+#[test]
+fn an_answered_choice_should_stay_with_the_operation_that_asked() {
+    let cards = json!({"chooser": minion(&json!({"defense":9, "atEndOfControllerTurnProgram":
+        {"effects":[{"op":"draw-card"}, damage_others_here(1)]}}))});
+    let mut session = opened(&["chooser", "plain", "plain"], &cards);
+    summon(&mut session, "chooser");
+    summon(&mut session, "plain");
+    end_turn(&mut session);
+    assert_eq!(state(&session)["phase"], "ability-choice");
+    act(&mut session, |d| {
+        d["kind"] == "choose-ability-draw" && d["zone"] == "atlas"
+    });
+    let causes = check_session(&session).pop().unwrap();
+    let owner = |field: &str| {
+        let change = causes
+            .changes
+            .iter()
+            .find(|change| change.path.iter().any(|key| key == field))
+            .unwrap_or_else(|| panic!("{field} changes"));
+        change.step.as_ref().map(|step| step.operation.clone())
+    };
+    assert_eq!(owner("hand").as_deref(), Some("draw-card"));
+    assert_eq!(owner("damage").as_deref(), Some("damage"));
+    // Ending the turn afterwards is the turn's own work again.
+    assert!(
+        causes
+            .changes
+            .iter()
+            .any(|change| change.rule == Some("turn-end") && change.step.is_none())
+    );
+    for event in &causes.events {
+        if event.event_type == "turn-started" {
+            assert_eq!(event.step, None);
+        }
+    }
 }

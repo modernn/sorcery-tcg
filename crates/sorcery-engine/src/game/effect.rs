@@ -732,14 +732,39 @@ impl Game {
         Ok(true)
     }
 
+    /// The operation a frame is on: the one just before its cursor, or its first when none ran.
+    pub(super) fn effect_frame_step(&self, frame: &EffectFrame) -> Option<ProgramStep> {
+        let program = self.compiled_ability(frame.card_id, frame.entry)?;
+        let position = frame
+            .cursor
+            .saturating_sub(1)
+            .min(program.effects.len().checked_sub(1)?);
+        Some(ProgramStep {
+            ability: frame.entry.as_str().to_owned(),
+            card_id: self.rules.cards[usize::from(frame.card_id.0)].id.clone(),
+            instance_id: frame.source.instance_id.clone(),
+            operation: effect_name(program.effects.get(position)?),
+            position,
+        })
+    }
+
     pub(super) fn run_effect_frame(
         &mut self,
         frame: EffectFrame,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let interrupted = outcomes.enter_step(|| self.authoritative_state_without_cards(), || None);
+        // Preparing a frame belongs to its first operation, and resuming one to the operation
+        // that paused.
+        let interrupted = outcomes.enter_step(
+            || self.authoritative_state_without_cards(),
+            || self.effect_frame_step(&frame),
+        );
+        let resumed = self.effect_frame_step(&frame) == interrupted;
         let result = self.run_effect_steps(frame, outcomes);
-        outcomes.enter_step(|| self.authoritative_state_without_cards(), || interrupted);
+        outcomes.enter_step(
+            || self.authoritative_state_without_cards(),
+            || interrupted.filter(|_| !resumed),
+        );
         result
     }
 
@@ -834,19 +859,11 @@ impl Game {
                 }
                 break;
             };
+            frame.cursor += 1;
             outcomes.enter_step(
                 || self.authoritative_state_without_cards(),
-                || {
-                    Some(ProgramStep {
-                        ability: frame.entry.as_str().to_owned(),
-                        card_id: self.rules.cards[usize::from(frame.card_id.0)].id.clone(),
-                        instance_id: frame.source.instance_id.clone(),
-                        operation: effect_name(effect),
-                        position: frame.cursor,
-                    })
-                },
+                || self.effect_frame_step(&frame),
             );
-            frame.cursor += 1;
             match *effect {
                 Effect::SummonToken {
                     ref token,

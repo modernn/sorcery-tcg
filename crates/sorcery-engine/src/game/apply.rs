@@ -49,12 +49,28 @@ impl Game {
         Ok((outcomes, random_draws))
     }
 
+    /// The card program operation that the next action answers, if one is waiting.
+    fn paused_effect_step(&self) -> Option<ProgramStep> {
+        let frame = match (
+            &self.position.pending_ability_choice,
+            &self.position.pending_damage_order,
+        ) {
+            (Some(pending), _) => &*pending.frame,
+            (None, Some(pending)) => pending.effect_frame()?,
+            (None, None) => return None,
+        };
+        self.effect_frame_step(frame)
+    }
+
     /// Applies an action exactly as [`Self::apply_action_recorded`] does and explains each change.
     pub(crate) fn apply_action_traced(
         &mut self,
         action: &IssuedAction,
     ) -> Result<AppliedMove<MoveCauses>, GameError> {
-        let mut trace = CauseTrace::new(self.authoritative_state_without_cards());
+        let mut trace = CauseTrace::new(
+            self.authoritative_state_without_cards(),
+            self.paused_effect_step(),
+        );
         let mut random_draws = Vec::new();
         self.apply_action_transaction(
             action,

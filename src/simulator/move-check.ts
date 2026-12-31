@@ -193,6 +193,11 @@ class Names {
     return this.labels.get(String(id)) ?? 'an unseen card';
   }
 
+  /** The card behind a program step, which may have left play and be known only by its card id. */
+  owner({ cardId, instanceId }: Readonly<{ cardId: string; instanceId: string }>): string {
+    return this.labels.get(instanceId) ?? this.card(cardId);
+  }
+
   /** One short line for a log payload or a move's details. */
   describe(value: Json): string {
     const show = (item: JsonValue): string => {
@@ -216,12 +221,27 @@ class Names {
   }
 }
 
-type Row = Readonly<{ facts: Readonly<Record<string, string>>; label: string }>;
+type Row = Readonly<{
+  facts: Readonly<Record<string, string>>;
+  label: string;
+  /** Values with no name of their own here. They are shown only when they change or arrive. */
+  others: Readonly<Record<string, string>>;
+}>;
+
+/** Every field of a row that `boardRows` doesn't already name, so that no change can go missing. */
+function unnamed(row: Json, names: Names, named: readonly string[]): Readonly<Record<string, string>> {
+  return Object.fromEntries(Object.entries(row).filter(([key]) => !named.includes(key))
+    .map(([key, value]) => [key, names.describe({ value }).slice('value: '.length) || 'none']));
+}
 
 function flags(row: Json): string {
   const on = FLAGS.filter((flag) => row[flag] === true).map((flag) => FLAG_WORDS[flag] ?? flag);
   return on.length === 0 ? 'none' : on.join(', ');
 }
+
+/** Fields that `boardRows` names for every kind of card. */
+const ROW_FIELDS = [...FLAGS, 'attack', 'cardId', 'carriedLanceCount', 'controller', 'defense', 'instanceId', 'location',
+  'region', 'temporaryModifiers'];
 
 /** Flattens a board into named facts, so that text and differences come from one source. */
 function boardRows(view: Json, names: Names): ReadonlyMap<string, Row> {
@@ -235,6 +255,10 @@ function boardRows(view: Json, names: Names): ReadonlyMap<string, Row> {
     'waiting for': title(view.decisionSeat),
     result: finished(view) ? `over, ${names.describe(record(view.terminal))}` : 'still playing',
     'open attack': view.pendingCombat === null || view.pendingCombat === undefined ? 'none' : names.describe(combat),
+  }, others: {
+    ...unnamed(view, names, ['activeSeat', 'decisionSeat', 'pendingCombat', 'phase', 'players', 'realm', 'schemaVersion',
+      'stateVersion', 'terminal', 'turnNumber', 'viewer']),
+    ...unnamed(realm, names, ['artifacts', 'auras', 'sites', 'units']),
   } });
   for (const seat of SEATS) {
     const player = record(players[seat]);
@@ -250,14 +274,14 @@ function boardRows(view: Json, names: Names): ReadonlyMap<string, Row> {
       hand: held.sort().join('; ') || 'empty',
       'cards left': `${String(player.atlasCount)} in atlas, ${String(player.spellbookCount)} in spellbook`,
       cemetery: list(player.cemetery).map(({ instanceId }) => names.instance(instanceId)).sort().join('; ') || 'empty',
-    } });
+    }, others: unnamed(player, names, ['affinity', 'atlasCount', 'avatar', 'cemetery', 'hand', 'mana', 'manaDeficit', 'spellbookCount']) });
     rows.set(String(avatar.instanceId), { label: `${names.instance(avatar.instanceId)} (${title(seat)}'s avatar)`, facts: {
-      at: `${String(avatar.location)} surface`,
+      at: `${String(avatar.location)} ${String(avatar.region ?? 'surface')}`,
       power: `${String(avatar.attack)} attack, ${String(avatar.defense)} defence`,
       status: flags(avatar),
       ...(avatar.deathDoorTurn === null ? {} : { "death's door": `since turn ${String(avatar.deathDoorTurn)}` }),
       ...extras(avatar, names),
-    } });
+    }, others: unnamed(avatar, names, [...ROW_FIELDS, 'deathDoorTurn', 'life']) });
   }
   for (const [cell, value] of Object.entries(record(realm.sites))) {
     const site = record(value);
@@ -266,7 +290,7 @@ function boardRows(view: Json, names: Names): ReadonlyMap<string, Row> {
       controller: title(site.controller),
       elements: Array.isArray(site.elements) && site.elements.length > 0 ? site.elements.join(', ') : 'none',
       status: flags(site),
-    } });
+    }, others: unnamed(site, names, [...ROW_FIELDS, 'elements']) });
   }
   for (const unit of list(realm.units)) {
     rows.set(String(unit.instanceId), { label: names.instance(unit.instanceId), facts: {
@@ -276,13 +300,13 @@ function boardRows(view: Json, names: Names): ReadonlyMap<string, Row> {
       damage: String(unit.damage),
       status: flags(unit),
       ...extras(unit, names),
-    } });
+    }, others: unnamed(unit, names, [...ROW_FIELDS, 'damage', 'occupiedCells']) });
   }
   for (const [kind, items] of [['Artifact', list(realm.artifacts)], ['Aura', list(realm.auras)]] as const) {
     for (const item of items) {
       const { cardId: _card, instanceId, ...rest } = item;
       void _card;
-      rows.set(String(instanceId), { label: `${kind} ${names.instance(instanceId)}`, facts: { details: names.describe(rest) } });
+      rows.set(String(instanceId), { label: `${kind} ${names.instance(instanceId)}`, facts: { details: names.describe(rest) }, others: {} });
     }
   }
   return rows;
@@ -305,11 +329,13 @@ function changesBetween(before: ReadonlyMap<string, Row>, after: ReadonlyMap<str
   for (const [id, row] of after) {
     const old = before.get(id);
     if (old === undefined) {
-      lines.push(`NEW on the board: ${factLine(row)}`);
+      const others = Object.entries(row.others).filter(([, value]) => value !== 'false' && value !== 'none');
+      lines.push([`NEW on the board: ${factLine(row)}`, ...others.map(([key, value]) => `${key} ${value}`)].join(' | '));
       continue;
     }
-    for (const key of new Set([...Object.keys(old.facts), ...Object.keys(row.facts)])) {
-      const [was, is] = [old.facts[key] ?? 'none', row.facts[key] ?? 'none'];
+    const [then, now] = [{ ...old.others, ...old.facts }, { ...row.others, ...row.facts }];
+    for (const key of new Set([...Object.keys(then), ...Object.keys(now)])) {
+      const [was, is] = [then[key] ?? 'none', now[key] ?? 'none'];
       if (was !== is) lines.push(`${row.label}: ${key} was ${was}, now ${is}`);
     }
   }
@@ -319,23 +345,27 @@ function changesBetween(before: ReadonlyMap<string, Row>, after: ReadonlyMap<str
 
 /** One line for each card operation or turn step behind the move, with the values it changed. */
 function causeLines(causes: RustMoveCauses, names: Names): readonly string[] {
-  const groups = new Map<string, string[]>();
-  for (const { after, before, path, rule, step } of causes.changes) {
-    // Which decision comes next is the engine's bookkeeping, and the packet shows piles as counts.
-    if (/^(?:pending|decision|phase|stateVersion)/u.test(path[0]!) || /^last[A-Z]/u.test(path.at(-1)!)
-      || path.some((key) => key === 'atlas' || key === 'spellbook')) continue;
+  const groups = new Map<string, { lines: string[]; owner: string }>();
+  for (const { after, before, order, path, rule, step } of causes.changes) {
+    // READING tells the checker about these: which decision comes next, the engine's counters and
+    // random state, and the hidden order of each deck.
+    if (/^(?:pending|decision|phase|engine|stateVersion)/u.test(path[0]!) || order !== undefined
+      || (path[0] === 'players' && (path[2] === 'atlas' || path[2] === 'spellbook'))) continue;
     const owner = step !== undefined
-      ? `${names.card(step.cardId)}'s ${step.ability.replaceAll('-', ' ')} ability, step ${step.position + 1} (${step.operation})`
+      ? `${names.owner(step)}'s ${step.ability.replaceAll('-', ' ')} ability, step ${step.position + 1} (${step.operation})`
       : rule === undefined ? 'The chosen move' : `The ${rule.replaceAll('-', ' ')} step`;
     const where = path.filter((key) => !['players', 'realm', 'units'].includes(key))
       .map((key) => names.describe({ key }).slice('key: '.length)).join(' ');
-    const show = (value: JsonValue | undefined) => value === undefined ? 'absent'
-      : names.describe({ value }).slice('value: '.length) || 'none';
+    const show = (value: JsonValue | undefined) => names.describe({ value: value! }).slice('value: '.length) || 'none';
     const line = before === undefined ? `${where} appeared`
       : after === undefined ? `${where} is gone` : `${where} ${show(before)} -> ${show(after)}`;
-    groups.set(owner, [...groups.get(owner) ?? [], line]);
+    // Two copies of a card are two causes, even when their names can't be told apart.
+    const key = `${step?.instanceId ?? ''} ${owner}`;
+    const group = groups.get(key) ?? { lines: [], owner };
+    group.lines.push(line);
+    groups.set(key, group);
   }
-  return [...groups].map(([owner, lines]) => `${owner}: ${lines.join('; ')}`);
+  return [...groups.values()].map(({ lines, owner }) => `${owner}: ${lines.join('; ')}`);
 }
 
 /** Everything a checker sees about one move. It never says where the move came from. */

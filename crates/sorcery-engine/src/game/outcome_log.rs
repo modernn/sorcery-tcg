@@ -50,6 +50,11 @@ pub struct StateChange {
     /// Absent when the value no longer exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<Value>,
+    /// The new order of a list of cards, by instance id. Such a change has no `before` or `after`.
+    /// Reported after the list's own changes, when dropping the departed cards and appending the
+    /// new ones in the order listed would not already give it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
     /// The turn step that made the change, when it was not the action or a card program.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<&'static str>,
@@ -86,14 +91,14 @@ pub(crate) struct CauseTrace {
 }
 
 impl CauseTrace {
-    pub(super) const fn new(state: Value) -> Self {
+    pub(super) const fn new(state: Value, step: Option<ProgramStep>) -> Self {
         Self {
             outcomes: Vec::new(),
             causes: Vec::new(),
             changes: Vec::new(),
             rule: None,
             state,
-            step: None,
+            step,
         }
     }
 
@@ -108,16 +113,17 @@ impl CauseTrace {
 
     /// Credits everything that changed since the last call to the step that was running.
     fn settle(&mut self, state: Value) {
-        let mut found = Vec::new();
-        compare(&mut Vec::new(), Some(&self.state), Some(&state), &mut found);
-        self.changes
-            .extend(found.into_iter().map(|(path, before, after)| StateChange {
-                path,
-                before,
-                after,
-                rule: self.rule.filter(|_| self.step.is_none()),
-                step: self.step.clone(),
-            }));
+        let first = self.changes.len();
+        compare(
+            &mut Vec::new(),
+            Some(&self.state),
+            Some(&state),
+            &mut self.changes,
+        );
+        for change in &mut self.changes[first..] {
+            change.rule = self.rule.filter(|_| self.step.is_none());
+            change.step.clone_from(&self.step);
+        }
         self.state = state;
     }
 
@@ -136,44 +142,75 @@ impl CauseTrace {
     }
 }
 
-type Difference = (Vec<String>, Option<Value>, Option<Value>);
-
 fn compare(
     path: &mut Vec<String>,
     before: Option<&Value>,
     after: Option<&Value>,
-    found: &mut Vec<Difference>,
+    found: &mut Vec<StateChange>,
 ) {
     if before == after {
         return;
     }
-    // Every action moves the engine's own counters. They explain nothing.
-    if path.first().is_some_and(|key| key == "engine") {
-        return;
-    }
-    if let (Some(old), Some(new)) = (before, after)
-        && let (Some(old), Some(new)) = (keyed(old), keyed(new))
-    {
-        let mut keys: Vec<_> = old.iter().chain(&new).map(|(key, _)| *key).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        let find = |entries: &[(&str, &Value)], key| {
-            let found = entries.iter().find(|(candidate, _)| *candidate == key);
-            found.map(|(_, value)| (*value).clone())
-        };
-        let mut reordered = true;
-        for key in keys {
-            let (old, new) = (find(&old, key), find(&new, key));
-            reordered &= old == new;
-            path.push(key.to_owned());
-            compare(path, old.as_ref(), new.as_ref(), found);
-            path.pop();
+    let change = |path: &[String], order: Option<Vec<String>>| {
+        let whole = order.is_none();
+        StateChange {
+            path: path.to_vec(),
+            before: before.filter(|_| whole).cloned(),
+            after: after.filter(|_| whole).cloned(),
+            order,
+            rule: None,
+            step: None,
         }
-        if !reordered {
-            return;
+    };
+    let (Some(old), Some(new)) = (before, after) else {
+        return found.push(change(path, None));
+    };
+    let (Some(old_entries), Some(new_entries)) = (keyed(old), keyed(new)) else {
+        return found.push(change(path, None));
+    };
+    if old.is_array() != new.is_array() {
+        return found.push(change(path, None));
+    }
+    let find = |entries: &[(&str, &Value)], key| {
+        let found = entries.iter().find(|(candidate, _)| *candidate == key);
+        found.map(|(_, value)| (*value).clone())
+    };
+    let mut keys: Vec<_> = old_entries
+        .iter()
+        .chain(&new_entries)
+        .map(|(key, _)| *key)
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    for key in &keys {
+        path.push((*key).to_owned());
+        compare(
+            path,
+            find(&old_entries, *key).as_ref(),
+            find(&new_entries, *key).as_ref(),
+            found,
+        );
+        path.pop();
+    }
+    if new.is_array() {
+        let holds = |entries: &[(&str, &Value)], key| entries.iter().any(|(id, _)| *id == key);
+        let implied = old_entries
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(|key| holds(&new_entries, *key))
+            .chain(
+                keys.iter()
+                    .copied()
+                    .filter(|key| !holds(&old_entries, *key)),
+            );
+        if !implied.eq(new_entries.iter().map(|(key, _)| *key)) {
+            let order = new_entries
+                .iter()
+                .map(|(key, _)| (*key).to_owned())
+                .collect();
+            found.push(change(path, Some(order)));
         }
     }
-    found.push((path.clone(), before.cloned(), after.cloned()));
 }
 
 /// Object fields, or the cards of a list by instance id. `None` for anything else.
@@ -219,6 +256,7 @@ impl OutcomeLog<'_> {
         if let Self::Trace(trace) = self {
             trace.settle(state());
             trace.rule = Some(rule);
+            trace.step = None;
         }
     }
 
@@ -304,9 +342,18 @@ impl OutcomeLog<'_> {
         }
     }
 
-    /// Appends recorded outcomes, keeping a terminal outcome logged since `from` last.
-    #[track_caller]
-    pub(super) fn splice_before_game_end(&mut self, from: usize, tail: Vec<(String, Value)>) {
+    /// Collects outcomes that belong later in the log, with the cause that is current now.
+    pub(super) fn buffer(&self) -> OutcomeBuffer {
+        match self {
+            Self::Trace(trace) => {
+                OutcomeBuffer::Trace(Box::new(CauseTrace::new(Value::Null, trace.step.clone())))
+            }
+            Self::Ignore | Self::Record(_) => OutcomeBuffer::Record(Vec::new()),
+        }
+    }
+
+    /// Appends buffered outcomes, keeping a terminal outcome logged since `from` last.
+    pub(super) fn splice_before_game_end(&mut self, from: usize, tail: OutcomeBuffer) {
         let outcomes = self.outcomes();
         let index = outcomes
             .get(from..)
@@ -314,18 +361,30 @@ impl OutcomeLog<'_> {
             .iter()
             .position(|(kind, _)| kind == "game-ended")
             .map_or(outcomes.len(), |offset| from + offset);
-        match self {
-            Self::Ignore => {}
-            Self::Record(outcomes) => drop(outcomes.splice(index..index, tail)),
-            Self::Trace(trace) => {
-                let code = CodeLocation::caller();
-                let causes: Vec<_> = tail
-                    .iter()
-                    .map(|(kind, _)| trace.cause(kind, code))
-                    .collect();
-                trace.outcomes.splice(index..index, tail);
-                trace.causes.splice(index..index, causes);
+        match (self, tail) {
+            (Self::Record(outcomes), OutcomeBuffer::Record(tail)) => {
+                outcomes.splice(index..index, tail);
             }
+            (Self::Trace(trace), OutcomeBuffer::Trace(tail)) => {
+                trace.outcomes.splice(index..index, tail.outcomes);
+                trace.causes.splice(index..index, tail.causes);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Outcomes held back by [`OutcomeLog::buffer`].
+pub(super) enum OutcomeBuffer {
+    Record(Vec<(String, Value)>),
+    Trace(Box<CauseTrace>),
+}
+
+impl OutcomeBuffer {
+    pub(super) fn log(&mut self) -> OutcomeLog<'_> {
+        match self {
+            Self::Record(outcomes) => OutcomeLog::Record(outcomes),
+            Self::Trace(trace) => OutcomeLog::Trace(trace),
         }
     }
 }
@@ -362,4 +421,47 @@ fn event_rule(event_type: &str) -> Option<&'static str> {
         "turn-started" => "turn-start",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn buffered_events_should_keep_their_own_code_line() {
+        let mut trace = CauseTrace::new(Value::Null, None);
+        let mut log = OutcomeLog::Trace(&mut trace);
+        let mut held = log.buffer();
+        held.log().push("unit-banished", || json!({}));
+        let pushed_at = line!() - 1;
+        log.push("game-ended", || json!({}));
+        log.splice_before_game_end(0, held);
+        let (outcomes, causes) = trace.finish(Value::Null);
+        assert_eq!(outcomes[0].0, "unit-banished");
+        assert_eq!(outcomes[1].0, "game-ended");
+        assert!(causes.events[0].code.ends_with(&format!(":{pushed_at}")));
+    }
+
+    #[test]
+    fn a_list_should_report_an_order_only_when_its_changes_do_not_imply_it() {
+        let cards = |ids: &[&str]| {
+            let items: Vec<_> = ids.iter().map(|id| json!({ "instanceId": id })).collect();
+            json!(items)
+        };
+        for (before, after, expected) in [
+            (cards(&["a", "b", "c"]), cards(&["b", "c"]), None),
+            (cards(&["b"]), cards(&["b", "a"]), None),
+            (cards(&["b"]), cards(&["a", "b"]), Some(vec!["a", "b"])),
+            (cards(&["a", "b"]), cards(&["b", "a"]), Some(vec!["b", "a"])),
+        ] {
+            let mut found = Vec::new();
+            compare(&mut Vec::new(), Some(&before), Some(&after), &mut found);
+            let order = found.into_iter().find_map(|change| change.order);
+            let expected: Option<Vec<_>> =
+                expected.map(|ids| ids.into_iter().map(str::to_owned).collect());
+            assert_eq!(order, expected);
+        }
+    }
 }

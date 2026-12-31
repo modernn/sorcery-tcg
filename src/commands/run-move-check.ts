@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -45,6 +45,27 @@ async function start(path: string, mistake = ''): Promise<RustSessionClient> {
   const expectedSha256 = createHash('sha256').update(await readFile(path)).digest('hex');
   // Several engines start at once, so the mistake belongs to one engine and never to this process.
   return RustSessionClient.start({ executablePath: path, expectedSha256 }, { [MISTAKE_VARIABLE]: mistake });
+}
+
+/** Packets hold official card text, so they may be written only where the repository keeps private files. */
+export async function requirePrivate(out: string, root = REPOSITORY_ROOT): Promise<void> {
+  let existing = out;
+  let rest = '';
+  for (;;) {
+    try {
+      const real = resolve(await realpath(existing), rest);
+      const inside = relative(await realpath(resolve(root, '.local', 'authority')), real);
+      if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) break;
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(existing) === existing) throw error;
+      // A dangling link would be followed by the write, so only a name that isn't there may be skipped.
+      if (await lstat(existing).then(() => true, () => false)) break;
+      rest = join(basename(existing), rest);
+      existing = dirname(existing);
+    }
+  }
+  throw new Error('packets with card text may only be written inside .local/authority');
 }
 
 async function privateGames(deckIds: readonly string[], seeds: number, rulings: string | undefined) {
@@ -215,6 +236,7 @@ const READING = `How to read a move:
 - "What changed" is the complete difference between the board before and after. Anything it doesn't list stayed the same.
 - "What made each change", when given, is the program's own record of the card or turn step behind each change. Use it to find the place, not as proof that the change was right.
 - "Engine log" is what the program says it did. It can be wrong too.
+- Neither list gives engine bookkeeping: version numbers, random state, the hidden order of the decks, and which decision comes next when it isn't shown. "Board before" gives the main facts. A lesser fact appears only when it changes.
 - An automatic change of step or of the player who decides next is normal.
 - Power is written attack/defence.`;
 
@@ -272,14 +294,25 @@ export async function main(argv: readonly string[]): Promise<string> {
   });
   if (values.out === undefined) throw new Error('--out names the folder for this graded set');
   const out = resolve(values.out);
+  const whole = (name: 'batch' | 'per-mistake' | 'real' | 'seeds' | 'workers', least: number): number => {
+    const value = Number(values[name]);
+    if (!/^\d+$/u.test(values[name]) || !Number.isSafeInteger(value) || value < least) {
+      throw new Error(`--${name} must be a whole number, at least ${least}`);
+    }
+    return value;
+  };
   if (command === 'build') {
-    if (values.engine === undefined || (values['faulty-engine'] === undefined && values['per-mistake'] !== '0')) {
+    const [seeds, perMistake, realMoves, workers, batch] = [whole('seeds', 1), whole('per-mistake', 0), whole('real', 0),
+      whole('workers', 1), whole('batch', 1)];
+    if (values.manifest === undefined) await requirePrivate(out);
+    if ((await readdir(out).catch(() => [])).length > 0) throw new Error('--out must name a new or empty folder');
+    if (values.engine === undefined || (values['faulty-engine'] === undefined && perMistake !== 0)) {
       throw new Error('build needs --engine and, unless --per-mistake is 0, --faulty-engine');
     }
     let games: readonly GameInput[];
     let bookFor: (game: GameInput) => ReadonlyMap<string, CardInfo>;
     if (values.manifest === undefined) {
-      const loaded = await privateGames(values.decks.split(','), Number(values.seeds), values.rulings);
+      const loaded = await privateGames(values.decks.split(','), seeds, values.rulings);
       games = loaded.games;
       bookFor = () => loaded.book;
     } else {
@@ -289,16 +322,15 @@ export async function main(argv: readonly string[]): Promise<string> {
     }
     const set = await buildGradedSet({
       bookFor, engine: resolve(values.engine), explained: values.causes, faultyEngine: resolve(values['faulty-engine'] ?? values.engine), games,
-      perMistake: Number(values['per-mistake']), realMoves: Number(values.real), seed: 20261231, workers: Number(values.workers),
+      perMistake, realMoves, seed: 20261231, workers,
     });
     await mkdir(resolve(out, 'prompts'), { recursive: true });
     await writeFile(resolve(out, 'packets.jsonl'), lines(set.packets), { mode: 0o600 });
     await writeFile(resolve(out, 'key.jsonl'), lines(set.key), { mode: 0o600 });
     await writeFile(resolve(out, 'answer-schema.json'), JSON.stringify(ANSWER_SCHEMA), { mode: 0o600 });
-    const size = Number(values.batch);
-    for (let index = 0; index < set.packets.length; index += size) {
-      await writeFile(resolve(out, 'prompts', `${String(index / size + 1).padStart(2, '0')}.md`),
-        promptFor(set.packets.slice(index, index + size)), { mode: 0o600 });
+    for (let index = 0; index < set.packets.length; index += batch) {
+      await writeFile(resolve(out, 'prompts', `${String(index / batch + 1).padStart(2, '0')}.md`),
+        promptFor(set.packets.slice(index, index + batch)), { mode: 0o600 });
     }
     return JSON.stringify({
       games: games.length, movesPlayed: set.moves, graded: set.key.length,

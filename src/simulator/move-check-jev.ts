@@ -32,6 +32,9 @@ export function jevRequests(packets: readonly MovePacket[], reading: string): re
 /** A move is broken when any rule reaches the threshold, and the highest score names the rule. */
 export function jevAnswers(rows: readonly JevScores[], threshold: number): readonly Answer[] {
   return rows.map(({ id, scores }) => {
+    for (const [rule, score] of Object.entries(scores)) {
+      if (typeof score !== 'number' || !(score >= 0 && score <= 1)) throw new Error(`the ${rule} score on ${id} must be from 0 to 1`);
+    }
     const [top] = Object.entries(scores).sort(([, left], [, right]) => right - left);
     if (top === undefined) return { id, rule: null, verdict: 'unsure' };
     return top[1] >= threshold ? { id, rule: top[0], verdict: 'broken' } : { id, rule: null, verdict: 'ok' };

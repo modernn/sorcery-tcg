@@ -1,4 +1,4 @@
-import type { CheckRuleId } from './move-check-rules.ts';
+import { CHECK_RULES, type CheckRuleId } from './move-check-rules.ts';
 
 /** Mistakes in tests/move-check/planted-mistakes.patch: what a good checker should answer, and how hard each is to see. */
 export const PLANTED_MISTAKES: Readonly<Record<string, Readonly<{ level: 'obvious' | 'subtle'; rules: readonly CheckRuleId[] }>>> = {
@@ -67,6 +67,10 @@ export type Score = Readonly<{
 }>;
 
 export function scoreAnswers(key: readonly KeyRow[], answers: readonly Answer[]): Score {
+  for (const { id, rule, verdict } of answers) {
+    if (!['ok', 'broken', 'unsure'].includes(verdict)) throw new Error(`the verdict on ${id} must be ok, broken or unsure`);
+    if (rule !== null && !CHECK_RULES.some((known) => known.id === rule)) throw new Error(`${id} names an unknown rule`);
+  }
   const byId = new Map(answers.map((answer) => [answer.id, answer]));
   if (byId.size !== answers.length) throw new Error('a move was answered twice');
   for (const id of byId.keys()) if (!key.some((row) => row.id === id)) throw new Error(`no graded move is called ${id}`);

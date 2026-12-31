@@ -2026,8 +2026,8 @@ impl Game {
                             "site crater overlaps minion death or marked exit".to_owned(),
                         ));
                     }
-                    let mut banished = Vec::new();
-                    self.banish_units(&banishments, &mut OutcomeLog::Record(&mut banished))?;
+                    let mut banished = outcomes.buffer();
+                    self.banish_units(&banishments, &mut banished.log())?;
                     let deaths_start = outcomes.len();
                     if !region_deaths.is_empty() || !defeated_avatars.is_empty() {
                         self.begin_minion_deaths(
