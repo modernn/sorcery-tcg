@@ -268,7 +268,7 @@ impl Game {
         let flood = profile
             .regions
             .changes_own_terrain
-            .then(|| self.carried_terrain(start, profile.seat))
+            .then(|| self.carried_terrain(mover_instance_id))
             .flatten();
         let flood = flood.as_ref();
         let mut paths = vec![vec![start]];

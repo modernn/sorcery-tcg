@@ -122,17 +122,13 @@ impl Game {
         }
     }
 
-    /// `seat`'s minion at `start` that takes water, or the lack of it, along when it moves.
-    pub(super) fn carried_terrain(&self, start: Location, seat: Seat) -> Option<RealmReference> {
+    /// The mover, when it takes water, or the lack of it, along.
+    pub(super) fn carried_terrain(&self, mover: &IdentityHash) -> Option<RealmReference> {
         self.position
             .units
             .iter()
+            .find(|unit| unit.card.instance_id == *mover)
             .filter(|unit| {
-                unit.controller == seat
-                    && unit.location == start.cell
-                    && unit.region == start.region
-            })
-            .find(|unit| {
                 matches!(&self.rules.cards[usize::from(unit.card.card_id.0)].facts,
                     CardFacts::Minion(facts) if changes_own_terrain(facts))
             })
