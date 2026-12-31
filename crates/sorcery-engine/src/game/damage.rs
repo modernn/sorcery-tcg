@@ -411,7 +411,7 @@ impl Game {
         &mut self,
         instance_ids: &[IdentityHash],
     ) -> Result<(Vec<PendingDeathriteSource>, Vec<RealmReference>), GameError> {
-        self.reject_late_end_turn_triggers()?;
+        self.reject_late_turn_triggers()?;
         let mut seen = BTreeSet::new();
         let mut sources = Vec::new();
         let mut marked = Vec::new();
@@ -700,6 +700,9 @@ impl Game {
         instance_ids: &[IdentityHash],
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if !instance_ids.is_empty() {
+            self.reject_late_turn_triggers()?;
+        }
         for instance_id in instance_ids {
             let Some(index) = self
                 .position

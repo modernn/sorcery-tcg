@@ -93,9 +93,14 @@ impl Game {
                     self.pending_deathrites_value(pending),
                 );
             }
-            if let Some(programs) = &self.position.end_turn_programs {
+            if let Some(programs) = &self.position.turn_programs {
+                // Checkpoints hash this view, so each boundary keeps a key of its own.
+                let key = match programs.boundary {
+                    TurnBoundary::Start => "startTurnPrograms",
+                    TurnBoundary::End => "endTurnPrograms",
+                };
                 object.insert(
-                    "endTurnPrograms".to_owned(),
+                    key.to_owned(),
                     json!({
                         "batched": programs.batched,
                         "sources": programs.sources.iter().map(RealmReference::value).collect::<Vec<_>>(),
@@ -439,6 +444,9 @@ impl Game {
             ResolutionContinuation::EndTurnProgramsComplete { seat } => json!({
                 "kind": "end-turn-programs-complete",
                 "seat": seat,
+            }),
+            ResolutionContinuation::StartTurnProgramsComplete => json!({
+                "kind": "start-turn-programs-complete",
             }),
             ResolutionContinuation::EndTurnStart(continuation) => json!({
                 "kind": "end-turn-start",

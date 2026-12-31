@@ -113,9 +113,16 @@ impl Game {
             );
             return Ok(false);
         }
+        // The unit that leaves may be a late trigger's source or what switches it on.
+        self.reject_late_turn_triggers()?;
         let from_seat = *target_seat;
         let transferred_id = instance_id.clone();
-        unit.controller = seat;
+        self.position
+            .units
+            .iter_mut()
+            .find(|unit| unit.card.instance_id == transferred_id)
+            .ok_or(GameError::IllegalAction)?
+            .controller = seat;
         self.position
             .temporary_controls
             .retain(|effect| effect.instance_id != transferred_id);
@@ -217,6 +224,10 @@ impl Game {
             }
             if unit.controller == effect.revert_to {
                 continue;
+            }
+            // These units go back together, so what holds between them does not count.
+            if !changed {
+                self.reject_late_turn_triggers()?;
             }
             let from_seat = unit.controller;
             let instance_id = effect.instance_id.clone();

@@ -411,8 +411,10 @@ impl Game {
             ActionDescriptor::ResolveRandomOutcome { .. } => Err(GameError::IllegalAction),
         };
         applied?;
+        // A finished game or a trigger that still waits must not hide one gained by this action.
+        self.reject_late_turn_triggers()?;
         if self.position.terminal.is_some() {
-            self.position.end_turn_programs = None;
+            self.position.turn_programs = None;
         }
         if self.position.terminal.is_some() && self.position.pending_deathrites.is_some() {
             let continuing_cast = self.action_owes_ability_choice()
@@ -465,7 +467,7 @@ impl Game {
         }
         outcomes.move_tail_before_completion(settlement_start);
         if self.position.terminal.is_some() {
-            self.position.end_turn_programs = None;
+            self.position.turn_programs = None;
         }
         if self.position.terminal.is_some()
             && self.position.pending_deathrites.is_none()
@@ -511,6 +513,6 @@ impl Game {
         {
             self.reconcile_projectile_continuations()?;
         }
-        Ok(())
+        self.close_start_turn_window()
     }
 }

@@ -195,8 +195,10 @@ impl Game {
                         outcomes,
                     );
                 }
-                if frame.entry == AbilityEntry::EndOfControllerTurn
-                    && (frame.declined() || !self.waiting_turn_trigger_resolves(&frame.source)?)
+                if matches!(
+                    frame.entry,
+                    AbilityEntry::EndOfControllerTurn | AbilityEntry::StartOfControllerTurn
+                ) && (frame.declined() || !self.waiting_turn_trigger_resolves(&frame.source)?)
                 {
                     return Ok(());
                 }
@@ -477,6 +479,7 @@ impl Game {
             GenesisTrigger::Compiled(frame) => {
                 let kind = match frame.entry {
                     AbilityEntry::EndOfControllerTurn => "end-turn",
+                    AbilityEntry::StartOfControllerTurn => "start-turn",
                     _ => "genesis",
                 };
                 json!({"kind":kind, "frame":self.effect_frame_value(frame)})
