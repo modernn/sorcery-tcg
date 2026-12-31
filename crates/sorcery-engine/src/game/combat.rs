@@ -338,30 +338,34 @@ impl Game {
                     && unit.card.instance_id == pending.attacker_instance_id
             }),
         };
-        let target_exists = pending
-            .original_target
-            .as_ref()
-            .is_none_or(|target| match target {
-                CombatTarget::Avatar { instance_id, seat } => {
-                    self.position.players[seat_index(*seat)]
-                        .avatar
-                        .card
-                        .instance_id
-                        == *instance_id
-                }
-                CombatTarget::Minion { instance_id, seat } => {
-                    self.position.units.iter().any(|unit| {
-                        unit.controller == *seat && unit.card.instance_id == *instance_id
-                    })
-                }
-                CombatTarget::Site { instance_id, seat } => {
-                    self.position.sites.iter().any(|site| {
-                        site.as_ref().is_some_and(|site| {
-                            site.controller == *seat && site.card.instance_id == *instance_id
+        // Only a declaration needs its target. Once the fight has begun it tracks its own fighters,
+        // and the survivors still strike when the target is gone or has changed sides.
+        let fighting = !pending.combatants.is_empty();
+        let target_exists = fighting
+            || pending
+                .original_target
+                .as_ref()
+                .is_none_or(|target| match target {
+                    CombatTarget::Avatar { instance_id, seat } => {
+                        self.position.players[seat_index(*seat)]
+                            .avatar
+                            .card
+                            .instance_id
+                            == *instance_id
+                    }
+                    CombatTarget::Minion { instance_id, seat } => {
+                        self.position.units.iter().any(|unit| {
+                            unit.controller == *seat && unit.card.instance_id == *instance_id
                         })
-                    })
-                }
-            });
+                    }
+                    CombatTarget::Site { instance_id, seat } => {
+                        self.position.sites.iter().any(|site| {
+                            site.as_ref().is_some_and(|site| {
+                                site.controller == *seat && site.card.instance_id == *instance_id
+                            })
+                        })
+                    }
+                });
         if !attacker_exists || !target_exists {
             return;
         }
@@ -433,8 +437,14 @@ impl Game {
                 "shooterInstanceId": shooter_instance_id,
             })
         });
-        self.record_unit_interaction(UnitKind::Minion, action.seat, shooter_instance_id, outcomes)?;
+        let shooter = RealmReference::from_card(&self.position.units[shooter_index].card);
         let Some(target) = hit else {
+            self.record_unit_interaction(
+                UnitKind::Minion,
+                action.seat,
+                shooter_instance_id,
+                outcomes,
+            )?;
             self.position.state_version += 1;
             return Ok(());
         };
@@ -458,6 +468,8 @@ impl Game {
             damage_source,
             outcomes,
         )?;
+        // The damage ends the shooter's Stealth before any Deathrite, even when it is prevented.
+        self.end_source_stealth(&shooter, outcomes)?;
         let casualties = self.finish_damage_group(
             damage
                 .lethal_damage_dealt
@@ -2365,6 +2377,12 @@ impl Game {
         mut continuation: FirstStrikeContinuation,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        // The first strikes' consequences land before anyone divides damage or strikes again:
+        // a mark or a borrowed unit lost now can change who fights and for whom.
+        if self.position.terminal.is_none() && self.settle_consequences(outcomes)? {
+            return self
+                .continue_resolution(ResolutionContinuation::FirstStrike(continuation), outcomes);
+        }
         // Each window captures its own operands. A surviving participant can have
         // changed controller during first strikes or their intervening Deathrites.
         let attacker_survived = continuation.pending.attacker_kind == UnitKind::Avatar

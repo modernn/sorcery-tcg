@@ -362,6 +362,15 @@ fn silenced_printed_first_strike_trades_simultaneously_on_either_side_of_a_fight
                     instance_id: other.card.instance_id.clone(),
                     seat: Seat::South,
                 };
+                let cell = first.location;
+                let card = game.position.players[0].hand_atlas.remove(0);
+                // Without a site there the survivor would die between the two strike windows.
+                game.position.sites[cell.index()] = Some(crate::game::SitePosition {
+                    card,
+                    controller: Seat::North,
+                    last_flight_turn: None,
+                    warded: false,
+                });
                 game.position.units = vec![first, other];
                 if attacking {
                     fight(&mut game, &first_target, other_target);
