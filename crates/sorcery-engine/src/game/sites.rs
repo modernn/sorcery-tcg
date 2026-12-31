@@ -1308,11 +1308,15 @@ impl Game {
         facts: &SiteFacts,
     ) -> bool {
         let player = &self.position.players[seat_index(seat)];
-        let gained = 1 + u32::from(
-            self.site_genesis_gain_and_draws(seat, cell, card_id, facts)
-                .0
-                .unwrap_or(0),
-        );
+        // A site played over one the player already controls replaces it: the old site's
+        // mana leaves as the new site's arrives.
+        let replaces = self.overlay_covered_playable_site_cell(seat, cell);
+        let gained = u32::from(!replaces)
+            + u32::from(
+                self.site_genesis_gain_and_draws(seat, cell, card_id, facts)
+                    .0
+                    .unwrap_or(0),
+            );
         u32::from(player.mana) + gained > u32::from(player.mana_deficit)
     }
 
