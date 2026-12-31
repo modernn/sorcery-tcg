@@ -427,21 +427,9 @@ impl Game {
             if unit.death_marked {
                 continue;
             }
-            let CardFacts::Minion(facts) =
-                &self.rules.cards[usize::from(unit.card.card_id.0)].facts
-            else {
-                return Err(GameError::IllegalAction);
-            };
             let has_deathrite = self
                 .compiled_ability(unit.card.card_id, AbilityEntry::Deathrite)
-                .is_some()
-                || facts.deathrite_damage_each_unit_here.is_some()
-                || facts.deathrite_draw_site
-                || facts.deathrite_draw_spells
-                || facts.deathrite_heal.is_some()
-                || facts.deathrite_lose_life_per_nearby_site_controlled
-                || facts.deathrite_mill_sites
-                || facts.deathrite_mill_spells;
+                .is_some();
             if has_deathrite && !self.minion_abilities_lost(unit) {
                 let (_, damage_source) = self.minion_damage_stats(unit)?;
                 sources.push(PendingDeathriteSource {
