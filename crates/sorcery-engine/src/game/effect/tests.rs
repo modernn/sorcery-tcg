@@ -26,6 +26,7 @@ const OTHER_UNITS_HERE: UnitSet = UnitSet::Query(UnitCohort {
     subtype: None,
     or_subtype: None,
     legacy_subtype_flags: false,
+    without_keyword: None,
 });
 const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     area: UnitArea::Location,
@@ -36,6 +37,7 @@ const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     subtype: None,
     or_subtype: None,
     legacy_subtype_flags: false,
+    without_keyword: None,
 });
 
 fn fixture_game() -> Game {
@@ -1125,6 +1127,7 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
+                    without_keyword: None,
                 },
             },
             Effect::Damage {
@@ -1357,6 +1360,7 @@ fn departed_source_cannot_anchor_a_query_but_its_new_incarnation_can_join_realm_
                 subtype: None,
                 or_subtype: None,
                 legacy_subtype_flags: false,
+                without_keyword: None,
             }),
         )
         .unwrap();
@@ -1430,6 +1434,7 @@ fn counted_damage_uses_the_number_of_matching_units_at_execution_and_skips_zero(
         subtype: None,
         or_subtype: None,
         legacy_subtype_flags: false,
+        without_keyword: None,
     };
     let run = |allies: usize| {
         let mut game = fixture_game();
@@ -2258,6 +2263,7 @@ fn condition_skips_only_its_guarded_operations_when_too_few_units_match() {
         subtype: None,
         or_subtype: None,
         legacy_subtype_flags: false,
+        without_keyword: None,
     };
     let drawn = |enemy_count: usize| {
         let mut game = fixture_game();
@@ -2338,6 +2344,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
         subtype: None,
         or_subtype: None,
         legacy_subtype_flags: false,
+        without_keyword: None,
     };
     let mut game = fixture_game();
     let first = minion(&game, "north-spell-48", Seat::North, "pause-first", true);
@@ -2622,6 +2629,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
         subtype: None,
         or_subtype: None,
         legacy_subtype_flags: false,
+        without_keyword: None,
     });
     let magic = install(
         &mut game,
@@ -2644,6 +2652,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 subtype: None,
                 or_subtype: None,
                 legacy_subtype_flags: false,
+                without_keyword: None,
             }),
             vec![avatar_id, ids[4].clone()],
         ),
@@ -2657,6 +2666,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 subtype: None,
                 or_subtype: None,
                 legacy_subtype_flags: false,
+                without_keyword: None,
             }),
             vec![ids[4].clone()],
         ),
@@ -2672,6 +2682,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 subtype: None,
                 or_subtype: None,
                 legacy_subtype_flags: false,
+                without_keyword: None,
             }),
             vec![ids[0].clone(), ids[3].clone(), ids[4].clone()],
         ),
@@ -2744,6 +2755,7 @@ fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metad
             subtype: Some(crate::ability::SubtypeName::new(subtype).unwrap()),
             or_subtype: None,
             legacy_subtype_flags: false,
+            without_keyword: None,
         })
     };
     let magic = install(
@@ -2830,6 +2842,7 @@ fn either_subtype_banish_removes_the_union_as_one_group_in_instance_order() {
                 subtype: name("Demon"),
                 or_subtype: name("Undead"),
                 legacy_subtype_flags: true,
+                without_keyword: None,
             }),
         }],
     );
@@ -2963,6 +2976,7 @@ fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
                     subtype: Some(crate::ability::SubtypeName::new("Undead").unwrap()),
                     or_subtype: None,
                     legacy_subtype_flags: true,
+                    without_keyword: None,
                 }),
             },
             Effect::Banish {
@@ -2975,6 +2989,7 @@ fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
                     subtype: Some(crate::ability::SubtypeName::new("Undead").unwrap()),
                     or_subtype: None,
                     legacy_subtype_flags: true,
+                    without_keyword: None,
                 }),
             },
         ],
@@ -3038,6 +3053,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
         subtype: None,
         or_subtype: None,
         legacy_subtype_flags: false,
+        without_keyword: None,
     });
     let query_magic = install(
         &mut game,
@@ -3158,6 +3174,7 @@ fn disable_settles_before_an_ordered_draw_tail() {
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
+                    without_keyword: None,
                 }),
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
             },
@@ -3944,6 +3961,7 @@ fn breaking_a_ward_that_held_up_power_settles_before_the_first_operation() {
         subtype: None,
         or_subtype: None,
         legacy_subtype_flags: false,
+        without_keyword: None,
     };
     let magic = install(
         &mut game,
@@ -6042,6 +6060,7 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
             subtype: None,
             or_subtype: None,
             legacy_subtype_flags: false,
+            without_keyword: None,
         });
         let magic = install(
             &mut game,
