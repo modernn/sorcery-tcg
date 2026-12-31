@@ -41,6 +41,7 @@ impl AbilityProgram {
         let mut previous_choice = None;
         let mut location_chosen = false;
         let mut direction_chosen = false;
+        let mut impact_known = false;
         let mut bound_sets = std::collections::BTreeMap::new();
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
@@ -114,7 +115,7 @@ impl AbilityProgram {
                     amount,
                     piercing,
                     optional_damage,
-                    element: _,
+                    element,
                 } => {
                     if !direction_chosen {
                         return Err(format!("{path} requires a preceding choose-direction"));
@@ -122,6 +123,33 @@ impl AbilityProgram {
                     if *optional_damage && !piercing {
                         return Err(format!("{path}.optionalDamage requires piercing"));
                     }
+                    let Some(amount) = amount else {
+                        if *piercing || element.is_some() {
+                            return Err(format!(
+                                "{path}.amount is required when piercing or named"
+                            ));
+                        }
+                        if !self.effects[index + 1..]
+                            .iter()
+                            .take_while(|later| !matches!(later, Effect::Projectile { .. }))
+                            .any(|later| {
+                                matches!(
+                                    later,
+                                    Effect::DamageGrid {
+                                        anchor: GridAnchor::Impact,
+                                        ..
+                                    }
+                                )
+                            })
+                        {
+                            return Err(format!(
+                                "{path}.amount can be omitted only before a damage-grid at its impact"
+                            ));
+                        }
+                        impact_known = true;
+                        continue;
+                    };
+                    impact_known = !piercing;
                     match amount {
                         ProjectileAmount::Each(Quantity::Fixed(amount)) => {
                             validate_amount(*amount, &path, "amount")?;
@@ -140,6 +168,30 @@ impl AbilityProgram {
                             }
                         }
                     }
+                }
+                Effect::DamageGrid { anchor, squares } => {
+                    match anchor {
+                        GridAnchor::Target
+                            if !matches!(self.selection, Some(SelectionSpec::Location { .. })) =>
+                        {
+                            return Err(format!(
+                                "{path}.anchor target requires location selection"
+                            ));
+                        }
+                        GridAnchor::ShotOrigin if !direction_chosen => {
+                            return Err(format!(
+                                "{path}.anchor shot-origin requires a preceding choose-direction"
+                            ));
+                        }
+                        GridAnchor::Impact if !impact_known => {
+                            return Err(format!(
+                                "{path}.anchor impact requires the last projectile not to pierce"
+                            ));
+                        }
+                        _ => {}
+                    }
+                    validate_grid(*anchor, squares)
+                        .map_err(|error| format!("{path}.squares {error}"))?;
                 }
                 Effect::Draw { count, .. } => {
                     if *count == 0 || *count > 32 {
@@ -172,6 +224,7 @@ impl AbilityProgram {
                                 | Effect::ChooseLocation { .. }
                                 | Effect::ChooseDirection {}
                                 | Effect::Projectile { .. }
+                                | Effect::DamageGrid { .. }
                                 | Effect::BindUnitSet { .. }
                                 | Effect::If { .. }
                         )
@@ -431,6 +484,7 @@ impl AbilityProgram {
             Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Effect::ChooseDirection {} | Effect::Projectile { .. } => true,
+            Effect::DamageGrid { anchor, .. } => *anchor != GridAnchor::Target,
             Effect::BindUnitSet { query, .. }
             | Effect::If {
                 condition: Condition::Exists { query, .. },
@@ -493,6 +547,7 @@ impl AbilityProgram {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseDirection {}
             | Effect::Projectile { .. }
+            | Effect::DamageGrid { .. }
             | Effect::ChooseUnit(_)
             | Effect::SummonToken { .. }
             | Effect::ConjureToken { .. } => false,
@@ -806,6 +861,7 @@ impl Effect {
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Self::ChooseDirection {} | Self::Projectile { .. } => true,
+            Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
             Self::Heal { .. }
             | Self::Mill { .. }
             | Self::LoseLife { .. }
@@ -1351,6 +1407,84 @@ pub enum ProjectileAmount {
     ByLocation(Box<[u8]>),
 }
 
+/// The square a damage grid is measured from.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", rename_all = "kebab-case")]
+pub enum GridAnchor {
+    /// The declared target location. No direction is chosen, so the grid must look the same
+    /// from every side.
+    Target,
+    /// Where the last projectile hit. A projectile that hit nothing leaves no grid.
+    Impact,
+    /// The location the chosen direction starts from.
+    ShotOrigin,
+}
+
+impl TryFrom<String> for GridAnchor {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        match word.as_str() {
+            "target" => Ok(Self::Target),
+            "impact" => Ok(Self::Impact),
+            "shot-origin" => Ok(Self::ShotOrigin),
+            _ => Err("anchor must be target, impact or shot-origin".to_owned()),
+        }
+    }
+}
+
+/// One numbered square of a damage grid.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridSquare {
+    /// Squares ahead of the anchor in the chosen direction, negative behind it.
+    pub forward: i8,
+    /// Squares to the right of the anchor when facing that direction, negative to the left.
+    pub side: i8,
+    /// The damage dealt there.
+    pub amount: u8,
+}
+
+/// Accepts an optional field that is left out, but not one that is null.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+fn validate_grid(anchor: GridAnchor, squares: &[GridSquare]) -> Result<(), String> {
+    // The realm is five by four, so nothing further than four squares away exists.
+    if squares.is_empty() || squares.len() > 81 {
+        return Err("must list 1-81 squares".to_owned());
+    }
+    for (index, square) in squares.iter().enumerate() {
+        if square.amount == 0 {
+            return Err("must have amounts of 1-255".to_owned());
+        }
+        if !(-4..=4).contains(&square.forward) || !(-4..=4).contains(&square.side) {
+            return Err("must be at most 4 away".to_owned());
+        }
+        if squares[..index]
+            .iter()
+            .any(|other| (other.forward, other.side) == (square.forward, square.side))
+        {
+            return Err("must not repeat a square".to_owned());
+        }
+        if anchor == GridAnchor::Target
+            && !squares.contains(&GridSquare {
+                forward: square.side,
+                side: -square.forward,
+                amount: square.amount,
+            })
+        {
+            return Err("must look the same from every side without a direction".to_owned());
+        }
+    }
+    Ok(())
+}
+
 /// An element named by a damaging operation.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String", rename_all = "kebab-case")]
@@ -1522,8 +1656,14 @@ pub enum Effect {
     /// other unit is hit, or one unit at each location when piercing.
     #[serde(rename_all = "camelCase")]
     Projectile {
-        /// The damage dealt to each unit hit.
-        amount: ProjectileAmount,
+        /// The damage dealt to each unit hit. Omitted when the projectile deals none itself
+        /// and a later `damage-grid` spreads from where it hit.
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        amount: Option<ProjectileAmount>,
         /// Continues past the unit hit, to the end of the region.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         piercing: bool,
@@ -1531,8 +1671,21 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         optional_damage: bool,
         /// The element this damage counts as when its source has none. Magic brings its own.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
         element: Option<DamageElement>,
+    },
+    /// Damages every unit on the numbered squares around an anchor, all at once. A unit on
+    /// several of them takes the sum. Only the anchor's region is reached; squares outside the
+    /// realm are ignored and gaps between squares do not matter.
+    DamageGrid {
+        /// The square the offsets are measured from.
+        anchor: GridAnchor,
+        /// The numbered squares. A square that is not listed deals nothing.
+        squares: Box<[GridSquare]>,
     },
     /// Performs an ordinary location choice, independent of declared targets.
     ChooseLocation {
