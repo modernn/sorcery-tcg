@@ -605,3 +605,10 @@ main phase the bearer's controller gives up the carried artifact, and the bearer
 marked `ordinary` (an artifact with `rarity: "ordinary"`), Spellcaster or not, at its usual cost.
 The artifact is offered only while there is such a cast. A second offer while one is open, or an
 offer on the opponent's turn, stops the game as unsupported.
+
+## Casting an Artifact underwater
+
+`"castEntry":{"region":"underwater","site":"controlled-water","chosenBy":"opponent"}` on an
+Artifact: when it is cast, and only then, it enters loose and underwater at a water site its
+caster controls. The opponent picks the site as the card is cast, before the cost is paid.
+Flooded and occupied sites count; without a controlled water site the card cannot be cast.

@@ -2682,6 +2682,10 @@ impl Game {
         if let Some(pending) = &self.position.pending_damage_order {
             view["pendingDamageOrder"] = pending.value(self);
         }
+        // The cast is announced, so both players know what is about to enter.
+        if let Some(pending) = &self.position.pending_artifact_entry {
+            view["pendingArtifactEntry"] = json!({"cast": pending.cast, "seat": pending.seat});
+        }
         Ok(view)
     }
 
