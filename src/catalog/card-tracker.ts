@@ -17,6 +17,7 @@ import {
 const DB_NAME = 'card-tracker.sqlite3';
 const CODEX = 'codex/official-codex.snapshot.json';
 const REVIEWED = 'bindings/reviewed.json';
+const SOURCE_ONLY = 'bindings/source-only-reviews.json';
 
 export const CARD_TRACKER_SCHEMA = `
 PRAGMA foreign_keys = ON;
@@ -338,6 +339,33 @@ export function expireStaleCardValidationAnnotations(database: DatabaseSync, eng
   `).run(engineHash);
 }
 
+/**
+ * Reviews of a card's printed text that approve no engine facts. They mark the card source-reviewed and
+ * never bind it, so they stay out of `reviewed.json`.
+ */
+export function sourceOnlyReviews(
+  value: JsonValue,
+  authorityHash: string,
+  revisionId: string,
+): ReadonlyMap<string, Readonly<{ sourceCardHash: string; proofs: readonly string[] }>> {
+  const file = record(value, 'Source-only reviews');
+  if (file.schemaVersion !== 1 || file.authorityHash !== authorityHash || file.revisionId !== revisionId) {
+    throw new Error('source-only reviews do not identify the exact current authority revision');
+  }
+  const reviews = new Map<string, Readonly<{ sourceCardHash: string; proofs: readonly string[] }>>();
+  for (const raw of array(file.cards!, 'Source-only review cards')) {
+    const row = record(raw, 'Source-only review');
+    if (Object.keys(row).sort().join() !== 'cardId,proofs,sourceCardHash') {
+      throw new Error('a source-only review holds exactly cardId, sourceCardHash and proofs');
+    }
+    const cardId = string(row.cardId!, 'Source-only review card ID');
+    const proofs = array(row.proofs!, 'Source-only review proofs').map((proof) => string(proof, 'Source-only review proof'));
+    if (reviews.has(cardId) || proofs.length === 0) throw new Error('source-only reviews need one row per card, with proofs');
+    reviews.set(cardId, { sourceCardHash: requireHash(row.sourceCardHash!, 'Source-only review hash'), proofs });
+  }
+  return reviews;
+}
+
 type ReviewState = Readonly<{
   context: boolean; proofs: ReadonlySet<string>; sourceReviewed: boolean; validated: boolean;
 }>;
@@ -387,6 +415,7 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
   cards: readonly NormalizedCard[];
   catalog: Row;
   reviews: Row;
+  sourceOnly: ReturnType<typeof sourceOnlyReviews>;
   codex: readonly Row[];
   codexSnapshotHash: string;
   feed: Row;
@@ -471,7 +500,13 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
       if ((feed.status === 'admitted') !== isBound) throw new Error('feed admission and current catalog binding partition differ');
       if (isBound) boundCount += 1;
       const review = reviewMap.get(cardId);
-      const sourceReviewed = review !== undefined;
+      const sourceOnly = rows.sourceOnly.get(cardId);
+      const sourceReviewed = review !== undefined || sourceOnly !== undefined;
+      if (sourceOnly) {
+        if (review) throw new Error('a card has both a reviewed binding and a source-only review');
+        assertExactSourceHash(sourceOnly.sourceCardHash, sourceHash, 'Source-only review');
+        sourceReviewedCount += 1;
+      }
       if (review) {
         if (review.sourceCardHash !== sourceHash) throw new Error('reviewed binding source hash is stale');
         const attest = record(review.review!, 'source review attestation');
@@ -494,6 +529,7 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
         typeof catalog.factsHash === 'string' ? catalog.factsHash : null,
         catalog.facts === null || catalog.facts === undefined ? null : json(catalog.facts),
       );
+      if (sourceOnly) insertReview.run(cardId, sourceHash, json([...sourceOnly.proofs]));
       if (review) insertReview.run(cardId, sourceHash, json(record(review.review!, 'source review').proofs!));
       const reqs = array(feed.requirements!, 'Card requirements');
       const feedStatus = string(feed.status!, 'Feed status');
@@ -526,7 +562,7 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
       }
     }
     if (sourceIds.size !== rows.cards.length || boundCount !== number(rows.catalog.boundCardCount!, 'Bound-card count')
-      || sourceReviewedCount !== reviewMap.size) {
+      || sourceReviewedCount !== reviewMap.size + rows.sourceOnly.size) {
       throw new Error('private source cardinalities changed; tracker sync requires explicit review');
     }
     database.exec('DELETE FROM codex_refs');
@@ -627,6 +663,13 @@ export async function syncPrivateCardTracker(
   const [catalogRead, codexRead, reviewRead, feedRead] = await Promise.all([
     read(CATALOG), read(CODEX), read(REVIEWED), read(FEED),
   ]);
+  const sourceOnlyPresent = await lstat(join(authorityRoot, SOURCE_ONLY)).then(() => true, (error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
+    throw error;
+  });
+  const sourceOnly = sourceOnlyPresent
+    ? sourceOnlyReviews((await read(SOURCE_ONLY)).value, authority.authorityHash, authority.revisionId)
+    : new Map<string, never>();
   const catalog = record(catalogRead.value, 'Current private catalog');
   const codex = record(codexRead.value, 'Private Codex snapshot');
   const reviews = record(reviewRead.value, 'Reviewed source bindings');
@@ -676,6 +719,7 @@ export async function syncPrivateCardTracker(
       cards: authority.cards,
       catalog,
       reviews,
+      sourceOnly,
       codex: codexRows,
       codexSnapshotHash,
       feed,

@@ -131,3 +131,53 @@ test('on a snapshot the scenarios were not checked against, only reviewed rows b
   await rm(join(authorityRoot, 'bindings/reviewed.json'));
   assert.equal((await loadBoundCardPool(authorityRoot, authority)).size, 0);
 });
+
+test('sync records a source-only review without binding its card, and never drops it quietly', async (t) => {
+  const { root, authorityRoot, card, other, write, oldHash } = await fixture(t);
+  const { authorityHash, revisionId } = await loadPrivateCardSnapshot(join(authorityRoot, 'scenarios/vanilla-constructed.json'), root);
+  const cardHash = (value: unknown) => identityHash(value as JsonValue);
+  await write('codex/official-codex.snapshot.json', {
+    primaryEntryCount: 281, subentryCount: 0, totalEntryCount: 281,
+    entries: Array.from({ length: 281 }, (_, index) => ({
+      id: `entry-${index}`, title: `Entry ${index}`, url: `https://example.invalid/${index}`, content: [], text: '', subentries: [],
+    })),
+  });
+  await write(TRACKER_FEED, {
+    authorityHash, revisionId, baselineCatalogHash: oldHash, groups: [], cards: [card, other].map((value) => ({
+      cardId: value.stableId, name: value.name, cardType: value.cardType, source: { sourceCardHash: cardHash(value) },
+      status: value === card ? 'admitted' : 'remaining', reviewStatus: 'pending', validationStatus: 'not-revalidated',
+      validationReady: false, dependencyGroups: [], explicitBlockers: [], selectedDeckFrequency: null, requirements: [],
+      nativeProofReferences: [], directCodexReferences: [],
+    })),
+  });
+  for (const path of ['Cargo.lock', 'crates/sorcery-engine/Cargo.toml', 'crates/sorcery-engine/src/lib.rs', 'crates/sorcery-engine/tests/a.rs']) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), '');
+  }
+  await rebuildBindingsCatalog(root, noPresets);
+  const sync = () => syncPrivateCardTracker(root, noPresets);
+  const SOURCE_ONLY = 'bindings/source-only-reviews.json';
+  const sourceOnly = (row: object, extra: object = {}) => write(SOURCE_ONLY, {
+    schemaVersion: 1, authorityHash, revisionId,
+    cards: [{ cardId: other.stableId, sourceCardHash: cardHash(other), proofs: ['synthetic text review'], ...row }], ...extra,
+  });
+  assert.equal((await sync()).sourceReviewedCount, 1);
+
+  for (const [row, extra] of [
+    [{ sourceCardHash: cardHash(card) }],
+    [{ cardId: card.stableId, sourceCardHash: cardHash(card) }],
+    [{ cardId: 'card:unknown' }],
+    [{ proofs: [] }],
+    [{ facts: {} }],
+    [{}, { revisionId: 'another' }],
+  ] as [object, object?][]) {
+    await sourceOnly(row, extra);
+    await assert.rejects(sync());
+  }
+
+  await sourceOnly({});
+  const result = await sync();
+  assert.deepEqual([result.sourceReviewedCount, result.boundCount], [2, 1]);
+  await rm(join(authorityRoot, SOURCE_ONLY));
+  await assert.rejects(sync(), /would drop accepted results.*"sourceReviews":1/);
+});
