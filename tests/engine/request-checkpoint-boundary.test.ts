@@ -359,6 +359,60 @@ test('reset and resume recover from a failed engine session with a new one', asy
   } finally { mocked.mock.restore(); server.emit('close'); }
 });
 
+test('Reset recovers when the first engine never started', async () => {
+  const start = test.mock.method(RustSessionClient, 'start', async () => { throw new Error('no process'); });
+  const server = createGamePrototypeServer(31);
+  try {
+    assert.equal((await http(server, 'GET', '/api/view?seat=north')).status, 503);
+    assert.equal(start.mock.callCount(), 1, 'reading a view starts nothing');
+    const reset = { seed: 31, presetId: 'synthetic', opponent: 'manual' };
+    assert.equal((await http(server, 'POST', '/api/reset', reset)).status, 503);
+    start.mock.restore();
+    assert.equal((await http(server, 'POST', '/api/reset', reset)).status, 200);
+    assert.equal((await http(server, 'GET', '/api/view?seat=north')).status, 200);
+  } finally { start.mock.restore(); server.emit('close'); }
+});
+
+test('shutting down while a new session fails to start still closes the failed one', async () => {
+  const server = createGamePrototypeServer(31);
+  const clients = new Set<RustSessionClient>();
+  const original = RustSessionClient.prototype.publicView;
+  const mocked = test.mock.method(RustSessionClient.prototype, 'publicView', function(this: RustSessionClient, seat: 'north' | 'south') {
+    clients.add(this);
+    return original.call(this, seat);
+  });
+  try {
+    assert.equal((await http(server, 'GET', '/api/view?seat=north')).status, 200);
+    const [client] = clients;
+    const { stdout } = (client as unknown as { child: { stdout: { emit(event: string, chunk: Buffer): void } } }).child;
+    stdout.emit('data', Buffer.from('{broken\n'));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(client!.failure);
+    let fail: (error: Error) => void = () => undefined;
+    let starting: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => { starting = resolve; });
+    const start = test.mock.method(RustSessionClient, 'start', () => {
+      starting();
+      return new Promise<never>((_, reject) => { fail = reject; });
+    });
+    const close = test.mock.method(client!, 'close');
+    const reset = http(server, 'POST', '/api/reset', { seed: 31 });
+    await started;
+    server.emit('close');
+    fail(new Error('no process'));
+    assert.equal((await reset).status, 503);
+    start.mock.restore();
+    assert.equal(close.mock.callCount(), 1);
+    await close.mock.calls[0]!.result;
+
+    // A Reset that comes up only after shutdown starts nothing.
+    const late = test.mock.method(RustSessionClient, 'start');
+    assert.equal((await http(server, 'POST', '/api/reset', { seed: 31, presetId: 'synthetic', opponent: 'manual' })).status, 503);
+    late.mock.restore();
+    assert.equal(late.mock.callCount(), 0);
+  } finally { mocked.mock.restore(); }
+});
+
 test('new/resume replacement metadata is paired only with confirmed acknowledgements, conclusive failures retain the old binding', async () => {
   const oldManifest = createSyntheticDemoManifest(31);
   const candidate = southFirstManifest();
