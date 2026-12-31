@@ -5636,7 +5636,7 @@
         "RULE-02",
         "RULE-04"
       ],
-      "plainLanguage": "A wandering end-of-each-turn Aura conjures atop a single nearby site, deals its printed damage to each unit there, then must move to an adjacent location it has not visited. The move is mandatory and does not hold or immobilize the area.",
+      "plainLanguage": "A wandering end-of-each-turn Aura conjures atop a single nearby site or Rubble, deals its printed damage to each unit there, then must move to an adjacent site or Rubble it has not visited. It never enters the void. The move is mandatory and does not hold or immobilize the area.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent"
@@ -5660,7 +5660,7 @@
       "requirementIds": [
         "RULE-04"
       ],
-      "plainLanguage": "The same wandering Aura cannot be conjured on a site that is not nearby the spellcaster. It triggers at the end of each player's turn, and it dispels when no unvisited adjacent location remains.",
+      "plainLanguage": "The same wandering Aura cannot be conjured on a site that is not nearby the spellcaster. It triggers at the end of each player's turn, and it dispels when no unvisited adjacent site or Rubble remains.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent"

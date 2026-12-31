@@ -142,7 +142,7 @@ impl Game {
                     }
                     AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree => {
                         for cell in Cell::ALL {
-                            if self.position.sites[cell.index()].is_none()
+                            if !self.surface_location_exists(cell)
                                 || !self.cell_is_nearby_spellcaster(
                                     seat,
                                     caster_instance_id,
