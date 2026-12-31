@@ -797,6 +797,42 @@ fn uncompiled_artifact_trigger_beside_a_program_fails_closed() {
 }
 
 #[test]
+fn arriving_tokens_take_all_their_equipment_before_anything_settles() {
+    let gear = json!({"cardType":"artifact","manaCost":null,"token":true,
+        "thresholds":{"air":0,"earth":0,"fire":0,"water":0},"grantsBearerPower":2});
+    for (count, carried) in [(2, json!(["gear"])), (1, json!(["gear", "gear"]))] {
+        let mut token = minion(&json!({"token":true,"manaCost":null,"deathriteDrawSite":true}));
+        token["entersCarrying"] = carried;
+        let mut maker = programmed(&json!([
+            {"op":"summon-token","token":"token","count":count,"destination":"source"}]));
+        maker["burrowing"] = json!(true);
+        maker["mustBeCastBurrowed"] = json!(true);
+        let mut session = opened(
+            &["maker", "plain", "plain"],
+            &json!({"maker": maker, "token": token, "gear": gear}),
+        );
+        summon(&mut session, "maker");
+        let mut receipt = end_turn(&mut session);
+        if count == 2 {
+            assert_eq!(state(&session)["phase"], "trigger-order");
+        }
+        let kinds = types(&receipt);
+        let gear_count = kinds.iter().filter(|kind| **kind == "artifact-conjured");
+        assert_eq!(gear_count.count(), 2, "{kinds:?}");
+        assert!(!kinds.contains(&"minion-died") || count == 1);
+        checkpoint(&mut session);
+        if count == 2 {
+            receipt = act(&mut session, |d| d["kind"] == "order-triggers").1;
+        }
+        let kinds = types(&receipt);
+        let died = kinds.iter().filter(|kind| **kind == "minion-died").count();
+        assert_eq!(died, count, "tokens without Burrowing die underground");
+        assert_eq!(state(&session)["phase"], "draw");
+        checkpoint(&mut session);
+    }
+}
+
+#[test]
 fn site_artifact_on_rubble_does_not_compete_with_a_program() {
     let zero = json!({"air":0,"earth":0,"fire":0,"water":0});
     let mut session = opened(

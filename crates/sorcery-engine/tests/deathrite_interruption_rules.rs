@@ -409,6 +409,7 @@ fn end_of_turn_token_settles_the_death_it_causes_before_anything_else() {
             Some("another trigger"),
             Some("the maker"),
             Some("the token"),
+            Some("no one"),
         ] {
             let batched = drawer_is == Some("another trigger");
             let mut maker = maker.clone();
@@ -419,6 +420,10 @@ fn end_of_turn_token_settles_the_death_it_causes_before_anything_else() {
                 effects.as_array_mut().unwrap().push(draw);
             } else if drawer_is == Some("the token") {
                 hound["genesisProgram"] = json!({"effects":[draw]});
+            } else if drawer_is == Some("no one") {
+                // The token leaves its own side of the realm as soon as it can.
+                hound["genesisProgram"] = json!({"effects":[{"op":"banish","recipients":
+                    {"query":{"area":"source","kind":"minion","controller":"allied"}}}]});
             }
             scenario(
                 &[
@@ -455,7 +460,9 @@ fn end_of_turn_token_settles_the_death_it_causes_before_anything_else() {
                         events = choose_site_draw(session);
                     }
                     assert_order(&events, &["site-drawn", "minion-died", "turn-ended"]);
-                    if drawer_is.is_some() {
+                    if drawer_is == Some("no one") {
+                        assert_order(&events, &["minion-died", "minion-banished", "turn-ended"]);
+                    } else if drawer_is.is_some() {
                         assert_order(&events, &["minion-died", "spell-drawn", "turn-ended"]);
                     }
                     assert_eq!(state(session)["phase"], "draw");

@@ -749,8 +749,12 @@ impl Game {
                 }
                 continue;
             }
-            // Cleanup and later triggers read the realm this operation leaves behind.
-            if frame.cursor > 0 && self.settle_within_turn_programs(outcomes)? {
+            // Cleanup and later triggers read the realm this operation leaves behind. Entry
+            // equipment is part of arriving, so its whole group finishes before anything settles.
+            if frame.entry != AbilityEntry::Entry
+                && frame.cursor > 0
+                && self.settle_within_turn_programs(outcomes)?
+            {
                 return self.continue_resolution(
                     ResolutionContinuation::Effect(Box::new(frame)),
                     outcomes,
