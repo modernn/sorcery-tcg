@@ -366,9 +366,6 @@ impl Game {
                         })
                     }
                 });
-        if !attacker_exists || !target_exists {
-            return;
-        }
         pending.defenders.retain(|target| match target {
             UnitTarget::Avatar { instance_id, seat } => {
                 self.position.players[seat_index(*seat)]
@@ -383,9 +380,18 @@ impl Game {
                 .iter()
                 .any(|unit| unit.controller == *seat && unit.card.instance_id == *instance_id),
         });
+        // A defender that already joined still fights when what it defended is gone.
+        if !attacker_exists || !target_exists && pending.defenders.is_empty() {
+            return;
+        }
+        pending.target_removed |= !target_exists;
         self.position.pending_combat = Some(pending);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one shot reads in order: validation, hit, damage, Stealth, deaths"
+    )]
     pub(super) fn apply_damage_projectile_action(
         &mut self,
         action: &IssuedAction,
@@ -1631,7 +1637,8 @@ impl Game {
             .original_target
             .as_ref()
             .ok_or(GameError::IllegalAction)?;
-        let participation_is_legal = if matches!(target, CombatTarget::Site { .. }) {
+        let gone = pending.target_removed || matches!(target, CombatTarget::Site { .. });
+        let participation_is_legal = if gone {
             !original_target_participates
         } else if pending.defenders.is_empty() {
             original_target_participates
@@ -2288,6 +2295,29 @@ impl Game {
             .ok_or(GameError::IllegalAction)?
             .attacker_instance_id
             .clone();
+        let pending = self
+            .position
+            .pending_combat
+            .as_ref()
+            .ok_or(GameError::IllegalAction)?;
+        let attacker_kind = pending.attacker_kind;
+        if !self.combatant_can_strike(attacker_kind, &attacker_instance_id) {
+            // It strikes nobody, so there is nothing to divide.
+            let pending = self
+                .position
+                .pending_combat
+                .as_mut()
+                .ok_or(GameError::IllegalAction)?;
+            pending.allocations = pending
+                .combatants
+                .iter()
+                .map(|target| StrikeAllocation {
+                    amount: 0,
+                    target_instance_id: target.instance_id().clone(),
+                })
+                .collect();
+            return self.resolve_pending_fight(outcomes);
+        }
         if self
             .position
             .pending_combat
