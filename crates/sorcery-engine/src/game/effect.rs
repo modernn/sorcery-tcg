@@ -17,6 +17,8 @@ mod other_than_caster_tests;
 #[cfg(test)]
 mod pull_tests;
 #[cfg(test)]
+mod step_tests;
+#[cfg(test)]
 mod tests;
 
 pub(super) use ops::ShotDirection;
@@ -1502,6 +1504,15 @@ impl Game {
                         return self.begin_ability_location_choice(
                             frame,
                             super::choices::AbilityChoiceSpec::PullLanding,
+                            outcomes,
+                        );
+                    }
+                }
+                Effect::Step { layer, .. } => {
+                    if self.op_step(&mut frame, layer, outcomes)? {
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::StepLanding(layer),
                             outcomes,
                         );
                     }

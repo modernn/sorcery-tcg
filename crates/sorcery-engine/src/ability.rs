@@ -47,7 +47,10 @@ impl AbilityProgram {
             return Err("optionalSelection requires selection".to_owned());
         }
         if let Some(selection) = self.selection {
-            validate_relation(selection.relation())?;
+            // Only a declared unit target may reach through a body of water.
+            if !selection.reaches_through_water() {
+                validate_relation(selection.relation())?;
+            }
             if let SelectionSpec::Unit {
                 kind,
                 power: Some(_),
@@ -375,6 +378,21 @@ impl AbilityProgram {
                         && !matches!(self.selection, Some(SelectionSpec::Site { .. }))
                     {
                         return Err(format!("{path}.toward target requires site selection"));
+                    }
+                }
+                Effect::Step {
+                    recipients,
+                    within: StepWithin::BodyOfWater,
+                    layer: _,
+                } => {
+                    if *recipients != UnitSet::Target
+                        || !self
+                            .selection
+                            .is_some_and(SelectionSpec::reaches_through_water)
+                    {
+                        return Err(format!(
+                            "{path} requires a target in the source's body of water"
+                        ));
                     }
                 }
                 Effect::BindUnitSet { id, query } => {
@@ -804,6 +822,7 @@ impl AbilityProgram {
             | Effect::HealUnits { recipients, .. }
             | Effect::Strike { recipients, .. }
             | Effect::Pull { recipients, .. }
+            | Effect::Step { recipients, .. }
             | Effect::Disable { recipients, .. }
             | Effect::Grant { recipients, .. } => match recipients {
                 UnitSet::Query(query) => Some(query),
@@ -909,6 +928,7 @@ impl AbilityProgram {
             | Effect::GiveStealth { recipients }
             | Effect::Strike { recipients, .. }
             | Effect::Pull { recipients, .. }
+            | Effect::Step { recipients, .. }
             | Effect::Disable { recipients, .. } => anchored(recipients),
             Effect::If {
                 condition: Condition::TargetDeclared(_) | Condition::SourceSurfaced(_),
@@ -955,6 +975,7 @@ impl AbilityProgram {
             | Effect::Disable { recipients, .. }
             | Effect::Strike { recipients, .. }
             | Effect::Pull { recipients, .. }
+            | Effect::Step { recipients, .. }
             | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
             Effect::Draw { .. }
             | Effect::Heal { .. }
@@ -1044,6 +1065,7 @@ impl AbilityProgram {
                 | Effect::Disable { recipients, .. }
                 | Effect::Strike { recipients, .. }
                 | Effect::Pull { recipients, .. }
+                | Effect::Step { recipients, .. }
                 | Effect::Grant { recipients, .. } => Some(recipients),
                 _ => None,
             };
@@ -1120,6 +1142,13 @@ impl AbilityProgram {
                         ..
                     })
                 ),
+                Need::WaterSelection => self
+                    .selection
+                    .is_some_and(SelectionSpec::reaches_through_water),
+                Need::Step => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Step { .. })),
                 Need::ExcludeSource => self.excludes_source(),
                 Need::ExcludeCaster => self.cohorts().any(|cohort| cohort.exclude_caster),
                 Need::Bearer => self.uses_bearer(),
@@ -1304,6 +1333,9 @@ fn validate_relation(relation: SpatialRelation) -> Result<(), String> {
     if matches!(relation, SpatialRelation::Measured(0)) {
         return Err("measured relation must be positive".to_owned());
     }
+    if relation == SpatialRelation::SourceBodyOfWater {
+        return Err("source-body-of-water is only for a declared unit target".to_owned());
+    }
     Ok(())
 }
 
@@ -1402,6 +1434,16 @@ fn deserialize_present_unit_filter<'de, D: serde::Deserializer<'de>>(
 }
 
 impl SelectionSpec {
+    const fn reaches_through_water(self) -> bool {
+        matches!(
+            self,
+            Self::Unit {
+                relation: SpatialRelation::SourceBodyOfWater,
+                ..
+            }
+        )
+    }
+
     const fn relation(self) -> SpatialRelation {
         match self {
             Self::Unit { relation, .. }
@@ -1496,6 +1538,8 @@ pub enum SpatialRelation {
     Adjacent,
     /// A bounded measured range.
     Measured(u8),
+    /// Every region of the whole body of water the source is in; nowhere when it is in none.
+    SourceBodyOfWater,
 }
 
 /// The only spellings of a relation: a word, or `{"measured": n}`. The derived enum reader
@@ -1525,6 +1569,7 @@ impl TryFrom<RelationSpelling> for SpatialRelation {
                 "anywhere" => Ok(Self::Anywhere),
                 "nearby" => Ok(Self::Nearby),
                 "adjacent" => Ok(Self::Adjacent),
+                "source-body-of-water" => Ok(Self::SourceBodyOfWater),
                 _ => Err(format!("unknown relation `{word}`")),
             },
             RelationSpelling::Measured(range) => Ok(Self::Measured(range.measured)),
@@ -1638,6 +1683,7 @@ impl Effect {
             | Self::Grant { recipients, .. }
             | Self::GiveStealth { recipients }
             | Self::Pull { recipients, .. }
+            | Self::Step { recipients, .. }
             | Self::Disable { recipients, .. } => *recipients == UnitSet::Target,
             Self::Strike {
                 striker,
@@ -1685,6 +1731,7 @@ impl Effect {
             | Self::GiveStealth { recipients }
             | Self::Strike { recipients, .. }
             | Self::Pull { recipients, .. }
+            | Self::Step { recipients, .. }
             | Self::Disable { recipients, .. } => at_source(recipients),
             Self::If {
                 condition: Condition::TargetDeclared(_) | Condition::SourceSurfaced(_),
@@ -2137,6 +2184,25 @@ pub enum PullRoute {
     Region,
 }
 
+/// Where a step has to stay.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum StepWithin {
+    /// The body of water the source is in.
+    BodyOfWater,
+}
+
+/// Which layer a step may lead to. Which one a printed card means is not settled for every card,
+/// so there is no default.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum StepLayer {
+    /// Only the layer the unit is in.
+    Same,
+    /// Any layer the unit's own abilities let it reach.
+    Any,
+}
+
 /// Reads a unit enum from exactly its word, so `{"word": null}` is refused.
 macro_rules! strict_words {
     ($name:ident { $($variant:ident = $word:literal),+ $(,)? }) => {
@@ -2170,6 +2236,13 @@ strict_words!(PullToward {
     Target = "target",
 });
 strict_words!(PullRoute { Region = "region" });
+strict_words!(StepWithin {
+    BodyOfWater = "body-of-water",
+});
+strict_words!(StepLayer {
+    Same = "same",
+    Any = "any",
+});
 strict_words!(SiteTerrain { Water = "water" });
 strict_words!(TargetPower {
     LessThanSource = "less-than-source",
@@ -2288,6 +2361,8 @@ enum Need {
     SiteTerrain,
     PullToTarget,
     PullToSource,
+    WaterSelection,
+    Step,
     ExcludeSource,
     ExcludeCaster,
     Bearer,
@@ -2420,6 +2495,18 @@ const ADMISSION: &[Admission] = {
             need: Need::PullToSource,
             allowed: &[],
             refusal: "a pull toward the source is unsupported for {entry} programs",
+        },
+        // A site is in one body at most; a large unit can straddle two, which is unresolved.
+        Admission {
+            need: Need::WaterSelection,
+            allowed: &[SiteGenesis],
+            refusal: "source-body-of-water selection is unsupported for {entry} programs",
+        },
+        // A unit source may leave its water before the step; that has not been worked out.
+        Admission {
+            need: Need::Step,
+            allowed: &[SiteGenesis],
+            refusal: "a step is unsupported for {entry} programs",
         },
         Admission {
             need: Need::SiteChoice,
@@ -3404,6 +3491,17 @@ pub enum Effect {
         toward: PullToward,
         /// What they are pulled through. The straight way and the connected way must agree.
         through: PullRoute,
+    },
+    /// The declared unit takes one step of its own, to a location the ability's controller picks
+    /// while it resolves. The unit's own abilities and limits apply, so an Immobile or disabled
+    /// one stays. When a step is possible it has to be taken.
+    Step {
+        /// The unit, always the target.
+        recipients: UnitSet,
+        /// Where the step has to stay.
+        within: StepWithin,
+        /// Which layer it may lead to.
+        layer: StepLayer,
     },
     /// Damages every unit on the numbered squares around an anchor, all at once. A unit on
     /// several of them takes the sum. Only the anchor's region is reached; squares outside the

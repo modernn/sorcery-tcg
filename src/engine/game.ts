@@ -54,7 +54,8 @@ type EffectProgramUnitSelection = Readonly<{
   excludeSource?: boolean;
   /** Only for a minion target of a minion's own ability. */
   power?: 'less-than-source';
-  relation: EffectProgramRelation;
+  /** `source-body-of-water` is only for a site's Genesis: any region of the water it is in. */
+  relation: EffectProgramRelation | 'source-body-of-water';
   unitKind?: 'avatar' | 'minion' | null;
 }>;
 type EffectProgramLocationSelection = Readonly<{
@@ -226,6 +227,13 @@ type EffectProgramEffect =
     recipients: EffectProgramRecipients;
     through: 'region';
     toward: 'source' | 'target';
+  }>
+  | Readonly<{
+    /** No default: which one a printed card means is not settled for every card. */
+    layer: 'any' | 'same';
+    op: 'step';
+    recipients: 'target';
+    within: 'body-of-water';
   }>
   | SummonTokenEffect
   | ConjureTokenEffect
@@ -2088,6 +2096,7 @@ const EFFECT_FIELDS = {
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
   'pull': ['recipients', 'through', 'toward'],
   'skip-next-untap': ['recipients'],
+  'step': ['layer', 'recipients', 'within'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
   'surface': ['recipients'],
@@ -2301,7 +2310,13 @@ function validateEffectProgram(
       }
     }
     const relation = value.relation;
-    if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
+    const throughWater = value.kind === 'unit' && relation === 'source-body-of-water';
+    if (throughWater && entry !== 'site-genesis') {
+      throw new RangeError(
+        `${path}.selection source-body-of-water is supported only for site Genesis programs`,
+      );
+    }
+    if (!throughWater && relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
       && (relation === null
         || typeof relation !== 'object'
         || Array.isArray(relation)
@@ -2529,6 +2544,18 @@ function validateEffectProgram(
       // A pull toward the source waits for sites that trigger at the start of a turn.
       if (value.toward === 'source' || !hasSpellcaster) {
         throw new RangeError(`${effectPath} a pull toward the ${value.toward} is unsupported here`);
+      }
+    }
+    if (value.op === 'step') {
+      if (value.layer !== 'same' && value.layer !== 'any') {
+        throw new RangeError(`${effectPath}.layer must be same or any`);
+      }
+      if (value.within !== 'body-of-water') {
+        throw new RangeError(`${effectPath}.within must be body-of-water`);
+      }
+      if (value.recipients !== 'target'
+        || record(candidate.selection).relation !== 'source-body-of-water') {
+        throw new RangeError(`${effectPath} step requires a target in the source's body of water`);
       }
     }
     if (value.op === 'heal-units') {
@@ -3142,6 +3169,10 @@ function validateSiteGenesisProgram(
   path: string,
 ): asserts program is EffectProgram {
   validateEffectProgram(program, path, undefined, 'site-genesis');
+  if (program.selection?.kind === 'unit' && program.selection.relation === 'source-body-of-water'
+    && !program.optionalSelection && program.effects.length === 1 && program.effects[0]?.op === 'step') {
+    return;
+  }
   if (program.selection?.kind !== 'site') {
     throw new RangeError(`${path} requires site selection for site Genesis programs`);
   }
