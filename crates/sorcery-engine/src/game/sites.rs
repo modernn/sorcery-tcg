@@ -1185,6 +1185,9 @@ impl Game {
             },
         );
 
+        if target_site.is_none() {
+            self.end_floods_on_destroyed_rubble(target_cell);
+        }
         let mut destroyed = vec![(source_cell, source)];
         if !target_protected
             && let Some(target) = target_site

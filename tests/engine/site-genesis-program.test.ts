@@ -61,6 +61,19 @@ test('a site Genesis program is kept in the manifest and loads in Rust', async (
   }
 });
 
+test('empty optional query fields are accepted, as in Rust', async () => {
+  const effect = { ...program.effects[0], recipients: { query: {
+    area: 'location', controller: 'any', excludeSource: false, kind: 'minion', orSubtype: null,
+    relation: null, subtype: null, withoutKeyword: null } } };
+  const manifest = createGameManifest(input({ genesisProgram: { ...program, effects: [effect] } }));
+  const client = await RustSessionClient.start();
+  try {
+    await client.newSession(canonicalJson(manifest));
+  } finally {
+    await client.close();
+  }
+});
+
 test('site Genesis programs refuse everything not settled for a site source', () => {
   const effect = program.effects[0];
   const query = (extra: object) => ({
@@ -80,6 +93,11 @@ test('site Genesis programs refuse everything not settled for a site source', ()
     [{ genesisProgram: query({ relation: 'nearby' }) }, /effects\[0\]/],
     [{ genesisProgram: query({ subtype: 'Undead' }) }, /effects\[0\]/],
     [{ genesisProgram: query({ mystery: 1 }) }, /mystery/],
+    [{ genesisProgram: query({ controller: 'nobody' }) }, /effects\[0\]/],
+    [{ genesisProgram: query({ excludeSource: null }) }, /effects\[0\]/],
+    [{ genesisProgram: query({ withoutKeyword: 'submerge' }) }, /effects\[0\]/],
+    [{ genesisProgram: { ...program, effects: [] } }, /1-64 operations/],
+    [{ genesisProgram: { ...program, selection: { kind: 'site', relation: { measured: 0 } } } }, /1-255/],
     [{ genesisProgram: query({ excludeSource: true }) }, /effects\[0\]/],
   ];
   for (const [site, message] of refused) {
