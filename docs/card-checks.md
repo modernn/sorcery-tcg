@@ -55,6 +55,7 @@ legal play, so each site must connect to its owner's other sites.
 `decline`, `draw` or `end-turn`. `picks` lists everything the player chooses: names of
 cards, a cell such as `C3`, a location such as `C3:underwater`, `zone:atlas`, or
 `direction:north`. North is toward row 4. Picks may be answered in one step or several.
+An optional part of an ability is `{"act":"choose","card":…}` for yes and `{"act":"decline"}` for no.
 
 A step of `when` may also have `refuses`, a list of moves that must not be offered just before that step is taken.
 

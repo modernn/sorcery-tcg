@@ -243,8 +243,8 @@ export class Table {
       case 'activate': return ACTIVATE_KIND.test(kind);
       case 'move': return kind === 'move-and-attack' && record(action.descriptor.to).cell === move.at;
       case 'attack': return kind === 'declare-attack';
-      case 'choose': return !PLAY_KINDS.has(kind) && !ACTIVATE_KIND.test(kind) && !MAIN_KINDS.has(kind);
-      case 'decline': return DECLINE_KIND.test(kind)
+      case 'choose': return action.descriptor.accept !== false && !PLAY_KINDS.has(kind) && !ACTIVATE_KIND.test(kind) && !MAIN_KINDS.has(kind);
+      case 'decline': return DECLINE_KIND.test(kind) || action.descriptor.accept === false
         || (kind === 'choose-ability' && action.descriptor.target === undefined);
       case 'end-turn': return kind === 'end-turn';
       case 'draw': return kind === 'draw';

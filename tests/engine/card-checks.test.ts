@@ -298,6 +298,18 @@ describe('card checks against the engine', () => {
     assert.notEqual(result.status, 'not-checked');
   });
 
+  it('should tell a yes from a no to an optional part', async () => {
+    const card = minion({ genesisProgram: { effects: [{ op: 'may', then: 1 }, { op: 'draw', zone: 'spellbook', count: 1 }] } });
+    const played = { 'subject.zone': { to: 'realm' }, 'subject.at': { to: 'C4' }, 'subject.region': { to: 'surface' } };
+    for (const [answer, drawn] of [[{ act: 'choose', card: 'subject' }, 1], [{ act: 'decline' }, 0]] as const) {
+      const result = await runScenario(client, scene({
+        hand: ['subject'], when: [{ act: 'play', card: 'subject', at: 'C4' }, answer],
+        then: { ...played, ...(drawn === 1 ? { 'north.spellbook': { by: -1 } } : { 'north.hand-spells': { by: -1 } }) },
+      }), card);
+      assert.deepEqual(result.problems.filter((problem) => /north\.|asks|available/u.test(problem)), []);
+    }
+  });
+
   it('should leave cards to draw for a check over several turns', async () => {
     const result = await runScenario(client, scene({
       mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],
