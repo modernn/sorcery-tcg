@@ -216,14 +216,12 @@ export async function playIsolated(
   const stop = ({ north, seed, south }: GameJob, error: string): GameStop =>
     ({ ...classifyStop(error), north, seed, south });
   let outcome: BatchOutcome;
-  let winners: readonly ('north' | 'south' | null)[] = [];
   try {
     outcome = await runBatch(jobs);
     if (outcome.ok) {
       if (!Array.isArray(outcome.reports) || outcome.reports.length !== jobs.length) {
         throw new Error('the engine did not report every game in the batch');
       }
-      winners = outcome.reports.map(checkedWinner);
     }
   } catch (error) {
     // The process or its output is broken, not one game, so splitting would only repeat the failure.
@@ -233,9 +231,14 @@ export async function playIsolated(
     const finished: Finished[] = [];
     const stops: GameStop[] = [];
     for (const [index, job] of jobs.entries()) {
-      const { acceptedActionCount, replayVerified, turnCount } = outcome.reports[index]!;
-      if (replayVerified) finished.push({ acceptedActionCount, job, turnCount, winner: winners[index]! });
-      else stops.push(stop(job, 'the game did not replay identically'));
+      const report = outcome.reports[index]!;
+      try {
+        const winner = checkedWinner(report);
+        if (!report.replayVerified) throw new Error('the game did not replay identically');
+        finished.push({ acceptedActionCount: report.acceptedActionCount, job, turnCount: report.turnCount, winner });
+      } catch (error) {
+        stops.push(stop(job, message(error)));
+      }
     }
     return { batchFailures: [], finished, stops };
   }

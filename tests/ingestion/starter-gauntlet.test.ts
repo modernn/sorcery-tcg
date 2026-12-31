@@ -143,8 +143,10 @@ test('malformed reports are stops, never finished games', async () => {
     { ...report, terminal: { result: 'draw', status: 'finished', winner: 'east' } }, { ...report, turnCount: -1 },
     { ...report, replayVerified: 'true' }, { ...report, terminal: { result: 'draw', status: 'finished', winner: 'north' } },
   ]) {
-    const played = await playIsolated([job], async () => ({ ok: true, reports: [bad as GameReport] }));
-    assert.deepEqual([played.finished, played.stops.length], [[], 1], JSON.stringify(bad));
+    const played = await playIsolated([job, { ...job, seed: 2 }], async () =>
+      ({ ok: true, reports: [bad as GameReport, report] }));
+    assert.deepEqual([played.finished.map(({ job: { seed } }) => seed), played.stops.map(({ seed }) => seed)], [[2], [1]],
+      JSON.stringify(bad));
   }
 });
 
@@ -297,6 +299,17 @@ test('a broken session costs one coverage game, not the campaign', async () => {
   });
   assert.deepEqual(unread.stops.map(({ card, reason }) => [card, reason]), [['site', 'view lost']]);
 
+  let stale = 0;
+  const mixed = await playForCoverage([job(good, 1), job(good, 2)], new Map(), new Map(), (id) => id, async () => {
+    const session = await RustSessionClient.start();
+    const open = session.newSession.bind(session);
+    stale += 1;
+    if (stale === 1) session.newSession = async (text) => ({ ...await open(text), manifestId: `sha256:${'2'.repeat(64)}` });
+    return session;
+  });
+  assert.deepEqual(mixed.stops.map(({ reason, seed }) => [reason, seed]), [['the session opened a different game', 1]]);
+  assert.deepEqual([mixed.finished.map(({ job: { seed } }) => seed), stale], [[2], 2]);
+
   let sessions = 0;
   const dropped = await playForCoverage([job(good, 1), job(good, 2)], new Map(), new Map(), (id) => id, async () => {
     const session = await RustSessionClient.start();
@@ -347,6 +360,8 @@ test('combat choices name the attacker, and controlled turns credit the deck bei
   assert.equal(attributeAction(act({ kind: 'resolve-strike' }), combat, cards, 'defender').cardId, 'attacker');
   assert.equal(attributeAction(act({ kind: 'choose' }), { pendingCombat: null }, cards, 'spell').cardId, 'spell');
   assert.equal(attributeAction(act({ kind: 'discard-card' }), { pendingCombat: null }, cards, 'spell').cardId, 'spell');
+  assert.equal(attributeAction(act({ kind: 'draw-spell' }),
+    { decisionSeat: 'north', players: { north: { avatar: { cardId: 'sorcerer' } } } }, cards, 'spell').cardId, 'sorcerer');
   assert.equal(attributeAction(act({ kind: 'end-turn' }), { pendingCombat: null }, cards, 'spell').cardId, null);
   assert.deepEqual(
     attributeAction(act({ kind: 'cast-magic', cardId: 'spell' }, 'south'), { decisionSeat: 'north' }, cards, null),

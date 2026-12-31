@@ -32,6 +32,7 @@ const PLAY_EVENTS = new Set([
   'artifact-conjured', 'aura-conjured', 'magic-cast', 'minion-summoned', 'site-played',
 ]);
 /** Decisions that name no card and do not continue anyone's effect. */
+const AVATAR_KINDS = new Set(['draw-site', 'draw-spell']);
 const TURN_KINDS = new Set([
   'draw', 'draw-site', 'draw-spell', 'end-turn', 'mulligan', 'replace-rubble-with-top-atlas-site',
 ]);
@@ -141,12 +142,14 @@ export function attributeAction(
   // An unnamed choice belongs to the attacker during combat, otherwise to the card used just before it.
   const attacker = record(record(view.pendingCombat).attacker).instanceId;
   const continued = typeof attacker === 'string' ? cardByInstance.get(attacker) ?? null : lastCard;
-  return {
-    cardId: named ?? (TURN_KINDS.has(String(action.descriptor.kind)) ? null : continued),
-    // On a controlled turn the controller acts, but the cards belong to the seat being played.
-    deckSeat: view.decisionSeat === 'north' || view.decisionSeat === 'south' ? view.decisionSeat : action.seat,
-    named,
-  };
+  // On a controlled turn the controller acts, but the cards belong to the seat being played.
+  const deckSeat = view.decisionSeat === 'north' || view.decisionSeat === 'south' ? view.decisionSeat : action.seat;
+  const kind = String(action.descriptor.kind);
+  // Drawing in the main phase is an ability of the Avatar, although the action does not say so.
+  const avatar = record(record(record(view.players)[deckSeat]).avatar).cardId;
+  const unnamed = AVATAR_KINDS.has(kind) && typeof avatar === 'string' ? avatar
+    : TURN_KINDS.has(kind) ? null : continued;
+  return { cardId: named ?? unnamed, deckSeat, named };
 }
 
 /** The winner of a finished game, or null for a draw. Any other shape is refused, not guessed at. */
@@ -168,7 +171,9 @@ export async function playCoverageGame(
   tallies: CoverageTallies,
   maxActions: number,
 ): Promise<CoverageGame> {
-  await client.newSession(canonicalJson(manifest as unknown as JsonValue));
+  const { manifestId } = await client.newSession(canonicalJson(manifest as unknown as JsonValue));
+  // A session left on another game would hand its result to this one.
+  if (manifestId !== manifest.manifestId) throw new Error('the session opened a different game');
   const random = generator(manifest.seed);
   const cardByInstance = new Map<string, string>();
   let accepted = 0;
@@ -199,7 +204,6 @@ export async function playCoverageGame(
       card = recordPlays(step.receipt, tallies) ?? cardId;
       const kind = String(action.descriptor.kind);
       add(tallies.chosen, named ?? '', kind);
-      // On a controlled turn the controller acts, but the cards are the decision seat's.
       if (named !== null) add(tallies[deckSeat], named, kind);
     }
   } catch (error) {
