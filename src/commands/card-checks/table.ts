@@ -68,7 +68,7 @@ function plannedDraws(when: Scenario['when']): Record<Seat, Record<'zone:atlas' 
 }
 
 export function scenarioManifest(
-  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject' | 'when'>,
+  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject' | 'top' | 'when'>,
   subject: Json | undefined,
   tokens: Readonly<Record<string, Json>>,
   seed = 1,
@@ -82,7 +82,7 @@ export function scenarioManifest(
     cards[name] = { ...unlisted[String(definition.cardType)], ...definition as Json };
   }
   // A card that is nowhere on the board is in no deck, and the engine takes no unused cards.
-  const absent = ![...scenario.realm.map(({ name }) => name), ...scenario.hand, ...Object.values(scenario.avatars)].includes(scenario.subject);
+  const absent = ![...scenario.realm.map(({ name }) => name), ...scenario.hand, ...scenario.top.atlas, ...scenario.top.spellbook, ...Object.values(scenario.avatars)].includes(scenario.subject);
   if (scenario.subject !== undefined && !absent) {
     if (subject === undefined) throw new SetupError('the card under test has no engine data');
     cards[scenario.subject] = subject;
@@ -97,7 +97,7 @@ export function scenarioManifest(
     const avatar = scenario.avatars[seat] ?? `${seat}-avatar`;
     if (cards[avatar] === undefined) cards[avatar] = PLAIN_AVATAR;
     const mine = [...scenario.realm.filter((entry) => entry.seat === seat).map(({ name }) => name),
-      ...(seat === 'north' ? scenario.hand : [])];
+      ...(seat === 'north' ? [...scenario.hand, ...scenario.top.atlas, ...scenario.top.spellbook] : [])];
     const atlas = mine.filter(isSite);
     const spells = mine.filter((name) => !isSite(name));
     if (seat === 'north') {
@@ -194,6 +194,10 @@ export class Table {
     this.arrives = subject.cardType === 'minion' && subject.genesisProgram !== undefined;
     this.rich = richSites(this.scenario, record(manifest.cards));
     this.needsElements = Object.values(blankAffinity(this.scenario, record(manifest.cards))).some((count) => count > 0);
+    // Nothing seen in an earlier shuffle is about this one.
+    for (const known of [this.names, this.siteCells, this.banished]) known.clear();
+    this.changes.length = 0;
+    this.mover = undefined;
     await this.client.newSession(canonicalJson(manifest));
     this.learn(await this.state());
   }
@@ -509,7 +513,7 @@ export class Table {
 
   /** Reaches the starting board through legal play only, then waits a full round so everything is ready. */
   async setUp(): Promise<void> {
-    const { realm, hand, mana, subject, when } = this.scenario;
+    const { realm, hand, mana, subject, top, when } = this.scenario;
     // A card tested at the end of the turn comes in last. Waiting a round would set it off during setup.
     // A site can't wait: the rest of the board is built on it.
     const last = !this.subjectIsSite && when[0]?.act === 'end-turn' && realm.some(({ name, seat }) => name === subject && seat === 'north')
@@ -520,6 +524,7 @@ export class Table {
     const waiting = new Map(realm.map((entry) => [entry.name, entry]));
     let turns = 0;
     let busy = true;
+    let unhurt: string | undefined;
     const opening = await this.state();
     const homeless = new Set<string>();
     for (const [seat, home] of [['north', 'C4'], ['south', 'C1']] as const) {
@@ -565,9 +570,19 @@ export class Table {
       if (!kinds.has('end-turn') && !kinds.has('play-site')) {
         // One issued action is not a choice, for example a trigger with nothing to affect.
         if (actions.length === 1) { await this.take(first); continue; }
+        // The card under test may have to pick someone as it enters. An avatar can lose life and still be as it was.
+        const spared = this.arrives ? this.avatarPick(actions) : undefined;
+        if (spared) {
+          unhurt ??= await this.avatarsApartFromLife();
+          await this.take(spared);
+          continue;
+        }
         throw new SetupError(`unexpected choice while setting up: ${[...kinds].join(', ')}`);
       }
       const held = [...names(record(player.hand).spellbook), ...names(record(player.hand).atlas)];
+      if (seat === 'north' && [...top.atlas, ...top.spellbook].some((name) => held.includes(name))) {
+        throw new OpeningHandError('a card that has to be next in a deck was drawn already');
+      }
       const rubble = new Set<string>(seat === 'north' ? this.scenario.rubble : []);
       const unbroken = [...rubble].filter((at) => record(record(record(state.realm).sites)[at]).rubble !== true);
       const mine = Object.entries(record(record(state.realm).sites))
@@ -580,6 +595,10 @@ export class Table {
       const placed = mine.length === mana && richPlaced === Math.min(richTotal, mana) && hand.every((name) => held.includes(name)) && unbroken.length === 0;
       const ready = waiting.size === 0 && placed && (rested || last !== undefined);
       if (seat === 'north' && ready && (!busy || last !== undefined)) {
+        const north = record(record(state.players).north);
+        for (const deck of ['atlas', 'spellbook'] as const) {
+          if (top[deck].some((name, index) => names(north[deck])[index] !== name)) throw new SetupError(`${top[deck].join()} is not the next card of the ${deck}`);
+        }
         // Someone who can't draw loses, which would end the check for a reason of its own.
         const draws = plannedDraws(when);
         const left = (['north', 'south'] as const).flatMap((one) => {
@@ -588,6 +607,7 @@ export class Table {
         });
         // Cards draw too, often without a pick, so some are left on top of the draws the check names.
         if (left.some((count) => count < SPARE_CARDS)) throw new SetupError('too few cards were left to draw');
+        if (unhurt !== undefined && unhurt !== await this.avatarsApartFromLife()) throw new SetupError('entering left an avatar changed');
         return;
       }
       if (seat === 'north') busy = false;
@@ -623,6 +643,29 @@ export class Table {
       turns += 1;
     }
     throw new SetupError(`the starting board was not reached: waiting for ${[...waiting.keys()].join(', ') || 'mana or hand'}`);
+  }
+
+  /** The pick of an avatar and nobody else, the opposing one if it can be. */
+  private avatarPick(actions: readonly RustLegalAction[]): RustLegalAction | undefined {
+    for (const seat of ['south', 'north'] as const) {
+      const avatar = this.scenario.avatars[seat] ?? `${seat}-avatar`;
+      const only = actions.find((action) => {
+        const units = [...this.picks(action)].filter((pick) => this.entities.has(pick));
+        return units.length === 1 && units[0] === avatar;
+      });
+      if (only) return only;
+    }
+    return undefined;
+  }
+
+  /** Both avatars as a check sees them, without their life. Too little life would be a change as well. */
+  private async avatarsApartFromLife(): Promise<string> {
+    const seen = await this.observe();
+    return canonicalJson((['north', 'south'] as const).map((seat) => {
+      const name = `${this.scenario.avatars[seat] ?? `${seat}-avatar`}.`;
+      return [seen[`${seat}.at-deaths-door`]!, Number(seen[`${seat}.life`]) > 5, Object.fromEntries(Object.entries(seen).filter(([key]) =>
+        key.startsWith(name) && key !== `${name}tapped`))];
+    }));
   }
 
   /** The next step of turning a cell into rubble: destroy the site there, or play a blank one.

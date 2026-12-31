@@ -393,6 +393,12 @@ const older: readonly (readonly [Row, Json])[] = [
   minion('sleeper', disabledUntil('damaged'), { genesisDisableSelfUntilDamaged: true }),
   minion('free shot', { kind: 'activated', limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: you }, effects: [shot(2)] },
     { activatedProgram: { limit: 'once-per-turn', program: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 2 }] } } }),
+  [row('dropper', 'minion', [
+    { kind: 'static', effects: [{ op: 'allow', act: 'summon', at: [{ term: 'site' }] }, { op: 'cantBe', act: 'damaged', by: [{ term: 'magic' }] }] },
+  ], { keywords: [{ keyword: 'ranged' }] }), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, preventsDamageFrom: 'magic', ranged: true,
+    subtypes: ['Beast', 'Mortal'], summonToAnySite: true, thresholds: fire,
+  }],
   [row('two schools', 'minion', [], { keywords: [{ keyword: 'spellcaster', e: 'air/fire' }] }), {
     attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, spellcaster: true,
     spellcasterElements: ['fire', 'air'], subtypes: ['Beast', 'Mortal'], thresholds: fire,
@@ -535,6 +541,13 @@ void describe('converting checked translations to engine data', () => {
       assert.match(result.reasons.join('\n'), reason);
     });
   }
+
+  void it('reads past where a blank defense was found, and nothing else beside the numbers', () => {
+    const plain = row('x', 'minion', []);
+    const noted = (key: string): Row => ({ ...plain, stats: { ...plain.stats, [key]: 'printed card' } });
+    assert.deepEqual(convertCard(noted('defenseFrom')), convertCard(plain));
+    assert.equal(convertCard(noted('speed')).status, 'refused');
+  });
 
   void it('names every missing part, not only the first', () => {
     const result = convertCard(row('x', 'magic', [

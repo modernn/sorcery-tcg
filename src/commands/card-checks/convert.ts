@@ -10,8 +10,8 @@ export type Conversion = Readonly<{ card: string }> & (
   | Readonly<{ status: 'refused'; reasons: readonly string[] }>
 );
 
-/** `defenseInferred` says where a defense was read, not what it is. */
-const STATS = new Set(['attack', 'cost', 'defense', 'defenseInferred', 'elements', 'life', 'rarity', 'subtypes', 'threshold']);
+/** `defenseInferred` and `defenseFrom` say where a defense was read, not what it is. */
+const STATS = new Set(['attack', 'cost', 'defense', 'defenseFrom', 'defenseInferred', 'elements', 'life', 'rarity', 'subtypes', 'threshold']);
 const ELEMENTS = ['earth', 'fire', 'water', 'air'];
 const NONE = { air: 0, earth: 0, fire: 0, water: 0 };
 
@@ -468,6 +468,8 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
     else if (card.type === 'aura' && is({ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'affected' }, { term: 'site' }] }, effect)) {
       facts.affectedSitesAreFlooded = true;
     }
+    else if (card.type === 'minion' && is({ op: 'allow', act: 'summon', at: [{ term: 'site' }] }, effect)) facts.summonToAnySite = true;
+    else if (card.type === 'minion' && is({ op: 'cantBe', act: 'damaged', by: [{ term: 'magic' }] }, effect)) facts.preventsDamageFrom = 'magic';
     else if (card.type === 'minion' && is({ op: 'connectEdges', edge: 'topBottom', movers: self }, effect)) facts.connectsTopBottom = true;
     else return no(`"${label(effect)}" all the time`);
   }
@@ -642,7 +644,7 @@ function whole(card: VerifiedCard): Json | undefined {
     && abilities.every((ability) => card.abilities.some((own) => is(ability, own))))?.facts;
 }
 
-const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
+const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal', 'ranged', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
 
 function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   const found: Record<string, JsonValue> = {};
@@ -730,8 +732,8 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   return { [place!]: place === 'activatedProgram' ? { ...activation(card, shell), program } : program };
 }
 
-/** `mainCopies` and `defenseFrom` say how many the decks play and where a blank number was read. Neither is about the rules. */
-const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'defenseFrom', 'keywords', 'mainCopies', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
+/** `mainCopies` says how many the decks play, which is not about the rules. */
+const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'keywords', 'mainCopies', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
 
 /** What a person found a card's note to say: something the converter acts on, or nothing that its abilities don't say. */
 export type NoteMeaning = 'nothing-more' | 'squares-at-once';

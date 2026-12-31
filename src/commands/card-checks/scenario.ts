@@ -41,6 +41,8 @@ export const scenarioSchema = z.strictObject({
   affinity: z.partialRecord(element, z.number().int().min(0).max(12)).default({}),
   realm: z.array(z.strictObject({ name: alias, seat, at: cell })).default([]),
   hand: z.array(alias).default([]),
+  /** The next card of north's own decks when the check starts, so that a draw can be named. */
+  top: z.strictObject({ atlas: z.array(alias).max(1).default([]), spellbook: z.array(alias).max(1).default([]) }).default({ atlas: [], spellbook: [] }),
   /** Cells that must stay without a site, for example where the played site goes. */
   clear: z.array(cell).default([]),
   /** Cells with Rubble on them. Each must be beside a site that north has. */
@@ -50,15 +52,20 @@ export const scenarioSchema = z.strictObject({
   when: z.array(stepSchema).default([]),
   /** Every observed change must be listed here; an unlisted change fails the check. */
   then: z.record(z.string(), expectationSchema).default({}),
+  /** For something random: every result it may have, each on top of `then`. No other may happen, and each must be seen. */
+  oneOf: z.array(z.record(z.string(), expectationSchema)).min(2).max(8).optional(),
 }).superRefine((value, context) => {
   const known = new Set([...Object.keys(value.cards), ...(value.subject === undefined ? [] : [value.subject])]);
-  const placed = [...value.realm.map(({ name }) => name), ...value.hand];
+  const placed = [...value.realm.map(({ name }) => name), ...value.hand, ...value.top.atlas, ...value.top.spellbook];
   const issue = (message: string): void => { context.addIssue({ code: 'custom', message }); };
   for (const name of [...placed, ...Object.values(value.avatars).filter((item) => item !== undefined)]) if (!known.has(name)) issue(`unknown entity ${name}`);
   if (new Set(placed).size !== placed.length) issue('each entity is one card and can be placed once');
+  const results = (value.oneOf ?? []).map((result) => JSON.stringify(Object.entries(result).sort(([a], [b]) => a < b ? -1 : 1)));
+  if (new Set(results).size !== results.length) issue('two results of "oneOf" are the same');
+  if (value.oneOf?.some((result) => Object.keys(result).some((path) => path in value.then))) issue('"then" and "oneOf" both give one change');
   if (value.offers.length + value.refuses.length + value.when.length === 0) issue('a scenario must check something');
-  if (value.when.length > 0 && Object.keys(value.then).length === 0) issue('a play needs an expected result');
-  if (value.when.length === 0 && Object.keys(value.then).length > 0) issue('an expected result needs a play');
+  if (value.when.length > 0 && Object.keys(value.then).length === 0 && value.oneOf === undefined) issue('a play needs an expected result');
+  if (value.when.length === 0 && (Object.keys(value.then).length > 0 || value.oneOf !== undefined)) issue('an expected result needs a play');
 });
 
 export type Move = z.output<typeof moveSchema>;

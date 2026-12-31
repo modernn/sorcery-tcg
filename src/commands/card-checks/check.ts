@@ -16,6 +16,8 @@ type Json = Readonly<Record<string, JsonValue>>;
 /** Full attempts at a board, and quick looks at an opening hand. */
 const MAX_ATTEMPTS = 60;
 const MAX_SHUFFLES = 400;
+/** Tries at something random, before a result that never came up counts as one that can't. */
+const MAX_RANDOM_RUNS = 60;
 const UNSUPPORTED = /not yet supported|unsupported/u;
 
 const show = (value: JsonValue | undefined): string => value === undefined ? 'absent' : JSON.stringify(value);
@@ -53,6 +55,41 @@ export function compare(
   return problems;
 }
 
+/** Plays the check once from a board that stands, and says which of the allowed results it had. */
+async function play(
+  client: RustSessionClient, table: Table, scenario: Scenario, before: Observation,
+): Promise<Readonly<{ matched: number; problems: readonly string[] }>> {
+  const problems: string[] = [];
+  for (const move of scenario.offers) {
+    if (await table.route(move) === null) problems.push(`should be offered but is not: ${JSON.stringify(move)}`);
+  }
+  for (const move of scenario.refuses) {
+    if (await table.route(move) !== null) problems.push(`should be refused but is offered: ${JSON.stringify(move)}`);
+  }
+  if (scenario.when.length === 0) return { matched: 0, problems };
+  for (const [index, { refuses, ...move }] of scenario.when.entries()) {
+    for (const other of refuses ?? []) {
+      if (await table.route(other) !== null) problems.push(`should be refused before ${JSON.stringify(move)} but is offered: ${JSON.stringify(other)}`);
+    }
+    if (await table.route(move) === null) return { matched: 0, problems: [...problems, `the play is not available: ${JSON.stringify(move)}`] };
+    await table.perform(move);
+    await table.settle(scenario.when[index + 1]);
+  }
+  const pending = await table.pendingChoice();
+  if (pending !== null) problems.push(`the engine asks for a choice nothing predicts: ${pending}`);
+  const after = await table.observe();
+  const differences = (scenario.oneOf ?? [{}]).map((result) => compare(before, after, { ...scenario.then, ...result }));
+  // When none fits, the closest one says the most about what went wrong.
+  const least = Math.min(...differences.map(({ length }) => length));
+  const matched = differences.findIndex(({ length }) => length === least);
+  for (const problem of differences[matched]!) {
+    const causes = table.causes(problem.slice(0, problem.indexOf(': ')));
+    problems.push(causes.length === 0 ? problem : `${problem}. Changed by: ${causes.join('; ')}`);
+  }
+  if (!await client.verifyReplay()) problems.push('the check did not replay identically');
+  return { matched, problems };
+}
+
 export async function runScenario(
   client: RustSessionClient,
   scenario: Scenario,
@@ -70,58 +107,49 @@ export async function runScenario(
     const named = scenario.realm.filter(({ name, seat }) => seat === 'north'
       && (name === scenario.subject ? subject?.cardType : scenario.cards[name]?.cardType) === 'site');
     if (named.length > scenario.mana) return finish('not-checked', ['the board names more sites than its mana allows']);
-    // Another shuffle often reaches a board that the first one could not.
-    const stopped = new Map<string, number>();
-    let attempts = 0;
-    for (let seed = 1; ; seed += 1) {
-      try {
-        await table.open(scenarioManifest(scenario, subject, tokens, seed));
-        await table.setUp();
-        break;
-      } catch (error) {
-        if (!(error instanceof SetupError)) throw error;
-        stopped.set(error.message, (stopped.get(error.message) ?? 0) + 1);
-        if (!(error instanceof OpeningHandError)) attempts += 1;
-        if (attempts >= MAX_ATTEMPTS || seed >= MAX_SHUFFLES) {
-          return finish('not-checked', [...stopped].map(([reason, count]) => `${count} of ${seed} shuffles: ${reason}`));
+    let seed = 0;
+    /** Another shuffle often reaches a board that the first one could not. */
+    const reach = async (): Promise<readonly string[] | undefined> => {
+      const stopped = new Map<string, number>();
+      let attempts = 0;
+      for (let shuffles = 1; ; shuffles += 1) {
+        seed += 1;
+        try {
+          await table.open(scenarioManifest(scenario, subject, tokens, seed));
+          await table.setUp();
+          return undefined;
+        } catch (error) {
+          if (!(error instanceof SetupError)) throw error;
+          stopped.set(error.message, (stopped.get(error.message) ?? 0) + 1);
+          if (!(error instanceof OpeningHandError)) attempts += 1;
+          if (attempts >= MAX_ATTEMPTS || shuffles >= MAX_SHUFFLES) {
+            return [...stopped].map(([reason, count]) => `${count} of ${shuffles} shuffles: ${reason}`);
+          }
         }
       }
-    }
-    const observed = await table.observe();
-    // A card tested at the end of the turn comes in that turn and is paid for then. That mana would be lost as the turn
-    // ends anyway, so the board counts as having all of it.
-    const before = table.paidLate ? { ...observed, 'north.mana': scenario.mana } : observed;
-    const misplaced = scenario.realm.filter(({ name, at }) => before[`${name}.at`] !== at).map(({ name }) => name);
-    if (misplaced.length > 0) return finish('not-checked', [`starting board is wrong for ${misplaced.join(', ')}`]);
-    settingUp = false;
-
-    const problems: string[] = [];
-    for (const move of scenario.offers) {
-      if (await table.route(move) === null) problems.push(`should be offered but is not: ${JSON.stringify(move)}`);
-    }
-    for (const move of scenario.refuses) {
-      if (await table.route(move) !== null) problems.push(`should be refused but is offered: ${JSON.stringify(move)}`);
-    }
-    if (scenario.when.length > 0) {
-      for (const [index, { refuses, ...move }] of scenario.when.entries()) {
-        for (const other of refuses ?? []) {
-          if (await table.route(other) !== null) problems.push(`should be refused before ${JSON.stringify(move)} but is offered: ${JSON.stringify(other)}`);
-        }
-        if (await table.route(move) === null) {
-          return finish('fail', [...problems, `the play is not available: ${JSON.stringify(move)}`]);
-        }
-        await table.perform(move);
-        await table.settle(scenario.when[index + 1]);
+    };
+    const results = scenario.oneOf ?? [{}];
+    const seen = new Set<number>();
+    for (let run = 1; seen.size < results.length; run += 1) {
+      if (run > MAX_RANDOM_RUNS) {
+        const never = results.filter((_, index) => !seen.has(index)).map((result) => JSON.stringify(result));
+        return finish('fail', [`never happened in ${MAX_RANDOM_RUNS} tries: ${never.join('; ')}`]);
       }
-      const pending = await table.pendingChoice();
-      if (pending !== null) problems.push(`the engine asks for a choice nothing predicts: ${pending}`);
-      for (const problem of compare(before, await table.observe(), scenario.then)) {
-        const causes = table.causes(problem.slice(0, problem.indexOf(': ')));
-        problems.push(causes.length === 0 ? problem : `${problem}. Changed by: ${causes.join('; ')}`);
-      }
-      if (!await client.verifyReplay()) problems.push('the check did not replay identically');
+      settingUp = true;
+      const unreached = await reach();
+      if (unreached) return finish('not-checked', unreached);
+      const observed = await table.observe();
+      // A card tested at the end of the turn comes in that turn and is paid for then. That mana would be lost as the turn
+      // ends anyway, so the board counts as having all of it.
+      const before = table.paidLate ? { ...observed, 'north.mana': scenario.mana } : observed;
+      const misplaced = scenario.realm.filter(({ name, at }) => before[`${name}.at`] !== at).map(({ name }) => name);
+      if (misplaced.length > 0) return finish('not-checked', [`starting board is wrong for ${misplaced.join(', ')}`]);
+      settingUp = false;
+      const { matched, problems } = await play(client, table, scenario, before);
+      if (problems.length > 0) return finish('fail', problems);
+      seen.add(matched);
     }
-    return finish(problems.length === 0 ? 'pass' : 'fail', problems);
+    return finish('pass');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const unsupported = UNSUPPORTED.test(message)

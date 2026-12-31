@@ -97,6 +97,11 @@ bystanders that must not be affected.
 `"without": ["stealth"]`, naming other keywords the card must have or must not have. `scenes` is a list of
 `{"variant", "mana", "cards", "realm", "hand", "offers", "refuses", "when", "then", …}`.
 
+Two more fields help with what isn't known beforehand. `"top": {"atlas": ["name"]}` (or `spellbook`, one card
+each) makes a named card the next one that north draws. `"oneOf": [{…}, {…}]` lists every result that something
+random may have, each on top of `then`. The check is repeated with other shuffles. It passes when nothing else
+happens and every listed result has come up.
+
 A generated check joins one entry with every effect of the ability. Changes to the same
 number are added. Anything else that two parts both change is reported as a gap.
 
