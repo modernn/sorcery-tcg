@@ -4,6 +4,7 @@ import { canonicalJson } from '../../src/authority/canonical-json.ts';
 import { RustSessionClient } from '../../src/engine/rust-engine.ts';
 import {
   createGameManifest,
+  validateCardDefinition,
   type GameCardDefinition,
   type GameDeckSpec,
   type GameManifestInput,
@@ -182,4 +183,21 @@ test('a weaker target, a teleport to the source and a may load only where Rust a
   assert.throws(() => elsewhere({ ...minion, deathriteProgram: draw }), RangeError);
   assert.throws(() => elsewhere({ cardType: 'magic', effectProgram: draw }), RangeError);
   assert.throws(() => elsewhere({ cardType: 'magic', effectProgram: { effects: [strike], selection } }), RangeError);
+});
+
+test('a target can be another unit, for a source in the realm only', () => {
+  const effects = [{ op: 'damage', amount: 1, recipients: 'target' }];
+  const load = (selection: object) => createGameManifest(input(
+    { effects, selection } as unknown as Parameters<typeof input>[0],
+  ));
+  const unit = { kind: 'unit', relation: 'nearby' };
+  load({ ...unit, excludeSource: true });
+  assert.throws(() => load({ ...unit, excludeSource: 'yes' }), RangeError);
+  assert.throws(() => load({ ...unit, excludeSource: null }), RangeError);
+  const base = { manaCost: 0, thresholds: { air: 0, earth: 0, fire: 0, water: 0 } };
+  const magic = (excludeSource: boolean) => validateCardDefinition({
+    ...base, cardType: 'magic', effectProgram: { effects, selection: { ...unit, excludeSource } },
+  } as unknown as GameCardDefinition, 'fixture');
+  magic(false);
+  assert.throws(() => magic(true), /excludeSource/);
 });
