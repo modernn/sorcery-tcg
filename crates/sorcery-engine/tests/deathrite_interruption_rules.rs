@@ -727,7 +727,7 @@ fn token_that_cannot_survive_joins_the_same_death_chain() {
                     "minion-banished",
                 ],
             );
-            assert!(units(session, "token").is_empty());
+            assert_eq!(units(session, "token").len(), 0);
             assert_settled(session);
             checkpoint(session);
             Some(())
@@ -821,7 +821,7 @@ fn large_source_chooses_where_the_token_enters() {
                     &events,
                     &["minion-summoned", "minion-banished", "minion-died"],
                 );
-                assert!(units(session, "token").is_empty());
+                assert_eq!(units(session, "token").len(), 0);
             } else {
                 assert_eq!(
                     units(session, "token")[0]["location"],
