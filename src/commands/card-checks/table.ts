@@ -520,6 +520,7 @@ export class Table {
     const waiting = new Map(realm.map((entry) => [entry.name, entry]));
     let turns = 0;
     let busy = true;
+    let unhurt: string | undefined;
     const opening = await this.state();
     const homeless = new Set<string>();
     for (const [seat, home] of [['north', 'C4'], ['south', 'C1']] as const) {
@@ -565,6 +566,13 @@ export class Table {
       if (!kinds.has('end-turn') && !kinds.has('play-site')) {
         // One issued action is not a choice, for example a trigger with nothing to affect.
         if (actions.length === 1) { await this.take(first); continue; }
+        // The card under test may have to pick someone as it enters. An avatar can lose life and still be as it was.
+        const spared = this.arrives ? this.avatarPick(actions) : undefined;
+        if (spared) {
+          unhurt ??= await this.avatarsApartFromLife();
+          await this.take(spared);
+          continue;
+        }
         throw new SetupError(`unexpected choice while setting up: ${[...kinds].join(', ')}`);
       }
       const held = [...names(record(player.hand).spellbook), ...names(record(player.hand).atlas)];
@@ -588,6 +596,7 @@ export class Table {
         });
         // Cards draw too, often without a pick, so some are left on top of the draws the check names.
         if (left.some((count) => count < SPARE_CARDS)) throw new SetupError('too few cards were left to draw');
+        if (unhurt !== undefined && unhurt !== await this.avatarsApartFromLife()) throw new SetupError('entering left an avatar changed');
         return;
       }
       if (seat === 'north') busy = false;
@@ -623,6 +632,29 @@ export class Table {
       turns += 1;
     }
     throw new SetupError(`the starting board was not reached: waiting for ${[...waiting.keys()].join(', ') || 'mana or hand'}`);
+  }
+
+  /** The pick of an avatar and nobody else, the opposing one if it can be. */
+  private avatarPick(actions: readonly RustLegalAction[]): RustLegalAction | undefined {
+    for (const seat of ['south', 'north'] as const) {
+      const avatar = this.scenario.avatars[seat] ?? `${seat}-avatar`;
+      const only = actions.find((action) => {
+        const units = [...this.picks(action)].filter((pick) => this.entities.has(pick));
+        return units.length === 1 && units[0] === avatar;
+      });
+      if (only) return only;
+    }
+    return undefined;
+  }
+
+  /** Both avatars as a check sees them, without their life. Too little life would be a change as well. */
+  private async avatarsApartFromLife(): Promise<string> {
+    const seen = await this.observe();
+    return canonicalJson((['north', 'south'] as const).map((seat) => {
+      const name = `${this.scenario.avatars[seat] ?? `${seat}-avatar`}.`;
+      return [seen[`${seat}.at-deaths-door`]!, Number(seen[`${seat}.life`]) > 5, Object.fromEntries(Object.entries(seen).filter(([key]) =>
+        key.startsWith(name) && key !== `${name}tapped`))];
+    }));
   }
 
   /** The next step of turning a cell into rubble: destroy the site there, or play a blank one.

@@ -338,6 +338,21 @@ describe('card checks against the engine', () => {
     assert.deepEqual([result.status, result.problems], ['pass', []]);
   });
 
+  it('should start with a card in play that hits someone as it enters, whoever is there', async () => {
+    const hits = (damage: number): Json => minion({ defense: 5, genesisProgram: {
+      selection: { kind: 'unit', relation: 'nearby' }, effects: [{ op: 'damage', amount: damage, recipients: 'target' }],
+    } });
+    const board = scene({
+      mana: 3, cards: { foe: minion() }, realm: [{ name: 'foe', seat: 'south', at: 'C1' }, { name: 'subject', seat: 'north', at: 'C3' }],
+      hand: [], when: [{ act: 'move', card: 'subject', at: 'C4' }], then: { 'subject.at': { to: 'C4' }, 'subject.tapped': { to: true } },
+    });
+    const result = await runScenario(client, board, hits(3));
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+    const deadly = await runScenario(client, board, hits(17));
+    assert.equal(deadly.status, 'not-checked');
+    assert.match(deadly.problems.join(), /entering left an avatar changed/u);
+  });
+
   it('should leave cards to draw for a check over several turns', async () => {
     const result = await runScenario(client, scene({
       mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],
