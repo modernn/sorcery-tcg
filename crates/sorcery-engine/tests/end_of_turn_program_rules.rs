@@ -633,6 +633,39 @@ fn token_without_an_end_of_turn_trigger_may_come_and_go() {
 }
 
 #[test]
+fn late_program_counts_only_while_it_has_a_legal_target() {
+    for (kind, usable) in [("avatar", false), ("minion", true)] {
+        let mut token = minion(&json!({"burrowing":true, "token":true}));
+        token[PROGRAM] = json!({
+            "selection":{"kind":"unit","unitKind":kind,"relation":"nearby"},
+            "effects":[draw_spell()]
+        });
+        let mut maker = programmed(&json!([make_token()]));
+        maker["burrowing"] = json!(true);
+        maker["mustBeCastBurrowed"] = json!(true);
+        let mut session = opened(
+            &["maker", "plain", "plain"],
+            &json!({"maker": maker, "token": token}),
+        );
+        summon(&mut session, "maker");
+        if usable {
+            unsupported(
+                &mut session,
+                |d| d["kind"] == "end-turn",
+                "gained during the end phase",
+            );
+        } else {
+            let receipt = end_turn(&mut session);
+            let summoned = position(&receipt, "minion-summoned");
+            assert_eq!(receipt.events[summoned].payload["region"], "underground");
+            assert!(summoned < position(&receipt, "turn-ended"));
+            assert!(!types(&receipt).contains(&"spell-drawn"));
+            checkpoint(&mut session);
+        }
+    }
+}
+
+#[test]
 fn uncompiled_artifact_trigger_beside_a_program_fails_closed() {
     let zero = json!({"air":0,"earth":0,"fire":0,"water":0});
     for fact in [

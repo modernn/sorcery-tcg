@@ -204,7 +204,7 @@ impl Game {
     }
 
     /// The rules do not say whether a source that arrives or regains its ability during the end
-    /// phase still triggers in it.
+    /// phase still triggers in it. One that has no legal target could not trigger either way.
     ///
     /// Runs wherever such a source can appear and before anything can remove or suppress it, so
     /// one that is gone again by the end of the phase is still reported.
@@ -213,10 +213,9 @@ impl Game {
             return Ok(());
         };
         let seat = self.position.active_seat;
-        if self
-            .end_turn_program_sources(seat)
-            .iter()
-            .any(|(_, reference)| !programs.sources.contains(reference))
+        let mut late = self.end_turn_program_sources(seat);
+        late.retain(|(_, reference)| !programs.sources.contains(reference));
+        if !self.end_turn_program_triggers(seat, &late)?.is_empty()
             // An authored batch starts only when no uncompiled trigger is due.
             || (programs.batched && self.has_uncompiled_end_turn_trigger(seat)?)
         {
