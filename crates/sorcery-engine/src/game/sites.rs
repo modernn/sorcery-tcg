@@ -434,6 +434,7 @@ impl Game {
                 .as_deref()
                 .ok_or(GameError::IllegalAction)?;
             if self.site_facts_abilities_lost(cell, &facts)
+                || !self.can_pay_played_site_token(seat, cell, played_card_id, &facts)
                 || !self.token_may_enter_played_site(seat, token_card_id, cell, &facts)?
             {
                 return Err(GameError::IllegalAction);
@@ -491,14 +492,13 @@ impl Game {
         let replacing_rubble_with_water =
             self.position.rubble[cell.index()].is_some() && facts.elements.contains(Element::Water);
         let player = &mut self.position.players[player_index];
-        let ordinary_mana = player.mana.checked_add(1).ok_or(GameError::IllegalAction)?;
+        player.gain_mana(1)?;
         let card = player.hand_atlas.remove(hand_index);
         let replaced_rubble = self.position.rubble[cell.index()].take();
         if extra_site_play.is_none() {
             player.avatar.tapped = true;
         }
         player.domain_established = true;
-        player.mana = ordinary_mana;
         let mut card = card;
         card.enter_realm()?;
         self.position.sites[cell.index()] = Some(SitePosition {
@@ -633,10 +633,11 @@ impl Game {
             None
         };
         let player_index = seat_index(seat);
-        self.position.players[player_index].mana = self.position.players[player_index]
+        let player = &mut self.position.players[player_index];
+        player.gain_mana(u16::from(genesis_gain_mana.unwrap_or(0)))?;
+        player.mana = player
             .mana
-            .checked_add(u16::from(genesis_gain_mana.unwrap_or(0)))
-            .and_then(|mana| mana.checked_sub(u16::from(paid_token)))
+            .checked_sub(u16::from(paid_token))
             .ok_or(GameError::IllegalAction)?;
         if !abilities_lost && facts.genesis_heal_nearby_avatars {
             for healed_seat in [Seat::North, Seat::South] {
@@ -884,7 +885,7 @@ impl Game {
         if facts.occupies_square_area_two && occupied_cells.is_none() {
             return Err(GameError::IllegalAction);
         }
-        Ok(UnitPosition {
+        Ok(self.without_silenced_entry_marks(UnitPosition {
             card,
             carried_lance_count: facts.lance_count.unwrap_or(0),
             controller: owner,
@@ -905,7 +906,7 @@ impl Game {
             tapped: false,
             temporary_modifiers: TemporaryModifiers::new(),
             warded: matches!(facts.damage_prevention, Some(DamagePrevention::Ward)),
-        })
+        }))
     }
 
     /// Places a token minion and resolves its printed Genesis, including optional damage choices.
@@ -1023,14 +1024,13 @@ impl Game {
         let (genesis_gain_mana, genesis_spell_draw_count) =
             self.site_genesis_gain_and_draws(seat, target_cell, compact_card_id, facts);
         let origin_state_version = self.position.state_version;
-        let next_mana = player.mana.checked_add(1).ok_or(GameError::IllegalAction)?;
         let card = self.position.players[player_index].atlas.remove(0);
         let card_id = self.rules.cards[usize::from(card.card_id.0)].id.clone();
         let card_instance_id = card.instance_id.clone();
         let player = &mut self.position.players[player_index];
         player.avatar.tapped = true;
         player.domain_established = true;
-        player.mana = next_mana;
+        player.gain_mana(1)?;
         self.position.rubble[target_cell.index()] = None;
         let mut card = card;
         card.enter_realm()?;
@@ -1299,6 +1299,37 @@ impl Game {
         Ok(())
     }
 
+    /// Whether a player who plays a site at `cell` can then pay one mana for its Genesis
+    /// token: the site's own mana, and any mana its Genesis gives, first repay a deficit.
+    pub(super) fn can_pay_played_site_token(
+        &self,
+        seat: Seat,
+        cell: Cell,
+        card_id: CardId,
+        facts: &SiteFacts,
+    ) -> bool {
+        let player = &self.position.players[seat_index(seat)];
+        // A site played over one the player already controls replaces it: the old site's
+        // mana leaves as the new site's arrives.
+        let replaces = self.overlay_covered_playable_site_cell(seat, cell);
+        let gained = u32::from(!replaces)
+            + u32::from(
+                self.site_genesis_gain_and_draws(seat, cell, card_id, facts)
+                    .0
+                    .unwrap_or(0),
+            );
+        u32::from(player.mana) + gained > u32::from(player.mana_deficit)
+    }
+
+    /// A site stopped supplying its controller's mana. Only the active player holds mana,
+    /// and the next turn counts sites afresh, so nothing changes on the other player's turn.
+    fn site_left_control(&mut self, controller: Seat) -> Result<(), GameError> {
+        if controller != self.position.active_seat {
+            return Ok(());
+        }
+        self.position.players[seat_index(controller)].lose_mana(1)
+    }
+
     /// Replaces every destroyed site with Rubble, drains the Water layer a current Water site
     /// supported into the relative underground layer for loose Artifacts and units, and hands
     /// back the destroyed cards with the Rubble identities they left behind.
@@ -1321,6 +1352,7 @@ impl Game {
         let mut destroyed_cards = Vec::with_capacity(destroyed.len());
         for (cell, site) in destroyed {
             self.forget_site_entry_usage(&site.card);
+            self.site_left_control(site.controller)?;
             self.position.sites[cell.index()] = None;
             let rubble_instance_id = identity_hash(&json!({
                 "cell": cell,
@@ -1522,6 +1554,7 @@ impl Game {
         self.remap_returned_site_occupants_to_void(cell);
         let card = target_site.card;
         self.forget_site_entry_usage(&card);
+        self.site_left_control(target_site.controller)?;
         self.position.sites[cell.index()] = None;
         self.position.players[seat_index(owner)]
             .hand_atlas

@@ -215,6 +215,8 @@ impl Game {
                     &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
                     CardFacts::Minion(facts) if facts.may_step_after_ranged_strike
                 )
+                // A printed follow-up: a silenced shooter may keep a granted Ranged, not this.
+                && !self.minion_abilities_lost(unit)
         })
     }
 
@@ -243,7 +245,7 @@ impl Game {
             unit.controller == pending.seat
                 && unit.card.instance_id == pending.source_instance_id
                 && unit.region == Region::Surface
-                && !self.minion_is_disabled(unit)
+                && !self.minion_abilities_lost(unit)
         }) else {
             return Ok(descriptors);
         };
@@ -1118,6 +1120,7 @@ impl Game {
                 {
                     let mut choices = vec![Some(GenesisTokenChoice::Decline)];
                     if !self.site_facts_abilities_lost(*cell, site_facts)
+                        && self.can_pay_played_site_token(seat, *cell, card.card_id, site_facts)
                         && self.token_may_enter_played_site(
                             seat,
                             token_card_id,
@@ -2407,7 +2410,9 @@ impl Game {
         };
         if !self.minion_is_ranged(shooter, facts)
             || shooter.region != Region::Surface
-            || movement && !facts.may_ranged_strike_once_during_basic_movement
+            || movement
+                && (!facts.may_ranged_strike_once_during_basic_movement
+                    || self.minion_abilities_lost(shooter))
             || self.minion_is_disabled(shooter)
             || shooter.tapped && !allow_tapped
             || shooter.summoning_sickness
@@ -3053,7 +3058,8 @@ impl Game {
                 .units
                 .iter()
                 .find(|unit| unit.controller == *seat && unit.card.instance_id == *instance_id)
-                .map(|unit| !self.minion_abilities_lost(unit))
+                // An ability an artifact grants survives Silence; Disable removes it.
+                .map(|unit| !self.minion_is_disabled(unit))
                 .ok_or(GameError::IllegalAction),
         }
     }

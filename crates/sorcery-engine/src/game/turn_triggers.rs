@@ -294,10 +294,7 @@ impl Game {
                 outcomes,
             );
             let player = &mut self.position.players[seat_index(action.seat)];
-            player.mana = player
-                .mana
-                .checked_add(u16::from(amount))
-                .ok_or(GameError::IllegalAction)?;
+            player.gain_mana(u16::from(amount))?;
             outcomes.push("mana-gained", || {
                 json!({
                     "amount": amount,
@@ -378,10 +375,7 @@ impl Game {
         }
         if let Some(amount) = start_turn_gains_mana {
             let player = &mut self.position.players[seat_index(action.seat)];
-            player.mana = player
-                .mana
-                .checked_add(u16::from(amount))
-                .ok_or(GameError::IllegalAction)?;
+            player.gain_mana(u16::from(amount))?;
             outcomes.push("mana-gained", || {
                 json!({
                     "amount": amount,

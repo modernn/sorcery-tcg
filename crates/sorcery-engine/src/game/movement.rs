@@ -1351,8 +1351,11 @@ impl Game {
         else {
             return false;
         };
-        !self.minion_abilities_lost(unit)
-            && (facts.charge || unit.temporary_modifiers.has(TemporaryModifierKind::Charge))
+        self.minion_has_keyword(
+            unit,
+            facts.charge,
+            unit.temporary_modifiers.has(TemporaryModifierKind::Charge),
+        )
     }
 
     /// The realm layer one combatant currently occupies.

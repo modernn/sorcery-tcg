@@ -1319,6 +1319,7 @@ type PlayerState = Readonly<{
   domainEstablished: boolean;
   hand: Readonly<Record<DeckZone, readonly CardInstance[]>>;
   mana: number;
+  manaDeficit?: number;
   mulliganComplete: boolean;
   spellbook: readonly CardInstance[];
 }>;
@@ -1407,6 +1408,7 @@ type ObservedPlayer = Readonly<{
     spellbook: number | readonly Readonly<{ cardId: string; instanceId: StateHash }>[];
   }>;
   mana: number;
+  manaDeficit?: number;
   mulliganComplete: boolean;
   spellbookCount: number;
 }>;

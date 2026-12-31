@@ -8333,7 +8333,11 @@ fn airborne_combat_benefits_require_surface_in_both_seats() {
                         1,
                         ids[0].clone(),
                     );
-                    assert!(!game.minion_is_airborne(&silenced, facts));
+                    // Silence removes printed Airborne and keeps a granted one.
+                    assert_eq!(
+                        game.minion_is_airborne(&silenced, facts),
+                        granted && region == Region::Surface
+                    );
                     let mut disabled = responder.clone();
                     disabled.disabled_until_damaged = true;
                     assert!(!game.minion_is_airborne(&disabled, facts));
