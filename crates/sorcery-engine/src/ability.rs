@@ -47,8 +47,9 @@ impl TryFrom<serde_json::Value> for AbilityProgram {
     }
 }
 
-/// Refuses any part whose spelling differs from the one written back. A part that is not written
-/// back holds its default.
+/// Refuses any part whose spelling differs from the one written back. The readers refuse unknown
+/// fields, so a part that is not written back is a field holding its default: null or a plain
+/// word, never that word wrapped in an object or list.
 fn require_same_spelling(
     given: &serde_json::Value,
     written: Option<&serde_json::Value>,
@@ -56,17 +57,18 @@ fn require_same_spelling(
 ) -> Result<(), String> {
     use serde_json::Value;
     match (given, written) {
-        (Value::Object(given), None | Some(Value::Object(_))) => {
+        (Value::Object(given), Some(Value::Object(written))) => {
             given.iter().try_for_each(|(key, part)| {
-                let written = written.and_then(|written| written.get(key));
-                require_same_spelling(part, written, &format!("{path}.{key}"))
+                require_same_spelling(part, written.get(key), &format!("{path}.{key}"))
             })
         }
-        (Value::Array(given), None | Some(Value::Array(_))) => {
+        (Value::Array(given), Some(Value::Array(written))) => {
             given.iter().enumerate().try_for_each(|(index, part)| {
-                let written = written.and_then(|written| written.get(index));
-                require_same_spelling(part, written, &format!("{path}[{index}]"))
+                require_same_spelling(part, written.get(index), &format!("{path}[{index}]"))
             })
+        }
+        (Value::Array(_) | Value::Object(_), None) => {
+            Err(format!("{path} has an unsupported spelling"))
         }
         (_, None) => Ok(()),
         (given, Some(written)) if given == written => Ok(()),
@@ -3840,6 +3842,47 @@ pub enum Effect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_has_one_spelling() {
+        use serde_json::json;
+        let read = |effect: serde_json::Value| {
+            serde_json::from_value::<AbilityProgram>(json!({"effects":[effect]}))
+                .map_err(|error| error.to_string())
+        };
+        let token = |field: &str, value: serde_json::Value| {
+            let mut effect = json!({"op":"summon-token","token":"cub","count":1,
+                "destination":"target"});
+            if field == "placement" {
+                effect["op"] = json!("conjure-token");
+            }
+            effect[field] = value;
+            effect
+        };
+        for good in [
+            json!({"op":"draw-card"}),
+            token("controller", json!("controller")),
+            token("placement", json!("loose")),
+            json!({"op":"damage","amount":1,"recipients":{"query":{"kind":null,"relation":null,
+                "area":{"realm":{"region":null}},"excludeSource":false,"subtype":null}}}),
+        ] {
+            assert!(read(good.clone()).is_ok(), "{good}");
+        }
+        for (bad, message) in [
+            (json!({"op":"draw-card","cards":7}), "unknown field"),
+            (json!({"op":"draw-card","junk":null}), "unknown field"),
+            (token("controller", json!({"controller":null})), "spelling"),
+            (token("controller", json!({"opponent":null})), "spelling"),
+            (token("placement", json!({"loose":null})), "spelling"),
+            (
+                json!({"op":"draw","zone":{"atlas":null},"count":1}),
+                "spelling",
+            ),
+        ] {
+            let error = read(bad.clone()).expect_err("odd spelling");
+            assert!(error.contains(message), "{bad}: {error}");
+        }
+    }
 
     #[test]
     fn serde_rejects_unknown_effect_fields() {

@@ -2311,6 +2311,9 @@ function validateEffectProgram(
     .find((key) => key !== 'effects' && key !== 'optionalSelection' && key !== 'selection');
   if (unknownProgramField) throw new RangeError(`${path}.${unknownProgramField} is unsupported`);
   if (!Array.isArray(candidate.effects)) throw new RangeError(`${path}.effects must be an array`);
+  if (candidate.effects.length < 1 || candidate.effects.length > 64) {
+    throw new RangeError(`${path}.effects must contain 1-64 operations`);
+  }
   validateCasterExclusion(candidate.selection, `${path}.selection`, false, []);
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
@@ -2465,7 +2468,13 @@ function validateEffectProgram(
       [member(value.amount, 'count'), 'amount.count'],
       [value.op === 'if' ? member(member(value.condition, 'exists'), 'query') : undefined,
         'condition.exists.query'],
-    ] as const) if (query !== undefined) validateUnitQuery(query, `${effectPath}.${at}`);
+    ] as const) {
+      if (query === undefined) continue;
+      validateUnitQuery(query, `${effectPath}.${at}`);
+      if (hasSpellcaster && member(candidate.selection, 'kind') === 'site' && member(query, 'excludeSource') === true) {
+        throw new RangeError(`${effectPath}.${at}.excludeSource requires a realm unit source`);
+      }
+    }
     if (value.op === 'damage' && typeof value.amount === 'number'
       && (!Number.isInteger(value.amount) || value.amount < 1 || value.amount > 255)) {
       throw new RangeError(`${effectPath}.amount must be an integer from 1 to 255`);
@@ -2778,9 +2787,12 @@ function validateEffectProgram(
           throw new RangeError(`${effectPath}.recipients query location requires location selection`);
         }
       }
-    } else if (selected === 'minion-or-artifact'
+    } else if ((selected === 'minion-or-artifact' || selected === 'site')
       && [value.recipients, value.destination].includes('target')) {
       throw new RangeError(`${effectPath} target requires unit selection`);
+    }
+    if (selected === 'site' && value.destination === 'location') {
+      throw new RangeError(`${effectPath}.destination location is unsupported for a site target`);
     }
     if (value.op === 'damage-grid') {
       if (value.anchor !== 'target' && value.anchor !== 'impact' && value.anchor !== 'shot-origin') {
@@ -5157,6 +5169,14 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
   if (cardEntries.length !== referencedCardIds.size
     || cardEntries.some(([cardId]) => !referencedCardIds.has(cardId))) {
     throw new RangeError('cards must contain exactly the deck-referenced definitions');
+  }
+  const earthProgram = cardEntries.find(([, card]) => card.cardType === 'site'
+    && card.genesisProgram !== undefined && card.elements.includes('earth'));
+  if (earthProgram && cardEntries.some(([, card]) => card.cardType === 'avatar'
+    && card.earthSitePlayCreatesAdjacentRubble === true)) {
+    throw new RangeError(
+      `cards.${earthProgram[0]}.genesisProgram on an earth site is unsupported beside an Avatar whose earth sites create Rubble`,
+    );
   }
   if (cardEntries.some(([, card]) => card.cardType === 'magic'
     && card.effectProgram?.selection?.kind === 'location'
