@@ -242,8 +242,8 @@ ends: `{"op": "flood-sites", "sites": {"query": {"area": "realm", "controller": 
 sharing an edge with one, Rubble included. The sites are read once, before any is flooded, so it
 does not spread. Nothing is targeted, and a site that cannot be modified stays dry.
 
-In a unit query `"area": "chosen-site"` covers every region of that site. All three are admitted
-only in activated abilities.
+In a unit query `"area": "chosen-site"` covers every region of that site. `choose-site`,
+`flood-site` and `chosen-site` are admitted only in activated abilities.
 
 ## Pulling units
 

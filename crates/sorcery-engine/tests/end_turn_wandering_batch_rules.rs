@@ -265,3 +265,72 @@ fn a_minion_woken_by_the_burn_does_not_trigger_this_turn() {
         Some(())
     });
 }
+
+/// End-of-turn Stealth is read again during cleanup, so a late one stops the game rather than
+/// happening while the others are ignored.
+#[test]
+#[should_panic(expected = "end-of-turn trigger gained during the end phase is unresolved")]
+fn a_minion_woken_beside_an_authored_program_is_refused_when_cleanup_would_act_on_it() {
+    let cards = json!({"wander":wander(), "legion":legion(9),
+        "sleeper":minion(&json!({"defense":9,"genesisDisableSelfUntilDamaged":true,
+            "gainsStealthAtEndOfTurn":true}))});
+    scenario(
+        &cards,
+        &LAND,
+        &["wander", "sleeper", "legion", "plain"],
+        |session| {
+            two_sites(session)?;
+            summon(session, "sleeper", "C4", None)?;
+            summon(session, "legion", "C3", None)?;
+            let aura = cast(session, "C4")?;
+            end(session)?;
+            order(session, &aura).map(|_| ())
+        },
+    );
+}
+
+#[test]
+fn a_stolen_minion_sent_home_by_the_burn_does_not_die_with_the_turn() {
+    let cards = json!({"wander":wander(),
+        "gun":minion(&json!({"defense":9,"diesAtEndOfControllerTurn":true,
+            "genesisDisableSelfUntilDamaged":true})),
+        "tap":spell("magic", &json!({"tapTargetMinion":true})),
+        "bolt":spell("magic", &json!({"damageTargetUnit":1})),
+        "thief":minion(&json!({"defense":2,
+            "genesisGainControlOfTappedMinionsHereUntilThisLeaves":true}))});
+    let aim = |session: &mut Session, card: &str, at: &Value| {
+        act(session, |d| {
+            d["kind"] == "cast-magic"
+                && d["cardId"] == card
+                && d.to_string().contains(at.as_str().unwrap())
+        })
+        .map(|_| ())
+    };
+    scenario(
+        &cards,
+        &LAND,
+        &["wander", "gun", "tap", "bolt", "thief", "plain"],
+        |session| {
+            two_sites(session)?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C2")?;
+            // Asleep, so it survives South's own turn end.
+            let gun = summon(session, "gun", "C2", None)?;
+            aim(session, "tap", &gun)?;
+            cast(session, "C1")?;
+            end(session)?;
+            wander_to(session, "C2")?;
+            act(session, |d| d["kind"] == "draw")?;
+            // The burn woke nobody on C1; the bolt wakes the minion once North holds it.
+            summon(session, "thief", "C2", None)?;
+            assert_eq!(unit(session, &gun)?["controller"], "north");
+            aim(session, "bolt", &gun)?;
+            end(session)?;
+            assert_eq!(unit(session, &gun)?["controller"], "south");
+            act(session, |_| true)?;
+            assert!(unit(session, &gun).is_some());
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

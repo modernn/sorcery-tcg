@@ -210,12 +210,12 @@ impl Game {
         }
         self.finish_older_turn_programs()?;
         for (index, instance_id) in remaining_instance_ids.iter().enumerate() {
-            if !self
-                .position
-                .units
-                .iter()
-                .any(|unit| unit.card.instance_id == *instance_id)
-            {
+            let ignores_changed = self.ignores_changed_turn_triggers(TurnBoundary::End);
+            if !self.position.units.iter().any(|unit| {
+                unit.card.instance_id == *instance_id
+                    && !(ignores_changed
+                        && (unit.controller != seat || self.minion_abilities_lost(unit)))
+            }) {
                 continue;
             }
             return self.begin_minion_deaths_with_continuation(

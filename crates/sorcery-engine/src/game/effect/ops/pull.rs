@@ -211,7 +211,7 @@ impl Game {
                 && routes.is_subset(&direct)
                 && direct
                     .difference(&routes)
-                    .all(|cell| !self.location_exists_in_region(*cell, from.region));
+                    .all(|cell| !self.surface_location_exists(*cell));
             if routes != direct && !only_void_differs {
                 return Err(GameError::UnsupportedMechanic(
                     "a pull whose straight and connected routes differ is unresolved".to_owned(),

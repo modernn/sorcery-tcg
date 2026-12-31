@@ -278,3 +278,28 @@ fn a_large_unit_beside_the_target_ignores_ways_through_the_void() {
         Some(())
     });
 }
+
+/// B4 is land, so it is a site the straight way crosses, not the void.
+#[test]
+#[should_panic(expected = "a pull whose straight and connected routes differ is unresolved")]
+fn an_underwater_pull_does_not_ignore_a_way_under_land() {
+    let cards = json!({"tow":tow(), "lake":lake(), "fish":minion(&json!({"submerge":true}))});
+    let atlas = [
+        "lake", "lake", "lake", "land", "land", "land", "land", "land",
+    ];
+    scenario(&cards, &atlas, &["tow", "fish", "plain"], |session| {
+        play_site(session, "lake", "C4")?;
+        for (site, cell, theirs) in [
+            ("lake", "C3", "C1"),
+            ("land", "B4", "C2"),
+            ("lake", "B3", "B1"),
+        ] {
+            pass(session, "atlas")?;
+            play_site(session, "land", theirs).or_else(|| play_site(session, "lake", theirs))?;
+            pass(session, "atlas")?;
+            play_site(session, site, cell)?;
+        }
+        let fish = summon(session, "fish", "C4", Some("underwater"))?;
+        cast_tow(session, "B3", &fish).map(|_| ())
+    });
+}

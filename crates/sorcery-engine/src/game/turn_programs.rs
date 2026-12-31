@@ -342,13 +342,12 @@ impl Game {
         let Some(programs) = &self.position.turn_programs else {
             return Ok(());
         };
-        if self.ignores_changed_turn_triggers(programs.boundary) {
-            return Ok(());
-        }
         let seat = self.position.active_seat;
         let mut late = self.turn_program_sources(programs.boundary, seat);
         late.retain(|(_, reference)| !programs.sources.contains(reference));
-        if !self.turn_program_triggers(programs.boundary, seat, &late)?.is_empty()
+        if (!self.ignores_changed_turn_triggers(programs.boundary)
+            && !self.turn_program_triggers(programs.boundary, seat, &late)?.is_empty())
+            // These are read again as the turn is cleaned up, so they can't simply be ignored.
             // An authored batch starts only when no uncompiled trigger is due.
             || (programs.batched && !programs.fixed_slots && self.has_uncompiled_turn_trigger(programs.boundary, seat)?)
         {
