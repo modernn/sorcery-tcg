@@ -322,7 +322,8 @@ function causeLines(causes: RustMoveCauses, names: Names): readonly string[] {
   const groups = new Map<string, string[]>();
   for (const { after, before, path, rule, step } of causes.changes) {
     // Which decision comes next is the engine's bookkeeping, and the packet shows piles as counts.
-    if (/^(?:pending|decision|phase)/u.test(path[0]!) || path.some((key) => key === 'atlas' || key === 'spellbook')) continue;
+    if (/^(?:pending|decision|phase|stateVersion)/u.test(path[0]!) || /^last[A-Z]/u.test(path.at(-1)!)
+      || path.some((key) => key === 'atlas' || key === 'spellbook')) continue;
     const owner = step !== undefined
       ? `${names.card(step.cardId)}'s ${step.ability.replaceAll('-', ' ')} ability, step ${step.position + 1} (${step.operation})`
       : rule === undefined ? 'The chosen move' : `The ${rule.replaceAll('-', ' ')} step`;
