@@ -509,7 +509,9 @@ export class Table {
       && String(descriptor.cardId).startsWith(`${seat}-land-`));
     const isSite = (name: string): boolean => record((this.scenario.cards[name] ?? {}) as Json).cardType === 'site';
     const open = [...waiting.values()].filter((entry) => entry.seat === seat);
-    const reserved = new Set([...this.scenario.clear, ...this.scenario.rubble, ...[...waiting.values()].filter(({ name }) => isSite(name)).map(({ at }) => at)]);
+    // South stays off every cell north needs, including those whose minion is already there.
+    const north = seat === 'south' ? this.scenario.realm.filter((entry) => entry.seat === 'north').map(({ at }) => at) : [];
+    const reserved = new Set([...north, ...this.scenario.clear, ...this.scenario.rubble, ...[...waiting.values()].filter(({ name }) => isSite(name)).map(({ at }) => at)]);
     const covered = [...waiting.values()].filter(({ name }) => !isSite(name));
     const budget = seat === 'north' ? this.scenario.mana - mine.length - open.filter(({ name }) => isSite(name)).length
       : open.length > 0 ? 1 : 0;

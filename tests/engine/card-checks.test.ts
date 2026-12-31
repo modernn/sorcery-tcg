@@ -230,6 +230,15 @@ describe('card checks against the engine', () => {
     assert.deepEqual([result.status, result.problems], ['pass', []]);
   });
 
+  it('should keep south off the cells north needs', async () => {
+    const result = await runScenario(client, scene({
+      mana: 3, cards: { near: minion(), far: minion(), foe: minion() },
+      realm: [{ name: 'near', seat: 'north', at: 'C3' }, { name: 'far', seat: 'north', at: 'C2' }, { name: 'foe', seat: 'south', at: 'C3' }],
+      hand: ['subject'], refuses: [{ act: 'play', card: 'subject', at: 'C2' }],
+    }), quake);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
   it('should call missing or refused engine data unsupported', async () => {
     assert.equal((await checkCard(start, spell, templates, undefined)).status, 'unsupported');
     assert.equal((await checkCard(start, spell, templates, { ...spark(2), inventedRule: true })).status, 'unsupported');
