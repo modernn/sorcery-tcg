@@ -845,10 +845,11 @@ fn rule_catalog_0864_mana_activation_requires_readiness_tap_and_expires() {
         .to_owned();
 
     assert_eq!(state(&session)["realm"]["units"][0]["stealthed"], true);
+    // October 2026 Codex, entry 4cff66bd: Charge lets a new minion pay a tap cost.
     assert!(
-        !session
+        session
             .legal_actions()
-            .expect("summoning-sick actions")
+            .expect("new minion actions")
             .iter()
             .any(|action| action.descriptor["kind"] == "activate-mana")
     );
