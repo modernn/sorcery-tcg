@@ -1991,12 +1991,14 @@ impl Game {
                     }
                     self.settle_lost_ability_marks_without_settlement(outcomes)?;
                     self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+                    let raw = self.region_settlement_removals();
+                    let (raw_deaths, raw_banishments) = &raw;
+                    // Those that die with the ground they stood in do not survive the damage.
+                    dead_minions.extend(raw_deaths.iter().cloned());
                     let DamageCasualties {
                         minions: dead_minions,
                         avatars: defeated_avatars,
                     } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
-                    let raw = self.region_settlement_removals();
-                    let (raw_deaths, raw_banishments) = &raw;
                     if !raw_deaths.is_empty()
                         && (!raw_banishments.is_empty()
                             || self.position.units.iter().any(|unit| unit.death_marked))

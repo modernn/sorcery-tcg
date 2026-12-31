@@ -4,6 +4,7 @@ import { canonicalJson } from '../../src/authority/canonical-json.ts';
 import { RustSessionClient } from '../../src/engine/rust-engine.ts';
 import {
   createGameManifest,
+  validateCardDefinition,
   type GameCardDefinition,
   type GameDeckSpec,
   type GameManifestInput,
@@ -121,4 +122,20 @@ test('activated programs refuse what Rust refuses', () => {
     assert.throws(() => createGameManifest(input(ability as Parameters<typeof input>[0])), reason);
   }
   createGameManifest(input({ cost: [{ cost: 'tap' }], limit: null, program: { effects: [{ op: 'draw-card' }] } }));
+});
+
+test('an Avatar cannot heal all of its damage, which is life', () => {
+  const load = (amount: unknown, card: object) => validateCardDefinition({
+    ...card,
+    activatedProgram: {
+      cost: [{ cost: 'tap' }], program: { effects: [{ op: 'heal-units', amount, recipients: 'source' }] },
+    },
+  } as unknown as GameCardDefinition, 'fixture');
+  const avatar = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
+  const minion = {
+    attack: 1, cardType: 'minion', defense: 1, manaCost: 0, thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
+  };
+  load(2, avatar);
+  load({ damage: 'recipient' }, minion);
+  assert.throws(() => load({ damage: 'recipient' }, avatar), /requires a minion source/);
 });
