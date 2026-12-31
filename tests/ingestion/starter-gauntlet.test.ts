@@ -159,14 +159,48 @@ test('converted cards must match the printed facts, except numbers allowed by na
   const keyword = change({ officialDetails: { keywords: ['Airborne'], umbrellas: [] } });
   assert.throws(() => merge(facts.small!, [], keyword), /official keywords/);
   const relic = { bearerControllerChoosesExtraRandomOutcome: true, cardType: 'artifact', manaCost: 1, thresholds, subtypes: ['Relic', 'Weapon'], elements: ['fire'] };
-  const artifact = change({ ...relic, attack: null, defense: null, subtypes: ['Relic'], elements: [] }, 'unbound');
+  const artifact = change({ ...relic, attack: null, defense: null, rarity: null, subtypes: ['Relic'], elements: [] }, 'unbound');
   assert.deepEqual(merge(relic, [], artifact, 'unbound').printedDifferences.get('unbound'), ['subtypes + Weapon', 'elements + fire']);
+  assert.deepEqual(merge({ ...relic, rarity: 'elite' }, [], artifact, 'unbound').printedDifferences.get('unbound'),
+    ['subtypes + Weapon', 'elements + fire', 'rarity + elite']);
+  const rare = change({ ...relic, attack: null, defense: null, rarity: 'elite' }, 'unbound');
+  assert.equal(merge({ ...relic, rarity: 'elite' }, [], rare, 'unbound').printedDifferences.size, 0);
+  for (const wrong of [relic, { ...relic, rarity: 'unique' }]) {
+    assert.throws(() => merge(wrong, ['Synthetic unbound'], rare, 'unbound'), /source rarity/);
+  }
 
   const blocked = await runStarterGauntlet({
     authority: printed, ...merge({ ...right, attack: 9 }, named), seeds: [1],
     decks: { blocked: deck({ 'Synthetic small': 35, 'Synthetic absent': 1 }) },
   });
   assert.deepEqual([blocked.decks[0]!.allCardsBound, blocked.decks[0]!.printedDifferences], [false, { 'Synthetic small': ['attack'] }]);
+});
+
+test('stand-ins play a blocked deck only as a labelled test deck that never passes', async () => {
+  const run = async (standIns: boolean, changed = pool, player = {}) => await runStarterGauntlet({
+    authority, pool: changed, seeds: [1], standIns, decks: {
+      whole: deck({ 'Synthetic small': 36 }),
+      gap: deck({ 'Synthetic small': 2, 'Synthetic large': 32, 'Synthetic unbound': 2 }),
+    }, runBatch: async (jobs) => ({ ok: true, reports: jobs.map(() => report) }), ...player,
+  });
+  const plain = await run(false);
+  assert.deepEqual([plain.pairings[0]!.status, plain.testDecks], ['blocked', undefined]);
+
+  const test = await run(true);
+  assert.deepEqual([test.classification, test.passed, test.testDecks!.ids], ['test_decks_not_the_real_decks', false, ['gap-test']]);
+  assert.deepEqual([test.pairings[0]!.decks, test.pairings[0]!.status], [['whole', 'gap-test'], 'attempted']);
+  const [whole, gap] = test.decks;
+  assert.deepEqual([whole!.id, 'standIns' in whole!], ['whole', false]);
+  assert.match(gap!.label, /not the real deck/);
+  assert.deepEqual([gap!.allCardsBound, gap!.missing.map(({ name }) => name)], [false, ['Synthetic unbound']]);
+  assert.deepEqual(gap!.standIns, [{ card: 'Synthetic unbound', copies: 2, playedAs: { 'Synthetic small': 2 } }],
+    'a card at its copy limit is only a last resort');
+
+  // A complete deck is never changed, and a missing Avatar has no stand-in.
+  const complete = await run(true, new Map([...pool, ['unbound', { definition: facts.small!, presetIds: ['synthetic'] }]]));
+  assert.deepEqual([complete.testDecks, complete.passed], [undefined, true]);
+  const noAvatar = await run(true, new Map([...pool].filter(([id]) => id !== 'avatar')));
+  assert.deepEqual([noAvatar.testDecks, noAvatar.pairings[0]!.status], [undefined, 'blocked']);
 });
 
 test('a stopped game is isolated with its cause and the other games still count', async () => {

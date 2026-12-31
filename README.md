@@ -144,10 +144,17 @@ the report lists it under `refusedButKept`. A card the file doesn't mention keep
 entry and is listed under `notInConvertedFile`, which should be empty for a deck the file covers.
 Printed facts are still compared with the card snapshot. `--allow-printed-difference "Card Name"`
 (repeatable) accepts another attack, defense or mana cost for a card whose newer printing the snapshot
-doesn't have yet. `printedDifferences` lists each such field, and any subtype or element a card adds.
+doesn't have yet. `printedDifferences` lists each such field, and any subtype, element or
+artifact rarity a card adds.
+
+`--stand-ins` lets a blocked deck play before its last cards work. Each missing card is replaced by extra
+copies of other cards from the same deck, and the deck is then called `beta-water-test`, for example. These
+are not the real decks: the report says so, lists every swap under `standIns`, and never has `passed: true`.
+Use such games only to find bugs in the cards that are present.
 
 The report's `passed` is true only when all of these hold:
 
+- every deck is the real one, with no stand-ins;
 - no pairing is blocked, so every card in every selected deck has a binding and the cards fit together;
 - every scheduled game finished with a win or draw, with no stop of any kind;
 - every finished game replayed identically (a replay mismatch is a stop);

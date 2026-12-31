@@ -14,7 +14,7 @@ import {
   type GameDeckSpec,
   type GameManifest,
 } from '../engine/game.ts';
-import { createCardNameIndex } from '../ingestion/card-name-index.ts';
+import { createCardNameIndex, lookupListedName } from '../ingestion/card-name-index.ts';
 import { loadConvertedCards } from '../ingestion/converted-cards.ts';
 import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
@@ -34,6 +34,7 @@ import {
   type StarterDeckId,
   type StarterDeckList,
 } from './starter-deck-presets.ts';
+import { fillWithStandIns, TEST_DECK_NOTE, type StandIn } from './starter-test-decks.ts';
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..', '..');
 const MAX_BATCH_JOBS = 256;
@@ -124,8 +125,7 @@ export function resolveStarterDeck(
     missing.push({ copies, name, pieces: pieces.get(name) ?? [], reason });
   };
   const bind = (name: string, copies: number): string[] => {
-    const straight = index.lookup(name);
-    const { cards } = straight.status === 'unresolved' ? index.lookup(name.replaceAll("'", '\u2019')) : straight;
+    const { cards } = lookupListedName(index, name);
     const cardId = cards[0]?.stableId;
     if (cardId === undefined) miss(name, copies, 'not-in-card-snapshot');
     else if (cards.length > 1) miss(name, copies, 'ambiguous-name');
@@ -374,14 +374,27 @@ export async function runStarterGauntlet(input: Readonly<{
   notInFile?: ReadonlySet<string>;
   /** What differs from the card snapshot in each converted card that differs. */
   printedDifferences?: ReadonlyMap<string, readonly string[]>;
+  /** Replaces each blocked deck by a labelled test deck. Such a run is only for finding bugs and never passes. */
+  standIns?: boolean;
 }>) {
   if (input.seeds.length === 0) throw new RangeError('a starter gauntlet needs at least one seed');
   const names = new Map(input.authority.cards.map((card) => [card.stableId, card.name]));
   const nameOf = (cardId: string): string => names.get(cardId) ?? cardId;
   const chosen: CoverageTally = new Map();
   const byDeck = new Map<string, DeckEvidence>();
-  const decks = Object.entries(input.decks).map(([id, list]) =>
-    resolveStarterDeck(id, list, input.authority, input.pool, input.missingPieces));
+  const standIns = new Map<string, readonly StandIn[]>();
+  const decks = Object.entries(input.decks).map(([id, list]) => {
+    const real = resolveStarterDeck(id, list, input.authority, input.pool, input.missingPieces);
+    if (!input.standIns || real.spec !== null) return real;
+    const filled = fillWithStandIns(list, input.authority,
+      (cardId) => input.pool.has(cardId) && tokenClosure([cardId], input.pool).missing.size === 0);
+    if (filled === undefined) return real;
+    const test = resolveStarterDeck(`${id}-test`, filled.list, input.authority, input.pool, input.missingPieces);
+    if (test.spec === null) return real;
+    standIns.set(test.id, filled.standIns);
+    // The report still names what the real deck lacks.
+    return { ...test, distinctCards: real.distinctCards, missing: real.missing };
+  });
   const pairings = [];
   for (const [index, left] of decks.entries()) {
     for (const right of decks.slice(index + 1)) {
@@ -446,10 +459,13 @@ export async function runStarterGauntlet(input: Readonly<{
   return {
     cardData: decks.some(({ loaded }) => cardsIn(loaded, input.unreviewed).length > 0 || cardsIn(loaded, input.kept).length > 0)
       ? 'includes-unreviewed-cards' as const : 'reviewed-cards-only' as const,
-    classification: 'unranked_partial_rules_unverified_authority' as const,
+    classification: standIns.size > 0 ? 'test_decks_not_the_real_decks' as const
+      : 'unranked_partial_rules_unverified_authority' as const,
+    ...(standIns.size > 0 ? { testDecks: { ids: [...standIns.keys()], note: TEST_DECK_NOTE } } : {}),
     ...(coverage === undefined ? {} : { coverage }),
     decks: decks.map(({ distinctCards, id, label, loaded, missing }) => ({
       allCardsBound: missing.length === 0, distinctCards, id, label, missing,
+      ...(standIns.has(id) ? { standIns: standIns.get(id)! } : {}),
       ...(input.notInFile === undefined ? {} : { notInConvertedFile: cardsIn(loaded, input.notInFile) }),
       printedDifferences: Object.fromEntries([...(input.printedDifferences ?? [])]
         .filter(([cardId]) => loaded.has(cardId)).map(([cardId, fields]) => [nameOf(cardId), fields])),
@@ -458,8 +474,8 @@ export async function runStarterGauntlet(input: Readonly<{
     missingPieces: [...byPiece].map(([piece, cards]) => ({ cards: [...cards].sort(), piece }))
       .sort((a, b) => b.cards.length - a.cards.length || (a.piece < b.piece ? -1 : 1)),
     pairings,
-    /** Every pairing ran, every scheduled game finished and replayed, and coverage play used every card. */
-    passed: pairings.length > 0
+    /** Every pairing of real decks ran, every scheduled game finished and replayed, and coverage play used every card. */
+    passed: pairings.length > 0 && standIns.size === 0
       && pairings.every((row) => row.status === 'attempted' && row.finished === row.scheduled
         && row.batchFailures.length === 0)
       && (coverage ?? []).every(({ neverPlayed }) => neverPlayed.length === 0),
@@ -630,6 +646,7 @@ export async function main(argv: readonly string[]): Promise<string> {
       player: { type: 'string', default: 'baseline' },
       policy: { type: 'string', default: '2' },
       seeds: { type: 'string', default: '20' },
+      'stand-ins': { type: 'boolean', default: false },
       workers: { type: 'string', default: '2' },
     },
   });
@@ -673,6 +690,7 @@ export async function main(argv: readonly string[]): Promise<string> {
     missingPieces,
     ...(values.player === 'baseline' ? { runBatch } : {}),
     seeds: Array.from({ length: seedCount }, (_, index) => index + 1),
+    standIns: values['stand-ins'],
   });
   const text = JSON.stringify(report);
   if (outputId === undefined) return text;

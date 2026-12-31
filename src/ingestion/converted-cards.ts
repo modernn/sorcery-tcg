@@ -39,7 +39,7 @@ export type PoolWithUnreviewed = Readonly<{
 /**
  * Compares a converted card with its printed facts and returns each accepted difference.
  * Attack, defense and mana cost may differ only when asked for by name, as after a newer printing.
- * The snapshot can leave out a subtype or element, so a card may add one, but never drop or change one.
+ * The snapshot can leave out a subtype, element or artifact rarity, so a card may add one, but never drop or change one.
  */
 function printedDifferences(source: NormalizedCard, definition: GameCardDefinition, allowNumbers: boolean): readonly string[] {
   const facts = definition as unknown as Readonly<Record<string, JsonValue | undefined>>;
@@ -63,6 +63,11 @@ function printedDifferences(source: NormalizedCard, definition: GameCardDefiniti
       accepted.push(...given.filter((value) => !printed.includes(value)).map((value) => `${field} + ${value}`));
       effective[field] = given;
     }
+  }
+  if (definition.cardType === 'artifact' && definition.rarity !== (source.rarity ?? undefined)) {
+    if (source.rarity !== null) refuse('rarity');
+    accepted.push(`rarity + ${definition.rarity}`);
+    effective.rarity = definition.rarity;
   }
   if (definition.cardType === 'minion') {
     for (const [flag, name] of [['mortal', 'Mortal'], ['undead', 'Undead'], ['demon', 'Demon']] as const) {
