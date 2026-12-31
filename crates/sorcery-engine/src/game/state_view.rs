@@ -146,6 +146,13 @@ impl Game {
                     }),
                 );
             }
+            if !self.position.unresolved_casters.is_empty() {
+                let casters = self.position.unresolved_casters.iter();
+                object.insert(
+                    "unresolvedCasters".to_owned(),
+                    casters.map(effect::RealmReference::value).collect(),
+                );
+            }
             if let Some(pending) = &self.position.pending_filtered_site_play {
                 object.insert(
                     "pendingFilteredSitePlay".to_owned(),

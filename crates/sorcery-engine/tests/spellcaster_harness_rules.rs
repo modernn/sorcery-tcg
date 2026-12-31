@@ -612,13 +612,10 @@ fn rule_catalog_0689_printed_spellcaster_casts_and_summons_while_summoning_sick(
     };
     assert_eq!(
         event_types(&sick_receipt),
-        [
-            "magic-cast",
-            "stealth-lost",
-            "minion-disabled",
-            "magic-resolved"
-        ]
+        // Disabled, it has no Stealth left to lose once the spell has resolved.
+        ["magic-cast", "minion-disabled", "magic-resolved"]
     );
+    assert_eq!(unit(&state(&sick_cast), &caster_id)["stealthed"], false);
     assert_exact_replay(&sick_cast);
 
     let mut sick_summon = checkpoint;
@@ -631,7 +628,7 @@ fn rule_catalog_0689_printed_spellcaster_casts_and_summons_while_summoning_sick(
     });
     assert_eq!(
         event_types(&summon_receipt),
-        ["stealth-lost", "minion-summoned"]
+        ["minion-summoned", "stealth-lost"]
     );
     let disabled_id = summoned["cardInstanceId"]
         .as_str()

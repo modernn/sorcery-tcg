@@ -67,6 +67,7 @@ mod site_affinity_tests;
 mod site_entry_tests;
 mod site_transition;
 mod sites;
+mod spellcast;
 mod state_view;
 mod statics;
 mod summon;
@@ -132,6 +133,8 @@ pub struct Position {
     pending_cemetery_summon: Option<PendingCemeterySummon>,
     pending_discard_cards: Option<PendingDiscardCards>,
     pending_filtered_site_play: Option<PendingFilteredSitePlay>,
+    /// Minions that lose Stealth once the spells they cast have resolved.
+    unresolved_casters: Vec<effect::RealmReference>,
     pending_chain_magic: PendingField<PendingChainMagic>,
     pending_combat: Option<PendingCombat>,
     pending_deathrites: Option<PendingDeathrites>,
@@ -2136,6 +2139,7 @@ impl Game {
                 pending_cemetery_summon: None,
                 pending_discard_cards: None,
                 pending_filtered_site_play: None,
+                unresolved_casters: Vec::new(),
                 pending_chain_magic: PendingField::Absent,
                 pending_combat: None,
                 pending_deathrites: None,

@@ -260,7 +260,7 @@ impl Game {
         .as_ref()
     }
 
-    fn referenced_unit(&self, reference: &RealmReference) -> Option<(UnitKind, Seat)> {
+    pub(super) fn referenced_unit(&self, reference: &RealmReference) -> Option<(UnitKind, Seat)> {
         for seat in [Seat::North, Seat::South] {
             if reference.matches(&self.position.players[seat_index(seat)].avatar.card) {
                 return Some((UnitKind::Avatar, seat));
