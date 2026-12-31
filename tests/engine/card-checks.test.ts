@@ -404,6 +404,31 @@ describe('card checks against the engine', () => {
     }
   });
 
+  it('should reach a board with named sites all round, and play a card below the surface', async () => {
+    const lake = { cardType: 'site', elements: ['water'] };
+    const land = { cardType: 'site', elements: [] };
+    const result = await runScenario(client, scene({
+      mana: 3, cards: { lake, pond: lake, yard: land, far: land, foe: minion() }, hand: ['subject'],
+      realm: [{ name: 'lake', seat: 'north', at: 'C4' }, { name: 'pond', seat: 'north', at: 'B4' }, { name: 'yard', seat: 'north', at: 'C3' },
+        { name: 'far', seat: 'south', at: 'C1' }, { name: 'foe', seat: 'south', at: 'C1' }],
+      when: [{ act: 'play', card: 'subject', at: 'C4', picks: ['C4:underwater'] }],
+      then: { 'subject.zone': { to: 'realm' }, 'subject.at': { to: 'C4' }, 'subject.region': { to: 'underwater' }, 'north.hand-spells': { by: -1 } },
+    }), minion({ submerge: true }));
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
+  it('should split a draw between the decks in one answer', async () => {
+    const study: Json = { cardType: 'magic', manaCost: 0, thresholds: NONE, effectProgram: { effects: [{ op: 'draw-card', count: 2 }] } };
+    const spent = { 'subject.zone': { to: 'cemetery' }, 'north.cemetery': { by: 1 } };
+    for (const [picks, then] of [
+      [['split:2-0'], { 'north.atlas': { by: -2 }, 'north.hand-sites': { by: 2 }, 'north.hand-spells': { by: -1 } }],
+      [['split:1-1', 'zone:spellbook'], { 'north.atlas': { by: -1 }, 'north.hand-sites': { by: 1 }, 'north.spellbook': { by: -1 } }],
+    ] as const) {
+      const result = await runScenario(client, scene({ hand: ['subject'], when: [{ act: 'play', card: 'subject', picks: [...picks] }], then: { ...spent, ...then } }), study);
+      assert.deepEqual([result.status, result.problems], ['pass', []]);
+    }
+  });
+
   it('should give south the elements that its own cards need', async () => {
     const result = await runScenario(client, scene({
       mana: 2, cards: { foe: minion({ thresholds: { ...NONE, air: 1 }, elements: ['air'] }) },

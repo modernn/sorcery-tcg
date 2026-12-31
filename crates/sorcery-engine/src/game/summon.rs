@@ -334,7 +334,7 @@ impl Game {
                     candidate.controller == seat && candidate.card.instance_id == caster_instance_id
                 }))
         {
-            self.record_unit_interaction(caster_kind, seat, &caster_instance_id, outcomes)?;
+            self.record_spellcast(caster_kind, seat, &caster_instance_id)?;
         }
         let cell = unit.location;
         let cells = unit.occupied_cells;

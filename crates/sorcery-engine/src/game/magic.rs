@@ -68,7 +68,7 @@ impl Game {
             .air_thresholds_cast_this_turn
             .map(|cast_air| cast_air.checked_add(air).ok_or(GameError::IllegalAction))
             .transpose()?;
-        self.record_unit_interaction(caster_kind, seat, caster_instance_id, outcomes)?;
+        self.record_spellcast(caster_kind, seat, caster_instance_id)?;
         let instance_id = card.instance_id.clone();
         let owner = card.owner;
         let mut card = card;
@@ -591,7 +591,6 @@ impl Game {
             }
             payload
         });
-        // Bind the declared objects before casting reveals Stealth and may revert control.
         let compiled_frame = if compiled_magic {
             let mut source =
                 self.unit_effect_source(&self.recorded_caster(seat, caster_instance_id))?;
@@ -621,11 +620,10 @@ impl Game {
         } else {
             None
         };
-        self.record_unit_interaction(
+        self.record_spellcast(
             caster_kind.ok_or(GameError::IllegalAction)?,
             seat,
             caster_instance_id,
-            outcomes,
         )?;
         if let Some(frame) = compiled_frame {
             self.run_effect_frame(frame, outcomes)?;

@@ -284,9 +284,9 @@ fn a_targeted_destroy_breaks_a_ward_once_and_its_other_step_still_happens() {
 }
 
 #[test]
-fn a_kill_does_nothing_when_its_caster_dies_while_casting() {
-    // Casting costs the stolen caster its Stealth, so it goes home, away from the bonus that kept
-    // it alive. A spell whose spellcaster is gone before it starts to resolve does not resolve.
+fn a_stolen_caster_goes_home_only_after_its_kill_has_resolved() {
+    // The spell costs the stolen caster its Stealth once it has resolved. Only then does it go
+    // home, away from the bonus that kept it alive.
     scenario(
         &[
             ("caster", minion(&json!({"spellcaster":true}))),
@@ -327,11 +327,12 @@ fn a_kill_does_nothing_when_its_caster_dies_while_casting() {
                     && d["casterInstanceId"] == caster
                     && d["target"]["instanceId"] == victim
             })?;
-            assert_order(&events, &["stealth-lost", "minion-died"]);
-            assert_eq!(count(&events, "minion-killed"), 0);
-            let left = units(session, "caster");
-            assert_eq!(left.len(), 1);
-            assert_eq!(left[0]["instanceId"], victim);
+            assert_order(
+                &events,
+                &["minion-killed", "magic-resolved", "stealth-lost"],
+            );
+            assert_eq!(count(&events, "minion-died"), 2);
+            assert_eq!(units(session, "caster").len(), 0);
             assert_settled(session);
             checkpoint(session);
             Some(())

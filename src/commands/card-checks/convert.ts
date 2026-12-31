@@ -101,6 +101,9 @@ const terms = (value: JsonValue | undefined, what: string): Json[] =>
   Array.isArray(value) && value.length > 0 && value.every((item) => isObject(item) && typeof item.term === 'string')
     ? value as Json[] : no(`${what}: unreadable selector`);
 
+/** The sites of the body of water that the card itself is in. */
+const BODY = [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }] }, { term: 'site' }];
+
 type Selector = Readonly<{
   kind?: string;
   controller?: string;
@@ -126,6 +129,7 @@ function units(value: JsonValue | undefined, what: string): Selector {
     else if (is({ term: 'here' }, term)) set('place', { area: 'source' });
     else if (is({ term: 'nearby' }, term) || is({ term: 'adjacent' }, term)) set('place', { area: 'source', relation: term.term! });
     else if (is({ term: 'at', of: [{ term: 'nearby' }, { term: 'site' }] }, term)) set('place', { area: 'sites-near-source' });
+    else if (is({ term: 'at', of: BODY }, term)) set('place', { area: 'source-body-of-water' });
     else if (is({ term: 'at', of: [{ term: 'target' }] }, term)) set('place', { area: 'location' });
     else if (is({ term: 'atop', of: [{ term: 'target' }] }, term)) set('place', { area: 'location', atop: true });
     else if (is({ term: 'n', n: '$n' }, term)) set('pick', amount(term.n, `${what}: how many`));
@@ -143,7 +147,7 @@ function group(value: JsonValue | undefined, what: string, targeted: string | un
   const spared = magic && listed.filter(caster).length === 1;
   const { controller, kind, other, pick, place } = units(spared ? listed.filter((term) => !caster(term)) : value, what);
   if (pick !== undefined) no(`${what}: a player's pick`);
-  if (place === undefined) return no(`${what}: a group with no place`);
+  if (place === undefined || place.area === 'source-body-of-water') return no(`${what}: a group with no place`);
   const { atop, ...area } = place;
   // Being atop something only makes sense for a targeted site, whose surface is then the location.
   if ((atop === true) !== (targeted === 'site') && area.area === 'location') no(`${what}: where its target is`);
@@ -194,7 +198,6 @@ const THINGS = { anyOf: [{ term: 'artifact' }, { term: 'minion' }] };
 const HELD_WATER = {
   quantity: 'count', of: [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }], of: [{ term: 'it' }] }, { term: 'site' }, { term: 'water' }],
 };
-const BODY = [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }] }, { term: 'site' }];
 
 /** One effect as engine operations, in order. */
 function operations(effect: JsonValue, targeted: string | undefined, before: Before, magic: boolean): Json[] {
@@ -274,6 +277,22 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     case 'teleport':
       if (magic || targeted !== 'unit' || !is({ op: 'teleport', to: [{ term: 'here' }], recipients: [{ term: 'target' }] }, effect)) no('teleport: whom, or where');
       return [{ op: 'teleport', recipients: 'target', destination: 'source' }];
+    case 'drag': {
+      const found: Record<string, JsonValue> = {};
+      // Units near a site are looked for on the surface, so that term asks for nothing more. The pull is one square.
+      const near = [{ term: 'n', n: 1 }, { term: 'adjacent', of: [{ term: 'target' }] }, { term: 'region', r: 'surface' }];
+      const kind = ['unit', 'minion'].find((term) => matches({ op: 'drag', to: [{ term: 'target' }], recipients: [...near, { term }] }, effect, found));
+      if (!magic || targeted !== 'site' || kind === undefined) no('drag: whom, or where');
+      return [
+        { op: 'choose-unit', relation: 'adjacent', from: 'target', ...(kind === 'minion' ? { kind } : {}) },
+        { op: 'pull', recipients: 'chosen', toward: 'target', through: 'region' },
+      ];
+    }
+    case 'move':
+      // The engine takes this only from a site as it enters. A unit that can dive or surface keeps its layer: the card's own
+      // ruling says so, but it is still a provisional reading.
+      if (targeted !== 'unit' || !is({ op: 'move', n: 1, to: BODY, recipients: [{ term: 'target' }] }, effect)) no('move: whom, or where');
+      return [{ op: 'step', recipients: 'target', within: 'body-of-water', layer: 'same' }];
     case 'surface':
       // Where the minion must be is also what the engine asks of it.
       if (magic || !is({ op: 'surface', recipients: [{ term: 'region', r: 'underwater' }, { term: 'self' }] }, effect)) no('surface: whom');
@@ -307,9 +326,8 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
       only(effect, 'draw', 'op', 'n', 'deck', 'end');
       const count = effect.n === undefined ? 1 : amount(effect.n, 'draw');
       if (effect.deck === undefined) {
-        // The player splits the number between the decks before seeing any card, which separate draws can't say.
-        if (count > 1) no('several cards drawn from decks the player picks');
-        return effect.end === undefined ? [{ op: 'draw-card' }] : no('draw from an end of no deck');
+        // One step for all of them: the player splits the number between the decks before seeing any card.
+        return effect.end === undefined ? [{ op: 'draw-card', ...(count > 1 ? { count } : {}) }] : no('draw from an end of no deck');
       }
       if (effect.deck !== 'atlas' && effect.deck !== 'spellbook') no('draw: which deck');
       if (effect.end !== undefined && effect.end !== 'bottom') no('draw: which end');
@@ -364,8 +382,8 @@ function selection(target: JsonValue): Json {
   }
   const { controller, kind, other, pick, place } = units(wanted, 'target');
   if (controller || pick !== undefined) no('target: whose unit it is');
-  if (place && place.relation === undefined) return no('target: where it is');
-  return { kind: 'unit', relation: place?.relation ?? 'anywhere', ...(kind ? { unitKind: kind } : {}), ...(other ? { excludeSource: true } : {}) };
+  const relation = place?.area === 'source-body-of-water' ? 'source-body-of-water' : place ? place.relation ?? no('target: where it is') : 'anywhere';
+  return { kind: 'unit', relation, ...(kind ? { unitKind: kind } : {}), ...(other ? { excludeSource: true } : {}) };
 }
 
 /** A minion strikes the unit its player may pick, and itself when none is picked. */
@@ -602,7 +620,7 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
   const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
     || ops.some((op) => op.op === 'damage-grid' && op.anchor === 'target');
-  if (selected && !uses(selected.kind === 'unit' || selected.kind === 'minion-or-artifact' ? 'target' : 'location')) problems.push('a target its effects do not use');
+  if (selected && !uses('target') && (selected.kind === 'unit' || selected.kind === 'minion-or-artifact' || !uses('location'))) problems.push('a target its effects do not use');
   if (problems.length > 0) return no(problems.join('; '));
   const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
   return { [place!]: place === 'activatedProgram' ? { ...activation(card, shell), program } : program };

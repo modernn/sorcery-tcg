@@ -574,6 +574,7 @@ impl Game {
         {
             self.reconcile_projectile_continuations()?;
         }
+        self.end_spellcast_stealth(outcomes)?;
         self.close_start_turn_window()
     }
 }
