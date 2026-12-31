@@ -490,8 +490,4 @@ fn admission_refuses_what_a_site_source_has_not_settled() {
             "site selection is unsupported",
         );
     }
-    refused(
-        spell("magic", &json!({"effectProgram":program()})),
-        "site selection is unsupported",
-    );
 }

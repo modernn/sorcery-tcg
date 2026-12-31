@@ -141,7 +141,13 @@ After a site selection, `"area": "location"` means the surface of that site, so 
 `"kind": "minion"` it finds every minion atop it, whoever controls it. Fixed `damage` to that
 query is the only operation admitted so far. A site silenced as it enters does not trigger.
 
-Site selection is refused everywhere else until each entry point settles it.
+Apart from Magic, site selection is refused everywhere else until each entry point settles it.
+
+Magic can also target a site: `"selection": {"kind": "site", "relation": "anywhere"}`, with
+`"terrain": "water"` for water sites only, sites an effect floods included. The caster
+must share a layer with the site: a caster underwater reaches water sites, one underground reaches
+land, one in the void reaches none. An enemy site's Ward breaks and stops what the spell does
+there; later steps such as a draw still happen. A `location` query is the site's surface.
 
 ## Playing a site
 

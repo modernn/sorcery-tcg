@@ -704,6 +704,10 @@ impl Game {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a site's older Genesis facts apply in one fixed order"
+    )]
     pub(super) fn finish_site_genesis_tail(
         &mut self,
         continuation: SiteGenesisTail,

@@ -61,6 +61,8 @@ type EffectProgramLocationSelection = Readonly<{
 type EffectProgramSiteSelection = Readonly<{
   kind: 'site';
   relation: EffectProgramRelation;
+  /** Only sites that are water now, flooded ones included; Magic only. */
+  terrain?: 'water' | null;
 }>;
 type EffectProgramSelection =
   | EffectProgramUnitSelection
@@ -1947,7 +1949,7 @@ const EFFECT_FIELDS = {
 function validateEffectProgram(
   program: unknown,
   path: string,
-  siteSource = false,
+  entry?: 'magic' | 'site-genesis',
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
@@ -1966,14 +1968,19 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection must be an object`);
     }
     const value = selection as Record<string, unknown>;
-    if (value.kind === 'site' && !siteSource) {
-      throw new RangeError(`${path}.selection site is supported only for site Genesis programs`);
+    if (value.kind === 'site' && entry === undefined) {
+      throw new RangeError(`${path}.selection site is supported only for site Genesis and Magic programs`);
+    }
+    if (value.kind === 'site' && value.terrain != null
+      && (value.terrain !== 'water' || entry !== 'magic')) {
+      throw new RangeError(`${path}.selection.terrain is unsupported`);
     }
     if (value.kind !== 'unit' && value.kind !== 'location' && value.kind !== 'site') {
       throw new RangeError(`${path}.selection.kind is unsupported`);
     }
     const unknownSelectionField = Object.keys(value).find((key) =>
-      key !== 'kind' && key !== 'relation' && !(key === 'unitKind' && value.kind === 'unit'));
+      key !== 'kind' && key !== 'relation' && !(key === 'unitKind' && value.kind === 'unit')
+      && !(key === 'terrain' && value.kind === 'site'));
     if (unknownSelectionField) {
       throw new RangeError(`${path}.selection.${unknownSelectionField} is unsupported`);
     }
@@ -2265,23 +2272,35 @@ function validateSiteGenesisProgram(
   program: unknown,
   path: string,
 ): asserts program is EffectProgram {
-  validateEffectProgram(program, path, true);
+  validateEffectProgram(program, path, 'site-genesis');
   if (program.selection?.kind !== 'site') {
     throw new RangeError(`${path} requires site selection for site Genesis programs`);
   }
   if (program.optionalSelection === true) {
     throw new RangeError(`${path}.optionalSelection is unsupported for site Genesis programs`);
   }
+  const { relation } = program.selection;
+  if (typeof relation === 'object' && (Object.keys(relation).length !== 1
+    || !Number.isInteger(relation.measured) || relation.measured < 1 || relation.measured > 255)) {
+    throw new RangeError(`${path}.selection.relation must measure 1-255`);
+  }
+  if (program.effects.length < 1 || program.effects.length > 64) {
+    throw new RangeError(`${path}.effects must contain 1-64 operations`);
+  }
   program.effects.forEach((effect, index) => {
     const query = effect.op === 'damage' && typeof effect.amount === 'number'
       && Number.isInteger(effect.amount) && effect.amount >= 1 && effect.amount <= 255
       && typeof effect.recipients === 'object' && 'query' in effect.recipients
+      && Object.keys(effect.recipients).length === 1
       ? effect.recipients.query : undefined;
     const extra = Object.keys(query ?? {}).find((key) =>
       !['area', 'controller', 'excludeSource', 'kind', 'relation', 'subtype'].includes(key));
     if (extra) throw new RangeError(`${path}.effects[${index}].recipients.query.${extra} is unsupported`);
     if (query?.area !== 'location' || query.kind !== 'minion' || query.relation != null
-      || query.subtype != null || query.excludeSource === true) {
+      || query.subtype != null
+      || (query.excludeSource !== undefined && query.excludeSource !== false)
+      || (query.controller !== undefined
+        && !['any', 'allied', 'enemy'].includes(query.controller))) {
       throw new RangeError(`${path}.effects[${index}] is unsupported for site Genesis programs`);
     }
   });
@@ -3289,7 +3308,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.teleportTargetMinionArtifactOrAuraOneDiagonal === true)
       + Number(card.untapTargetMinion === true);
     if (card.effectProgram !== undefined) {
-      validateEffectProgram(card.effectProgram, `${path}.effectProgram`);
+      validateEffectProgram(card.effectProgram, `${path}.effectProgram`, 'magic');
       if (effectCount !== 0) {
         throw new RangeError(`${path}.effectProgram cannot be mixed with legacy Magic effects`);
       }
