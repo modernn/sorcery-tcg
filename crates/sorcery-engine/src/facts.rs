@@ -2426,7 +2426,7 @@ fn parse_deathrite_program(
     object: &Map<String, Value>,
     path: &str,
 ) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
-    use crate::ability::{AbilityProgram, Effect, Quantity};
+    use crate::ability::{AbilityProgram, Effect, Quantity, TokenDestination};
 
     let Some(value) = object.get("deathriteProgram") else {
         return Ok(None);
@@ -2494,12 +2494,28 @@ fn parse_deathrite_program(
                 | Effect::Heal { .. }
                 | Effect::LoseLife { .. }
                 | Effect::Mill { .. }
+                | Effect::SummonToken {
+                    destination: TokenDestination::Source,
+                    ..
+                }
                 | Effect::Untap { .. }
         ) {
             return Err(error(format!(
                 "effects[{index}] is unsupported for Deathrite programs"
             )));
         }
+    }
+    // Tokens can die as they enter. How that wave orders against deaths from other steps of the
+    // same program is not settled.
+    if program.effects.len() > 1
+        && let Some(index) = program
+            .effects
+            .iter()
+            .position(|effect| matches!(effect, Effect::SummonToken { .. }))
+    {
+        return Err(error(format!(
+            "effects[{index}] shares a Deathrite program with other steps, which is unsupported for tokens"
+        )));
     }
     // A draw or damage can end the game partway, and what then happens to the other clauses
     // is not settled.

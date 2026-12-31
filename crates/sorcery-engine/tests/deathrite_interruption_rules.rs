@@ -591,3 +591,246 @@ fn aura_move_receipt_keeps_the_next_auras_random_draw() {
         },
     );
 }
+
+fn token(extra: &Value) -> Value {
+    with(
+        minion(&json!({"token":true,"manaCost":null,"summonToAnySite":false})),
+        extra,
+    )
+}
+
+/// One token where the minion died.
+fn token_maker(extra: &Value) -> Value {
+    with(
+        minion(&json!({"deathriteProgram":{"effects":[
+            {"op":"summon-token","token":"token","count":1,"destination":"source"}]}})),
+        extra,
+    )
+}
+
+fn units(session: &Session, card: &str) -> Vec<Value> {
+    state(session)["realm"]["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|unit| unit["cardId"] == card || unit["card"]["cardId"] == card)
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn token_enters_before_the_dead_leave_and_survives_them() {
+    scenario(
+        &[
+            ("maker", token_maker(&json!({}))),
+            ("token", token(&json!({}))),
+            ("dying", draws_site()),
+            ("area", area()),
+        ],
+        &["maker", "dying", "area", "area"],
+        &["dying", "dying", "dying"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            let maker = summon(session, "maker", "C4")?;
+            summon(session, "dying", "C4")?;
+            let events = cast(session, "area")?;
+            assert!(!has(&events, "minion-died"));
+            checkpoint(session);
+            let (_, events) = act(session, |d| {
+                d["kind"] == "order-triggers" && d.to_string().contains(maker.as_str().unwrap())
+            })?;
+            assert_order(&events, &["minion-summoned", "minion-died", "minion-died"]);
+            assert_eq!(events.iter().filter(|(k, _)| k == "minion-died").count(), 2);
+            let tokens = units(session, "token");
+            assert_eq!(tokens.len(), 1);
+            assert_eq!(tokens[0]["location"], "C4");
+            assert_eq!(tokens[0]["controller"], "north");
+            assert_eq!(tokens[0]["damage"], 0);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn token_follows_the_controller_of_the_dying_minion() {
+    scenario(
+        &[
+            ("maker", token_maker(&json!({}))),
+            ("token", token(&json!({}))),
+            ("steal", steal()),
+            ("area", area()),
+        ],
+        &["steal", "area", "steal", "area"],
+        &["maker", "maker", "maker"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            let maker = summon(session, "maker", "C4")?;
+            pass(session, "spellbook")?;
+            cast_at(session, "steal", &maker)?;
+            cast(session, "area")?;
+            let tokens = units(session, "token");
+            assert_eq!(tokens.len(), 1);
+            assert_eq!(tokens[0]["controller"], "north");
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+/// The token cannot live underground: it dies on arrival, its own Deathrite goes ahead of the one
+/// already waiting, and its body leaves with the others.
+#[test]
+fn token_that_cannot_survive_joins_the_same_death_chain() {
+    let bury = spell(
+        "magic",
+        &json!({"burrowAllMinionsAndArtifactsAtTargetLandSite":true}),
+    );
+    scenario(
+        &[
+            ("maker", token_maker(&json!({}))),
+            (
+                "token",
+                token(&json!({"deathriteProgram":{"effects":[
+                    {"op":"draw","zone":"spellbook","count":1}]}})),
+            ),
+            ("dying", draws_site()),
+            ("bury", bury),
+        ],
+        &["maker", "dying", "bury", "bury"],
+        &["dying", "dying", "dying"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            let maker = summon(session, "maker", "C4")?;
+            summon(session, "dying", "C4")?;
+            cast(session, "bury")?;
+            assert_eq!(state(session)["phase"], "trigger-order");
+            checkpoint(session);
+            let (_, events) = act(session, |d| {
+                d["kind"] == "order-triggers" && d.to_string().contains(maker.as_str().unwrap())
+            })?;
+            assert_order(
+                &events,
+                &[
+                    "minion-summoned",
+                    "spell-drawn",
+                    "site-drawn",
+                    "minion-died",
+                    "minion-died",
+                    "minion-died",
+                    "minion-banished",
+                ],
+            );
+            assert!(units(session, "token").is_empty());
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn token_makers_that_would_need_unsettled_timing_fail_to_load() {
+    let load = |maker: &Value, token: &Value| {
+        let mut value = json!({
+            "schemaVersion":1,"engineVersion":"sorcery-core-v1","firstSeat":"north","seed":1,
+            "authority":{"mode":"synthetic","revisionId":"synthetic-deathrite-token-v1",
+                "contentHash":identity_hash(&json!({"fixture":"deathrite-token"})).unwrap()},
+            "cards":{"site":{"cardType":"site","elements":["earth"]},
+                "avatar":{"cardType":"avatar","attack":1,"defense":1,"life":20,"drawSpell":false},
+                "maker":maker,"token":token},
+            "decks":{
+                "north":{"avatar":"avatar","atlas":vec!["site";10],"spellbook":["maker","maker","maker"]},
+                "south":{"avatar":"avatar","atlas":vec!["site";10],"spellbook":["maker","maker","maker"]}}});
+        value["manifestId"] = json!(identity_hash(&value).unwrap());
+        Session::new(&canonical_json(&value).unwrap())
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    let program = |effects: Value| minion(&json!({"deathriteProgram":{"effects":effects}}));
+    let summon = json!({"op":"summon-token","token":"token","count":1,"destination":"source"});
+    load(&program(json!([summon])), &token(&json!({}))).unwrap();
+    for (maker, token, reason) in [
+        (
+            program(json!([summon, {"op":"draw","zone":"atlas","count":1}])),
+            token(&json!({})),
+            "shares a Deathrite program with other steps",
+        ),
+        (
+            program(json!([{"op":"choose-location","relation":"nearby"},
+                {"op":"summon-token","token":"token","count":1,"destination":"chosen-location"}])),
+            token(&json!({})),
+            "is unsupported",
+        ),
+        (
+            program(json!([summon])),
+            token(&json!({"genesisDrawSite":true})),
+            "cannot have a Genesis",
+        ),
+    ] {
+        let error = load(&maker, &token).unwrap_err();
+        assert!(error.contains(reason), "{reason}: {error}");
+    }
+}
+
+/// A large source offers each space it occupies. In the void, the arriving token is banished
+/// straight away instead of waiting for the dead to leave.
+#[test]
+fn large_source_chooses_where_the_token_enters() {
+    scenario(
+        &[
+            (
+                "maker",
+                token_maker(&json!({"occupiesSquareArea":2,"voidwalk":true})),
+            ),
+            ("token", token(&json!({}))),
+            ("area", area()),
+        ],
+        &["maker", "area", "maker", "area"],
+        &["maker", "maker", "maker"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            act(session, |d| {
+                d["kind"] == "summon-minion" && d["cardId"] == "maker"
+            })?;
+            let source = units(session, "maker").remove(0);
+            let region = source["region"].as_str().unwrap_or("surface").to_owned();
+            cast(session, "area")?;
+            assert_eq!(state(session)["phase"], "ability-choice");
+            assert_eq!(state(session)["decisionSeat"], "north");
+            let offered = session
+                .legal_actions()
+                .unwrap()
+                .iter()
+                .filter(|action| action.descriptor["kind"] == "choose-ability-location")
+                .count();
+            assert_eq!(offered, 4, "{source}");
+            checkpoint(session);
+            let (chosen, events) =
+                act(session, |d| d["kind"] == "choose-ability-location").unwrap();
+            assert_eq!(chosen["location"]["region"], region);
+            if region == "void" {
+                assert_order(
+                    &events,
+                    &["minion-summoned", "minion-banished", "minion-died"],
+                );
+                assert!(units(session, "token").is_empty());
+            } else {
+                assert_eq!(
+                    units(session, "token")[0]["location"],
+                    chosen["location"]["cell"]
+                );
+            }
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

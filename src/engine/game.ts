@@ -201,6 +201,9 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   if (card.cardType === 'minion' && card.genesisProgram !== undefined) {
     addProgramRequirements(card.genesisProgram.effects);
   }
+  if (card.cardType === 'minion' && card.deathriteProgram !== undefined) {
+    addProgramRequirements(card.deathriteProgram.effects);
+  }
   if (card.cardType === 'minion' && card.entersCarrying !== undefined) {
     for (const cardId of card.entersCarrying) {
       requirements.push({ cardId, kind: 'artifact', placement: 'carried' });

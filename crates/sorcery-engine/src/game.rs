@@ -1559,6 +1559,7 @@ fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequir
         CardFacts::Minion(minion) => minion
             .genesis_program
             .iter()
+            .chain(&minion.deathrite_program)
             .flat_map(|program| program.token_references())
             .chain(minion.enters_carrying.iter().map(|id| {
                 (
@@ -2778,6 +2779,21 @@ fn referenced_manifest_cards<'a>(
                             "token effect must reference a token minion"
                         }
                     }));
+                }
+                // A Genesis or carried item would interrupt the death chain it entered during.
+                if let (CardFacts::Minion(maker), Some(CardFacts::Minion(token))) =
+                    (&facts[card_id], facts.get(token_id))
+                    && maker
+                        .deathrite_program
+                        .iter()
+                        .flat_map(|program| program.token_references())
+                        .any(|(id, _)| id == token_id)
+                    && (ability::genesis_clause_count(token) > 0
+                        || !token.enters_carrying.is_empty())
+                {
+                    return Err(invalid(
+                        "a token created by a Deathrite cannot have a Genesis or enter carrying items",
+                    ));
                 }
                 pending.push((token_id, false));
             }
