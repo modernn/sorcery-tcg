@@ -434,6 +434,7 @@ impl Game {
                 .as_deref()
                 .ok_or(GameError::IllegalAction)?;
             if self.site_facts_abilities_lost(cell, &facts)
+                || !self.can_pay_played_site_token(seat, cell, played_card_id, &facts)
                 || !self.token_may_enter_played_site(seat, token_card_id, cell, &facts)?
             {
                 return Err(GameError::IllegalAction);
@@ -884,7 +885,7 @@ impl Game {
         if facts.occupies_square_area_two && occupied_cells.is_none() {
             return Err(GameError::IllegalAction);
         }
-        Ok(UnitPosition {
+        Ok(self.without_silenced_entry_marks(UnitPosition {
             card,
             carried_lance_count: facts.lance_count.unwrap_or(0),
             controller: owner,
@@ -904,7 +905,7 @@ impl Game {
             tapped: false,
             temporary_modifiers: TemporaryModifiers::new(),
             warded: matches!(facts.damage_prevention, Some(DamagePrevention::Ward)),
-        })
+        }))
     }
 
     /// Places a token minion and resolves its printed Genesis, including optional damage choices.
@@ -1295,6 +1296,24 @@ impl Game {
         self.settle_region_occupancy(outcomes)?;
         self.position.state_version += 1;
         Ok(())
+    }
+
+    /// Whether a player who plays a site at `cell` can then pay one mana for its Genesis
+    /// token: the site's own mana, and any mana its Genesis gives, first repay a deficit.
+    pub(super) fn can_pay_played_site_token(
+        &self,
+        seat: Seat,
+        cell: Cell,
+        card_id: CardId,
+        facts: &SiteFacts,
+    ) -> bool {
+        let player = &self.position.players[seat_index(seat)];
+        let gained = 1 + u32::from(
+            self.site_genesis_gain_and_draws(seat, cell, card_id, facts)
+                .0
+                .unwrap_or(0),
+        );
+        u32::from(player.mana) + gained > u32::from(player.mana_deficit)
     }
 
     /// A site stopped supplying its controller's mana. Only the active player holds mana,

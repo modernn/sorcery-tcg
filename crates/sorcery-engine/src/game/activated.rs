@@ -17,17 +17,13 @@ impl Game {
         if amount != u64::from(printed) {
             return Err(GameError::IllegalAction);
         }
-        let next_mana = self.position.players[seat_index(seat)]
-            .mana
-            .checked_add(u16::from(printed))
-            .ok_or(GameError::IllegalAction)?;
         self.position
             .units
             .iter_mut()
             .find(|unit| unit.card.instance_id == *unit_instance_id)
             .ok_or(GameError::IllegalAction)?
             .tapped = true;
-        self.position.players[seat_index(seat)].mana = next_mana;
+        self.position.players[seat_index(seat)].gain_mana(u16::from(printed))?;
         self.position.state_version += 1;
         outcomes.push("mana-activated", || {
             json!({
