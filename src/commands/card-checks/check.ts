@@ -99,7 +99,10 @@ export async function runScenario(
       if (await table.route(move) !== null) problems.push(`should be refused but is offered: ${JSON.stringify(move)}`);
     }
     if (scenario.when.length > 0) {
-      for (const move of scenario.when) {
+      for (const { refuses, ...move } of scenario.when) {
+        for (const other of refuses ?? []) {
+          if (await table.route(other) !== null) problems.push(`should be refused before ${JSON.stringify(move)} but is offered: ${JSON.stringify(other)}`);
+        }
         if (await table.route(move) === null) {
           return finish('fail', [...problems, `the play is not available: ${JSON.stringify(move)}`]);
         }

@@ -168,6 +168,15 @@ const good: readonly (readonly [Row, Json])[] = [
   }]), { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 }],
 ];
 
+/** The engine has this as one fact with a fixed number, so there is nothing to vary. */
+const wanders = (n: number): Json[] => [
+  { kind: 'static', effects: [{ op: 'restrictCast', to: [{ term: 'site' }, { term: 'n', n: 1 }, { term: 'nearby', of: [{ term: 'caster' }] }] }] },
+  { ...when('endTurn', [{ term: 'player' }]), effects: [damage(n, [{ term: 'unit' }, { term: 'here' }]), {
+    control: 'if', condition: { cond: 'exists', of: [{ term: 'location' }, { term: 'adjacent' }, { term: 'visited', not: true }] },
+    effects: [{ op: 'move', to: [{ term: 'adjacent' }, { term: 'visited', not: true }] }], else: [{ op: 'destroy' }],
+  }] },
+];
+
 const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a note', row('x', 'minion', [], { notes: ['read me'] }), /note/u],
   ['open points', row('x', 'minion', [], { provenance: { openPoints: ['?'] } }), /open points/u],
@@ -198,6 +207,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'n', n: 1 }] }] }]), /which site/u],
   ['a site with no list of subtypes', row('x', 'site', [], { stats: { elements: ['Water'], threshold: { water: 1 } } }), /not listed/u],
   ['a site ability with no limit', row('x', 'site', [{ kind: 'activated', effects: [{ op: 'draw' }] }]), /how a site/u],
+  ['a wandering aura with another number', row('x', 'aura', wanders(2)), /how an aura/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
 

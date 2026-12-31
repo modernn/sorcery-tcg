@@ -254,6 +254,48 @@ describe('card checks against the engine', () => {
     assert.match(full.problems.join(), /room for 0/u);
   });
 
+  it('should give a blank site two elements, and keep room for it beside named sites', async () => {
+    const lake = { cardType: 'site', elements: ['water'] };
+    const both: Json = { cardType: 'magic', manaCost: 0, thresholds: { ...NONE, air: 1, fire: 1, water: 2 }, effectProgram: { effects: [{ op: 'draw-card' }] } };
+    const result = await runScenario(client, scene({
+      cards: { lake, pond: lake }, realm: [{ name: 'lake', seat: 'north', at: 'C3' }, { name: 'pond', seat: 'north', at: 'B3' }],
+      mana: 3, affinity: { water: 2, fire: 1, air: 1 }, hand: ['subject'], offers: [{ act: 'play', card: 'subject' }],
+    }), both);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
+  it('should follow an aura that moves, and refuse where it has been', async () => {
+    const aura = { atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent: 3, cardType: 'aura', manaCost: 0, thresholds: NONE };
+    const board = (back: string): Json => ({
+      mana: 2, hand: ['subject'], when: [
+        { act: 'play', card: 'subject', at: 'C4', picks: ['C4'] }, { act: 'end-turn' },
+        { act: 'choose', picks: ['B4'], refuses: [{ act: 'choose', picks: ['D3'] }] },
+        { act: 'draw', picks: ['zone:atlas'] }, { act: 'end-turn' },
+        { act: 'choose', picks: ['A4'], refuses: [{ act: 'choose', picks: [back] }] },
+      ],
+      then: { 'subject.zone': { to: 'realm' }, 'subject.at': { to: 'A4' } },
+    });
+    const right = await runScenario(client, scene(board('C4')), aura);
+    assert.deepEqual(right.problems.filter((problem) => /subject|refused|available/u.test(problem)), []);
+    const wrong = await runScenario(client, scene(board('B3')), aura);
+    assert.match(wrong.problems.join(), /should be refused before .*B3/u);
+  });
+
+  it('should bring in last a card that asks something at the end of the turn', async () => {
+    const card = minion({ attack: 1, atEndOfControllerTurnProgram: {
+      selection: { kind: 'unit', relation: 'adjacent' }, optionalSelection: true, effects: [
+        { op: 'if', condition: { 'target-declared': true }, then: 1 }, { op: 'strike', striker: 'source', recipients: 'target' },
+      ],
+    } });
+    const result = await runScenario(client, scene({
+      cards: { foe: minion({ defense: 1 }) }, realm: [{ name: 'subject', seat: 'north', at: 'C4' }, { name: 'foe', seat: 'south', at: 'C3' }],
+      when: [{ act: 'end-turn' }, { act: 'choose', card: 'subject', picks: ['foe'] }],
+      then: { 'foe.zone': { to: 'cemetery' }, 'game.turn': { to: 'south' } },
+    }), card);
+    assert.deepEqual(result.problems.filter((problem) => /foe|available|asks/u.test(problem)), []);
+    assert.notEqual(result.status, 'not-checked');
+  });
+
   it('should leave cards to draw for a check over several turns', async () => {
     const result = await runScenario(client, scene({
       mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],

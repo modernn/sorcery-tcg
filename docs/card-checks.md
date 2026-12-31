@@ -56,6 +56,8 @@ legal play, so each site must connect to its owner's other sites.
 cards, a cell such as `C3`, a location such as `C3:underwater`, `zone:atlas`, or
 `direction:north`. North is toward row 4. Picks may be answered in one step or several.
 
+A step of `when` may also have `refuses`, a list of moves that must not be offered just before that step is taken.
+
 ## Expected result
 
 `then` maps a path to `{"to": value}` or `{"by": change}`. Every change must be listed,
@@ -64,6 +66,8 @@ because an unlisted change fails the check.
 - A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`), `.at`, `.region`,
   `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`, and `.granted` for what it has been given for a time, sorted,
   such as `["airborne", "movement 1"]`. `.skips-next-untap` is `true` while a unit owes one. When a card changes zone, list only the zone.
+- An aura's `.at` is its cell, or a sorted list of cells when it lies on several. An aura that acts by itself every turn is
+  cast from the hand, not placed in `realm`, where it would already act during setup. Where it has been isn't shown.
 - A player: `north.life`, `.mana`, `.hand-spells`, `.hand-sites`, `.spellbook`, `.atlas`,
   `.cemetery` (sizes), `.at-deaths-door`.
 - `realm.tokens`: list of `name@cell/controller`.
@@ -118,6 +122,7 @@ turns verified rows into engine data and writes `.local/authority/converted-card
 - `--notes` names the notes a person has read, `{"<card>": {"notesSha256", "means"}}`. `means` is `squares-at-once`, or
   `nothing-more` when the note only says what the abilities already say. Damage written
   square by square becomes one operation only with that note.
+- `--hold <card>`, once per card, keeps back a card whose checks haven't passed yet. It is listed as refused.
 - Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
 - Whatever loads this file must not fall back to an older entry for a card in `refused`. The command lists the
   refused cards that have one under `refusedWithOlderEntry`. Such an entry loads only if a person names the card.

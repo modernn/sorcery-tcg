@@ -362,7 +362,7 @@ function entry(card: VerifiedCard, shell: Json): string {
   if (card.type === 'site' && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)) return 'genesisProgram';
   if ((card.type === 'minion' || card.type === 'avatar') && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell)) return 'activatedProgram';
   if (card.type === 'site' && is({ kind: 'activated', ...EACH_TURN }, shell)) return 'activatedProgram';
-  return no(`how a ${card.type}'s ${label(shell)} ability starts`);
+  return no(`how ${/^[aeiou]/u.test(card.type) ? 'an' : 'a'} ${card.type}'s ${label(shell)} ability starts`);
 }
 
 /** Abilities the engine has as one named fact, because their parts have no operations yet. */
@@ -391,7 +391,24 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   return undefined;
 }
 
-const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'lethal', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
+/** An aura that burns where it lies and moves on every turn. The engine has it as one fact, its casting limit included. */
+function wandering(card: VerifiedCard): Json | undefined {
+  const unvisited = [{ term: 'visited', not: true }, { term: 'adjacent' }];
+  const abilities: readonly JsonValue[] = [
+    { kind: 'triggered', trigger: [{ event: 'endTurn', who: [{ term: 'player' }] }], effects: [
+      { op: 'damage', n: 3, recipients: [{ term: 'here' }, { term: 'unit' }] },
+      {
+        control: 'if', condition: { cond: 'exists', of: [...unvisited, { term: 'location' }] },
+        effects: [{ op: 'move', to: unvisited }], else: [{ op: 'destroy' }],
+      },
+    ] },
+    { kind: 'static', effects: [{ op: 'restrictCast', to: [{ term: 'n', n: 1 }, { term: 'nearby', of: [{ term: 'caster' }] }, { term: 'site' }] }] },
+  ];
+  return card.type === 'aura' && card.abilities.length === abilities.length && abilities.every((ability) => card.abilities.some((own) => is(ability, own)))
+    ? { atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent: 3 } : undefined;
+}
+
+const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
 
 function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   const found: Record<string, JsonValue> = {};
@@ -510,7 +527,9 @@ export function convertCard(card: VerifiedCard, extensions: Extensions = {}, not
   if (!extended && isObject(card.provenance)
     && ['newShapes', 'openPoints', 'unsettledClauses'].some((key) => said((card.provenance as Json)[key]))) fail('its translation has open points');
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
-  card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
+  const together = wandering(card);
+  if (together) add('its abilities', () => together);
+  else card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
   if (note === 'squares-at-once' && !JSON.stringify(facts).includes('"damage-grid"')) fail('its note is about damage squares it does not have');
   return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : { card: card.name, facts, status: 'converted' };
 }
