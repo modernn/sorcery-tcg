@@ -13,6 +13,8 @@ use crate::ability::{
 
 mod ops;
 #[cfg(test)]
+mod other_than_caster_tests;
+#[cfg(test)]
 mod tests;
 
 pub(super) use ops::ShotDirection;
@@ -609,6 +611,20 @@ impl Game {
                     .collect())
             }
             UnitSet::Query(cohort) => {
+                let caster = if cohort.exclude_caster {
+                    if frame.entry != AbilityEntry::Magic || cohort.exclude_source {
+                        return Err(GameError::IllegalAction);
+                    }
+                    Some(
+                        frame
+                            .source
+                            .actor
+                            .as_ref()
+                            .ok_or(GameError::IllegalAction)?,
+                    )
+                } else {
+                    None
+                };
                 let anchor = matches!(cohort.area, super::ability::UnitArea::Source)
                     .then(|| self.effect_anchor(&frame.source))
                     .transpose()?;
@@ -652,10 +668,13 @@ impl Game {
                     },
                     kind: cohort.kind,
                     controller,
-                    exclude: cohort
-                        .exclude_source
-                        .then_some(frame.source.realm.as_ref())
-                        .flatten()
+                    exclude: caster
+                        .or_else(|| {
+                            cohort
+                                .exclude_source
+                                .then_some(frame.source.realm.as_ref())
+                                .flatten()
+                        })
                         .filter(|reference| self.realm_reference_exists(reference))
                         .map(|reference| &reference.instance_id),
                 });

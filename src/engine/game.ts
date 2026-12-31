@@ -66,6 +66,7 @@ type EffectProgramUnitCohort = Readonly<{
   kind?: 'avatar' | 'minion' | null;
   controller?: 'any' | 'allied' | 'enemy';
   excludeSource?: boolean;
+  excludeCaster?: boolean;
   relation?: EffectProgramRelation | null;
   subtype?: string | null;
   orSubtype?: string | null;
@@ -1968,10 +1969,34 @@ const EFFECT_FIELDS = {
   'untap': ['recipients'],
 } satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
 
+/** Validate only the caster flag; the existing validators own all other fields. */
+function validateCasterExclusion(
+  value: unknown, path: string, hasSpellcaster: boolean, cohorts: readonly unknown[],
+): void {
+  if (value === null || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => validateCasterExclusion(item, `${path}[${index}]`, hasSpellcaster, cohorts));
+    return;
+  }
+  const object = value as Record<string, unknown>;
+  if ('excludeCaster' in object) {
+    if (!cohorts.includes(object)) throw new RangeError(`${path}.excludeCaster is unsupported`);
+    if (typeof object.excludeCaster !== 'boolean') {
+      throw new RangeError(`${path}.excludeCaster must be a boolean`);
+    }
+    if (object.excludeCaster && (!hasSpellcaster || object.excludeSource === true)) {
+      throw new RangeError(`${path}.excludeCaster requires a Magic spellcaster and cannot combine with excludeSource`);
+    }
+  }
+  Object.entries(object).forEach(([key, child]) =>
+    validateCasterExclusion(child, `${path}.${key}`, hasSpellcaster, cohorts));
+}
+
 function validateEffectProgram(
   program: unknown,
   path: string,
   banished?: GameElement,
+  hasSpellcaster = false,
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
@@ -1981,6 +2006,7 @@ function validateEffectProgram(
     .find((key) => key !== 'effects' && key !== 'optionalSelection' && key !== 'selection');
   if (unknownProgramField) throw new RangeError(`${path}.${unknownProgramField} is unsupported`);
   if (!Array.isArray(candidate.effects)) throw new RangeError(`${path}.effects must be an array`);
+  validateCasterExclusion(candidate.selection, `${path}.selection`, false, []);
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
   }
@@ -2024,6 +2050,15 @@ function validateEffectProgram(
       }
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
+    const member = (object: unknown, key: string): unknown =>
+      object !== null && typeof object === 'object' && !Array.isArray(object)
+        ? (object as Record<string, unknown>)[key] : undefined;
+    validateCasterExclusion(value, effectPath, hasSpellcaster, [
+      fields.includes('recipients') ? member(value.recipients, 'query') : undefined,
+      value.op === 'bind-unit-set' ? value.query : undefined,
+      value.op === 'damage' ? member(value.amount, 'count') : undefined,
+      value.op === 'if' ? member(member(value.condition, 'exists'), 'query') : undefined,
+    ]);
     if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
       const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
       if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life' && value.op !== 'projectile')) {
@@ -2260,7 +2295,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     const validateCohort = (cohort: unknown, cohortPath: string): void => {
       if (!isRecord(cohort)) throw new RangeError(`${cohortPath} must be an object`);
       const query = cohort;
-      onlyKeys(query, ['area', 'relation', 'kind', 'controller', 'excludeSource', 'subtype',
+      validateCasterExclusion(query, cohortPath, false, [query]);
+      onlyKeys(query, ['area', 'relation', 'kind', 'controller', 'excludeSource', 'excludeCaster', 'subtype',
         'orSubtype'], cohortPath);
       const nearSource = query.area === 'source' && query.relation === 'nearby';
       let acrossRealm = false;
@@ -2352,8 +2388,20 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   });
 }
 
-function cloneEffectProgram(program: EffectProgram): EffectProgram {
-  return structuredClone(program);
+function cloneEffectProgram<T extends EffectProgram | StaticProgram | ActivatedProgram>(program: T): T {
+  const copy = structuredClone(program);
+  const omitDefault = (value: unknown): void => {
+    if (value === null || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      value.forEach(omitDefault);
+      return;
+    }
+    const object = value as Record<string, unknown>;
+    if (object.excludeCaster === false) delete object.excludeCaster;
+    Object.values(object).forEach(omitDefault);
+  };
+  omitDefault(copy);
+  return copy;
 }
 
 function isValidSubtypeName(value: unknown): value is string {
@@ -3350,7 +3398,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.teleportTargetMinionArtifactOrAuraOneDiagonal === true)
       + Number(card.untapTargetMinion === true);
     if (card.effectProgram !== undefined) {
-      validateEffectProgram(card.effectProgram, `${path}.effectProgram`);
+      validateEffectProgram(card.effectProgram, `${path}.effectProgram`, undefined, true);
       if (card.effectProgram.effects.some((effect) =>
         effect.op === 'projectile' && effect.element !== undefined)) {
         throw new RangeError(`${path}.effectProgram element belongs to a source that is not Magic`);
@@ -4133,7 +4181,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             : {}),
           life: card.life,
           ...(card.activatedProgram !== undefined
-            ? { activatedProgram: structuredClone(card.activatedProgram) }
+            ? { activatedProgram: cloneEffectProgram(card.activatedProgram) }
             : {}),
           ...(card.replaceAdjacentRubbleWithTopAtlasSite === true
             ? { replaceAdjacentRubbleWithTopAtlasSite: true as const }
@@ -4600,7 +4648,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             cardType: 'minion' as const,
             ...(card.disabledUnlessAdjacentAlliedSpellcaster === true ? { disabledUnlessAdjacentAlliedSpellcaster: true as const } : {}),
             ...(card.activatedProgram !== undefined
-              ? { activatedProgram: structuredClone(card.activatedProgram) }
+              ? { activatedProgram: cloneEffectProgram(card.activatedProgram) }
               : {}),
             ...(card.atEndOfControllerTurnProgram !== undefined
               ? { atEndOfControllerTurnProgram: cloneEffectProgram(card.atEndOfControllerTurnProgram) }
@@ -4615,7 +4663,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               ? { genesisProgram: cloneEffectProgram(card.genesisProgram) }
               : {}),
             ...(card.staticProgram !== undefined
-              ? { staticProgram: structuredClone(card.staticProgram) }
+              ? { staticProgram: cloneEffectProgram(card.staticProgram) }
               : {}),
             ...(card.cannotAttackSites === true ? { cannotAttackSites: true } : {}),
             ...(card.charge === true ? { charge: true } : {}),

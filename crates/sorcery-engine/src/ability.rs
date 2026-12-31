@@ -50,6 +50,13 @@ impl AbilityProgram {
             validate_relation(selection.relation())?;
         }
 
+        if self
+            .cohorts()
+            .any(|cohort| cohort.exclude_caster && cohort.exclude_source)
+        {
+            return Err("excludeCaster cannot combine with excludeSource".to_owned());
+        }
+
         let mut previous_choice = None;
         let mut location_chosen = false;
         let mut direction_chosen = false;
@@ -584,10 +591,15 @@ impl AbilityProgram {
     /// can be left out of a set of units.
     #[must_use]
     pub fn excludes_source(&self) -> bool {
-        self.effects.iter().any(|effect| {
-            if matches!(effect, Effect::ChooseUnit(spec) if spec.exclude_source) {
-                return true;
-            }
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::ChooseUnit(spec) if spec.exclude_source))
+            || self.cohorts().any(|cohort| cohort.exclude_source)
+    }
+
+    /// Every cohort position, shared by structural validation and entry admission.
+    fn cohorts(&self) -> impl Iterator<Item = &UnitCohort> {
+        self.effects.iter().flat_map(|effect| {
             let recipients = match effect {
                 Effect::Damage { recipients, .. }
                 | Effect::Untap { recipients }
@@ -604,6 +616,14 @@ impl AbilityProgram {
                 Effect::Damage {
                     amount: Quantity::Count { count },
                     ..
+                }
+                | Effect::LoseLife {
+                    amount: Quantity::Count { count },
+                    ..
+                }
+                | Effect::Projectile {
+                    amount: ProjectileAmount::Each(Quantity::Count { count }),
+                    ..
                 } => Some(count),
                 Effect::If {
                     condition: Condition::Exists { query, .. },
@@ -612,8 +632,11 @@ impl AbilityProgram {
                 | Effect::BindUnitSet { query, .. } => Some(query),
                 _ => None,
             };
-            other_query.is_some_and(|cohort| cohort.exclude_source)
-                || matches!(recipients, Some(UnitSet::Query(cohort)) if cohort.exclude_source)
+            let recipient_query = match recipients {
+                Some(UnitSet::Query(cohort)) => Some(cohort),
+                _ => None,
+            };
+            recipient_query.into_iter().chain(other_query)
         })
     }
 
@@ -629,6 +652,7 @@ impl AbilityProgram {
                     matches!(self.selection, Some(SelectionSpec::Location { .. }))
                 }
                 Need::ExcludeSource => self.excludes_source(),
+                Need::ExcludeCaster => self.cohorts().any(|cohort| cohort.exclude_caster),
                 Need::Bearer => self.uses_bearer(),
                 Need::NamedElement => self.effects.iter().any(|effect| {
                     matches!(
@@ -899,6 +923,9 @@ pub struct UnitCohort {
     /// Excludes the source unit from the result.
     #[serde(default)]
     pub exclude_source: bool,
+    /// Excludes the unit that cast the Magic, by its recorded realm identity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exclude_caster: bool,
     /// Restricts the query to minions with this printed subtype, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtype: Option<SubtypeName>,
@@ -1265,6 +1292,7 @@ enum Need {
     DeclaredSelection,
     LocationSelection,
     ExcludeSource,
+    ExcludeCaster,
     Bearer,
     NamedElement,
     SitesNearSource,
@@ -1300,6 +1328,11 @@ const ADMISSION: &[Admission] = {
             need: Need::ExcludeSource,
             allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
             refusal: "excludeSource requires a realm unit source",
+        },
+        Admission {
+            need: Need::ExcludeCaster,
+            allowed: &[Magic],
+            refusal: "excludeCaster requires a Magic spellcaster",
         },
         // No artifact carries a program yet.
         Admission {
@@ -1646,6 +1679,9 @@ impl StaticProgram {
 /// A continuous effect has no declared location and measures only "nearby": the source's
 /// own region and footprint, or the whole realm.
 fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
+    if cohort.exclude_caster {
+        return Err("excludeCaster requires a Magic spellcaster".to_owned());
+    }
     match (cohort.area, cohort.relation) {
         (UnitArea::Source, Some(SpatialRelation::Nearby)) | (UnitArea::Realm { .. }, None) => {}
         (UnitArea::Source, _) => return Err("near the source must use relation nearby".to_owned()),
@@ -2385,6 +2421,7 @@ mod tests {
                     controller: ControllerRelation::Any,
                     relation: None,
                     exclude_source: false,
+                    exclude_caster: false,
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
@@ -2436,6 +2473,7 @@ mod tests {
             kind: Some(UnitKind::Minion),
             controller: ControllerRelation::Any,
             exclude_source: false,
+            exclude_caster: false,
             subtype: None,
             or_subtype: None,
             legacy_subtype_flags: false,
@@ -2509,6 +2547,7 @@ mod tests {
             controller: ControllerRelation::Any,
             relation: None,
             exclude_source: false,
+            exclude_caster: false,
             subtype: None,
             or_subtype: None,
             legacy_subtype_flags: false,
@@ -2535,6 +2574,7 @@ mod tests {
             controller: ControllerRelation::Any,
             relation: None,
             exclude_source: false,
+            exclude_caster: false,
             subtype: None,
             or_subtype: None,
             legacy_subtype_flags: false,
@@ -2561,6 +2601,7 @@ mod tests {
                     kind: None,
                     controller: ControllerRelation::Any,
                     exclude_source: false,
+                    exclude_caster: false,
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
@@ -2596,6 +2637,7 @@ mod tests {
                     controller: ControllerRelation::Allied,
                     relation: None,
                     exclude_source: true,
+                    exclude_caster: false,
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
