@@ -576,12 +576,25 @@ pub struct UnitCohort {
 
 /// A player named relative to the source's controller, without targeting.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", try_from = "String")]
 pub enum PlayerRef {
     /// The source's controller.
     Controller,
     /// The source controller's opponent.
     Opponent,
+}
+
+// One spelling only: the derived form would also admit `{"controller": null}`.
+impl TryFrom<String> for PlayerRef {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        match name.as_str() {
+            "controller" => Ok(Self::Controller),
+            "opponent" => Ok(Self::Opponent),
+            _ => Err(format!("unknown player reference `{name}`")),
+        }
+    }
 }
 
 /// A printed subtype name carried inline so that selectors stay `Copy`.
@@ -1065,6 +1078,9 @@ mod tests {
             r#"{"effects":[{"op":"heal","who":"each","amount":1}]}"#,
             r#"{"effects":[{"op":"heal","who":"controller","amount":1,"cap":false}]}"#,
             r#"{"effects":[{"op":"mill","who":"controller","zone":"hand","count":1}]}"#,
+            r#"{"effects":[{"op":"heal","who":{"controller":null},"amount":1}]}"#,
+            r#"{"effects":[{"op":"mill","who":"opponent","zone":{"atlas":null},"count":1}]}"#,
+            r#"{"effects":[{"op":"draw","zone":{"spellbook":null},"count":1}]}"#,
         ] {
             assert!(serde_json::from_str::<AbilityProgram>(malformed).is_err());
         }
