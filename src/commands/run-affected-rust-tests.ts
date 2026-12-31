@@ -22,6 +22,7 @@ export type AffectedTests = Readonly<{
   /** Set when only the full suite can answer; `tests` is then empty. */
   fullSuiteReason: string | null;
   tests: readonly string[];
+  /** Changed names and words shared by too many test files to select on. */
   tooCommon: readonly string[];
 }>;
 
@@ -33,7 +34,11 @@ export function parseDiff(diff: string): readonly ChangedFile[] {
   for (const line of diff.split('\n')) {
     if (line.startsWith('diff --git ')) {
       inHunk = false;
-      current = { path: line.slice(line.lastIndexOf(' b/') + 3), lines: [], positions: [] };
+      // Without renames the header is `a/PATH b/PATH`, so both halves must agree.
+      const header = line.slice('diff --git '.length);
+      const path = header.slice(2, 2 + (header.length - 5) / 2);
+      if (header !== `a/${path} b/${path}`) throw new Error(`cannot read the path in: ${line}`);
+      current = { path, lines: [], positions: [] };
       files.push(current);
       continue;
     }
@@ -79,8 +84,8 @@ export function enclosingContext(source: readonly string[], position: number): s
   for (let index = Math.min(position, source.length) - 1; index >= 0; index -= 1) {
     const line = source[index] ?? '';
     const indent = line.search(/\S/u);
-    // A lone closing parenthesis ends a multi-line signature; its `fn` line is still above.
-    if (indent < 0 || indent >= depth || /^\s*\)/u.test(line)) continue;
+    // These continue a multi-line signature; its `fn` line is still above.
+    if (indent < 0 || indent >= depth || /^\s*(?:[){]|where\b)/u.test(line)) continue;
     depth = indent;
     const name = /^\s*(?:pub(?:\([a-z]+\))? )?(?:const )?fn (\w+)/u.exec(line)?.[1];
     if (name !== undefined) {
@@ -131,9 +136,16 @@ export function selectAffectedTests(
   }
   for (const word of changedWords) {
     const users = [...testSources.keys()].filter((name) => name.split('_').includes(word));
-    if (users.length <= COMMON_WORD_LIMIT) for (const name of users) tests.add(name);
+    if (users.length > COMMON_WORD_LIMIT) tooCommon.push(word);
+    else for (const name of users) tests.add(name);
   }
-  return { fullSuiteReason: null, tests: [...tests].sort(), tooCommon: tooCommon.sort() };
+  return { fullSuiteReason: null, tests: [...tests].sort(), tooCommon: [...new Set(tooCommon)].sort() };
+}
+
+/** Unit tests live in the library and in the binaries, so both always run. */
+export function cargoArguments(tests: readonly string[]): readonly string[] {
+  return ['test', '--locked', '--all-features', '--no-fail-fast', '-p', 'sorcery-engine', '--lib', '--bins',
+    ...tests.flatMap((test) => ['--test', test])];
 }
 
 function git(...args: readonly string[]): string {
@@ -142,8 +154,7 @@ function git(...args: readonly string[]): string {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   });
-  // `git diff --no-index` exits 1 when the files differ.
-  if (result.status !== 0 && !args.includes('--no-index')) {
+  if (result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
   }
   return result.stdout;
@@ -153,14 +164,19 @@ function main(args: readonly string[]): number {
   const list = args.includes('--list');
   const base = args.find((argument) => !argument.startsWith('--')) ?? 'origin/master';
   const paths = ['Cargo.toml', 'Cargo.lock', 'crates', 'tests/engine/fixtures'];
-  const diffOptions = ['--unified=0', '--no-renames', '--no-color', '--no-ext-diff'];
-  const untracked = git('ls-files', '--others', '--exclude-standard', '--', ...paths);
-  const diff = [
-    git('diff', ...diffOptions, git('merge-base', base, 'HEAD').trim(), '--', ...paths),
-    ...untracked.split('\n').filter(Boolean)
-      .map((path) => git('diff', ...diffOptions, '--no-index', '--', '/dev/null', path)),
-  ].join('\n');
-  const changes = parseDiff(diff);
+  // Every option here overrides personal Git settings that would change the format.
+  const diff = git(
+    '-c', 'core.quotePath=false', 'diff', '--unified=0', '--inter-hunk-context=0', '--no-renames',
+    '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/',
+    git('merge-base', base, 'HEAD').trim(), '--', ...paths,
+  );
+  const untracked = git('ls-files', '-z', '--others', '--exclude-standard', '--', ...paths)
+    .split('\0').filter(Boolean)
+    .map((path): ChangedFile => {
+      const lines = readFileSync(resolve(REPOSITORY_ROOT, path), 'utf8').split('\n');
+      return { path, lines, positions: lines.map((_, index) => index + 1) };
+    });
+  const changes = [...parseDiff(diff), ...untracked];
   if (changes.length === 0) {
     console.log(`No Rust changes since ${base}.`);
     return 0;
@@ -189,12 +205,14 @@ function main(args: readonly string[]): number {
   if (affected.tooCommon.length > 0) {
     console.log(`Used too widely to narrow down: ${affected.tooCommon.join(', ')}`);
   }
-  console.log('This is a quick check. Run pnpm test:rust:full before merging.');
+  if (affected.tests.length === 0) {
+    console.log('No test file matched, so only unit tests cover this change here.');
+  }
+  console.log('Files are matched by name, so this can miss some. Run pnpm test:rust:full before merging.');
   if (list) return 0;
   const cargo = spawnSync(
     'cargo',
-    ['test', '--locked', '--all-features', '--no-fail-fast', '-p', 'sorcery-engine', '--lib',
-      ...affected.tests.flatMap((test) => ['--test', test])],
+    cargoArguments(affected.tests),
     { cwd: REPOSITORY_ROOT, stdio: 'inherit' },
   );
   if (cargo.error !== undefined) throw cargo.error;

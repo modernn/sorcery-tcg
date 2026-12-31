@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { enclosingContext, parseDiff, selectAffectedTests } from '../../src/commands/run-affected-rust-tests.ts';
+import { cargoArguments, enclosingContext, parseDiff, selectAffectedTests } from '../../src/commands/run-affected-rust-tests.ts';
 
 const GAME = 'crates/sorcery-engine/src/game/magic.rs';
 const SOURCE = [
@@ -54,4 +54,27 @@ test('an identifier used by most test files does not select them all', () => {
   const affected = selectAffectedTests(parseDiff(diff), many, () => SOURCE);
   assert.deepEqual(affected.tests, []);
   assert.ok(affected.tooCommon.includes('heal_minion'));
+});
+
+test('a brace or where clause on its own line does not hide the function', () => {
+  const source = ['impl Game {', '    fn break_lance<T>(', '    ) -> bool', '    where', '        T: Copy,', '    {', '        true', '    }', '}'];
+  assert.match(enclosingContext(source, 7), /break_lance/u);
+});
+
+test('words shared by too many test files are reported, not dropped silently', () => {
+  const many = new Map(Array.from({ length: 13 }, (_, index) => [`magic_${index}`, '']));
+  const diff = `diff --git a/${GAME} b/${GAME}\n@@ -1 +1 @@\n+magic`;
+  const affected = selectAffectedTests(parseDiff(diff), many, () => '');
+  assert.deepEqual(affected.tests, []);
+  assert.ok(affected.tooCommon.includes('magic'));
+});
+
+test('unusual paths parse, and an unreadable diff header is an error', () => {
+  const path = 'crates/sorcery-engine/src/a b/café.rs';
+  assert.equal(parseDiff(`diff --git a/${path} b/${path}`)[0]?.path, path);
+  assert.throws(() => parseDiff(`diff --git i/${GAME} w/${GAME}`), /cannot read the path/u);
+});
+
+test('unit tests in the library and the binaries always run', () => {
+  assert.deepEqual(cargoArguments(['tap_rules']).slice(-4), ['--lib', '--bins', '--test', 'tap_rules']);
 });
