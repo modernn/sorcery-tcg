@@ -389,6 +389,75 @@ fn program_without_a_legal_target_never_joins_the_batch() {
 }
 
 #[test]
+fn unusable_program_does_not_block_an_uncompiled_trigger() {
+    let mut aim = minion(&json!({"burrowing":true, "mustBeCastBurrowed":true}));
+    aim[PROGRAM] = json!({
+        "selection":{"kind":"unit","unitKind":"avatar","relation":"nearby"},
+        "effects":[draw_spell()]
+    });
+    let mut session = opened(
+        &["aim", "legacy", "plain"],
+        &json!({"aim": aim, "legacy": minion(&json!({"diesAtEndOfControllerTurn":true}))}),
+    );
+    summon(&mut session, "aim");
+    let legacy = summon(&mut session, "legacy");
+    let receipt = end_turn(&mut session);
+    assert!(position(&receipt, "minion-died") < position(&receipt, "turn-ended"));
+    assert!(unit(&session, &legacy).is_none());
+    assert!(!types(&receipt).contains(&"spell-drawn"));
+    checkpoint(&mut session);
+}
+
+#[test]
+fn declined_program_has_nothing_left_to_resolve() {
+    let mut session = opened(
+        &["disabler", "aim", "plain"],
+        &json!({
+            "disabler": programmed(&json!([disable_others_here()])),
+            "aim": targeting("nearby", true),
+        }),
+    );
+    let disabler = summon(&mut session, "disabler");
+    let aim = summon(&mut session, "aim");
+    end_turn(&mut session);
+    order_first(&mut session, &disabler);
+    let (_, receipt) = act(&mut session, |d| {
+        d["kind"] == "choose-ability" && d["sourceInstanceId"] == aim && d["target"].is_null()
+    });
+    assert!(types(&receipt).contains(&"minion-disabled"));
+    assert!(types(&receipt).contains(&"turn-ended"));
+    assert!(!types(&receipt).contains(&"spell-drawn"));
+}
+
+#[test]
+fn departed_source_of_a_site_token_program_is_ignored() {
+    for destination in [
+        json!({"choose-site":{"area":"realm","controller":"any"}}),
+        json!({"each-site":{"area":"realm","controller":"any"}}),
+    ] {
+        let mut token = minion(&json!({}));
+        token["token"] = json!(true);
+        let mut session = opened(
+            &["exile", "maker", "plain"],
+            &json!({
+                "exile": programmed(&json!([{"op":"banish",
+                    "recipients":{"query":{"area":"source","excludeSource":true,"kind":"minion"}}}])),
+                "maker": programmed(&json!([{"op":"summon-token","token":"token","count":1,
+                    "destination":destination}])),
+                "token": token,
+            }),
+        );
+        let exile = summon(&mut session, "exile");
+        let maker = summon(&mut session, "maker");
+        end_turn(&mut session);
+        let receipt = order_first(&mut session, &exile);
+        assert!(unit(&session, &maker).is_none());
+        assert!(types(&receipt).contains(&"turn-ended"));
+        assert!(!types(&receipt).contains(&"minion-summoned"));
+    }
+}
+
+#[test]
 fn choices_inside_a_program_suspend_the_end_phase() {
     let mut session = opened(
         &["choose", "draw", "plain"],
@@ -425,6 +494,7 @@ fn deck_loss_inside_a_program_ends_the_game_without_a_turn_transition() {
     assert_eq!(types(&receipt).last(), Some(&"game-ended"));
     assert!(!types(&receipt).contains(&"turn-ended"));
     assert_eq!(state(&session)["phase"], "terminal");
+    assert!(state(&session).get("endTurnPrograms").is_none());
     assert!(session.verify_replay().unwrap());
 }
 

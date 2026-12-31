@@ -16,24 +16,26 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        let programs = self.end_turn_program_sources(seat);
         if self
             .rules
             .cards
             .iter()
             .any(|card| card.abilities.end_of_controller_turn.is_some())
         {
-            self.position.end_turn_program_sources = Some(
-                programs
-                    .iter()
-                    .map(|(_, reference)| reference.clone())
+            let sources = self.end_turn_program_sources(seat);
+            let batch = TriggerBatch::new(self.end_turn_program_triggers(seat, &sources)?, seat);
+            self.position.end_turn_programs = Some(EndTurnPrograms {
+                sources: sources
+                    .into_iter()
+                    .map(|(_, reference)| reference)
                     .collect(),
-            );
-        }
-        if !programs.is_empty() {
-            self.begin_end_turn_programs(seat, &programs, outcomes)?;
-            self.position.state_version += 1;
-            return Ok(());
+                batched: batch.is_some(),
+            });
+            if let Some(batch) = batch {
+                self.begin_end_turn_programs(seat, batch, outcomes)?;
+                self.position.state_version += 1;
+                return Ok(());
+            }
         }
         self.resolve_end_of_each_turn_site_controller_life_loss(seat, outcomes)?;
         self.resolve_end_of_controller_turn_controller_life(seat, outcomes)?;
@@ -119,7 +121,8 @@ impl Game {
                                     .at_end_of_controller_turn_damage_each_other_unit_here
                                     .is_some()
                                 || facts.dies_at_end_of_controller_turn
-                                // Cleanup already skips these two for a silenced source.
+                                // Mirrors the fixed slots: cleanup skips these two for a
+                                // silenced source, while the slots above still run.
                                 || ((facts.end_turn_stealth.is_some()
                                     || facts.untaps_at_end_of_controller_turn)
                                     && !self.minion_abilities_lost(unit))
@@ -128,22 +131,15 @@ impl Game {
             }))
     }
 
-    /// Puts every authored end-of-turn program on one batch its controller orders.
+    /// Builds the triggers that can go on the batch.
     ///
-    /// Targets are declared while ordering. A program with a declared target and no legal
-    /// candidate cannot be used, so it never joins the batch.
-    fn begin_end_turn_programs(
-        &mut self,
+    /// A program with a declared target and no legal candidate cannot be used, so it never
+    /// joins and never competes with another trigger.
+    fn end_turn_program_triggers(
+        &self,
         seat: Seat,
         sources: &[(CardId, RealmReference)],
-        outcomes: &mut OutcomeLog<'_>,
-    ) -> Result<(), GameError> {
-        if self.has_uncompiled_end_turn_trigger(seat)? {
-            return Err(GameError::UnsupportedMechanic(
-                "ordering an authored end-of-turn program with an uncompiled end-of-turn trigger"
-                    .to_owned(),
-            ));
-        }
+    ) -> Result<Vec<GenesisTrigger>, GameError> {
         let mut triggers = Vec::with_capacity(sources.len());
         for (card_id, reference) in sources {
             let source = self.unit_effect_source(&UnitTarget::Minion {
@@ -169,17 +165,31 @@ impl Game {
                 None,
             )?));
         }
-        let complete = ResolutionContinuation::EndTurnProgramsComplete { seat };
-        let next = match TriggerBatch::new(triggers, seat) {
-            Some(batch) => ResolutionContinuation::TriggerBatch(Box::new(PendingTriggerOrder {
+        Ok(triggers)
+    }
+
+    /// The controller orders the batch and declares its targets while ordering.
+    fn begin_end_turn_programs(
+        &mut self,
+        seat: Seat,
+        batch: TriggerBatch<GenesisTrigger>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if self.has_uncompiled_end_turn_trigger(seat)? {
+            return Err(GameError::UnsupportedMechanic(
+                "ordering an authored end-of-turn program with an uncompiled end-of-turn trigger"
+                    .to_owned(),
+            ));
+        }
+        self.continue_resolution(
+            ResolutionContinuation::TriggerBatch(Box::new(PendingTriggerOrder {
                 batch,
-                continuation: Some(complete),
+                continuation: Some(ResolutionContinuation::EndTurnProgramsComplete { seat }),
                 return_phase: self.position.phase,
                 return_decision_seat: self.position.decision_seat,
             })),
-            None => complete,
-        };
-        self.continue_resolution(next, outcomes)
+            outcomes,
+        )
     }
 
     /// Closes the end-of-turn trigger window and moves on to end-phase cleanup.
@@ -189,7 +199,7 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         self.reject_late_end_turn_triggers()?;
-        self.position.end_turn_program_sources = None;
+        self.position.end_turn_programs = None;
         self.finish_end_turn_cleanup(seat, outcomes)
     }
 
@@ -199,16 +209,16 @@ impl Game {
     /// Runs wherever such a source can appear and before anything can remove or suppress it, so
     /// one that is gone again by the end of the phase is still reported.
     pub(super) fn reject_late_end_turn_triggers(&self) -> Result<(), GameError> {
-        let Some(triggered) = &self.position.end_turn_program_sources else {
+        let Some(programs) = &self.position.end_turn_programs else {
             return Ok(());
         };
         let seat = self.position.active_seat;
         if self
             .end_turn_program_sources(seat)
             .iter()
-            .any(|(_, reference)| !triggered.contains(reference))
+            .any(|(_, reference)| !programs.sources.contains(reference))
             // An authored batch starts only when no uncompiled trigger is due.
-            || (!triggered.is_empty() && self.has_uncompiled_end_turn_trigger(seat)?)
+            || (programs.batched && self.has_uncompiled_end_turn_trigger(seat)?)
         {
             return Err(GameError::UnsupportedMechanic(
                 "end-of-turn trigger gained during the end phase is unresolved".to_owned(),
@@ -217,28 +227,29 @@ impl Game {
         Ok(())
     }
 
-    /// A departed source leaves its waiting trigger ignored. The rules do not settle a source
-    /// that stays but loses its ability or changes controller first.
-    pub(super) fn ensure_waiting_turn_trigger_supported(
+    /// Whether a waiting turn trigger still resolves: a departed source leaves it ignored.
+    ///
+    /// The rules do not settle a source that stays but loses its ability or changes
+    /// controller first.
+    pub(super) fn waiting_turn_trigger_resolves(
         &self,
         source: &effect::EffectSource,
-    ) -> Result<(), GameError> {
-        let changed = source.realm.as_ref().is_some_and(|reference| {
+    ) -> Result<bool, GameError> {
+        let Some(unit) = source.realm.as_ref().and_then(|reference| {
             self.position
                 .units
                 .iter()
                 .find(|unit| reference.matches(&unit.card))
-                .is_some_and(|unit| {
-                    unit.controller != source.controller || self.minion_abilities_lost(unit)
-                })
-        });
-        if changed {
+        }) else {
+            return Ok(false);
+        };
+        if unit.controller != source.controller || self.minion_abilities_lost(unit) {
             return Err(GameError::UnsupportedMechanic(
                 "turn trigger whose source lost its ability or changed controller is unresolved"
                     .to_owned(),
             ));
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn resolve_end_of_controller_turn_controller_life(

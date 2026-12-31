@@ -408,6 +408,9 @@ impl Game {
             ActionDescriptor::ResolveRandomOutcome { .. } => Err(GameError::IllegalAction),
         };
         applied?;
+        if self.position.terminal.is_some() {
+            self.position.end_turn_programs = None;
+        }
         if self.position.terminal.is_some() && self.position.pending_deathrites.is_some() {
             let continuing_cast = self.position.pending_ability_choice.is_some()
                 || self.position.pending_trigger_order.is_some()

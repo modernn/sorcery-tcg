@@ -177,6 +177,11 @@ impl EffectFrame {
     pub(super) const fn entry(&self) -> AbilityEntry {
         self.entry
     }
+
+    /// Declining the declared target skipped every operation before the frame started.
+    pub(super) const fn declined(&self) -> bool {
+        !self.started && self.cursor > 0
+    }
 }
 
 impl CardInstance {

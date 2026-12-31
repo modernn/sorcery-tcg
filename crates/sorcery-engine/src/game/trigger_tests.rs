@@ -773,7 +773,7 @@ fn silenced_uncompiled_trigger_conflicts_only_when_its_fixed_slot_would_run() {
                 game.apply_end_turn_action(Seat::North, &mut OutcomeLog::Ignore, None)
                     .unwrap();
                 assert_eq!(game.position.active_seat, Seat::South);
-                assert!(game.position.end_turn_program_sources.is_none());
+                assert!(game.position.end_turn_programs.is_none());
             }
         }
     }

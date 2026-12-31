@@ -137,9 +137,8 @@ pub struct Position {
     pending_genesis_spell_order: PendingField<PendingGenesisSpellOrder>,
     pending_genesis_token: PendingField<PendingGenesisToken>,
     pending_end_turn_aura: Option<PendingEndTurnAura>,
-    /// Set while end-of-turn triggers resolve, when any card has an authored one: the
-    /// sources that triggered when the turn ended.
-    end_turn_program_sources: Option<Vec<RealmReference>>,
+    /// Set while end-of-turn triggers resolve, when any card has an authored one.
+    end_turn_programs: Option<EndTurnPrograms>,
     pending_player_controllers: [Option<PendingPlayerControl>; 2],
     pending_random_outcome: Option<PendingRandomOutcome>,
     pending_ranged_step: PendingField<PendingRangedStep>,
@@ -880,6 +879,14 @@ struct EndTurnContinuation {
     remaining_here_damage_ids: Vec<IdentityHash>,
     remaining_instance_ids: Vec<IdentityHash>,
     seat: Seat,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct EndTurnPrograms {
+    /// Sources whose authored ability was live when the turn ended.
+    sources: Vec<RealmReference>,
+    /// Whether an authored batch is resolving, so an uncompiled trigger cannot join.
+    batched: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2035,7 +2042,7 @@ impl Game {
                 pending_genesis_spell_order: PendingField::Absent,
                 pending_genesis_token: PendingField::Absent,
                 pending_end_turn_aura: None,
-                end_turn_program_sources: None,
+                end_turn_programs: None,
                 pending_player_controllers: [None, None],
                 pending_random_outcome: None,
                 pending_ranged_step: PendingField::Absent,

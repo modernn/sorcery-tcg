@@ -93,10 +93,13 @@ impl Game {
                     self.pending_deathrites_value(pending),
                 );
             }
-            if let Some(sources) = &self.position.end_turn_program_sources {
+            if let Some(programs) = &self.position.end_turn_programs {
                 object.insert(
-                    "endTurnProgramSources".to_owned(),
-                    sources.iter().map(RealmReference::value).collect(),
+                    "endTurnPrograms".to_owned(),
+                    json!({
+                        "batched": programs.batched,
+                        "sources": programs.sources.iter().map(RealmReference::value).collect::<Vec<_>>(),
+                    }),
                 );
             }
             if let Some(pending) = &self.position.pending_trigger_order {
