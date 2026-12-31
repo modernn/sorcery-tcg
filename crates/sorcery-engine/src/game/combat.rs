@@ -603,6 +603,7 @@ impl Game {
             cell: destination.cell,
             combatants: Vec::new(),
             defenders: Vec::new(),
+            origin: FightOrigin::Effect,
             original_target: Some(match &continuation.target {
                 UnitTarget::Avatar { instance_id, seat } => CombatTarget::Avatar {
                     instance_id: instance_id.clone(),
@@ -614,6 +615,7 @@ impl Game {
                 },
             }),
             region: destination.region,
+            struck_first: Vec::new(),
             target_removed: false,
         });
         self.begin_fight(vec![continuation.target.clone()], outcomes)
@@ -1016,8 +1018,10 @@ impl Game {
                     cell: to.cell,
                     combatants: Vec::new(),
                     defenders: Vec::new(),
+                    origin: FightOrigin::Attack,
                     original_target: None,
                     region: to.region,
+                    struck_first: Vec::new(),
                     target_removed: false,
                 });
                 self.position.phase = Phase::Attack;
@@ -1488,6 +1492,11 @@ impl Game {
             self.position.phase = Phase::Main;
             self.position.decision_seat = attacking_seat;
         } else {
+            self.position
+                .pending_combat
+                .as_mut()
+                .ok_or(GameError::IllegalAction)?
+                .origin = FightOrigin::Intercept;
             self.begin_fight(defenders, outcomes)?;
         }
         self.position.state_version += 1;

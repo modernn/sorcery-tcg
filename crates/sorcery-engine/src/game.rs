@@ -772,6 +772,15 @@ struct UnitQuery<'a> {
     exclude: Option<&'a IdentityHash>,
 }
 
+/// What started a fight. Only an attack makes one side the attacker and the other its defenders,
+/// for abilities that work while attacking or defending.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FightOrigin {
+    Attack,
+    Effect,
+    Intercept,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PendingCombat {
     allocations: Vec<StrikeAllocation>,
@@ -781,8 +790,11 @@ struct PendingCombat {
     cell: Cell,
     combatants: Vec<UnitTarget>,
     defenders: Vec<UnitTarget>,
+    origin: FightOrigin,
     original_target: Option<CombatTarget>,
     region: Region,
+    /// Opponents that already struck first, once that window is over.
+    struck_first: Vec<IdentityHash>,
     target_removed: bool,
 }
 

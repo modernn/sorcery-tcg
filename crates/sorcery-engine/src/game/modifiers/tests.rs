@@ -305,8 +305,10 @@ fn fight(
         cell: Cell::parse("C3").unwrap(),
         combatants: Vec::new(),
         defenders: Vec::new(),
+        origin: crate::game::FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     });
     game.begin_fight(vec![defender], &mut OutcomeLog::Ignore)
