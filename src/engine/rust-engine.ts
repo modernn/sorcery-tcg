@@ -23,6 +23,8 @@ const MAX_OUTPUT_BYTES = 16 * 1_048_576;
 /** One position can offer thousands of multi-step moves, each listing its whole path. */
 const MAX_SESSION_REPLY_NODES = 5_000_000;
 const MAX_SESSION_REPLY_STRING_BYTES = 64 * 1_048_576;
+/** An idle session exits as soon as its input ends. */
+const CLOSE_TIMEOUT_MS = 5_000;
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -472,8 +474,10 @@ export class RustSessionClient {
   private readonly child: ChildProcessWithoutNullStreams;
   readonly launchIdentity: RustSessionLaunchIdentity;
   private closed = false;
+  private fatal: Error | undefined;
   private readonly pending = new Map<number, PendingRpc>();
   private readonly reader: Interface;
+  private killed = false;
   private nextId = 1;
   private stdoutBytes = 0;
 
@@ -488,10 +492,19 @@ export class RustSessionClient {
         this.failAll(new Error('Rust session-json stderr exceeded its limit'));
       }
     });
-    child.once('exit', (code) => {
+    child.once('exit', (code, signal) => {
+      const expected = this.closed && (code === 0 || this.killed);
       this.closed = true;
-      this.failAll(new Error(`Rust session-json exited with code ${code ?? 'null'}`));
+      if (!expected) this.failAll(new Error(`Rust session-json exited with code ${code ?? signal ?? 'null'}`));
     });
+  }
+
+  /**
+   * The first protocol or process failure, kept even when no request was waiting for a reply.
+   * Read it after `close()` to learn whether everything the session said can be trusted.
+   */
+  get failure(): Error | undefined {
+    return this.fatal;
   }
 
   static async start(pinned?: PinnedSessionJsonExecutable): Promise<RustSessionClient> {
@@ -518,12 +531,20 @@ export class RustSessionClient {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    this.reader.close();
-    this.child.stdin.end();
+    // Output is read to its end, so a failure behind the last reply is still noticed.
     await new Promise<void>((resolve) => {
-      this.child.once('exit', () => resolve());
-      this.child.kill();
+      const force = setTimeout(() => {
+        this.killed = true;
+        this.child.once('exit', () => resolve());
+        this.child.kill('SIGKILL');
+      }, CLOSE_TIMEOUT_MS);
+      this.child.once('close', () => {
+        clearTimeout(force);
+        resolve();
+      });
+      this.child.stdin.end();
     });
+    this.reader.close();
   }
 
   async newSession(manifestJson: string): Promise<Readonly<{
@@ -733,6 +754,7 @@ export class RustSessionClient {
   }
 
   private async call(method: string, params: JsonValue): Promise<unknown> {
+    if (this.fatal) throw this.fatal;
     if (this.closed) throw new Error('Rust session-json process is closed');
     const id = this.nextId;
     this.nextId += 1;
@@ -792,6 +814,7 @@ export class RustSessionClient {
   }
 
   private failAll(error: Error): void {
+    this.fatal ??= error;
     for (const waiter of this.pending.values()) waiter.reject(error);
     this.pending.clear();
   }

@@ -1,5 +1,6 @@
 import { canonicalJson, type JsonValue } from '../authority/canonical-json.ts';
 import type { GameManifest } from '../engine/game.ts';
+import { SessionChain } from '../engine/session-chain.ts';
 import {
   RustSessionClient,
   RustSessionRpcError,
@@ -9,11 +10,16 @@ import {
 /** How often each thing was done with each card. */
 export type CoverageTally = Map<string, Map<string, number>>;
 
-/** `chosen` steers play across a whole campaign; `north` and `south` are evidence for the two decks. */
-export type CoverageTallies = Readonly<Record<'chosen' | 'north' | 'south', CoverageTally>>;
+/**
+ * What one deck did. `plays` counts cards that really left their owner's hand or atlas, from engine
+ * events alone. `uses` counts the actions taken with each card, and never stands in for a play.
+ */
+export type DeckEvidence = Readonly<{ plays: Map<string, number>; uses: CoverageTally }>;
 
-/** Evidence key for a card that really left its owner's hand or atlas, taken from engine events. */
-export const PLAYED = 'played';
+/** `chosen` steers play across a whole campaign; `north` and `south` are evidence for the two decks. */
+export type CoverageTallies = Readonly<{ chosen: CoverageTally; north: DeckEvidence; south: DeckEvidence }>;
+
+export const newDeckEvidence = (): DeckEvidence => ({ plays: new Map(), uses: new Map() });
 
 export type CoverageGame = Readonly<{
   acceptedActionCount: number;
@@ -32,10 +38,9 @@ const PLAY_EVENTS = new Set([
   'artifact-conjured', 'aura-conjured', 'magic-cast', 'minion-summoned', 'site-played',
 ]);
 /** Decisions that name no card and do not continue anyone's effect. */
-const AVATAR_KINDS = new Set(['draw-site', 'draw-spell']);
-const TURN_KINDS = new Set([
-  'draw', 'draw-site', 'draw-spell', 'end-turn', 'mulligan', 'replace-rubble-with-top-atlas-site',
-]);
+/** Abilities of the Avatar whose actions do not say so. */
+const AVATAR_KINDS = new Set(['draw-site', 'draw-spell', 'replace-rubble-with-top-atlas-site']);
+const TURN_KINDS = new Set(['draw', 'end-turn', 'mulligan']);
 
 type Json = Readonly<Record<string, JsonValue>>;
 
@@ -115,16 +120,18 @@ function add(tally: CoverageTally, cardId: string, kind: string): void {
  * Staged and deferred actions are accepted before the card is played, so only events are evidence.
  * Returns the last card played, which any follow-up choice continues even if its action named no card.
  */
-export function recordPlays(receipt: unknown, tallies: Omit<CoverageTallies, 'chosen'>): string | null {
-  const { events } = record(receipt);
+export function recordPlays(
+  receipt: Readonly<{ events: readonly Readonly<{ payload: JsonValue; type: string }>[] }>,
+  tallies: Omit<CoverageTallies, 'chosen'>,
+): string | null {
   let last: string | null = null;
-  for (const value of Array.isArray(events) ? events : []) {
-    const event = record(value);
+  for (const event of receipt.events) {
     const payload = record(event.payload);
     // A source marks a token, or a minion raised by another card, rather than a card being played.
-    if (PLAY_EVENTS.has(String(event.type)) && payload.sourceInstanceId === undefined
+    if (PLAY_EVENTS.has(event.type) && payload.sourceInstanceId === undefined
       && typeof payload.cardId === 'string' && (payload.seat === 'north' || payload.seat === 'south')) {
-      add(tallies[payload.seat], payload.cardId, PLAYED);
+      const { plays } = tallies[payload.seat];
+      plays.set(payload.cardId, (plays.get(payload.cardId) ?? 0) + 1);
       last = payload.cardId;
     }
   }
@@ -145,7 +152,6 @@ export function attributeAction(
   // On a controlled turn the controller acts, but the cards belong to the seat being played.
   const deckSeat = view.decisionSeat === 'north' || view.decisionSeat === 'south' ? view.decisionSeat : action.seat;
   const kind = String(action.descriptor.kind);
-  // Drawing in the main phase is an ability of the Avatar, although the action does not say so.
   const avatar = record(record(record(view.players)[deckSeat]).avatar).cardId;
   const unnamed = AVATAR_KINDS.has(kind) && typeof avatar === 'string' ? avatar
     : TURN_KINDS.has(kind) ? null : continued;
@@ -171,9 +177,8 @@ export async function playCoverageGame(
   tallies: CoverageTallies,
   maxActions: number,
 ): Promise<CoverageGame> {
-  const { manifestId } = await client.newSession(canonicalJson(manifest as unknown as JsonValue));
-  // A session left on another game would hand its result to this one.
-  if (manifestId !== manifest.manifestId) throw new Error('the session opened a different game');
+  // A session left on another game would hand its result to this one, so every reply is linked to the last.
+  const chain = new SessionChain(manifest, await client.newSession(canonicalJson(manifest as unknown as JsonValue)));
   const random = generator(manifest.seed);
   const cardByInstance = new Map<string, string>();
   let accepted = 0;
@@ -181,7 +186,7 @@ export async function playCoverageGame(
   let card: string | null = null;
   try {
     for (; ; accepted += 1) {
-      const view = record((await client.publicView('north')).view);
+      const view = chain.view(await client.publicView('north'), 'north');
       learnInstances(view, cardByInstance);
       const over = record(view.terminal).status === 'finished';
       if (over || accepted >= maxActions) {
@@ -195,16 +200,16 @@ export async function playCoverageGame(
       const north = await client.legalActions('north');
       const actions = north.length > 0 ? north : await client.legalActions('south');
       const action = chooseCoverageAction(actions, tallies.chosen, cardByInstance, random);
+      chain.action(action);
       const { cardId, deckSeat, named } = attributeAction(action, view, cardByInstance, card);
       card = cardId;
       const step = await client.step({
         actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion,
       });
-      if (!step.accepted) throw new Error('the engine rejected an action it had issued');
-      card = recordPlays(step.receipt, tallies) ?? cardId;
+      card = recordPlays(chain.advance(action, step), tallies) ?? cardId;
       const kind = String(action.descriptor.kind);
       add(tallies.chosen, named ?? '', kind);
-      if (named !== null) add(tallies[deckSeat], named, kind);
+      if (named !== null) add(tallies[deckSeat].uses, named, kind);
     }
   } catch (error) {
     return {
@@ -219,7 +224,3 @@ export async function playCoverageGame(
   }
 }
 
-/** How many times a deck really played a card, zero included. */
-export function timesPlayed(tally: CoverageTally, cardId: string): number {
-  return count(tally, cardId, PLAYED);
-}

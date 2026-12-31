@@ -133,7 +133,8 @@ exercises an unsupported rule stops and is listed with its cause and seed. `--de
 selects decks (Frost Mage and Lavamancer are listed too), `--policy 3` uses the
 movement-progress player, `--player coverage` plays to use every card and lists any it never
 played (the default player casts almost no spells), `--pieces` names a private JSON map of card to missing engine
-pieces, and `--output-id` saves the report under `.local/authority/reports/`.
+pieces, `--batch-minutes` limits how long one batch may take (60 by default), and `--output-id` saves
+the report under `.local/authority/reports/`.
 
 The report's `passed` is true only when all of these hold:
 

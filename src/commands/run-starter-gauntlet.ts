@@ -18,7 +18,14 @@ import { createCardNameIndex } from '../ingestion/card-name-index.ts';
 import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
-import { finishedWinner, playCoverageGame, timesPlayed, type CoverageGame, type CoverageTally } from '../simulator/card-coverage.ts';
+import {
+  finishedWinner,
+  newDeckEvidence,
+  playCoverageGame,
+  type CoverageGame,
+  type CoverageTally,
+  type DeckEvidence,
+} from '../simulator/card-coverage.ts';
 import { loadPrivateScenarioCatalog } from './run-private-game-check.ts';
 import {
   BETA_STARTER_IDS,
@@ -32,6 +39,7 @@ const MAX_BATCH_JOBS = 256;
 const MAX_SEEDS = 10_000;
 /** A full batch reports well under 1 MiB, so more than this means a broken child process. */
 const MAX_PROCESS_OUTPUT_BYTES = 64 * 1_048_576;
+const DEFAULT_BATCH_MINUTES = 60;
 /** The native session refuses its thousandth request. */
 const COVERAGE_ACTION_LIMIT = 900;
 
@@ -196,7 +204,8 @@ export function classifyStop(error: string): Pick<GameStop, 'kind' | 'reason'> {
 function checkedWinner(value: unknown): 'north' | 'south' | null {
   const row = value as Partial<GameReport> | null | undefined;
   const count = (number: unknown): boolean => Number.isSafeInteger(number) && (number as number) >= 0;
-  if (typeof row?.replayVerified !== 'boolean' || !count(row.acceptedActionCount) || !count(row.turnCount)) {
+  if (typeof row?.replayVerified !== 'boolean' || !count(row.acceptedActionCount) || !count(row.turnCount)
+    || row.acceptedActionCount === 0) {
     throw new Error('the engine reported a game without a valid result');
   }
   return finishedWinner(row.terminal);
@@ -264,15 +273,16 @@ export async function playIsolated(
 export async function playForCoverage(
   jobs: readonly GameJob[],
   chosen: CoverageTally,
-  byDeck: Map<string, CoverageTally>,
+  byDeck: Map<string, DeckEvidence>,
   nameOf: (cardId: string) => string,
   startSession: () => Promise<RustSessionClient> = () => RustSessionClient.start(),
 ): Promise<Played> {
   const finished: Finished[] = [];
   const stops: GameStop[] = [];
   let client: RustSessionClient | undefined;
-  const evidence = (deck: string): CoverageTally => {
-    const tally = byDeck.get(deck) ?? new Map();
+  const batchFailures: BatchFailure[] = [];
+  const evidence = (deck: string): DeckEvidence => {
+    const tally = byDeck.get(deck) ?? newDeckEvidence();
     byDeck.set(deck, tally);
     return tally;
   };
@@ -312,7 +322,13 @@ export async function playForCoverage(
   } finally {
     await client?.close();
   }
-  return { batchFailures: [], finished, stops };
+  const last = jobs.at(-1);
+  if (client?.failure && last) {
+    // It surfaced only after the last reply, so no later request could report it as a stop.
+    const { north, seed, south } = last;
+    batchFailures.push({ ...classifyStop(client.failure.message), games: [{ north, seed, south }] });
+  }
+  return { batchFailures, finished, stops };
 }
 
 function summarize(ids: readonly [string, string], finished: readonly Finished[]) {
@@ -351,7 +367,7 @@ export async function runStarterGauntlet(input: Readonly<{
   const names = new Map(input.authority.cards.map((card) => [card.stableId, card.name]));
   const nameOf = (cardId: string): string => names.get(cardId) ?? cardId;
   const chosen: CoverageTally = new Map();
-  const byDeck = new Map<string, CoverageTally>();
+  const byDeck = new Map<string, DeckEvidence>();
   const decks = Object.entries(input.decks).map(([id, list]) =>
     resolveStarterDeck(id, list, input.authority, input.pool, input.missingPieces));
   const pairings = [];
@@ -404,12 +420,13 @@ export async function runStarterGauntlet(input: Readonly<{
   const coverage = input.runBatch !== undefined ? undefined
     : decks.filter(({ spec }) => spec !== null).map(({ id, spec }) => {
       const cardIds = [...new Set([...spec!.atlas, ...spec!.spellbook])];
-      const tally: CoverageTally = byDeck.get(id) ?? new Map();
+      const { plays, uses } = byDeck.get(id) ?? newDeckEvidence();
       return {
         deck: id,
-        neverPlayed: cardIds.filter((cardId) => timesPlayed(tally, cardId) === 0).map(nameOf).sort(),
+        neverPlayed: cardIds.filter((cardId) => !plays.get(cardId)).map(nameOf).sort(),
+        plays: Object.fromEntries(cardIds.map((cardId) => [nameOf(cardId), plays.get(cardId) ?? 0])),
         uses: Object.fromEntries([spec!.avatar, ...cardIds].map((cardId) =>
-          [nameOf(cardId), Object.fromEntries(tally.get(cardId) ?? [])])),
+          [nameOf(cardId), Object.fromEntries(uses.get(cardId) ?? [])])),
       };
     });
   return {
@@ -464,36 +481,64 @@ export async function runProcess(
   command: string,
   args: readonly string[],
   input: string,
-  maxOutputBytes = MAX_PROCESS_OUTPUT_BYTES,
+  limits: Readonly<{ milliseconds?: number; outputBytes?: number }> = {},
 ) {
+  const maxOutputBytes = limits.outputBytes ?? MAX_PROCESS_OUTPUT_BYTES;
+  const milliseconds = limits.milliseconds ?? DEFAULT_BATCH_MINUTES * 60_000;
   const child = spawn(command, [...args], { cwd: REPOSITORY_ROOT, stdio: ['pipe', 'pipe', 'pipe'] });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let bytes = 0;
+  let expired = false;
+  const abandon = (): void => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.kill('SIGKILL');
+  };
+  const deadline = setTimeout(() => {
+    expired = true;
+    abandon();
+  }, milliseconds);
   const collect = (chunks: Buffer[]) => (chunk: Buffer): void => {
     bytes += chunk.length;
     if (bytes <= maxOutputBytes) {
       chunks.push(chunk);
       return;
     }
-    child.stdout.destroy();
-    child.stderr.destroy();
-    child.kill('SIGKILL');
+    abandon();
   };
   child.stdout.on('data', collect(stdout));
   child.stderr.on('data', collect(stderr));
   child.stdin.on('error', () => { /* The exit code and stderr carry the failure. */ });
   child.stdin.end(input);
-  const code = await new Promise<number | null>((done, fail) => {
+  const { code, signal } = await new Promise<{ code: number | null; signal: string | null }>((done, fail) => {
     child.once('error', fail);
-    child.once('close', done);
-  });
+    child.once('close', (status, name) => done({ code: status, signal: name }));
+  }).finally(() => clearTimeout(deadline));
+  if (expired) throw new Error(`${command} did not finish within ${milliseconds / 60_000} minutes`);
   if (bytes > maxOutputBytes) throw new Error(`${command} wrote more than ${maxOutputBytes} bytes`);
+  if (signal !== null) throw new Error(`${command} was ended by ${signal}`);
   return { code, stderr: Buffer.concat(stderr).toString('utf8'), stdout: Buffer.concat(stdout).toString('utf8') };
 }
 
+/** Reads the engine's batch output, which must answer exactly the games asked for, in order. */
+export function parseBatchReports(text: string, jobs: readonly GameJob[]): readonly GameReport[] {
+  // A repeated key could overwrite a failure with a success, so it is refused.
+  const rows: unknown = parseJsonWithDuplicateKeyCheck(text);
+  if (!Array.isArray(rows) || rows.length !== jobs.length) {
+    throw new Error('the engine did not report every game in the batch');
+  }
+  return (rows as readonly (Readonly<{ jobIndex: number; manifestId: string; report: GameReport }> | null)[])
+    .map((row, index) => {
+      if (row?.jobIndex !== index || row.manifestId !== jobs[index]!.manifest.manifestId) {
+        throw new Error('starter gauntlet results do not match the declared games');
+      }
+      return row.report;
+    });
+}
+
 /** Keeps the engine's own message, which `runGameBatch` hides, so each stop names its cause. */
-export function rustBatchRunner(workers: number, behaviorVersion: number) {
+export function rustBatchRunner(workers: number, behaviorVersion: number, batchMinutes = DEFAULT_BATCH_MINUTES) {
   const cargo = ['--release', '--locked', '--quiet', '-p', 'sorcery-engine', '--bin', 'sorcery-engine'];
   let built: Promise<void> | undefined;
   return async (jobs: readonly GameJob[]): Promise<BatchOutcome> => {
@@ -517,13 +562,10 @@ export function rustBatchRunner(workers: number, behaviorVersion: number) {
       schemaVersion: 1,
       workers,
     });
-    const result = await runProcess('cargo', ['run', ...cargo, '--', 'batch-json'], request + '\n');
-    if (result.code !== 0) return { error: result.stderr, ok: false };
-    const rows = JSON.parse(result.stdout) as readonly { jobIndex: number; manifestId: string; report: GameReport }[];
-    if (rows.some((row, index) => row.jobIndex !== index || row.manifestId !== jobs[index]?.manifest.manifestId)) {
-      throw new Error('starter gauntlet results do not match the declared games');
-    }
-    return { ok: true, reports: rows.map(({ report }) => report) };
+    const result = await runProcess('cargo', ['run', ...cargo, '--', 'batch-json'], request + '\n',
+      { milliseconds: batchMinutes * 60_000 });
+    if (result.code !== 0) return { error: result.stderr.trim() || `the engine exited with code ${result.code}`, ok: false };
+    return { ok: true, reports: parseBatchReports(result.stdout, jobs) };
   };
 }
 
@@ -549,6 +591,7 @@ export async function main(argv: readonly string[]): Promise<string> {
     allowPositionals: false,
     strict: true,
     options: {
+      'batch-minutes': { type: 'string', default: String(DEFAULT_BATCH_MINUTES) },
       decks: { type: 'string', default: BETA_STARTER_IDS.join(',') },
       'output-id': { type: 'string' },
       pieces: { type: 'string' },
@@ -570,7 +613,8 @@ export async function main(argv: readonly string[]): Promise<string> {
   if (values.player !== 'baseline' && values.player !== 'coverage') {
     throw new RangeError('--player must be baseline or coverage');
   }
-  const runBatch = rustBatchRunner(integer(values.workers, '--workers', 64), integer(values.policy, '--policy', 3));
+  const runBatch = rustBatchRunner(integer(values.workers, '--workers', 64), integer(values.policy, '--policy', 3),
+    integer(values['batch-minutes'], '--batch-minutes', 1_440));
 
   const authorityRoot = resolve(REPOSITORY_ROOT, '.local', 'authority');
   let missingPieces: MissingPieces = {};

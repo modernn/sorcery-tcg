@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { PrivateCardSnapshot } from '../../src/authority/private-cards.ts';
 import {
   classifyStop,
+  parseBatchReports,
   playForCoverage,
   playIsolated,
   resolveStarterDeck,
@@ -21,8 +22,8 @@ import {
   actionCard,
   attributeAction,
   chooseCoverageAction,
+  newDeckEvidence,
   recordPlays,
-  timesPlayed,
   type CoverageTally,
 } from '../../src/simulator/card-coverage.ts';
 
@@ -169,6 +170,17 @@ test('decks whose cards do not fit together are blocked without losing other pai
   assert.equal(result.passed, false);
 });
 
+test('batch output must answer the games asked for, without repeated keys', () => {
+  const jobs = [{ manifest: { manifestId: 'm' } } as unknown as GameJob];
+  const row = { jobIndex: 0, manifestId: 'm', report };
+  assert.deepEqual(parseBatchReports(JSON.stringify([row]), jobs), [report]);
+  assert.throws(() => parseBatchReports(JSON.stringify([row]).replace('"replayVerified":true',
+    '"replayVerified":false,"replayVerified":true'), jobs), /duplicate_key/);
+  for (const bad of [[], {}, [null], [{ ...row, manifestId: 'other' }], [{ ...row, jobIndex: 1 }]]) {
+    assert.throws(() => parseBatchReports(JSON.stringify(bad), jobs), JSON.stringify(bad));
+  }
+});
+
 test('a process failure lists its games and keeps the batches before it', async () => {
   let batches = 0;
   const result = await runStarterGauntlet({
@@ -194,8 +206,12 @@ test('a process failure lists its games and keeps the batches before it', async 
 test('a run needs seeds, and runaway process output is cut off', async () => {
   await assert.rejects(runStarterGauntlet({ authority, decks: {}, pool, seeds: [] }), /at least one seed/);
   await assert.rejects(
-    runProcess(process.execPath, ['-e', "setInterval(()=>process.stdout.write('x'.repeat(65536)),1)"], '', 1_000_000),
-    /more than 1000000 bytes/);
+    runProcess(process.execPath, ['-e', "setInterval(()=>process.stdout.write('x'.repeat(65536)),1)"], '',
+      { outputBytes: 1_000_000 }), /more than 1000000 bytes/);
+  await assert.rejects(runProcess(process.execPath, ['-e', 'setInterval(()=>{},1000)'], '', { milliseconds: 300 }),
+    /did not finish within/);
+  await assert.rejects(runProcess(process.execPath, ['-e', "process.kill(process.pid,'SIGKILL')"], ''),
+    /ended by SIGKILL/);
 });
 
 test('playable pairings run natively from both seats while a blocked deck is only reported', async () => {
@@ -252,11 +268,8 @@ test('coverage play is repeatable and names any card it never played', async () 
   assert.deepEqual(result.coverage?.map(({ deck: id }) => id), ['small', 'large']);
   assert.equal(result.passed, played.stops.length === 0
     && result.coverage!.every(({ neverPlayed }) => neverPlayed.length === 0));
-  for (const { neverPlayed, uses } of result.coverage!) {
-    for (const [name, kinds] of Object.entries(uses)) {
-      if (name === 'Synthetic avatar') continue;
-      assert.equal(neverPlayed.includes(name), !kinds.played, name);
-    }
+  for (const { neverPlayed, plays } of result.coverage!) {
+    for (const [name, times] of Object.entries(plays)) assert.equal(neverPlayed.includes(name), times === 0, name);
   }
 });
 
@@ -309,6 +322,15 @@ test('a broken session costs one coverage game, not the campaign', async () => {
   });
   assert.deepEqual(mixed.stops.map(({ reason, seed }) => [reason, seed]), [['the session opened a different game', 1]]);
   assert.deepEqual([mixed.finished.map(({ job: { seed } }) => seed), stale], [[2], 2]);
+
+  const late = await playForCoverage([job(good, 1)], new Map(), new Map(), (id) => id, async () => {
+    const session = await RustSessionClient.start();
+    Object.defineProperty(session, 'failure', { value: new Error('broken after the last reply') });
+    return session;
+  });
+  assert.deepEqual([late.finished.length, late.stops], [1, []]);
+  assert.deepEqual(late.batchFailures.map(({ games, reason }) => [games, reason]),
+    [[[{ north: 'a', seed: 1, south: 'b' }], 'broken after the last reply']]);
 
   let sessions = 0;
   const dropped = await playForCoverage([job(good, 1), job(good, 2)], new Map(), new Map(), (id) => id, async () => {
@@ -369,15 +391,15 @@ test('combat choices name the attacker, and controlled turns credit the deck bei
 });
 
 test('only a card that left its owner\'s hand counts as played, and only for that deck', () => {
-  const tallies = { north: new Map() as CoverageTally, south: new Map() as CoverageTally };
-  const event = (type: string, payload: object) => ({ events: [{ type, payload }] });
+  const tallies = { north: newDeckEvidence(), south: newDeckEvidence() };
+  const event = (type: string, payload: Record<string, string>) => ({ events: [{ type, payload }] });
   assert.equal(recordPlays(event('magic-cast', { cardId: 'shared', seat: 'south' }), tallies), 'shared');
   recordPlays(event('minion-summoned', { cardId: 'raised', seat: 'south', sourceInstanceId: 'spell' }), tallies);
   recordPlays(event('random-choice-started', { cardId: 'deferred', seat: 'north' }), tallies);
-  assert.equal(timesPlayed(tallies.south, 'shared'), 1);
-  assert.equal(timesPlayed(tallies.north, 'shared'), 0);
-  assert.equal(timesPlayed(tallies.south, 'raised'), 0);
-  assert.equal(timesPlayed(tallies.north, 'deferred'), 0);
+  assert.equal(tallies.south.plays.get('shared') ?? 0, 1);
+  assert.equal(tallies.north.plays.get('shared') ?? 0, 0);
+  assert.equal(tallies.south.plays.get('raised') ?? 0, 0);
+  assert.equal(tallies.north.plays.get('deferred') ?? 0, 0);
   assert.equal(actionCard({ kind: 'move-aura', auraInstanceId: 'x' }, new Map([['x', 'storm']])), 'storm');
   assert.equal(actionCard({ kind: 'drop-artifacts', artifactInstanceIds: ['r'], unit: { instanceId: 'u' } },
     new Map([['r', 'relic'], ['u', 'bearer']])), 'bearer');
