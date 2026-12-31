@@ -3,6 +3,13 @@
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
 
+/// A unit's part in an attack. Units in any other fight have neither.
+#[derive(Clone, Copy)]
+pub(super) enum FightRole {
+    Attacker,
+    Defender,
+}
+
 impl Game {
     pub(super) fn apply_ranged_projectile_action(
         &mut self,
@@ -1909,12 +1916,23 @@ impl Game {
         })
     }
 
+    /// Whether a unit in a fight could strike now. A disabled minion cannot.
+    pub(super) fn combatant_can_strike(&self, kind: UnitKind, instance_id: &IdentityHash) -> bool {
+        kind == UnitKind::Avatar
+            || self
+                .position
+                .units
+                .iter()
+                .find(|unit| unit.card.instance_id == *instance_id)
+                .is_some_and(|unit| !self.minion_is_disabled(unit))
+    }
+
     pub(super) fn combatant_strikes_first(
         &self,
         kind: UnitKind,
         seat: Seat,
         instance_id: &IdentityHash,
-        attacking: bool,
+        role: Option<FightRole>,
     ) -> Result<bool, GameError> {
         // This ability belongs to the artifact; bearer silence does not silence its source.
         let carried_first = self.position.artifacts.iter().any(|artifact| {
@@ -1949,10 +1967,10 @@ impl Game {
         Ok(carried_first
             || self.minion_has_keyword(
                 unit,
-                if attacking {
-                    facts.strikes_first_while_attacking
-                } else {
-                    facts.strikes_first_while_defending
+                match role {
+                    Some(FightRole::Attacker) => facts.strikes_first_while_attacking,
+                    Some(FightRole::Defender) => facts.strikes_first_while_defending,
+                    None => false,
                 },
                 unit.carried_lance_count > 0
                     || unit
@@ -2140,6 +2158,85 @@ impl Game {
                 "combatantInstanceIds": combatant_instance_ids,
             })
         });
+        let pending = self
+            .position
+            .pending_combat
+            .as_ref()
+            .ok_or(GameError::IllegalAction)?;
+        let first = self.first_strikers(pending)?;
+        if !first.attacker_struck && !first.first_combatant_instance_ids.is_empty() {
+            // The attacker divides its damage when it strikes, so not before these strikes land.
+            return self.resolve_first_strikes(first, outcomes);
+        }
+        self.request_strike_allocation(outcomes)
+    }
+
+    /// Who strikes in the first window. A unit that cannot strike yet has not used its strike, so
+    /// it stays for the later window.
+    fn first_strikers(
+        &self,
+        pending: &PendingCombat,
+    ) -> Result<FirstStrikeContinuation, GameError> {
+        let role = |role| (pending.origin == FightOrigin::Attack).then_some(role);
+        let attacker_struck = self
+            .combatant_can_strike(pending.attacker_kind, &pending.attacker_instance_id)
+            && self.combatant_strikes_first(
+                pending.attacker_kind,
+                pending.attacking_seat,
+                &pending.attacker_instance_id,
+                role(FightRole::Attacker),
+            )?;
+        let mut first_combatant_instance_ids = Vec::new();
+        for target in &pending.combatants {
+            let kind = unit_target_kind(target);
+            if self.combatant_can_strike(kind, target.instance_id())
+                && self.combatant_strikes_first(
+                    kind,
+                    target.seat(),
+                    target.instance_id(),
+                    role(FightRole::Defender),
+                )?
+            {
+                first_combatant_instance_ids.push(target.instance_id().clone());
+            }
+        }
+        Ok(FirstStrikeContinuation {
+            attacker_struck,
+            first_combatant_instance_ids,
+            pending: pending.clone(),
+        })
+    }
+
+    fn resolve_first_strikes(
+        &mut self,
+        continuation: FirstStrikeContinuation,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let interrupted = self.resolve_fight_window(
+            &continuation.pending,
+            continuation.attacker_struck,
+            &continuation.first_combatant_instance_ids,
+            Some(ResolutionContinuation::FirstStrike(continuation.clone())),
+            outcomes,
+        )?;
+        if !interrupted {
+            self.continue_after_first_strike(continuation, outcomes)?;
+        }
+        Ok(())
+    }
+
+    /// The attacker is about to strike: one opponent takes everything, several need a division.
+    fn request_strike_allocation(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let attacker_instance_id = self
+            .position
+            .pending_combat
+            .as_ref()
+            .ok_or(GameError::IllegalAction)?
+            .attacker_instance_id
+            .clone();
         if self
             .position
             .pending_combat
@@ -2207,47 +2304,20 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
+        let first = self.first_strikers(pending)?;
         let pending = pending.clone();
-        let attacker_struck = self.combatant_strikes_first(
-            pending.attacker_kind,
-            pending.attacking_seat,
-            &pending.attacker_instance_id,
-            true,
-        )?;
-        let mut first_combatant_instance_ids = Vec::new();
-        for target in &pending.combatants {
-            let kind = match target {
-                UnitTarget::Avatar { .. } => UnitKind::Avatar,
-                UnitTarget::Minion { .. } => UnitKind::Minion,
-            };
-            if self.combatant_strikes_first(kind, target.seat(), target.instance_id(), false)? {
-                first_combatant_instance_ids.push(target.instance_id().clone());
-            }
+        if pending.struck_first.is_empty()
+            && (first.attacker_struck || !first.first_combatant_instance_ids.is_empty())
+        {
+            return self.resolve_first_strikes(first, outcomes);
         }
-        if attacker_struck || !first_combatant_instance_ids.is_empty() {
-            let continuation = FirstStrikeContinuation {
-                attacker_struck,
-                first_combatant_instance_ids,
-                pending,
-            };
-            let interrupted = self.resolve_fight_window(
-                &continuation.pending,
-                attacker_struck,
-                &continuation.first_combatant_instance_ids,
-                Some(ResolutionContinuation::FirstStrike(continuation.clone())),
-                outcomes,
-            )?;
-            if !interrupted {
-                self.continue_after_first_strike(continuation, outcomes)?;
-            }
-        } else {
-            let combatant_ids = pending
-                .combatants
-                .iter()
-                .map(|target| target.instance_id().clone())
-                .collect::<Vec<_>>();
-            self.resolve_fight_window(&pending, true, &combatant_ids, None, outcomes)?;
-        }
+        let striking_ids = pending
+            .combatants
+            .iter()
+            .map(|target| target.instance_id().clone())
+            .filter(|instance_id| !pending.struck_first.contains(instance_id))
+            .collect::<Vec<_>>();
+        self.resolve_fight_window(&pending, true, &striking_ids, None, outcomes)?;
         Ok(())
     }
 
@@ -2292,25 +2362,21 @@ impl Game {
             }
             return Ok(());
         }
-        let first_ids = continuation
-            .first_combatant_instance_ids
-            .into_iter()
-            .collect::<BTreeSet<_>>();
+        if !continuation.attacker_struck {
+            continuation.pending.allocations.clear();
+            continuation.pending.struck_first = continuation.first_combatant_instance_ids;
+            self.position.pending_combat = Some(continuation.pending);
+            return self.request_strike_allocation(outcomes);
+        }
         let normal_ids = continuation
             .pending
             .combatants
             .iter()
-            .filter(|target| !first_ids.contains(target.instance_id()))
             .map(|target| target.instance_id().clone())
+            .filter(|id| !continuation.first_combatant_instance_ids.contains(id))
             .collect::<Vec<_>>();
         self.position.pending_combat = Some(continuation.pending.clone());
-        self.resolve_fight_window(
-            &continuation.pending,
-            !continuation.attacker_struck,
-            &normal_ids,
-            None,
-            outcomes,
-        )?;
+        self.resolve_fight_window(&continuation.pending, false, &normal_ids, None, outcomes)?;
         Ok(())
     }
 
@@ -2349,36 +2415,12 @@ impl Game {
         let attacker_kind = pending.attacker_kind;
         let attacking_seat = pending.attacking_seat;
         let attacker = self.combatant_strike_stats(attacker_kind, attacking_seat, &attacker_id)?;
-        let attacker_can_strike = attacker_strikes
-            && match attacker_kind {
-                UnitKind::Avatar => true,
-                UnitKind::Minion => self
-                    .position
-                    .units
-                    .iter()
-                    .find(|unit| unit.card.instance_id == attacker_id)
-                    .is_some_and(|unit| !self.minion_is_disabled(unit)),
-            };
+        let attacker_can_strike =
+            attacker_strikes && self.combatant_can_strike(attacker_kind, &attacker_id);
         let striking_ids = striking_combatant_ids
             .iter()
             .cloned()
             .collect::<BTreeSet<_>>();
-        let defending_first_strike_window = matches!(
-            continuation.as_ref(),
-            Some(ResolutionContinuation::FirstStrike(_)) if !attacker_strikes && !striking_ids.is_empty()
-        );
-        let attacker_still_present = match attacker_kind {
-            UnitKind::Avatar => true,
-            UnitKind::Minion => self
-                .position
-                .units
-                .iter()
-                .any(|unit| unit.card.instance_id == attacker_id),
-        };
-        let attacker_owes_allocation = attacker_can_strike
-            || defending_first_strike_window
-                && pending.combatants.len() > 1
-                && attacker_still_present;
         let return_sources = pending
             .combatants
             .iter()
@@ -2388,19 +2430,11 @@ impl Game {
                     UnitTarget::Avatar { .. } => UnitKind::Avatar,
                     UnitTarget::Minion { .. } => UnitKind::Minion,
                 };
-                let can_strike = match kind {
-                    UnitKind::Avatar => true,
-                    UnitKind::Minion => self
-                        .position
-                        .units
-                        .iter()
-                        .find(|unit| unit.card.instance_id == *target.instance_id())
-                        .is_some_and(|unit| !self.minion_is_disabled(unit)),
-                };
-                can_strike.then(|| {
-                    self.combatant_strike_stats(kind, target.seat(), target.instance_id())
-                        .map(|stats| (kind, target.clone(), stats))
-                })
+                self.combatant_can_strike(kind, target.instance_id())
+                    .then(|| {
+                        self.combatant_strike_stats(kind, target.seat(), target.instance_id())
+                            .map(|stats| (kind, target.clone(), stats))
+                    })
             })
             .collect::<Result<Vec<_>, GameError>>()?;
         if ordered_damage.is_none() {
@@ -2412,7 +2446,7 @@ impl Game {
                     attacking_seat,
                     &attacker_id,
                 )? > 1;
-            let mixed_attack = attacker_owes_allocation
+            let mixed_attack = attacker_can_strike
                 && attacker.additive_bonus > 0
                 && pending.combatants.iter().try_fold(false, |mixed, target| {
                     let kind = match target {
@@ -2434,7 +2468,7 @@ impl Game {
                         continuation,
                     },
                     &attacker,
-                    attacker_owes_allocation,
+                    attacker_can_strike,
                     &return_sources,
                     outcomes,
                 )?;
@@ -2450,7 +2484,7 @@ impl Game {
             .map(|(index, target)| {
                 let kind = unit_target_kind(target);
                 let status = self.unit_damage_status(kind, target.seat(), target.instance_id())?;
-                let amount = if !attacker_owes_allocation {
+                let amount = if !attacker_can_strike {
                     0
                 } else if let Some(amounts) = ordered_damage {
                     *amounts
@@ -2526,7 +2560,7 @@ impl Game {
             )?
         };
         let mut combatant_results = Vec::with_capacity(pending.combatants.len());
-        if attacker_owes_allocation {
+        if attacker_can_strike {
             for (target, (status, amount)) in pending.combatants.iter().zip(combatant_statuses) {
                 let kind = unit_target_kind(target);
                 let result = self.apply_simple_damage_with_status(
