@@ -2394,6 +2394,7 @@ impl Game {
                         }).collect::<Vec<_>>(),
                         "instanceId": site.card.instance_id,
                         "owner": site.card.owner,
+                        "water": self.is_water_site(cell),
                     });
                     if let Some(subtypes) = &facts.subtypes {
                         site_value["subtypes"] = json!(subtypes);
@@ -2423,6 +2424,7 @@ impl Game {
                             "elements": [],
                             "instanceId": instance_id,
                             "rubble": true,
+                            "water": self.is_water_site(cell),
                         });
                         if let Some(floods) = self.site_floods_public_value(cell) {
                             rubble["floods"] = floods;

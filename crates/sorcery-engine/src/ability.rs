@@ -1309,7 +1309,7 @@ impl UnitKind {
 
 /// A spatial relationship used by selectors.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", try_from = "RelationSpelling")]
 pub enum SpatialRelation {
     /// Any legal distance.
     Anywhere,
@@ -1319,6 +1319,40 @@ pub enum SpatialRelation {
     Adjacent,
     /// A bounded measured range.
     Measured(u8),
+}
+
+/// The only spellings of a relation: a word, or `{"measured": n}`. The derived enum reader
+/// would also take a word as an object, such as `{"nearby": null}`.
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "relation must be anywhere, nearby, adjacent or {\"measured\": 1-255}"
+)]
+enum RelationSpelling {
+    Word(String),
+    Measured(MeasuredRelation),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeasuredRelation {
+    measured: u8,
+}
+
+impl TryFrom<RelationSpelling> for SpatialRelation {
+    type Error = String;
+
+    fn try_from(spelling: RelationSpelling) -> Result<Self, String> {
+        match spelling {
+            RelationSpelling::Word(word) => match word.as_str() {
+                "anywhere" => Ok(Self::Anywhere),
+                "nearby" => Ok(Self::Nearby),
+                "adjacent" => Ok(Self::Adjacent),
+                _ => Err(format!("unknown relation `{word}`")),
+            },
+            RelationSpelling::Measured(range) => Ok(Self::Measured(range.measured)),
+        }
+    }
 }
 
 /// The area from which a query derives its units.
