@@ -239,6 +239,7 @@ fn a_flying_site_that_carries_a_minion_under_the_aura_is_unsupported() {
     cards["lake"] = json!({"cardType":"site","elements":["water","air"],
         "flyToNearbyVoidOncePerTurnAtAirThreshold":3});
     scenario(&cards, &ATLAS, &SPELLS, |session| {
+        // Each lake may fly, and only the one at D4 carries the walker.
         for (site, opposing) in [("C4", "C1"), ("D4", "C2")] {
             play_site(session, "lake", site)?;
             pass(session, "atlas")?;
@@ -248,8 +249,11 @@ fn a_flying_site_that_carries_a_minion_under_the_aura_is_unsupported() {
         play_site(session, "lake", "E4")?;
         summon(session, "walker", "D4", None)?;
         cast(session)?;
+        let flying = state(session)["realm"]["sites"]["D4"]["instanceId"].clone();
         let error = unsupported(session, |d| {
-            d["kind"] == "fly-site" && d["targetCell"] == "C3"
+            d["kind"] == "fly-site"
+                && d["sourceSiteInstanceId"] == flying
+                && d["targetCell"] == "C3"
         })
         .expect("a flight to C3");
         assert!(error.contains("moving site"), "{error}");
