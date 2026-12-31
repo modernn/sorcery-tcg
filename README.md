@@ -131,7 +131,8 @@ printed lists in `src/commands/starter-deck-presets.ts`. A deck with an unbound 
 reported as blocked, with that card named, and is never played without it. A game that
 exercises an unsupported rule stops and is listed with its cause and seed. `--decks`
 selects decks (Frost Mage and Lavamancer are listed too), `--policy 3` uses the
-movement-progress player, `--pieces` names a private JSON map of card to missing engine
+movement-progress player, `--player coverage` plays to use every card and lists any it never
+played (the default player casts almost no spells), `--pieces` names a private JSON map of card to missing engine
 pieces, and `--output-id` saves the report under `.local/authority/reports/`.
 
 ### CPU worker budget

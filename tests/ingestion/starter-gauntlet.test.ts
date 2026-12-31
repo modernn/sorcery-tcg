@@ -14,6 +14,8 @@ import {
 } from '../../src/commands/run-starter-gauntlet.ts';
 import { STARTER_DECK_LISTS } from '../../src/commands/starter-deck-presets.ts';
 import type { GameCardDefinition } from '../../src/engine/game.ts';
+import type { RustLegalAction } from '../../src/engine/rust-engine.ts';
+import { chooseCoverageAction, type CoverageTally } from '../../src/simulator/card-coverage.ts';
 
 const thresholds = { air: 0, earth: 0, fire: 0, water: 0 };
 const facts: Record<string, GameCardDefinition> = {
@@ -112,4 +114,38 @@ test('playable pairings run natively from both seats while a blocked deck is onl
   const wins = Object.values(played.wins).reduce((sum, { first, second }) => sum + first + second, 0);
   assert.equal(wins + played.draws, 4);
   assert.deepEqual(result.missingPieces, [{ cards: ['Synthetic unbound'], piece: 'effect/example' }]);
+});
+
+test('the coverage player prefers an unplayed card, then the least-used action', () => {
+  const action = (kind: string, cardId?: string): RustLegalAction => ({
+    actionId: `${kind}:${cardId}`, descriptor: { kind, ...(cardId ? { cardId } : {}) }, label: '', seat: 'north', stateVersion: 0,
+  });
+  const actions = [action('end-turn'), action('cast-magic', 'old'), action('cast-magic', 'new')];
+  const tally: CoverageTally = new Map([['old', new Map([['cast-magic', 1]])]]);
+  assert.equal(chooseCoverageAction(actions, tally, new Map(), () => 0).actionId, 'cast-magic:new');
+  tally.set('new', new Map([['cast-magic', 3]]));
+  tally.set('', new Map([['end-turn', 2]]));
+  assert.equal(chooseCoverageAction(actions, tally, new Map(), () => 0).actionId, 'cast-magic:old');
+});
+
+test('coverage play is repeatable and names any card it never played', async () => {
+  const run = () => runStarterGauntlet({
+    authority,
+    decks: { small: deck({ 'Synthetic small': 36 }), large: deck({ 'Synthetic large': 35, 'Synthetic caller': 1 }) },
+    pool,
+    seeds: [1],
+  });
+  const result = await run();
+  assert.deepEqual(await run(), result);
+  const [played] = result.pairings;
+  assert.ok(played?.status === 'played');
+  assert.equal(played.finished + played.stops.length, 2);
+  assert.deepEqual(result.coverage?.map(({ deck: id }) => id), ['small', 'large']);
+  for (const { neverPlayed, uses } of result.coverage!) {
+    for (const [name, kinds] of Object.entries(uses)) {
+      if (name === 'Synthetic avatar') continue;
+      const plays = Object.keys(kinds).some((kind) => /^(play-site|cast-|summon-minion)/u.test(kind));
+      assert.equal(neverPlayed.includes(name), !plays, name);
+    }
+  }
 });
