@@ -93,6 +93,11 @@ its own minion Stealth, because the rules do not say whether the minion would ke
 the source leaves partway through, the remaining steps still happen, but the engine reports
 an unsupported mechanic for a step that needs the source's location.
 
+A site can carry `activatedProgram` too, for now only a free `once-per-turn` ability that
+chooses and floods a site. A site has nothing to tap, and it cannot use the ability while its
+abilities are lost. The turn's use belongs to that exact site: it stays used if the site moves
+or changes controller, and a site that leaves and comes back starts fresh.
+
 The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
 each compiles into a program and joins the batch. A card cannot combine them, because
 they would not say whether they are one ability or several: write one combined ability as

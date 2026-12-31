@@ -85,3 +85,34 @@ test('site choices and floods are refused as strictly as in Rust', () => {
   }
   assert.throws(() => createGameManifest(input({}, ability([choice, flood]))), /avatar source/);
 });
+
+test('a site carries only a free ability that chooses and floods', async () => {
+  const near = { ...choice, area: 'adjacent-to-source' };
+  const brief = { ...flood, duration: 'this-turn' };
+  const withSite = (program: object): GameManifestInput => {
+    const base = input({});
+    return { ...base, cards: { ...base.cards, site: {
+      cardType: 'site', elements: ['water'], ...program } as GameCardDefinition } };
+  };
+  const free = ability([near, brief]) as { activatedProgram: object };
+  const manifest = createGameManifest(withSite(free));
+  const client = await RustSessionClient.start();
+  try {
+    await client.newSession(canonicalJson(manifest));
+    assert.equal(await client.verifyReplay(), true);
+  } finally {
+    await client.close();
+  }
+  const costs = [
+    { cost: 'tap' }, { amount: 1, cost: 'mana' },
+    { cost: 'banish-dead', element: 'fire', kind: 'minion' },
+  ];
+  for (const cost of costs) {
+    assert.throws(() => createGameManifest(withSite(
+      { activatedProgram: { ...free.activatedProgram, cost: [cost] } })), /cost is unsupported/);
+  }
+  assert.throws(() => createGameManifest(withSite(ability([near, flood]))), /avatar source/);
+  assert.throws(() => createGameManifest(withSite(ability([{ op: 'draw-card' }]))), /is unsupported/);
+  assert.throws(() => createGameManifest(withSite({ activatedProgram: { program: {
+    effects: [near, brief] } } })), /needs a cost or/);
+});
