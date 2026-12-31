@@ -191,12 +191,14 @@ type EffectProgramEffect =
   }>
   | Readonly<{
     condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>
-      | Readonly<{ 'target-declared': boolean }>;
+      | Readonly<{ 'target-declared': boolean }>
+      | Readonly<{ 'source-surfaced': boolean }>;
     op: 'if';
     then: number;
   }>
   | Readonly<{ op: 'may'; then: number }>
   | Readonly<{ destination: 'source'; op: 'teleport'; recipients: 'target' }>
+  | Readonly<{ op: 'surface'; recipients: 'source' }>
   | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
   | Readonly<{ op: 'choose-direction' }>
   | Readonly<{
@@ -2074,6 +2076,7 @@ const EFFECT_FIELDS = {
   'skip-next-untap': ['recipients'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
+  'surface': ['recipients'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
   'teleport': ['destination', 'recipients'],
@@ -2380,6 +2383,20 @@ function validateEffectProgram(
       }
       if (condition['target-declared']) declaredUntil = guardedUntil;
     }
+    if (value.op === 'if' && 'source-surfaced' in condition) {
+      if (typeof condition['source-surfaced'] !== 'boolean' || Object.keys(condition).length !== 1) {
+        throw new RangeError(`${effectPath}.condition is unsupported`);
+      }
+      if (!effects.slice(0, index).some((earlier) => record(earlier).op === 'surface')) {
+        throw new RangeError(`${effectPath}.condition source-surfaced requires an earlier surface`);
+      }
+    }
+    if (value.op === 'surface') {
+      if (value.recipients !== 'source') throw new RangeError(`${effectPath}.recipients must be source`);
+      if (entry !== 'activated') {
+        throw new RangeError(`${effectPath} surface is supported only for activated programs`);
+      }
+    }
     if (asksWhetherDeclared && index >= declaredUntil
       && [value.recipients, value.striker, value.destination].includes('target')) {
       throw new RangeError(`${effectPath} uses a target that may not have been declared`);
@@ -2396,8 +2413,8 @@ function validateEffectProgram(
         && !effects.slice(0, index).some((earlier) => record(earlier).op === 'choose-unit')) {
         throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
       }
-    } else if (value.recipients === 'source' && value.op !== 'heal-units') {
-      throw new RangeError(`${effectPath}.recipients source is only for a strike or a heal`);
+    } else if (value.recipients === 'source' && value.op !== 'heal-units' && value.op !== 'surface') {
+      throw new RangeError(`${effectPath}.recipients source is only for a strike, a heal or a surfacing`);
     }
     if (value.op === 'pull') {
       if (value.toward !== 'source' && value.toward !== 'target') {
