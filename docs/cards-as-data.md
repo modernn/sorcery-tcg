@@ -89,7 +89,8 @@ minion's Stealth ends once the whole ability has resolved, or as soon as it deal
 
 An ability with neither a cost nor a limit is refused at load, and so is one that gives
 Stealth, because the rules do not say whether the activating minion would keep it. If the
-source leaves partway through, the remaining steps use its last known location.
+source leaves partway through, the remaining steps still happen, but the engine reports an
+unsupported mechanic for a step that needs the source's location.
 
 ## Rules update of 2026-10-12
 
