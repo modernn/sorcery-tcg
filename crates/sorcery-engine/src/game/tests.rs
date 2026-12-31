@@ -2298,6 +2298,13 @@ fn area_cohort_counts_oversized_units_once_and_keeps_canonical_simultaneous_orde
             &mut OutcomeLog::Record(&mut events),
         )
         .expect("area damage");
+    let casualties = game
+        .finish_damage_group(
+            casualties.minions,
+            casualties.avatars,
+            &mut OutcomeLog::Record(&mut events),
+        )
+        .expect("closed group");
     assert_eq!(casualties.minions, std::slice::from_ref(&source));
     assert!(casualties.avatars.is_empty());
     for (event, (id, _, _)) in events[..expected.len()].iter().zip(&expected) {

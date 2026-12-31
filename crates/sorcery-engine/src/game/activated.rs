@@ -413,8 +413,9 @@ impl Game {
         Ok(())
     }
 
-    /// Freeze every recipient's defenses before allocating or applying any damage. Deaths are
-    /// returned to the invoking ability, which owns the phase and suspended continuation.
+    /// Freeze every recipient's defenses before allocating or applying any damage. Returns only
+    /// those Lethal killed and the defeated Avatars: the invoking ability owns the phase and
+    /// suspended continuation, and closes the group with [`Self::finish_damage_group`].
     pub(super) fn apply_area_damage(
         &mut self,
         targets: Vec<(IdentityHash, UnitKind, Seat)>,
@@ -458,7 +459,7 @@ impl Game {
                 casualties.avatars.push(target_seat);
             }
         }
-        self.finish_damage_group(casualties.minions, casualties.avatars)
+        Ok(casualties)
     }
 
     /// Damages every unit standing at one location and settles the deaths it caused.
@@ -475,6 +476,8 @@ impl Game {
     ) -> Result<(), GameError> {
         let targets = self.units_at_location(target_location);
         let casualties = self.apply_area_damage(targets, amount, source, allocated, outcomes)?;
+        let casualties =
+            self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)?;
         self.position.state_version += 1;
         if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
             self.begin_minion_deaths(
@@ -827,7 +830,7 @@ impl Game {
         let DamageCasualties {
             minions: dead_minions,
             avatars: defeated_avatars,
-        } = self.finish_damage_group(dead_minions, defeated_avatars)?;
+        } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
         if !dead_minions.is_empty() || !defeated_avatars.is_empty() {
             self.begin_minion_deaths(
                 &dead_minions,
@@ -1147,6 +1150,7 @@ impl Game {
                 .then_some(*target_seat)
                 .into_iter()
                 .collect(),
+            outcomes,
         )?;
         if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
             self.begin_minion_deaths(
@@ -1488,7 +1492,7 @@ impl Game {
         let DamageCasualties {
             minions: dead_minions,
             avatars: defeated_avatars,
-        } = self.finish_damage_group(dead_minions, defeated_avatars)?;
+        } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
         if !dead_minions.is_empty() || !defeated_avatars.is_empty() {
             self.begin_minion_deaths(
                 &dead_minions,

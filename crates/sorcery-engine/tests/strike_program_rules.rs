@@ -526,3 +526,17 @@ fn a_striker_that_kills_itself_still_finishes_its_program() {
     assert!(position(&receipt, "minion-died") < position(&receipt, "site-drawn"));
     checkpoint(&mut session);
 }
+
+#[test]
+fn a_program_that_asks_still_runs_when_nothing_can_be_declared() {
+    let mut kobold = brawler(&json!({"attack":2,"defense":2}));
+    kobold["atEndOfControllerTurnProgram"]["selection"]["unitKind"] = json!("avatar");
+    let cards = json!({"kobold":kobold});
+    // Both Avatars stand further away.
+    let (mut session, _) = board(&cards, &["kobold"; 3], &[]);
+    let kobold = summon(&mut session, "kobold", "C1");
+    end_turn(&mut session);
+    assert!(offered(&session).contains(&None));
+    let receipt = decline(&mut session);
+    assert_eq!(struck(&receipt), [(kobold, 2)]);
+}

@@ -170,7 +170,9 @@ impl Game {
         if damage.lethal_damage_dealt {
             dead_minions.push(target.instance_id().clone());
         }
-        let dead_minions = self.finish_damage_group(dead_minions, Vec::new())?.minions;
+        let dead_minions = self
+            .finish_damage_group(dead_minions, Vec::new(), outcomes)?
+            .minions;
         if !dead_minions.is_empty() || damage.avatar_defeated {
             let target_seat = target.seat();
             self.begin_minion_deaths(
@@ -458,6 +460,7 @@ impl Game {
                 .then_some(target.seat())
                 .into_iter()
                 .collect(),
+            outcomes,
         )?;
         if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
             self.begin_minion_deaths(
@@ -2635,7 +2638,7 @@ impl Game {
         let DamageCasualties {
             minions: mut dead_minions,
             avatars: defeated_avatars,
-        } = self.finish_damage_group(dead_minions, defeated_avatars)?;
+        } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
         // Preserve the fight's recipient order for simultaneous departures. This orders
         // the completed cohort; it does not check or mark any recipient early.
         dead_minions.sort_by_key(|instance_id| {
