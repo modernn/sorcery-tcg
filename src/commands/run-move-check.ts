@@ -43,12 +43,8 @@ function generator(seed: number): () => number {
 
 async function start(path: string, mistake = ''): Promise<RustSessionClient> {
   const expectedSha256 = createHash('sha256').update(await readFile(path)).digest('hex');
-  process.env[MISTAKE_VARIABLE] = mistake;
-  try {
-    return await RustSessionClient.start({ executablePath: path, expectedSha256 });
-  } finally {
-    delete process.env[MISTAKE_VARIABLE];
-  }
+  // Several engines start at once, so the mistake belongs to one engine and never to this process.
+  return RustSessionClient.start({ executablePath: path, expectedSha256 }, { [MISTAKE_VARIABLE]: mistake });
 }
 
 async function privateGames(deckIds: readonly string[], seeds: number, rulings: string | undefined) {

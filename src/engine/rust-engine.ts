@@ -547,7 +547,9 @@ export class RustSessionClient {
     });
   }
 
-  static async start(pinned?: PinnedSessionJsonExecutable): Promise<RustSessionClient> {
+  static async start(
+    pinned?: PinnedSessionJsonExecutable, extraEnvironment: Readonly<Record<string, string>> = {},
+  ): Promise<RustSessionClient> {
     const launch = pinned === undefined
       ? sessionJsonLaunch()
       : await verifyPinnedExecutable(pinned);
@@ -558,6 +560,7 @@ export class RustSessionClient {
     const args = 'args' in launch ? [...launch.args] : [];
     const child = spawn(command, args, {
       ...(launchIdentity.mode === 'development' ? { cwd: REPOSITORY_ROOT } : {}),
+      env: { ...process.env, ...extraEnvironment },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const client = new RustSessionClient(child, launchIdentity);
