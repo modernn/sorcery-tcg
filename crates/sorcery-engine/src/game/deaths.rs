@@ -348,6 +348,8 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         self.enter_token_group(entries, outcomes)?;
+        // An arrival can switch on a dying minion's ongoing effect, which acts before it leaves.
+        self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
         let (mut deaths, mut banishments) = self.region_settlement_removals();
         let marked = |id: &IdentityHash| {
             self.position

@@ -1484,3 +1484,52 @@ fn genesis_and_end_of_turn_tokens_from_consecutive_actions_stay_distinct() {
         );
     }
 }
+
+#[test]
+fn arriving_token_switches_on_a_dying_minions_stealth_removal_before_it_leaves() {
+    let zap = spell(
+        "magic",
+        &json!({"effectProgram":{"effects":[{"op":"damage","amount":1,
+            "recipients":{"query":{"area":{"realm":{}},"kind":"minion","controller":"allied"}}}]}}),
+    );
+    scenario(
+        &[
+            ("hidden", minion(&json!({"stealth":true}))),
+            (
+                "suppressor",
+                minion(&json!({"nearbyEnemiesPermanentlyLoseStealth":true,
+                    "disabledUnlessAdjacentAlliedSpellcaster":true})),
+            ),
+            ("maker", token_maker(&json!({}))),
+            ("token", token(&json!({"spellcaster":true}))),
+            ("zap", zap),
+        ],
+        &["suppressor", "maker", "zap"],
+        &["hidden", "hidden", "hidden"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            summon(session, "hidden", "C1")?;
+            pass(session, "atlas")?;
+            summon(session, "suppressor", "C1")?;
+            summon(session, "maker", "C1")?;
+            assert_eq!(units(session, "hidden")[0]["stealthed"], true);
+            let events = cast(session, "zap")?;
+            assert_order(
+                &events,
+                &[
+                    "minion-summoned",
+                    "stealth-lost",
+                    "minion-died",
+                    "minion-died",
+                ],
+            );
+            assert_eq!(units(session, "hidden")[0]["stealthed"], false);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
