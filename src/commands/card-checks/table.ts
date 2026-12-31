@@ -90,7 +90,9 @@ export function scenarioManifest(
   // Give the first lands exactly the affinity asked for.
   const north = deck('north');
   const south = deck('south');
-  const ordered = Object.entries(blankAffinity(scenario, cards));
+  // The engine wants a site's elements in one fixed order.
+  const order = ['earth', 'fire', 'water', 'air'];
+  const ordered = Object.entries(blankAffinity(scenario, cards)).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   for (let index = 0; index < lands; index += 1) {
     const elements = ordered.filter(([, count]) => index < count).map(([name]) => name);
     cards[`north-land-${index}`] = { cardType: 'site', elements };
@@ -367,7 +369,9 @@ export class Table {
       for (const unit of list(value)) {
         const row = record(unit);
         const name = String(row.cardId);
-        const at = row.location ?? row.cell ?? null;
+        // An aura lies on squares, one or several, and has no single location.
+        const cells = list(row.cells).map(String).sort();
+        const at = row.location ?? row.cell ?? (cells.length > 1 ? cells : cells[0]) ?? null;
         if (!this.entities.has(name)) { others.push(`${name}@${String(at)}/${String(row.controller)}`); continue; }
         put(name, {
           zone: 'realm', at, region: row.region ?? null, controller: row.controller ?? null,
@@ -388,8 +392,8 @@ export class Table {
       const { amount, kind } = record(item);
       return kind === 'movement' || kind === 'power' ? `${kind} ${String(amount)}` : String(kind);
     }).sort();
-    const known = new Set(['card', 'cardId', 'cell', 'controller', 'damage', 'deathDoorTurn', 'instanceId', 'lastActivatedTurn', 'lastInteractedTurn',
-      'life', 'location', 'owner', 'realmEntry', 'region', 'skipsNextUntap', 'source', 'stealthed', 'summoningSickness', 'tapped', 'temporaryModifiers', 'warded']);
+    const known = new Set(['card', 'cardId', 'cell', 'cells', 'controller', 'damage', 'deathDoorTurn', 'instanceId', 'lastActivatedTurn', 'lastInteractedTurn',
+      'life', 'location', 'owner', 'realmEntry', 'region', 'skipsNextUntap', 'source', 'stealthed', 'summoningSickness', 'tapped', 'temporaryModifiers', 'turnCounters', 'visitedCells', 'warded']);
     const named = (value: JsonValue): JsonValue => {
       if (typeof value === 'string') return this.names.get(value) ?? value;
       if (Array.isArray(value)) return value.map(named);
@@ -498,8 +502,10 @@ export class Table {
         // A player's first site is compulsory.
         const land = actions.filter(({ descriptor }) => /-land-/u.test(String(descriptor.cardId)))
           .sort((a, b) => Number(this.isAffinityLand(String(b.descriptor.cardId))) - Number(this.isAffinityLand(String(a.descriptor.cardId))))[0];
-        if (!land) throw new SetupError('the opening site is one the check needs elsewhere');
-        if (seat === 'north' && !this.isAffinityLand(String(land.descriptor.cardId)) && mana - mine.length <= richTotal - richPlaced) {
+        if (!land) throw new OpeningHandError('the opening site is one the check needs elsewhere');
+        // Named sites still to come take up room as well.
+        const room = mana - mine.length - [...waiting.values()].filter((entry) => entry.seat === 'north' && this.isSite(entry.name)).length;
+        if (seat === 'north' && !this.isAffinityLand(String(land.descriptor.cardId)) && room <= richTotal - richPlaced) {
           throw new OpeningHandError('no site with the needed element was in the opening hand');
         }
         await this.take(land);

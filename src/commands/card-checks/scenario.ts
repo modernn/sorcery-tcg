@@ -16,6 +16,9 @@ export const moveSchema = z.strictObject({
   picks: z.array(z.string().min(1).max(64)).max(16).default([]),
 });
 
+/** One step of a play. What it refuses is asked just before the step is taken. */
+const stepSchema = moveSchema.extend({ refuses: z.array(moveSchema).optional() });
+
 const literal = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.string())]);
 export const expectationSchema = z.union([
   z.strictObject({ to: literal }),
@@ -44,7 +47,7 @@ export const scenarioSchema = z.strictObject({
   rubble: z.array(cell).max(4).default([]),
   offers: z.array(moveSchema).default([]),
   refuses: z.array(moveSchema).default([]),
-  when: z.array(moveSchema).default([]),
+  when: z.array(stepSchema).default([]),
   /** Every observed change must be listed here; an unlisted change fails the check. */
   then: z.record(z.string(), expectationSchema).default({}),
 }).superRefine((value, context) => {
