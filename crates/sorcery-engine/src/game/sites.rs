@@ -450,45 +450,6 @@ impl Game {
         }
         let (genesis_gain_mana, genesis_spell_draw_count) =
             self.site_genesis_gain_and_draws(seat, cell, played_card_id, &facts);
-        if self.overlay_covered_playable_site_cell(seat, cell) {
-            let existing_site = self.position.sites[cell.index()]
-                .as_ref()
-                .filter(|site| site.controller == seat)
-                .cloned()
-                .ok_or(GameError::IllegalAction)?;
-            let target_site_instance_id = existing_site.card.instance_id.clone();
-            let owner = existing_site.card.owner;
-            outcomes.push("site-destroyed", || {
-                json!({
-                    "cell": cell,
-                    "instanceId": target_site_instance_id,
-                    "owner": owner,
-                    "sourceInstanceId": card_instance_id,
-                })
-            });
-            let (destroyed_cards, rubble) =
-                self.destroy_sites_into_rubble(vec![(cell, existing_site)], card_instance_id)?;
-            self.settle_region_occupancy(outcomes)?;
-            if self.position.terminal.is_some() {
-                return Err(GameError::UnsupportedMechanic(
-                    "terminal site replacement has an unowned local tail".to_owned(),
-                ));
-            }
-            for card in destroyed_cards {
-                self.position.players[seat_index(card.owner)]
-                    .cemetery
-                    .push(card);
-            }
-            for (rubble_cell, rubble_instance_id) in rubble {
-                outcomes.push("rubble-created", || {
-                    json!({
-                        "cell": rubble_cell,
-                        "instanceId": rubble_instance_id,
-                        "sourceInstanceId": card_instance_id,
-                    })
-                });
-            }
-        }
         let replacing_rubble_with_water =
             self.position.rubble[cell.index()].is_some() && facts.elements.contains(Element::Water);
         let player = &mut self.position.players[player_index];
@@ -1316,15 +1277,11 @@ impl Game {
         facts: &SiteFacts,
     ) -> bool {
         let player = &self.position.players[seat_index(seat)];
-        // A site played over one the player already controls replaces it: the old site's
-        // mana leaves as the new site's arrives.
-        let replaces = self.overlay_covered_playable_site_cell(seat, cell);
-        let gained = u32::from(!replaces)
-            + u32::from(
-                self.site_genesis_gain_and_draws(seat, cell, card_id, facts)
-                    .0
-                    .unwrap_or(0),
-            );
+        let gained = 1 + u32::from(
+            self.site_genesis_gain_and_draws(seat, cell, card_id, facts)
+                .0
+                .unwrap_or(0),
+        );
         u32::from(player.mana) + gained > u32::from(player.mana_deficit)
     }
 

@@ -1439,34 +1439,12 @@ impl Game {
             }
             MagicEffect::BurrowTargetMinionOrArtifact => {
                 if let Some(artifact_instance_id) = target_artifact_instance_id {
-                    let artifact_index = self
-                        .position
-                        .artifacts
-                        .iter()
-                        .position(|artifact| artifact.card.instance_id == *artifact_instance_id)
-                        .ok_or(GameError::IllegalAction)?;
-                    let location =
-                        self.artifact_location(&self.position.artifacts[artifact_index])?;
-                    let can_move = location.region == Region::Surface
-                        && self.surface_location_exists(location.cell)
-                        && !self.is_water_site(location.cell);
-                    if can_move {
-                        let cell = location.cell;
-                        let owner = self.position.artifacts[artifact_index].card.owner;
-                        self.position.artifacts[artifact_index].placement =
-                            ArtifactPlacement::Loose {
-                                location: cell,
-                                region: Region::Underground,
-                            };
-                        outcomes.push("artifact-burrowed", || {
-                            json!({
-                                "cell": cell,
-                                "instanceId": artifact_instance_id,
-                                "owner": owner,
-                                "sourceInstanceId": card_instance_id,
-                            })
-                        });
-                    }
+                    self.apply_sink_target_artifact(
+                        artifact_instance_id,
+                        Region::Underground,
+                        card_instance_id,
+                        outcomes,
+                    )?;
                 } else {
                     self.apply_burrow_from_magic_target(
                         target.as_ref(),
@@ -1485,12 +1463,21 @@ impl Game {
                 )?;
             }
             MagicEffect::SubmergeTargetMinion => {
-                self.apply_submerge_from_magic_target(
-                    target.as_ref(),
-                    seat,
-                    card_instance_id,
-                    outcomes,
-                )?;
+                if let Some(artifact_instance_id) = target_artifact_instance_id {
+                    self.apply_sink_target_artifact(
+                        artifact_instance_id,
+                        Region::Underwater,
+                        card_instance_id,
+                        outcomes,
+                    )?;
+                } else {
+                    self.apply_submerge_from_magic_target(
+                        target.as_ref(),
+                        seat,
+                        card_instance_id,
+                        outcomes,
+                    )?;
+                }
             }
             MagicEffect::AllySubmergesTargetNearbyMinion => {
                 if ally.is_none() {
@@ -1891,7 +1878,13 @@ impl Game {
                 } else {
                     false
                 };
-                if site_warded {
+                // An opponent's Ward stops the targeting, so nothing happens. The caster's own
+                // Ward only saves the site, which leaves the damage.
+                if site_warded
+                    && target_site
+                        .as_ref()
+                        .is_some_and(|site| site.controller != seat)
+                {
                     outcomes.push("site-destruction-prevented", || {
                         let mut payload = json!({
                             "cell": cell,
@@ -1905,7 +1898,7 @@ impl Game {
                     });
                 } else {
                     // Rubble is already destroyed, and a protected site survives its own crater.
-                    let target_protected = target_site.as_ref().is_some_and(|site| {
+                    let target_protected = site_warded || target_site.as_ref().is_some_and(|site| {
                         matches!(
                             &self.rules.cards[usize::from(site.card.card_id.0)].facts,
                             CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified

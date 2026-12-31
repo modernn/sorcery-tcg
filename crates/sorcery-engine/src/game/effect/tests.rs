@@ -4633,48 +4633,6 @@ mod site_token_proofs {
             let player = &game.position.players[seat_index(seat)];
             assert_eq!((player.mana, player.mana_deficit), (0, 0));
 
-            // A site played over one the player already controls brings no extra mana: the
-            // old site's mana leaves as the new one's arrives, so the token needs mana in hand.
-            let mut game = fixture_with_facts(
-                seat,
-                Some(&json!({"syn:flood": {
-                    "cardType": "aura", "manaCost": 0,
-                    "thresholds": {"air": 0, "earth": 0, "fire": 0, "water": 0},
-                    "affectedSitesAreFlooded": true,
-                }})),
-            );
-            let over = cell(seat, "B2");
-            game.position.auras.push(super::super::super::AuraPosition {
-                card: card(&game, "syn:flood", seat, "flood"),
-                cells: vec![over],
-                controller: seat,
-                turn_counters: 0,
-                visited_cells: std::collections::BTreeSet::new(),
-            });
-            assert!(game.overlay_covered_playable_site_cell(seat, over));
-            let mut atlas_card = card(&game, "syn:paid-clear", seat, "replace-hand");
-            atlas_card.source = CardSource::Atlas;
-            game.position.players[seat_index(seat)].hand_atlas = vec![atlas_card];
-            game.position.players[seat_index(seat)].avatar.tapped = false;
-            game.position.players[seat_index(seat)].mana = 1;
-            let pay = choice_at(&play_actions(&game), GenesisTokenChoice::PayOneMana, over)
-                .expect("mana in hand pays");
-            game.position.players[seat_index(seat)].mana = 0;
-            assert!(
-                choice_at(&play_actions(&game), GenesisTokenChoice::PayOneMana, over).is_none()
-            );
-            let before = game.authoritative_state();
-            assert!(matches!(
-                game.apply_play_site_action(&pay, &mut OutcomeLog::Ignore),
-                Err(GameError::IllegalAction)
-            ));
-            assert_eq!(before, game.authoritative_state());
-            game.position.players[seat_index(seat)].mana = 1;
-            game.apply_play_site_action(&pay, &mut OutcomeLog::Ignore)
-                .unwrap();
-            let player = &game.position.players[seat_index(seat)];
-            assert_eq!((player.mana, player.mana_deficit), (0, 0));
-
             // A minion tapped for mana repays a deficit the same way.
             let mut game = fixture(seat);
             let mut tapper = minion(&game, "syn:genesis-site-summoner", seat, "tapper", false);

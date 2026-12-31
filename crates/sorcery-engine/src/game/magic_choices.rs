@@ -203,6 +203,16 @@ impl Game {
             .position
             .artifacts
             .iter()
+            .filter(|artifact| {
+                // Stealth also hides what its minion carries from the opponent.
+                artifact.bearer().is_none_or(|bearer| {
+                    bearer.seat() == seat
+                        || !self.position.units.iter().any(|unit| {
+                            unit.card.instance_id == *bearer.instance_id()
+                                && self.minion_has_active_stealth(unit)
+                        })
+                })
+            })
             .filter_map(|artifact| {
                 let location = self.artifact_location(artifact).ok()?;
                 (location.region == caster_location.region).then_some(MagicChoice {
@@ -927,8 +937,7 @@ impl Game {
             MagicEffect::ReturnTargetSiteFromOwnCemetery => {
                 self.own_cemetery_type_choices(seat, OwnCemeteryReturn::Site)
             }
-            MagicEffect::SubmergeTargetMinion
-            | MagicEffect::ReturnTargetMinionToOwnerHand
+            MagicEffect::ReturnTargetMinionToOwnerHand
             | MagicEffect::GrantAirborneToTargetMinion
             | MagicEffect::GrantWardToTargetMinion
             | MagicEffect::HealTargetMinion(_) => {
@@ -937,17 +946,11 @@ impl Game {
             MagicEffect::BurrowTargetAdjacentMinion => {
                 self.burrow_target_adjacent_minion_choices(seat, caster_instance_id)?
             }
-            MagicEffect::BurrowTargetMinionOrArtifact => {
-                let caster_location = self.spellcaster_location(seat, caster_instance_id)?;
+            // The card behind `submergeTargetMinion` also names artifacts.
+            MagicEffect::BurrowTargetMinionOrArtifact | MagicEffect::SubmergeTargetMinion => {
                 let mut choices =
                     self.targeted_magic_choices(seat, caster_instance_id, false, true)?;
-                choices.extend(self.position.artifacts.iter().filter_map(|artifact| {
-                    let location = self.artifact_location(artifact).ok()?;
-                    (location.region == caster_location.region).then_some(MagicChoice {
-                        target_artifact_instance_id: Some(artifact.card.instance_id.clone()),
-                        ..MagicChoice::default()
-                    })
-                }));
+                choices.extend(self.artifact_target_choices(seat, caster_instance_id)?);
                 choices
             }
             MagicEffect::GainControlOfTargetNearbyMinion => {

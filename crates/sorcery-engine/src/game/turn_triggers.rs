@@ -817,7 +817,6 @@ impl Game {
         for enemy in &self.position.units {
             if enemy.controller != enemy_seat
                 || enemy.region != source.region
-                || self.minion_is_disabled(enemy)
                 || self.minion_has_active_stealth(enemy)
             {
                 continue;
@@ -830,33 +829,31 @@ impl Game {
                 cell: enemy.location,
                 region: enemy.region,
             };
-            let starting_distance = minimum_cardinal_distance(enemy_cells, source_cells);
             let target = UnitTarget::Minion {
                 instance_id: enemy.card.instance_id.clone(),
                 seat: enemy_seat,
             };
-            let mut added = false;
-            let connects_top_bottom = self.minion_connects_top_bottom(enemy);
-            for destination in self.card_effect_step_destinations(&target, from)? {
-                let destination_cells = match enemy.occupied_cells {
-                    Some(area) => Self::translate_footprint(
-                        area,
-                        from.cell,
-                        destination.cell,
-                        connects_top_bottom,
-                    )
-                    .ok_or(GameError::IllegalAction)?
-                    .to_vec(),
-                    None => vec![destination.cell],
-                };
-                if minimum_cardinal_distance(&destination_cells, source_cells) >= starting_distance
-                {
-                    continue;
-                }
-                choices.push((enemy.card.instance_id.clone(), destination));
-                added = true;
-            }
-            if !added {
+            // The chooser picks one square the minion covers, and the whole minion takes a step
+            // that brings that square closer. A square with no such step leaves it in place, as
+            // does a minion that can take no step of its own.
+            let steps = self.card_effect_step_destinations(&target, from)?;
+            let brings_closer = |cell: Cell, destination: &Location| {
+                cell.translated(from.cell, destination.cell)
+                    .is_some_and(|moved| {
+                        minimum_cardinal_distance(&[moved], source_cells)
+                            < minimum_cardinal_distance(&[cell], source_cells)
+                    })
+            };
+            choices.extend(
+                steps
+                    .iter()
+                    .filter(|step| enemy_cells.iter().any(|cell| brings_closer(*cell, step)))
+                    .map(|step| (enemy.card.instance_id.clone(), *step)),
+            );
+            if enemy_cells
+                .iter()
+                .any(|cell| !steps.iter().any(|step| brings_closer(*cell, step)))
+            {
                 choices.push((enemy.card.instance_id.clone(), from));
             }
         }

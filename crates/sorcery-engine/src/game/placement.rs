@@ -601,18 +601,6 @@ impl Game {
         });
     }
 
-    pub(super) fn overlay_covered_playable_site_cell(&self, seat: Seat, cell: Cell) -> bool {
-        self.position.sites[cell.index()]
-            .as_ref()
-            .is_some_and(|site| {
-                site.controller == seat
-                    && matches!(
-                        self.site_water_overlay(cell),
-                        SiteWaterOverlay::Flooded | SiteWaterOverlay::Drought
-                    )
-            })
-    }
-
     pub(super) fn legal_site_cells(&self, seat: Seat) -> Vec<Cell> {
         let player = &self.position.players[seat_index(seat)];
         let controlled_cells: Vec<_> = self.controlled_site_cells(seat).collect();
@@ -630,16 +618,12 @@ impl Game {
                 })
                 .collect();
         }
-        let mut cells: BTreeSet<Cell> = controlled_cells
+        // A site goes onto the void or Rubble, never onto a site, whatever Aura covers it.
+        let cells: BTreeSet<Cell> = controlled_cells
             .iter()
             .flat_map(|cell| cell.bordering(false))
             .filter(|cell| self.position.sites[cell.index()].is_none())
             .collect();
-        for cell in controlled_cells {
-            if self.overlay_covered_playable_site_cell(seat, cell) {
-                cells.insert(cell);
-            }
-        }
         cells.into_iter().collect()
     }
 }

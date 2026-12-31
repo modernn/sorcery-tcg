@@ -1086,6 +1086,52 @@ impl Game {
         Ok(())
     }
 
+    /// Sinks one targeted artifact on the surface below its site. A carried artifact goes alone
+    /// and its bearer drops it. Nothing happens where the site has no such region.
+    pub(super) fn apply_sink_target_artifact(
+        &mut self,
+        artifact_instance_id: &IdentityHash,
+        region: Region,
+        source_instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let artifact_index = self
+            .position
+            .artifacts
+            .iter()
+            .position(|artifact| artifact.card.instance_id == *artifact_instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        let Location {
+            cell,
+            region: current,
+        } = self.artifact_location(&self.position.artifacts[artifact_index])?;
+        if current != Region::Surface || !self.location_exists_in_region(cell, region) {
+            return Ok(());
+        }
+        let artifact = &mut self.position.artifacts[artifact_index];
+        artifact.placement = ArtifactPlacement::Loose {
+            location: cell,
+            region,
+        };
+        let owner = artifact.card.owner;
+        outcomes.push(
+            if region == Region::Underwater {
+                "artifact-submerged"
+            } else {
+                "artifact-burrowed"
+            },
+            || {
+                json!({
+                    "cell": cell,
+                    "instanceId": artifact_instance_id,
+                    "owner": owner,
+                    "sourceInstanceId": source_instance_id,
+                })
+            },
+        );
+        Ok(())
+    }
+
     pub(super) fn apply_submerge_from_magic_target(
         &mut self,
         target: Option<&UnitTarget>,
