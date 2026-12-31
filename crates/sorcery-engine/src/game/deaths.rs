@@ -643,7 +643,7 @@ impl Game {
             }
             ResolutionContinuation::StartTurnProgramsComplete => {
                 restore();
-                if self.settle_turn_trigger_consequences(outcomes)? {
+                if self.settle_consequences(outcomes)? {
                     return self.continue_resolution(
                         ResolutionContinuation::StartTurnProgramsComplete,
                         outcomes,

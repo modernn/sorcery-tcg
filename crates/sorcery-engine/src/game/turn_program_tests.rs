@@ -96,7 +96,7 @@ fn settling_repeats_when_a_token_replaces_the_dead() {
     game.position.units[1].damage = 1;
     let mut events = Vec::new();
     let opened = game
-        .settle_turn_trigger_consequences(&mut OutcomeLog::Record(&mut events))
+        .settle_consequences(&mut OutcomeLog::Record(&mut events))
         .expect("settled fixture");
     assert!(!opened && events.is_empty(), "nothing to settle yet");
 
@@ -105,7 +105,7 @@ fn settling_repeats_when_a_token_replaces_the_dead() {
         1,
         id("silence"),
     );
-    game.settle_turn_trigger_consequences(&mut OutcomeLog::Record(&mut events))
+    game.settle_consequences(&mut OutcomeLog::Record(&mut events))
         .expect("settlement");
 
     let names = game
