@@ -363,3 +363,34 @@ test('projectile and bottom-draw operations are admitted as strictly as the Rust
     );
   }
 });
+
+test('damage grids are admitted as strictly as the Rust engine does', () => {
+  const aim = { op: 'choose-direction' };
+  const at = (forward: number, side: number, amount: number) => ({ amount, forward, side });
+  const grid = (anchor: string, ...squares: readonly unknown[]) => ({ anchor, op: 'damage-grid', squares });
+  const plus = [at(0, 0, 4), at(1, 0, 2), at(-1, 0, 2), at(0, 1, 2), at(0, -1, 2)];
+  const selection = { kind: 'location', relation: 'nearby' };
+  const load = (program: unknown) =>
+    createGameManifest(input(program as Parameters<typeof input>[0]));
+  load({ effects: [aim, grid('shot-origin', at(1, 0, 5), at(2, -1, 3))] });
+  load({ effects: [aim, { op: 'projectile' }, grid('impact', ...plus)] });
+  load({ effects: [grid('target', ...plus)], selection });
+  for (const program of [
+    { effects: [grid('shot-origin', at(1, 0, 5))] },
+    { effects: [aim, grid('impact', ...plus)] },
+    { effects: [aim, { op: 'projectile' }, { op: 'projectile', amount: 1 }, grid('impact', ...plus)] },
+    { effects: [aim, { op: 'projectile', amount: null }, grid('impact', ...plus)] },
+    { effects: [aim, { op: 'projectile', amount: 1, piercing: true }, grid('impact', ...plus)] },
+    { effects: [grid('target', ...plus)] },
+    { effects: [grid('target', at(1, 0, 1))], selection },
+    { effects: [aim, grid('caster', at(1, 0, 1))] },
+    { effects: [aim, grid('shot-origin')] },
+    { effects: [aim, grid('shot-origin', at(1, 0, 0))] },
+    { effects: [aim, grid('shot-origin', at(5, 0, 1))] },
+    { effects: [aim, grid('shot-origin', at(1, 0, 1), at(1, 0, 2))] },
+    { effects: [aim, grid('shot-origin', { ...at(1, 0, 1), region: 'surface' })] },
+    { effects: [aim, { ...grid('shot-origin', at(1, 0, 1)), range: 1 }] },
+  ]) {
+    assert.throws(() => load(program), RangeError, JSON.stringify(program));
+  }
+});
