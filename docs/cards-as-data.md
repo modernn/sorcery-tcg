@@ -299,3 +299,15 @@ controllers, other relations, unit/site selections and all non-Magic entries ref
 An Avatar anchor cannot be expressed yet: data needing one must be refused, not narrowed
 to minions. Omitting `orNear` preserves existing program bytes and manifest identities.
 `excludeCaster` remains an independent recipient-query option and may be combined with it.
+
+## Sites next to water
+
+`SiteDestinationQuery` can express `"adjacentTo": "water"`: current water sites and
+sites sharing an edge with them, including Rubble on either side. It reads current
+terrain once without spreading through matched land. Water ownership does not limit
+the neighbour check; the query's area and controller still limit its results. The same
+filter serves realm, near-avatar and near-source queries. No operation admits this
+filter yet; token destinations, counted amounts and continuous counts all refuse it
+at load. A later operation will be its first user. Omitting it preserves existing
+query bytes and identities. Only the word `water` is valid; null and unknown fields
+are refused.
