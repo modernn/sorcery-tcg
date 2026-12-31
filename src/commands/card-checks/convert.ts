@@ -1,5 +1,6 @@
 import { type JsonValue } from '../../authority/canonical-json.ts';
 import { matches, type VerifiedCard } from './generate.ts';
+import { squaresAhead, squaresAround } from './grid.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
 
@@ -115,6 +116,7 @@ function units(value: JsonValue | undefined, what: string): Selector {
     else if (is({ term: 'here' }, term)) set('place', { area: 'source' });
     else if (is({ term: 'nearby' }, term) || is({ term: 'adjacent' }, term)) set('place', { area: 'source', relation: term.term! });
     else if (is({ term: 'at', of: [{ term: 'target' }] }, term)) set('place', { area: 'location' });
+    else if (is({ term: 'atop', of: [{ term: 'target' }] }, term)) set('place', { area: 'location', atop: true });
     else if (is({ term: 'n', n: '$n' }, term)) set('pick', amount(term.n, `${what}: how many`));
     else no(`${what}: selector ${String(term.term)}`);
   }
@@ -123,13 +125,16 @@ function units(value: JsonValue | undefined, what: string): Selector {
 }
 
 /** The units a group effect touches. Such a group is never picked by a player. */
-function group(value: JsonValue | undefined, what: string): Json {
+function group(value: JsonValue | undefined, what: string, targeted: string | undefined): Json {
   const { controller, kind, other, pick, place } = units(value, what);
   if (pick !== undefined) no(`${what}: a player's pick`);
-  if (place === undefined) no(`${what}: a group with no place`);
+  if (place === undefined) return no(`${what}: a group with no place`);
+  const { atop, ...area } = place;
+  // Being atop something only makes sense for a targeted site, whose surface is then the location.
+  if ((atop === true) !== (targeted === 'site') && area.area === 'location') no(`${what}: where its target is`);
   return {
     query: {
-      ...place, ...(kind ? { kind } : {}), ...(controller ? { controller } : {}), ...(other ? { excludeSource: true } : {}),
+      ...area, ...(kind ? { kind } : {}), ...(controller ? { controller } : {}), ...(other ? { excludeSource: true } : {}),
     },
   };
 }
@@ -162,8 +167,12 @@ function shot(effect: Json): Json {
 
 const MODIFIERS = new Set(['airborne', 'charge', 'lethal', 'movement', 'ranged']);
 
+/** What "it" means to the next effect: the site just chosen, or the units just affected. */
+type Before = { it?: 'site' | 'units' };
+const BODY = [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }] }, { term: 'site' }];
+
 /** One effect as engine operations, in order. */
-function operations(effect: JsonValue, targeted: boolean): Json[] {
+function operations(effect: JsonValue, targeted: string | undefined, before: Before): Json[] {
   if (!isObject(effect)) return no('unreadable effect');
   if (effect.control === 'repeat') {
     only(effect, 'repeat', 'control', 'n', 'effects');
@@ -174,16 +183,43 @@ function operations(effect: JsonValue, targeted: boolean): Json[] {
     return [{ op: 'choose-direction' }, ...Array.from({ length: times }, () => shot(inner[0] as Json))];
   }
   if (effect.control !== undefined) return no(`"${label(effect)}"`);
+  const { it } = before;
+  delete before.it;
   switch (effect.op) {
+    case 'setTerrain': {
+      const found: Record<string, JsonValue> = {};
+      if (!matches({ op: 'setTerrain', t: 'flooded', recipients: '$who', duration: { until: '$until' } }, effect, found)) no('terrain: what it becomes');
+      if (!is([{ term: 'n', n: 1 }, { term: 'nearby', of: BODY }, { term: 'site' }], found.who)) no('terrain: which site');
+      if (found.until !== 'untilUsedAgain' && found.until !== 'thisTurn') no('terrain: how long');
+      before.it = 'site';
+      return [
+        { op: 'choose-site', area: 'near-source-body-of-water' },
+        { op: 'flood-site', site: 'chosen', duration: found.until === 'thisTurn' ? 'this-turn' : 'until-used-again' },
+      ];
+    }
+    case 'tap': {
+      // Bound, because the same minions may be named again after they are tapped.
+      const who = [{ term: 'kw', kw: '$kw', not: true }, { term: 'at', of: [{ term: 'it' }] }, { term: 'minion' }];
+      const found: Record<string, JsonValue> = {};
+      if (it !== 'site' || !matches({ op: 'tap', recipients: who }, effect, found) || !FLAGS.has(String(found.kw))) return no('tap: whom');
+      before.it = 'units';
+      return [
+        { op: 'bind-unit-set', id: 0, query: { area: 'chosen-site', kind: 'minion', withoutKeyword: found.kw! } },
+        { op: 'tap', recipients: { bound: 0 } },
+      ];
+    }
+    case 'skipUntap':
+      if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
+      return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
     case 'projectile':
       if (effect.dir !== undefined) no('projectile: a direction outside a repeat');
       return [{ op: 'choose-direction' }, shot(effect)];
     case 'damage': {
       only(effect, 'damage', 'op', 'n', 'recipients');
       if (is([{ term: 'target' }], effect.recipients)) {
-        return targeted ? [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: 'target' }] : no('damage to a target it never picks');
+        return targeted === 'unit' ? [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: 'target' }] : no('damage to a target it never picks');
       }
-      return [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: group(effect.recipients, 'damage') }];
+      return [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: group(effect.recipients, 'damage', targeted) }];
     }
     case 'draw': {
       only(effect, 'draw', 'op', 'n', 'deck', 'end');
@@ -225,9 +261,13 @@ function selection(target: JsonValue): Json {
   if (matches([{ term: 'within', n: '$n', of: [{ term: 'caster' }] }, { term: 'location' }], wanted, found)) {
     return { kind: 'location', relation: { measured: amount(found.n, 'target distance') } };
   }
+  if (wanted.length === 2 && wanted.some((term) => is({ term: 'site' }, term))) {
+    const where = wanted.find((term) => !is({ term: 'site' }, term));
+    if (is({ term: 'nearby' }, where) || is({ term: 'adjacent' }, where)) return { kind: 'site', relation: where!.term! };
+  }
   const { controller, kind, other, pick, place } = units(wanted, 'target');
   if (controller || other || pick !== undefined) no('target: whose unit it is');
-  if (place && place.relation === undefined) no('target: where it is');
+  if (place && place.relation === undefined) return no('target: where it is');
   return { kind: 'unit', relation: place?.relation ?? 'anywhere', ...(kind ? { unitKind: kind } : {}) };
 }
 
@@ -273,6 +313,7 @@ function entry(card: VerifiedCard, shell: Json): string {
     if (is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: you }] }, shell)) return 'atStartOfControllerTurnProgram';
     if (is({ kind: 'triggered', trigger: [{ event: 'endTurn', who: you }] }, shell)) return 'atEndOfControllerTurnProgram';
   }
+  if (card.type === 'site' && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)) return 'genesisProgram';
   if ((card.type === 'minion' || card.type === 'avatar') && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell)) return 'activatedProgram';
   return no(`how a ${card.type}'s ${label(shell)} ability starts`);
 }
@@ -326,7 +367,29 @@ function aimed(facts: Json): Json {
   return { ...facts, activatedProgram: { ...activated, program: { ...activated.program, effects } } };
 }
 
-function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions): Json {
+/**
+ * Damage written square by square. The notation lists the squares one after another, so only a note that a person
+ * read can say they are hit at once.
+ */
+function pattern(effects: readonly JsonValue[], selected: Json | undefined, atOnce: boolean): readonly Json[] | undefined {
+  const grid = (anchor: string, squares: ReturnType<typeof squaresAhead>): Json | undefined => {
+    if (squares && !atOnce) no('damage square by square, with no word on whether it lands at once');
+    return squares && { op: 'damage-grid', anchor, squares: squares.map((square) => ({ ...square })) };
+  };
+  if (selected?.kind === 'location') {
+    const around = grid('target', squaresAround(effects, 'target'));
+    return around && [around];
+  }
+  if (selected) return undefined;
+  const ahead = grid('shot-origin', squaresAhead(effects));
+  if (ahead) return [{ op: 'choose-direction' }, ahead];
+  const [shotOnly] = effects;
+  if (effects.length !== 1 || !isObject(shotOnly) || !is({ op: 'projectile', hit: '$hit' }, shotOnly)) return undefined;
+  const impact = grid('impact', squaresAround(Array.isArray(shotOnly.hit) ? shotOnly.hit : [], 'projectile'));
+  return impact && [{ op: 'choose-direction' }, { op: 'projectile' }, impact];
+}
+
+function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions, atOnce: boolean): Json {
   if (!isObject(ability)) return no('unreadable ability');
   if (ability.kind === 'extension') {
     only(ability, 'extension', 'kind', 'shape', 'file');
@@ -351,16 +414,21 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   };
   const place = attempt(() => entry(card, shell));
   const selected = target === undefined ? undefined : attempt(() => selection(target));
-  const ops = list.flatMap((effect) => attempt(() => operations(effect, target !== undefined)) ?? []);
+  const before: Before = {};
+  const ops = attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected && String(selected.kind), before)) ?? []);
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
-  const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`);
-  if (selected && !uses(selected.kind === 'location' ? 'location' : 'target')) problems.push('a target its effects do not use');
+  const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
+    || ops.some((op) => op.op === 'damage-grid' && op.anchor === 'target');
+  if (selected && !uses(selected.kind === 'unit' ? 'target' : 'location')) problems.push('a target its effects do not use');
   if (problems.length > 0) return no(problems.join('; '));
   const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
   return { [place!]: place === 'activatedProgram' ? { cost: [{ cost: 'tap' }], program } : program };
 }
 
 const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'keywords', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
+
+/** What a person found a card's note to say, when the converter can act on it. */
+export type NoteMeaning = 'squares-at-once';
 
 /** Engine data for shapes that the checked notation could not say, by shape name. */
 export type Extensions = Readonly<Record<string, Json>>;
@@ -369,7 +437,7 @@ export type Extensions = Readonly<Record<string, Json>>;
  * Turns one checked translation into engine data. It works part by part and knows no card names.
  * A part with no engine form refuses the whole card: it is never loaded with that part missing.
  */
-export function convertCard(card: VerifiedCard, extensions: Extensions = {}): Conversion {
+export function convertCard(card: VerifiedCard, extensions: Extensions = {}, note?: NoteMeaning): Conversion {
   const reasons: string[] = [];
   const fail = (reason: string): void => { reasons.push(reason); };
   const facts: Record<string, JsonValue> = { ...characteristics(card, fail) };
@@ -387,12 +455,13 @@ export function convertCard(card: VerifiedCard, extensions: Extensions = {}): Co
   const unread = Object.keys(card).find((key) => !ROW.has(key));
   if (unread !== undefined) fail(`its row has an unknown field, ${unread}`);
   const said = (value: JsonValue | undefined): boolean => value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
-  if (said(card.notes)) fail('it has a note that a person must read');
+  if (said(card.notes) && note === undefined) fail('it has a note that a person must read');
   // Open points are only closed by a supplied extension. Those with open points of their own are never supplied.
   const extended = card.abilities.some((ability) => isObject(ability) && ability.kind === 'extension');
   if (!extended && isObject(card.provenance)
     && ['newShapes', 'openPoints', 'unsettledClauses'].some((key) => said((card.provenance as Json)[key]))) fail('its translation has open points');
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
-  card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions)); });
+  card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
+  if (note === 'squares-at-once' && !JSON.stringify(facts).includes('"damage-grid"')) fail('its note is about damage squares it does not have');
   return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : { card: card.name, facts, status: 'converted' };
 }

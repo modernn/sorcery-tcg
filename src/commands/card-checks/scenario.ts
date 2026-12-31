@@ -40,6 +40,8 @@ export const scenarioSchema = z.strictObject({
   hand: z.array(alias).default([]),
   /** Cells that must stay without a site, for example where the played site goes. */
   clear: z.array(cell).default([]),
+  /** Cells with Rubble on them. Each must be beside a site that north has. */
+  rubble: z.array(cell).max(4).default([]),
   offers: z.array(moveSchema).default([]),
   refuses: z.array(moveSchema).default([]),
   when: z.array(moveSchema).default([]),

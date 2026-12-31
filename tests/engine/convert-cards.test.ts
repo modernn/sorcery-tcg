@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 
 import type { JsonValue } from '../../src/authority/canonical-json.ts';
 import { convertCard } from '../../src/commands/card-checks/convert.ts';
 import type { VerifiedCard } from '../../src/commands/card-checks/generate.ts';
-import { convertCards, settledExtensions } from '../../src/commands/convert-cards.ts';
+import { convertCards, readNotes, settledExtensions } from '../../src/commands/convert-cards.ts';
 import { RustSessionClient } from '../../src/engine/rust-engine.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
@@ -92,6 +93,28 @@ const good: readonly (readonly [Row, Json])[] = [
   [row('rich lake', 'site', [], { stats: { elements: ['Water'], rarity: 'Elite', threshold: { water: 2 } } }), {
     cardType: 'site', elements: ['water'], siteAffinity: { air: 0, earth: 0, fire: 0, water: 2 },
   }],
+  [row('quake', 'site', [{
+    ...when('genesis'), target: [[{ term: 'site' }, { term: 'adjacent' }]],
+    effects: [damage(3, [{ term: 'enemy' }, { term: 'minion' }, { term: 'atop', of: [{ term: 'target' }] }])],
+  }]), {
+    cardType: 'site', elements: ['water'], genesisProgram: {
+      effects: [{ op: 'damage', amount: 3, recipients: { query: { area: 'location', controller: 'enemy', kind: 'minion' } } }],
+      selection: { kind: 'site', relation: 'adjacent' },
+    },
+  }],
+  [row('reed caller', 'minion', [{
+    kind: 'activated', cost: [{ cost: 'tap' }], effects: [
+      { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [
+        { term: 'n', n: 1 }, { term: 'nearby', of: [{ term: 'connected', via: water }, { term: 'site' }] }, { term: 'site' }] },
+      { op: 'tap', recipients: [{ term: 'minion' }, { term: 'at', of: it1 }, { term: 'kw', kw: 'submerge', not: true }] },
+    ],
+  }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, activatedProgram: { cost: [{ cost: 'tap' }], program: { effects: [
+      { op: 'choose-site', area: 'near-source-body-of-water' }, { op: 'flood-site', site: 'chosen', duration: 'this-turn' },
+      { op: 'bind-unit-set', id: 0, query: { area: 'chosen-site', kind: 'minion', withoutKeyword: 'submerge' } }, { op: 'tap', recipients: { bound: 0 } },
+    ] } },
+  }],
   [row('host', 'avatar', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [
       { op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] },
@@ -110,10 +133,15 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a target nothing uses', row('x', 'magic', [{ kind: 'spell', target: [[{ term: 'minion' }]], effects: [{ op: 'draw' }] }]), /do not use/u],
   ['a target limited to enemies', row('x', 'magic', [
     { kind: 'spell', target: [[{ term: 'enemy' }, { term: 'minion' }]], effects: [damage(1, [{ term: 'target' }])] }]), /whose unit/u],
-  ['a program on a site', row('x', 'site', [{ ...when('genesis'), effects: [{ op: 'draw' }] }]), /how a site/u],
+  ['a trigger a site has no program for', row('x', 'site', [{ ...when('endTurn', you), effects: [{ op: 'draw' }] }]), /how a site/u],
+  ['units at a targeted site, which may be under it', row('x', 'site', [{
+    ...when('genesis'), target: [[{ term: 'site' }, { term: 'nearby' }]],
+    effects: [damage(1, [{ term: 'minion' }, { term: 'at', of: [{ term: 'target' }] }])],
+  }]), /where its target is/u],
   ['two abilities for one place', row('x', 'minion', [
     { ...when('genesis'), effects: [{ op: 'draw' }] }, { ...when('genesis'), effects: [shot(1)] }]), /a second genesisProgram/u],
   ['an unsettled extension', row('x', 'avatar', [{ kind: 'extension', shape: 'later', file: 'f' }]), /extension later/u],
+  ['a skipped untap that follows nothing', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'skipUntap', recipients: it1 }] }]), /whose/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
 
@@ -168,6 +196,78 @@ void describe('converting checked translations to engine data', () => {
     const { cards, refused } = await convertCards(client, [card], {});
     assert.deepEqual(cards, []);
     assert.match(refused[0]!.reasons[0]!, /engine refuses/u);
+  });
+
+  void it('refuses a site program the engine has not settled', async () => {
+    const { refused } = await convertCards(client, [row('x', 'site', [{ ...when('genesis'), effects: [{ op: 'draw' }] }])], {});
+    assert.match(refused[0]!.reasons[0]!, /engine refuses/u);
+  });
+
+  const at = (term: string): Json => ({ term: 'at', of: [{ term }] });
+  const each = (of: JsonValue, n: number): Json => ({ control: 'foreach', of, effects: [damage(n, [at('it'), { term: 'unit' }])] });
+  const beside = (term: string): Json[] => [{ ...at(term), not: true }, { term: 'adjacent', of: [{ term }] }, { term: 'location' }];
+  const corners = (term: string): Json[] => [{ term: 'adjacent', of: [{ term }], not: true }, { term: 'nearby', of: [{ term }] }, { term: 'location' }];
+  const far = [[{ term: 'within', n: 2, of: [{ term: 'caster' }] }, { term: 'location' }]];
+  const NOTE = ['invented note'];
+  const read = readNotes({ x: { means: 'squares-at-once', notesSha256: createHash('sha256').update(JSON.stringify(NOTE)).digest('hex') } });
+  const grid = async (ability: Json, extra: Partial<Row> = {}): Promise<Json> => {
+    const { cards, refused } = await convertCards(client, [row('x', 'magic', [ability], { notes: NOTE, ...extra })], {}, read);
+    assert.deepEqual(refused, []);
+    return cards[0]!.facts.effectProgram as Json;
+  };
+
+  void it('turns damage around a target or a hit into one grid', async () => {
+    assert.deepEqual(await grid({ kind: 'spell', target: far, effects: [each(corners('target'), 7)] }), {
+      effects: [{ op: 'damage-grid', anchor: 'target', squares: [
+        { amount: 7, forward: -1, side: -1 }, { amount: 7, forward: -1, side: 1 },
+        { amount: 7, forward: 1, side: -1 }, { amount: 7, forward: 1, side: 1 },
+      ] }],
+      selection: { kind: 'location', relation: { measured: 2 } },
+    });
+    assert.deepEqual(await grid({ kind: 'spell', effects: [{ op: 'projectile', hit: [each(beside('projectile'), 6)] }] }), {
+      effects: [{ op: 'choose-direction' }, { op: 'projectile' }, { op: 'damage-grid', anchor: 'impact', squares: [
+        { amount: 6, forward: -1, side: 0 }, { amount: 6, forward: 0, side: -1 },
+        { amount: 6, forward: 0, side: 1 }, { amount: 6, forward: 1, side: 0 },
+      ] }],
+    });
+  });
+
+  const ref = (label: string): Json[] => [{ term: 'ref', label }];
+  const anywhere = { anyOf: [{ term: 'site' }, { term: 'void' }] };
+  /** One square ahead, and the three squares across the one after it. */
+  const mode = (dir: string, across: string): Json[] => [
+    { op: 'select', as: 'one', recipients: [anywhere, { term: 'inDirection', dir, of: ref('start') }, { term: 'adjacent', of: ref('start') }] },
+    { op: 'select', as: 'two', recipients: [anywhere, { term: 'inDirection', dir, of: ref('one') }, { term: 'adjacent', of: ref('one') }] },
+    { op: 'select', as: 'wide', recipients: [anywhere, { term: 'same', prop: across, as: ref('two') }, { term: 'nearby', of: ref('two') }] },
+  ];
+  const loop = (label: string, n: number): Json => ({ control: 'foreach', of: ref(label), effects: [damage(n, [{ term: 'at', of: [
+    { term: 'same', prop: 'region', as: ref('start') }, { term: 'same', prop: 'column', as: it1 }, { term: 'same', prop: 'row', as: it1 }, { term: 'location' },
+  ] }, { term: 'unit' }])] });
+  const ahead = (modes: readonly JsonValue[]): Json => ({ kind: 'spell', effects: [
+    { op: 'select', as: 'start', recipients: [{ term: 'n', n: 1 }, at('caster'), { term: 'location' }] },
+    { control: 'choose', n: 1, modes }, loop('wide', 9),
+  ] });
+  const turned = [mode('east', 'column'), mode('north', 'row'), mode('south', 'row'), mode('west', 'column')];
+
+  void it('turns damage ahead of the caster into one grid', async () => {
+    assert.deepEqual(await grid(ahead(turned)), { effects: [{ op: 'choose-direction' }, { op: 'damage-grid', anchor: 'shot-origin', squares: [
+      { amount: 9, forward: 2, side: -1 }, { amount: 9, forward: 2, side: 0 }, { amount: 9, forward: 2, side: 1 },
+    ] }] });
+  });
+
+  void it('refuses a pattern that differs between directions, or that no note says lands at once', () => {
+    const refusal = (ability: Json, note?: 'squares-at-once'): string => {
+      const result = convertCard(row('x', 'magic', [ability]), {}, note);
+      assert.ok(result.status === 'refused');
+      return result.reasons.join('\n');
+    };
+    assert.match(refusal(ahead(turned)), /at once/u);
+    refusal(ahead([mode('east', 'row'), ...turned.slice(1)]), 'squares-at-once');
+    refusal(ahead(turned.slice(1)), 'squares-at-once');
+    refusal({ kind: 'spell', target: far, effects: [each(corners('target'), 7), each(corners('target'), 2)] }, 'squares-at-once');
+    for (const next of spoiled(ahead(turned))) refusal(next as Json, 'squares-at-once');
+    assert.equal(read(row('x', 'magic', [], { notes: ['another note'] })), undefined);
+    assert.match(refusal({ kind: 'spell', effects: [{ op: 'draw' }] }, 'squares-at-once'), /does not have/u);
   });
 
   void it('uses only extensions with nothing left open', () => {

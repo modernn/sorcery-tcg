@@ -23,12 +23,13 @@ const open = z.record(z.string(), json);
 const body = {
   avatars: open.optional(), mana: json.optional(), affinity: open.optional(), cards: open.default({}),
   realm: z.array(open).default([]), hand: z.array(json).default([]), clear: z.array(json).default([]),
+  rubble: z.array(json).default([]),
   picks: z.array(json).default([]), then: open.default({}),
 };
 const nearMiss = z.strictObject({
   variant: z.string().min(1),
   mana: json.optional(), affinity: open.optional(), cards: open.optional(), realm: z.array(open).optional(),
-  hand: z.array(json).optional(), picks: z.array(json).optional(),
+  hand: z.array(json).optional(), rubble: z.array(json).optional(), picks: z.array(json).optional(),
   /** `refused`: the play must not be offered. `changes`: it is legal, with this result instead. */
   expect: z.enum(['refused', 'changes']),
   then: open.optional(),
@@ -200,7 +201,7 @@ export function generateChecks(card: VerifiedCard, templates: readonly Template[
     const affinity = entry.affinity ?? stats.threshold as Json;
     /** Fills every part, with at most one part swapped for its near miss. */
     const build = (variant: string, changed?: Readonly<{ at: number; miss: NearMiss }>): void => {
-      const part = <K extends 'cards' | 'realm' | 'hand' | 'picks' | 'then'>(key: K) => all.map(({ template, values }, index) =>
+      const part = <K extends 'cards' | 'realm' | 'hand' | 'picks' | 'rubble' | 'then'>(key: K) => all.map(({ template, values }, index) =>
         fill((changed?.at === index ? changed.miss[key] : undefined) ?? template[key], values, places));
       const single = (key: 'mana' | 'affinity', fallback: JsonValue): JsonValue => {
         const miss = changed?.miss[key];
@@ -214,7 +215,7 @@ export function generateChecks(card: VerifiedCard, templates: readonly Template[
       add(label, variant, pieces, entry.author, rules, {
         ...(entry.avatars === undefined ? {} : { avatars: entry.avatars }),
         mana, affinity: single('affinity', affinity), cards,
-        realm: seats, hand: part('hand').flat(), clear: fill(entry.clear, entryValues, places),
+        realm: seats, hand: part('hand').flat(), clear: fill(entry.clear, entryValues, places), rubble: part('rubble').flat(),
         ...(refused ? { refuses: [move] } : { when: [move], then: combine(part('then') as Json[]) }),
       });
     };

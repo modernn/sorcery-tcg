@@ -45,6 +45,8 @@ legal play, so each site must connect to its owner's other sites.
 - `mana`: how many sites north controls, so also north's mana. Blank sites fill the
   number. When the real card starts in play, this must be at least its cost. `affinity` gives how many of them provide each element. Both are exact.
 - `clear`: cells that must stay without a site.
+- `rubble`: cells with Rubble on them, each beside a site that north has. Rubble shows in `realm.tokens` as `rubble@B3`.
+  Pick it by its cell.
 - A minion's cell needs a site. A blank site is added there if none is named.
 
 ## Moves
@@ -60,7 +62,8 @@ cards, a cell such as `C3`, a location such as `C3:underwater`, `zone:atlas`, or
 because an unlisted change fails the check.
 
 - A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`), `.at`, `.region`,
-  `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`. When a card changes zone, list only the zone.
+  `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`, and `.granted` for what it has been given for a time, sorted,
+  such as `["airborne", "movement 1"]`. When a card changes zone, list only the zone.
 - A player: `north.life`, `.mana`, `.hand-spells`, `.hand-sites`, `.spellbook`, `.atlas`,
   `.cemetery` (sizes), `.at-deaths-door`.
 - `realm.tokens`: list of `name@cell/controller`.
@@ -102,7 +105,7 @@ gives the `then` listed there instead).
 
 ## Converting checked data into engine data
 
-`node src/commands/convert-cards.ts --cards <verified rows> --extensions <shape file> --engine <session-json> --output-id <id>`
+`node src/commands/convert-cards.ts --cards <verified rows> --extensions <shape file> --notes <read notes> --engine <session-json> --output-id <id>`
 turns verified rows into engine data and writes `.local/authority/converted-cards/<id>.json`:
 `{schemaVersion, status: "unreviewed", sources, cards: [{cardId, name, facts}], refused: [{name, reasons}]}`.
 
@@ -112,7 +115,10 @@ turns verified rows into engine data and writes `.local/authority/converted-card
   can't say is refused with every missing part named. It is never loaded without that part.
 - Any field the converter doesn't read refuses the card, and so does a note or an open point. It can't notice
   text that was lost before the row was written.
+- `--notes` names the notes a person has read, `{"<card>": {"notesSha256", "means": "squares-at-once"}}`. Damage written
+  square by square becomes one operation only with that note.
 - Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
 - The command also names fields that differ from reviewed data and from the card snapshot.
-- `run-card-checks.ts --facts <that file>` runs the checks on converted data. Whoever changes the converter must
+- `run-card-checks.ts --facts <that file>` runs the checks on converted data only: a card the converter
+  refused is unsupported, even if older data exists. Whoever changes the converter must
   not write the checks, so one mistake can't pass both.

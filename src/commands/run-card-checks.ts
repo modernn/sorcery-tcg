@@ -92,7 +92,7 @@ export async function checkCard(
   return { card: card.name, gaps, results, status, templates: used };
 }
 
-/** Data from the converter, by card ID. It takes the place of what the engine already has. */
+/** Data from the converter, by card ID. A card it refused has none, whatever older data exists. */
 async function readConverted(authorityRoot: string, path: string): Promise<ReadonlyMap<string, Json>> {
   const read = await readBoundedWithinAuthorityRoot(authorityRoot, path, MAX_BYTES);
   if (read.status !== 'ok') throw new Error('--facts must be a private file from the converter');
@@ -132,7 +132,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   const authority = await loadPrivateCardSnapshot(resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), REPOSITORY_ROOT);
   const pool = await loadReviewedCardBindings(authorityRoot, authority,
     buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
-  const converted = values.facts === undefined ? new Map<string, Json>() : await readConverted(authorityRoot, values.facts);
+  const converted = values.facts === undefined ? undefined : await readConverted(authorityRoot, values.facts);
   const templates = await readTemplates(resolve(values.templates));
   const engine = await pinned(values.engine);
 
@@ -140,7 +140,8 @@ export async function main(argv: readonly string[]): Promise<string> {
   const queue = [...cards];
   await Promise.all(Array.from({ length: 2 }, async () => {
     for (let card = queue.shift(); card !== undefined; card = queue.shift()) {
-      const definition = converted.get(card.cardId) ?? pool.get(card.cardId)?.definition as unknown as Json | undefined;
+      const definition = converted ? converted.get(card.cardId)
+        : pool.get(card.cardId)?.definition as unknown as Json | undefined;
       reports.push(await checkCard(() => RustSessionClient.start(engine), card, templates, definition,
         definition === undefined ? {} : tokensFor(definition, pool)));
     }
@@ -154,7 +155,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   const named = (status: CardStatus): readonly string[] => reports.filter((row) => row.status === status).map(({ card }) => card);
   return canonicalJson({
     cards: { fail: named('fail'), incomplete: named('incomplete'), pass: named('pass'), unsupported: named('unsupported') },
-    converted: reports.filter(({ card }) => cards.some(({ cardId, name }) => name === card && converted.has(cardId))).length,
+    data: converted ? 'converted' : 'reviewed',
     checks: reports.flatMap(({ results }) => results).reduce<Record<string, number>>((count, { status }) =>
       ({ ...count, [status]: (count[status] ?? 0) + 1 }), {}),
     outputPath: relative(REPOSITORY_ROOT, path).replaceAll('\\', '/'),

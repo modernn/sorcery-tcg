@@ -11,7 +11,7 @@ import { validateCardDefinition, type GameCardDefinition } from '../engine/game.
 import { RustSessionClient } from '../engine/rust-engine.ts';
 import { assertPrintedCardFacts, buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
-import { convertCard, type Extensions } from './card-checks/convert.ts';
+import { convertCard, type Extensions, type NoteMeaning } from './card-checks/convert.ts';
 import type { VerifiedCard } from './card-checks/generate.ts';
 import { scenarioManifest } from './card-checks/table.ts';
 import { pinned } from './run-card-checks.ts';
@@ -34,11 +34,24 @@ export function settledExtensions(value: JsonValue): Extensions {
       ? [[name, entry.shape] as const] : []));
 }
 
+/** Notes that a person has read. Each names the exact note, so a changed one has to be read again. */
+export function readNotes(value: JsonValue): (row: VerifiedCard) => NoteMeaning | undefined {
+  if (!isObject(value)) throw new Error('the file of read notes is not an object');
+  for (const entry of Object.values(value)) {
+    if (!isObject(entry) || entry.means !== 'squares-at-once' || Object.keys(entry).length !== 2) throw new Error('unknown meaning for a note');
+  }
+  return ({ name, notes }) => {
+    const entry = value[name];
+    const hash = createHash('sha256').update(JSON.stringify(notes) ?? '').digest('hex');
+    return isObject(entry) && entry.notesSha256 === hash ? 'squares-at-once' : undefined;
+  };
+}
+
 /** The engine reads the card in a real game before anyone else may. Its own words say why not. */
 export async function engineRefusal(client: RustSessionClient, facts: Json): Promise<string | undefined> {
   const avatar = facts.cardType === 'avatar';
   const manifest = scenarioManifest({
-    affinity: {}, avatars: avatar ? { north: 'card' } : {}, cards: {}, hand: avatar ? [] : ['card'], mana: 0, realm: [], subject: 'card',
+    affinity: {}, avatars: avatar ? { north: 'card' } : {}, cards: {}, hand: avatar ? [] : ['card'], mana: 0, realm: [], rubble: [], subject: 'card',
   }, facts, {});
   try {
     // The TypeScript side has its own field table, and the game commands read cards through it.
@@ -64,11 +77,12 @@ export async function convertCards(
   client: RustSessionClient,
   rows: readonly (VerifiedCard & Readonly<{ cardId: string }>)[],
   extensions: Extensions,
+  notes: (row: VerifiedCard) => NoteMeaning | undefined = () => undefined,
 ): Promise<Pick<ConvertedCards, 'cards' | 'refused'>> {
   const cards: ConvertedCard[] = [];
   const refused: { name: string; reasons: readonly string[] }[] = [];
   for (const row of rows) {
-    const result = convertCard(row, extensions);
+    const result = convertCard(row, extensions, notes(row));
     const reasons = result.status === 'refused' ? result.reasons
       : [await engineRefusal(client, result.facts)].filter((reason) => reason !== undefined);
     if (result.status === 'converted' && reasons.length === 0) cards.push({ cardId: row.cardId, facts: result.facts, name: row.name });
@@ -89,7 +103,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   const { values } = parseArgs({
     args: [...argv], allowPositionals: false, strict: true,
     options: {
-      cards: { type: 'string' }, engine: { type: 'string' }, extensions: { type: 'string' }, 'output-id': { type: 'string' },
+      cards: { type: 'string' }, engine: { type: 'string' }, extensions: { type: 'string' }, notes: { type: 'string' }, 'output-id': { type: 'string' },
     },
   });
   if (values.cards === undefined) throw new TypeError('--cards must name a verified card file under .local/authority');
@@ -109,12 +123,13 @@ export async function main(argv: readonly string[]): Promise<string> {
     .map((line) => parseJsonWithDuplicateKeyCheck(line) as unknown as VerifiedCard & { cardId: string });
   const extensions = values.extensions === undefined ? {}
     : settledExtensions(parseJsonWithDuplicateKeyCheck(await read(values.extensions, 'extensions')));
+  const notes = values.notes === undefined ? undefined : readNotes(parseJsonWithDuplicateKeyCheck(await read(values.notes, 'notes')));
   const engine = await pinned(values.engine);
   if (engine) hashes.engine = createHash('sha256').update(await readFile(engine.executablePath)).digest('hex');
   const client = await RustSessionClient.start(engine);
   let result: Pick<ConvertedCards, 'cards' | 'refused'>;
   try {
-    result = await convertCards(client, rows, extensions);
+    result = await convertCards(client, rows, extensions, notes);
   } finally {
     await client.close();
   }
