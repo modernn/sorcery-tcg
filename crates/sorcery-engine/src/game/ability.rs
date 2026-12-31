@@ -7,8 +7,8 @@ pub(super) use crate::ability::{
     UnitChoiceSpec, UnitCohort, UnitSet,
 };
 use crate::ability::{
-    ArtifactTokenPlacement, EffectDuration, PlayerRef, PlayerSet, Quantity, SiteDestinationArea,
-    SiteDestinationQuery, TemporaryModifierKind, TokenDestination,
+    ArtifactTokenPlacement, CardSet, EffectDuration, PlayerRef, PlayerSet, Quantity,
+    SiteDestinationArea, SiteDestinationQuery, TargetWord, TemporaryModifierKind, TokenDestination,
 };
 use crate::action::DeckZone;
 use crate::facts::{ArtifactEffect, CardFacts, MagicEffect, MinionFacts};
@@ -368,6 +368,17 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 }),
                 [Effect::Tap {
                     recipients: UnitSet::Target,
+                }],
+            ));
+        }
+        MagicEffect::SubmergeTargetMinion => {
+            return Some(ability_with_selection(
+                Some(SelectionSpec::Unit {
+                    kind: Some(super::UnitKind::Minion),
+                    relation: SpatialRelation::Anywhere,
+                }),
+                [Effect::Submerge {
+                    recipients: CardSet::Target(TargetWord::Target),
                 }],
             ));
         }

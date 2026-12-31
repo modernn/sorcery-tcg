@@ -62,10 +62,20 @@ type EffectProgramSiteSelection = Readonly<{
   kind: 'site';
   relation: EffectProgramRelation;
 }>;
+/** A carried artifact is a target of its own. Only `submerge` can act on such a target. */
+type EffectProgramCardSelection = Readonly<{
+  kind: 'minion-or-artifact';
+  relation: EffectProgramRelation;
+}>;
 type EffectProgramSelection =
   | EffectProgramUnitSelection
   | EffectProgramLocationSelection
-  | EffectProgramSiteSelection;
+  | EffectProgramSiteSelection
+  | EffectProgramCardSelection;
+/** Minions and artifacts together; artifacts are not units. */
+type EffectProgramCards = 'target' | Readonly<{
+  query: Readonly<{ area: 'realm' | 'location'; kind: 'minion-or-artifact' }>;
+}>;
 type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | 'source-body-of-water' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
@@ -187,6 +197,7 @@ type EffectProgramEffect =
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
   | Readonly<{ op: 'choose-site'; area: 'adjacent-to-source' | 'near-source-body-of-water' }>
   | Readonly<{ op: 'flood-site'; site: 'chosen'; duration: 'this-turn' | 'until-used-again' }>
+  | Readonly<{ op: 'submerge'; recipients: EffectProgramCards }>
   | Readonly<{
     alliedOnly?: boolean;
     excludeSource?: boolean;
@@ -2002,6 +2013,7 @@ const EFFECT_FIELDS = {
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
   'skip-next-untap': ['recipients'],
   'strike': ['recipients', 'striker'],
+  'submerge': ['recipients'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
   'untap': ['recipients'],
@@ -2061,7 +2073,7 @@ function validateEffectProgram(
   program: unknown,
   path: string,
   banished?: GameElement,
-  entry?: 'activated' | 'site-genesis',
+  entry?: 'activated' | 'deathrite' | 'magic' | 'site-genesis',
   hasSpellcaster = false,
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
@@ -2085,7 +2097,11 @@ function validateEffectProgram(
     if (value.kind === 'site' && entry !== 'site-genesis') {
       throw new RangeError(`${path}.selection site is supported only for site Genesis programs`);
     }
-    if (value.kind !== 'unit' && value.kind !== 'location' && value.kind !== 'site') {
+    if (value.kind === 'minion-or-artifact' && entry !== 'magic') {
+      throw new RangeError(`${path}.selection minion-or-artifact is supported only for Magic programs`);
+    }
+    if (value.kind !== 'unit' && value.kind !== 'location' && value.kind !== 'site'
+      && value.kind !== 'minion-or-artifact') {
       throw new RangeError(`${path}.selection.kind is unsupported`);
     }
     const unknownSelectionField = Object.keys(value).find((key) =>
@@ -2299,6 +2315,31 @@ function validateEffectProgram(
       if (value.duration !== 'this-turn' && value.duration !== 'until-used-again') {
         throw new RangeError(`${effectPath}.duration is unsupported`);
       }
+    }
+    const selected = record(candidate.selection).kind;
+    if (value.op === 'submerge') {
+      if (entry === 'deathrite') {
+        throw new RangeError(`${effectPath} submerge is unsupported for Deathrite programs`);
+      }
+      if (value.recipients === 'target') {
+        if (selected !== 'minion-or-artifact'
+          && !(selected === 'unit' && record(candidate.selection).unitKind === 'minion')) {
+          throw new RangeError(`${effectPath}.recipients target requires minion or artifact selection`);
+        }
+      } else {
+        const { query, ...unknown } = record(value.recipients);
+        const { area, kind, ...unknownQuery } = record(query);
+        if (Object.keys(unknown).length > 0 || Object.keys(unknownQuery).length > 0
+          || kind !== 'minion-or-artifact' || (area !== 'realm' && area !== 'location')) {
+          throw new RangeError(`${effectPath}.recipients is unsupported`);
+        }
+        if (area === 'location' && selected !== 'location' && selected !== 'site') {
+          throw new RangeError(`${effectPath}.recipients query location requires location selection`);
+        }
+      }
+    } else if (selected === 'minion-or-artifact'
+      && [value.recipients, value.destination].includes('target')) {
+      throw new RangeError(`${effectPath} target requires unit selection`);
     }
     if (value.op === 'damage-grid') {
       if (value.anchor !== 'target' && value.anchor !== 'impact' && value.anchor !== 'shot-origin') {
@@ -3686,7 +3727,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.teleportTargetMinionArtifactOrAuraOneDiagonal === true)
       + Number(card.untapTargetMinion === true);
     if (card.effectProgram !== undefined) {
-      validateEffectProgram(card.effectProgram, `${path}.effectProgram`, undefined, undefined, true);
+      validateEffectProgram(card.effectProgram, `${path}.effectProgram`, undefined, 'magic', true);
       if (card.effectProgram.effects.some((effect) =>
         effect.op === 'projectile' && effect.element !== undefined)) {
         throw new RangeError(`${path}.effectProgram element belongs to a source that is not Magic`);
@@ -3940,7 +3981,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.deathriteProgram !== undefined) {
     // The Rust engine owns which operations a Deathrite admits.
-    validateEffectProgram(card.deathriteProgram, `${path}.deathriteProgram`);
+    validateEffectProgram(card.deathriteProgram, `${path}.deathriteProgram`, undefined, 'deathrite');
     if (card.deathriteProgram.effects.some((effect) => effect.op === 'heal-units'
       || (effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source')))) {
       throw new RangeError(`${path}.deathriteProgram healing units or striking with the source is unsupported`);
