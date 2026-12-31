@@ -57,6 +57,16 @@ impl AbilityProgram {
             {
                 return Err("selection.power requires unitKind minion".to_owned());
             }
+            if let SelectionSpec::Location {
+                relation,
+                or_near: Some(filter),
+            } = selection
+                && (relation != SpatialRelation::Nearby
+                    || filter.kind != UnitKind::Minion
+                    || filter.controller != ControllerRelation::Allied)
+            {
+                return Err("orNear requires nearby and an allied minion filter".to_owned());
+            }
         }
 
         if self
@@ -1023,12 +1033,25 @@ impl AbilityProgram {
         })
     }
 
+    /// Whether declaration and resolution need an allied location anchor query.
+    #[must_use]
+    pub fn uses_location_anchor(&self) -> bool {
+        matches!(
+            self.selection,
+            Some(SelectionSpec::Location {
+                or_near: Some(_),
+                ..
+            })
+        )
+    }
+
     /// Everything this program asks of the place it is written, in table order.
     fn needs(&self) -> impl Iterator<Item = Need> + '_ {
         ADMISSION
             .iter()
             .map(|row| row.need)
             .filter(|need| match need {
+                Need::LocationAnchor => self.uses_location_anchor(),
                 Need::OptionalSelection => self.optional_selection,
                 Need::DeclaredSelection => self.selection.is_some(),
                 Need::LocationSelection => {
@@ -1246,6 +1269,14 @@ pub enum SelectionSpec {
     Location {
         /// Restricts the target location's distance.
         relation: SpatialRelation,
+        /// Also accepts locations near a matching allied minion.
+        #[serde(
+            default,
+            rename = "orNear",
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_present_unit_filter"
+        )]
+        or_near: Option<UnitFilter>,
     },
     /// A target site, Rubble included, whoever controls it. The declared location is its
     /// surface, so a `location` query finds the units atop it.
@@ -1280,11 +1311,33 @@ pub enum TargetPower {
     LessThanSource,
 }
 
+/// Predicates for a unit used as a spatial anchor. Avatar anchors are not admitted yet.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnitFilter {
+    /// Required unit kind.
+    pub kind: UnitKind,
+    /// Required relation to the spell's controller.
+    pub controller: ControllerRelation,
+    /// Required current subtype.
+    pub subtype: SubtypeName,
+}
+
+fn deserialize_present_unit_filter<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<UnitFilter>, D::Error> {
+    // Deserialize through a JSON object so serde's struct sequence form cannot admit arrays.
+    let object = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
+    serde_json::from_value(serde_json::Value::Object(object))
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
 impl SelectionSpec {
     const fn relation(self) -> SpatialRelation {
         match self {
             Self::Unit { relation, .. }
-            | Self::Location { relation }
+            | Self::Location { relation, .. }
             | Self::Site { relation, .. }
             | Self::MinionOrArtifact { relation } => relation,
         }
@@ -2103,6 +2156,7 @@ impl EntryContext {
 /// Something a program asks of the place it is written.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Need {
+    LocationAnchor,
     OptionalSelection,
     DeclaredSelection,
     LocationSelection,
@@ -2143,6 +2197,11 @@ const ADMISSION: &[Admission] = {
         TurnStart,
     };
     &[
+        Admission {
+            need: Need::LocationAnchor,
+            allowed: &[Magic],
+            refusal: "orNear requires a Magic program",
+        },
         Admission {
             need: Need::OptionalSelection,
             allowed: &[Genesis, TurnStart, TurnEnd, Deathrite],

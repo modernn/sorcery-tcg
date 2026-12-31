@@ -3212,6 +3212,18 @@ fn referenced_manifest_cards<'a>(
             }
         }
     }
+    if depths.keys().any(|id| {
+        matches!(&facts[*id], CardFacts::Magic(magic)
+        if matches!(&magic.effect, MagicEffect::Program(program) if program.uses_location_anchor()))
+    }) {
+        for id in depths.keys() {
+            if matches!(&facts[*id], CardFacts::Minion(minion) if minion.subtypes.is_none()) {
+                return Err(invalid(format!(
+                    "orNear requires subtype metadata on minion {id}"
+                )));
+            }
+        }
+    }
     static_programs_answerable(depths.keys().copied(), facts)?;
     banishing_costs_answerable(depths.keys().copied(), facts)?;
     continuous_control_orderable(depths.keys().copied(), facts)?;
