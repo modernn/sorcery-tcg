@@ -1930,63 +1930,9 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
         program
             .validate()
             .map_err(|error| FactError::new(format!("{path}.effectProgram"), error))?;
-        if program.optional_selection {
-            return Err(FactError::new(
-                format!("{path}.effectProgram"),
-                "optional Magic target declaration is unsupported",
-            ));
-        }
-        if program.effects.iter().any(|effect| {
-            if matches!(effect, crate::ability::Effect::ChooseUnit(spec) if spec.exclude_source) {
-                return true;
-            }
-            let recipients = match effect {
-                crate::ability::Effect::Damage { recipients, .. }
-                | crate::ability::Effect::Untap { recipients }
-                | crate::ability::Effect::Tap { recipients }
-                | crate::ability::Effect::Banish { recipients }
-                | crate::ability::Effect::Destroy { recipients }
-                | crate::ability::Effect::GiveStealth { recipients }
-                | crate::ability::Effect::Disable { recipients, .. }
-                | crate::ability::Effect::Grant { recipients, .. } => Some(recipients),
-                _ => None,
-            };
-            let other_query = match effect {
-                crate::ability::Effect::Damage {
-                    amount: crate::ability::Quantity::Count { count },
-                    ..
-                } => Some(count),
-                crate::ability::Effect::If {
-                    condition: crate::ability::Condition::Exists { query, .. },
-                    ..
-                }
-                | crate::ability::Effect::BindUnitSet { query, .. } => Some(query),
-                _ => None,
-            };
-            other_query.is_some_and(|cohort| cohort.exclude_source)
-                || matches!(recipients, Some(crate::ability::UnitSet::Query(cohort)) if cohort.exclude_source)
-        }) {
-            return Err(FactError::new(format!("{path}.effectProgram"),
-                "excludeSource requires a realm unit source"));
-        }
-        if program.uses_bearer() {
-            return Err(FactError::new(
-                format!("{path}.effectProgram"),
-                "bearer requires an artifact source",
-            ));
-        }
-        if program.counts_sites_near_source() {
-            return Err(FactError::new(
-                format!("{path}.effectProgram"),
-                "near-source sites require a realm source",
-            ));
-        }
-        if program.summons_around_source() {
-            return Err(FactError::new(
-                format!("{path}.effectProgram"),
-                "each-adjacent-to-source requires a realm source",
-            ));
-        }
+        program
+            .admit(crate::ability::EntryContext::Magic)
+            .map_err(|error| FactError::new(format!("{path}.effectProgram"), error))?;
         Some(std::sync::Arc::new(program))
     } else {
         None
@@ -2485,6 +2431,7 @@ fn parse_turn_program(
     path: &str,
     field: &str,
     boundary: &str,
+    entry: crate::ability::EntryContext,
     is_legacy: impl Fn(&str) -> bool,
 ) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
     let Some(value) = object.get(field) else {
@@ -2502,18 +2449,9 @@ fn parse_turn_program(
     program
         .validate()
         .map_err(|error| FactError::new(path.clone(), error))?;
-    if program.uses_bearer() {
-        return Err(FactError::new(path, "bearer requires an artifact source"));
-    }
-    if matches!(
-        program.selection,
-        Some(crate::ability::SelectionSpec::Location { .. })
-    ) {
-        return Err(FactError::new(
-            path,
-            format!("location selection is unsupported for {boundary} programs"),
-        ));
-    }
+    program
+        .admit(entry)
+        .map_err(|error| FactError::new(path, error))?;
     Ok(Some(std::sync::Arc::new(program)))
 }
 
@@ -2592,14 +2530,10 @@ fn parse_activated_program(
         return Err(error("needs a cost or a once-per-turn limit".to_owned()));
     }
     ability.program.validate().map_err(error)?;
-    if ability.program.optional_selection {
-        return Err(error(
-            "optional target declaration is unsupported".to_owned(),
-        ));
-    }
-    if ability.program.uses_bearer() {
-        return Err(error("bearer requires an artifact source".to_owned()));
-    }
+    ability
+        .program
+        .admit(crate::ability::EntryContext::Activated)
+        .map_err(error)?;
     Ok(Some(ability))
 }
 
@@ -2627,14 +2561,9 @@ fn parse_deathrite_program(
     let program: AbilityProgram =
         serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
     program.validate().map_err(error)?;
-    if program.selection.is_some() {
-        return Err(error(
-            "declared selection is unsupported for Deathrite programs".to_owned(),
-        ));
-    }
-    if program.uses_bearer() {
-        return Err(error("bearer requires an artifact source".to_owned()));
-    }
+    program
+        .admit(crate::ability::EntryContext::Deathrite)
+        .map_err(error)?;
     check_deathrite_steps(&program).map_err(error)?;
     Ok(Some(std::sync::Arc::new(program)))
 }
@@ -2782,21 +2711,9 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         program
             .validate()
             .map_err(|error| FactError::new(format!("{path}.genesisProgram"), error))?;
-        if program.uses_bearer() {
-            return Err(FactError::new(
-                format!("{path}.genesisProgram"),
-                "bearer requires an artifact source",
-            ));
-        }
-        if matches!(
-            program.selection,
-            Some(crate::ability::SelectionSpec::Location { .. })
-        ) {
-            return Err(FactError::new(
-                format!("{path}.genesisProgram"),
-                "location selection is unsupported for Genesis programs",
-            ));
-        }
+        program
+            .admit(crate::ability::EntryContext::Genesis)
+            .map_err(|error| FactError::new(format!("{path}.genesisProgram"), error))?;
         Some(std::sync::Arc::new(program))
     } else {
         None
@@ -2806,6 +2723,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         path,
         "atEndOfControllerTurnProgram",
         "end-of-turn",
+        crate::ability::EntryContext::TurnEnd,
         |field| LEGACY_END_OF_TURN_FIELDS.contains(&field),
     )?;
     let at_start_of_controller_turn_program = parse_turn_program(
@@ -2813,6 +2731,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         path,
         "atStartOfControllerTurnProgram",
         "start-of-turn",
+        crate::ability::EntryContext::TurnStart,
         |field| field.starts_with("atStartOf") && field != "atStartOfControllerTurnProgram",
     )?;
     let airborne = optional_bool(object, "airborne", path)?;

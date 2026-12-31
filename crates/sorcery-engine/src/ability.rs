@@ -494,6 +494,80 @@ impl AbilityProgram {
         })
     }
 
+    /// Whether any choice or query leaves the source itself out. Only a unit in the realm
+    /// can be left out of a set of units.
+    #[must_use]
+    pub fn excludes_source(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            if matches!(effect, Effect::ChooseUnit(spec) if spec.exclude_source) {
+                return true;
+            }
+            let recipients = match effect {
+                Effect::Damage { recipients, .. }
+                | Effect::Untap { recipients }
+                | Effect::Tap { recipients }
+                | Effect::Banish { recipients }
+                | Effect::Destroy { recipients }
+                | Effect::GiveStealth { recipients }
+                | Effect::Disable { recipients, .. }
+                | Effect::Grant { recipients, .. } => Some(recipients),
+                _ => None,
+            };
+            let other_query = match effect {
+                Effect::Damage {
+                    amount: Quantity::Count { count },
+                    ..
+                } => Some(count),
+                Effect::If {
+                    condition: Condition::Exists { query, .. },
+                    ..
+                }
+                | Effect::BindUnitSet { query, .. } => Some(query),
+                _ => None,
+            };
+            other_query.is_some_and(|cohort| cohort.exclude_source)
+                || matches!(recipients, Some(UnitSet::Query(cohort)) if cohort.exclude_source)
+        })
+    }
+
+    /// Everything this program asks of the place it is written, in table order.
+    fn needs(&self) -> impl Iterator<Item = Need> + '_ {
+        ADMISSION
+            .iter()
+            .map(|row| row.need)
+            .filter(|need| match need {
+                Need::OptionalSelection => self.optional_selection,
+                Need::DeclaredSelection => self.selection.is_some(),
+                Need::LocationSelection => {
+                    matches!(self.selection, Some(SelectionSpec::Location { .. }))
+                }
+                Need::ExcludeSource => self.excludes_source(),
+                Need::Bearer => self.uses_bearer(),
+                Need::SitesNearSource => self.counts_sites_near_source(),
+                Need::AdjacentToSource => self.summons_around_source(),
+            })
+    }
+
+    /// Admits the program for one place a card can carry it, by the single table
+    /// [`ADMISSION`]. Operation-level limits of a context (a Deathrite's settled steps)
+    /// are checked by that context's own parser.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first need, in table order, that the context does not provide.
+    pub fn admit(&self, entry: EntryContext) -> Result<(), String> {
+        for need in self.needs() {
+            let row = ADMISSION
+                .iter()
+                .find(|row| row.need == need)
+                .expect("every need has a row");
+            if !row.allowed.contains(&entry) {
+                return Err(row.refusal.replace("{entry}", entry.name()));
+            }
+        }
+        Ok(())
+    }
+
     /// Card definitions required by this program, including multiple token kinds.
     pub fn token_references(&self) -> impl Iterator<Item = (&str, TokenRequirement)> {
         self.effects.iter().filter_map(|effect| match effect {
@@ -1034,6 +1108,103 @@ pub struct StaticProgram {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<StaticCondition>,
 }
+
+/// A place on a card that can carry an [`AbilityProgram`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EntryContext {
+    /// A Magic spell's `effectProgram`: the source is a card that is not in the realm.
+    Magic,
+    /// A minion's `genesisProgram`.
+    Genesis,
+    /// A minion's `atStartOfControllerTurnProgram`.
+    TurnStart,
+    /// A minion's `atEndOfControllerTurnProgram`.
+    TurnEnd,
+    /// A minion's `activatedProgram`.
+    Activated,
+    /// A minion's `deathriteProgram`.
+    Deathrite,
+}
+
+impl EntryContext {
+    /// The name used in refusals.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Magic => "Magic",
+            Self::Genesis => "Genesis",
+            Self::TurnStart => "start-of-turn",
+            Self::TurnEnd => "end-of-turn",
+            Self::Activated => "activated",
+            Self::Deathrite => "Deathrite",
+        }
+    }
+}
+
+/// Something a program asks of the place it is written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Need {
+    OptionalSelection,
+    DeclaredSelection,
+    LocationSelection,
+    ExcludeSource,
+    Bearer,
+    SitesNearSource,
+    AdjacentToSource,
+}
+
+/// One row of the admission table.
+struct Admission {
+    need: Need,
+    /// The contexts that provide it. A context that is not listed refuses the program.
+    allowed: &'static [EntryContext],
+    /// Why not; `{entry}` is the refusing context's name.
+    refusal: &'static str,
+}
+
+/// Which need is met where. A new selector, operation or entry context adds a row or a
+/// column here, and every parser reads it through [`AbilityProgram::admit`]. Rows are in
+/// the order refusals are reported.
+const ADMISSION: &[Admission] = {
+    use EntryContext::{Activated, Deathrite, Genesis, Magic, TurnEnd, TurnStart};
+    &[
+        Admission {
+            need: Need::OptionalSelection,
+            allowed: &[Genesis, TurnStart, TurnEnd, Deathrite],
+            refusal: "optional {entry} target declaration is unsupported",
+        },
+        Admission {
+            need: Need::DeclaredSelection,
+            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            refusal: "declared selection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::ExcludeSource,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            refusal: "excludeSource requires a realm unit source",
+        },
+        // No artifact carries a program yet.
+        Admission {
+            need: Need::Bearer,
+            allowed: &[],
+            refusal: "bearer requires an artifact source",
+        },
+        Admission {
+            need: Need::SitesNearSource,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            refusal: "near-source sites require a realm source",
+        },
+        Admission {
+            need: Need::AdjacentToSource,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            refusal: "each-adjacent-to-source requires a realm source",
+        },
+        Admission {
+            need: Need::LocationSelection,
+            allowed: &[Magic, Activated, Deathrite],
+            refusal: "location selection is unsupported for {entry} programs",
+        },
+    ]
+};
 
 /// A fact about the source that switches its continuous effects on.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
