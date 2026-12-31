@@ -30,3 +30,9 @@ export function createCardNameIndex(cards: readonly NormalizedCard[]): CardNameI
     },
   };
 }
+
+/** Published deck lists write a straight apostrophe where card data can have a curly one. */
+export function lookupListedName(index: ReturnType<typeof createCardNameIndex>, name: string) {
+  const straight = index.lookup(name);
+  return straight.status === 'unresolved' ? index.lookup(name.replaceAll("'", '\u2019')) : straight;
+}
