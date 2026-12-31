@@ -1406,12 +1406,12 @@ fn tokens_that_die_together_are_ordered_as_one_group() {
 #[test]
 fn genesis_and_deathrite_tokens_from_one_action_stay_distinct() {
     for destination in ["source", "each-adjacent-to-source"] {
-        let summon =
+        let make_token =
             json!({"op":"summon-token","token":"token","count":1,"destination":destination});
         let maker = minion(&json!({
-            "genesisProgram":{"effects":[summon, {"op":"damage","amount":1,
+            "genesisProgram":{"effects":[make_token, {"op":"damage","amount":1,
                 "recipients":{"query":{"area":"source","kind":"minion"}}}]},
-            "deathriteProgram":{"effects":[summon]}}));
+            "deathriteProgram":{"effects":[make_token]}}));
         let zap = spell(
             "magic",
             &json!({"effectProgram":{"effects":[{"op":"damage","amount":1,
