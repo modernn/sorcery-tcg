@@ -172,7 +172,7 @@ export async function buildGradedSet(input: Readonly<{
     }
     return { count, found, mistake };
   };
-  const queue = Object.keys(PLANTED_MISTAKES).map((mistake, order) => ({ mistake, order }));
+  const queue = (input.perMistake === 0 ? [] : Object.keys(PLANTED_MISTAKES)).map((mistake, order) => ({ mistake, order }));
   const results: Awaited<ReturnType<typeof plant>>[] = [];
   await Promise.all(Array.from({ length: input.workers }, async () => {
     for (let job = queue.shift(); job !== undefined; job = queue.shift()) {
@@ -184,7 +184,9 @@ export async function buildGradedSet(input: Readonly<{
   const inputs = new Map(recorded.map(({ game, input: source }) => [game, source]));
   const locate = (entry: Entry) => ({ ...entry, input: inputs.get(entry.key.game)! });
   const realEntries = sampleReal(recorded, input.realMoves + LOG_EDITS.length * 4, random);
+  // With no planted mistakes this is a plain check of real moves, so nothing is edited either.
   const spare = realEntries.splice(input.realMoves);
+  if (input.perMistake === 0) spare.length = 0;
   for (const [index, entry] of spare.entries()) {
     const edit = LOG_EDITS[index % LOG_EDITS.length]!;
     const move = editResult(entry.move, edit, random);
@@ -271,8 +273,8 @@ export async function main(argv: readonly string[]): Promise<string> {
   if (values.out === undefined) throw new Error('--out names the folder for this graded set');
   const out = resolve(values.out);
   if (command === 'build') {
-    if (values.engine === undefined || values['faulty-engine'] === undefined) {
-      throw new Error('build needs --engine and --faulty-engine, two session-json programs');
+    if (values.engine === undefined || (values['faulty-engine'] === undefined && values['per-mistake'] !== '0')) {
+      throw new Error('build needs --engine and, unless --per-mistake is 0, --faulty-engine');
     }
     let games: readonly GameInput[];
     let bookFor: (game: GameInput) => ReadonlyMap<string, CardInfo>;
@@ -286,7 +288,7 @@ export async function main(argv: readonly string[]): Promise<string> {
       bookFor = ({ manifest }) => publicBook(manifest);
     }
     const set = await buildGradedSet({
-      bookFor, engine: resolve(values.engine), explained: values.causes, faultyEngine: resolve(values['faulty-engine']), games,
+      bookFor, engine: resolve(values.engine), explained: values.causes, faultyEngine: resolve(values['faulty-engine'] ?? values.engine), games,
       perMistake: Number(values['per-mistake']), realMoves: Number(values.real), seed: 20261231, workers: Number(values.workers),
     });
     await mkdir(resolve(out, 'prompts'), { recursive: true });

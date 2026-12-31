@@ -3,7 +3,7 @@
 export type CheckRule = Readonly<{ id: string; text: string }>;
 
 export const CHECK_RULES = [
-  { id: 'turn-start', text: 'When a player\'s turn starts, all their own cards untap unless a card says otherwise. The other player\'s cards do not untap. A player has mana only on their own turn: one for each site they control, plus or minus what cards say. Gaining a site or other mana source during the turn adds its mana at once.' },
+  { id: 'turn-start', text: 'When a player\'s turn starts, all their own cards untap unless a card says otherwise. The other player\'s cards do not untap. A player has mana only on their own turn: one for each site they control, plus or minus what cards say. Gaining a site or other mana source during the turn adds its mana at once, and losing one takes its mana away at once.' },
   { id: 'turn-end', text: 'At the end of every turn, end-of-turn abilities happen first. Then all damage on every minion goes away and effects that last "this turn" end. Summoning sickness ends for every minion that entered during that turn, whoever controls it.' },
   { id: 'draw', text: 'After their turn starts, the active player draws exactly one card, from the atlas (sites) or the spellbook (spells). The player who goes first skips this draw on their first turn. Any other draw needs a card or an avatar ability that says so. An avatar can normally tap to draw a site instead of playing one.' },
   { id: 'cast-cost', text: 'Casting a spell uses up mana equal to its cost, no more and no less. The caster needs that much mana. Mana is only gained or spent for a stated reason.' },
@@ -67,7 +67,7 @@ const BY_EVENT: Readonly<Record<string, readonly CheckRuleId[]>> = {
   'fight-started': ['fight', 'minion-death', 'stealth'],
   'minion-died': ['minion-death', 'cemetery', 'deathrite'],
   'minion-summoned': ['summon', 'genesis'],
-  'site-destroyed': ['cemetery'],
+  'site-destroyed': ['cemetery', 'turn-start'],
   'undefended-site-struck': ['site-attack', 'avatar-life', 'stealth'],
   'ward-broken': ['ward'],
 };
