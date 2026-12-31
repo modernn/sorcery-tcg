@@ -298,6 +298,30 @@ describe('card checks against the engine', () => {
     assert.notEqual(result.status, 'not-checked');
   });
 
+  it('should tell a yes from a no to an optional part', async () => {
+    const card = minion({ genesisProgram: { effects: [{ op: 'may', then: 1 }, { op: 'draw', zone: 'spellbook', count: 1 }] } });
+    const played = { 'subject.zone': { to: 'realm' }, 'subject.at': { to: 'C4' }, 'subject.region': { to: 'surface' } };
+    for (const [answer, drawn] of [[{ act: 'choose', card: 'subject' }, 1], [{ act: 'decline' }, 0]] as const) {
+      const result = await runScenario(client, scene({
+        hand: ['subject'], when: [{ act: 'play', card: 'subject', at: 'C4' }, answer],
+        then: { ...played, ...(drawn === 1 ? { 'north.spellbook': { by: -1 } } : { 'north.hand-spells': { by: -1 } }) },
+      }), card);
+      assert.deepEqual(result.problems.filter((problem) => /north\.|asks|available/u.test(problem)), []);
+    }
+  });
+
+  it('should start with a card in play that would ask for a target as it enters', async () => {
+    const card = minion({ attack: 5, defense: 5, genesisProgram: {
+      selection: { kind: 'unit', relation: 'anywhere', unitKind: 'minion' }, effects: [{ op: 'damage', amount: 1, recipients: 'target' }],
+    } });
+    const result = await runScenario(client, scene({
+      mana: 3, cards: { foe: minion(), friend: minion() },
+      realm: [{ name: 'foe', seat: 'south', at: 'C1' }, { name: 'friend', seat: 'north', at: 'C4' }, { name: 'subject', seat: 'north', at: 'C3' }],
+      hand: [], offers: [{ act: 'move', card: 'subject', at: 'C4' }],
+    }), card);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
   it('should leave cards to draw for a check over several turns', async () => {
     const result = await runScenario(client, scene({
       mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],
@@ -310,6 +334,82 @@ describe('card checks against the engine', () => {
     }), minion());
     // South's mana may differ between turns. All that matters here is that nobody ran out.
     assert.deepEqual(result.problems.filter((problem) => !problem.startsWith('south.mana')), []);
+  });
+
+  it('should run every set of boards that fits, each under its own id', async () => {
+    const scenes = (name: string, variant: string): Json => ({
+      ...source, kind: 'scene', name, match: { type: 'minion', ability: { kind: 'invented' } },
+      scenes: [{ variant, cards: {}, mana: 1, realm: [{ name: 'subject', seat: 'north', at: 'C4' }], when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' } } }],
+    });
+    const card: VerifiedCard = {
+      name: 'Invented Ox', type: 'minion', stats: { cost: 1, attack: 1, defense: 1, threshold: NONE }, keywords: [], abilities: [{ kind: 'invented' }],
+    };
+    const { gaps, scenarios } = generateChecks(card, [scenes('older', 'waits'), scenes('newer', 'waits'), scenes('newest', 'rests')]
+      .map((template) => templateSchema.parse(template)));
+    const ids = scenarios.map(({ id }) => id).filter((id) => /waits|rests/u.test(id));
+    assert.equal(ids.length, 3, JSON.stringify(gaps));
+    assert.equal(new Set(ids).size, 3);
+  });
+
+  it('should take a tested site as a site, also at the start', async () => {
+    const lake: Json = { cardType: 'site', elements: ['water'], subtypes: [] };
+    const start = await runScenario(client, scene({
+      realm: [{ name: 'subject', seat: 'north', at: 'C4' }], mana: 1, when: [{ act: 'end-turn' }], then: { 'north.mana': { to: 0 }, 'south.mana': { to: 1 }, 'game.turn': { to: 'south' } },
+    }), lake);
+    assert.deepEqual([start.status, start.problems], ['pass', []]);
+  });
+
+  it('should not take the square a minion enters for the site it picks', async () => {
+    const card = minion({ genesisProgram: {
+      selection: { kind: 'unit', relation: 'nearby', unitKind: 'minion' }, effects: [{ op: 'damage', amount: 1, recipients: 'target' }],
+    } });
+    const yard = { cardType: 'site', elements: [], subtypes: [] };
+    const result = await runScenario(client, scene({
+      cards: { yard, foe: minion({ defense: 9 }) }, realm: [{ name: 'yard', seat: 'north', at: 'C4' }, { name: 'foe', seat: 'south', at: 'C4' }],
+      hand: ['subject'], when: [{ act: 'play', card: 'subject', at: 'C4', picks: ['yard'] }], then: { 'foe.damage': { by: 1 } },
+    }), card);
+    assert.notEqual(result.status, 'pass');
+    assert.match(result.problems.join(), /not available|yard|asks/u);
+  });
+
+  it('should have all its mana when a card with a cost comes in at the end of the turn', async () => {
+    const result = await runScenario(client, scene({
+      realm: [{ name: 'subject', seat: 'north', at: 'C4' }], when: [{ act: 'end-turn' }],
+      then: { 'north.mana': { by: -2 }, 'south.mana': { to: 1 }, 'game.turn': { to: 'south' } },
+    }), minion({ manaCost: 2 }));
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
+  it('should tell a banished card from one that is just gone', async () => {
+    const burn: Json = { ...spark(9), manaCost: 0, thresholds: NONE };
+    const result = await runScenario(client, scene({
+      cards: { burn, ember: minion({ elements: ['fire'], defense: 1 }) }, mana: 1, hand: ['burn'],
+      realm: [{ name: 'subject', seat: 'north', at: 'C4' }, { name: 'ember', seat: 'north', at: 'C4' }],
+      when: [{ act: 'play', card: 'burn', picks: ['ember'] }, { act: 'activate', card: 'subject' }],
+      then: {
+        'burn.zone': { to: 'cemetery' }, 'ember.zone': { to: 'banished' }, 'north.cemetery': { by: 1 }, 'north.spellbook': { by: -2 }, 'north.hand-spells': { by: 1 }, 'subject.tapped': { to: true },
+      },
+    }), minion({ elements: [], activatedProgram: {
+      cost: [{ cost: 'tap' }, { cost: 'banish-dead', element: 'fire', kind: 'minion' }], program: { effects: [{ op: 'draw', zone: 'spellbook', count: 1 }] },
+    } }));
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
+  it('should give one site more of an element when there is no room for more sites', async () => {
+    const deep: Json = { cardType: 'magic', manaCost: 1, thresholds: { ...NONE, water: 2, fire: 1 }, effectProgram: { effects: [{ op: 'draw-card' }] } };
+    const cast = [{ act: 'play', card: 'subject' }];
+    for (const [water, moves] of [[2, { offers: cast }], [1, { refuses: cast }]] as const) {
+      const result = await runScenario(client, scene({ mana: 1, affinity: { water, fire: 1 }, hand: ['subject'], ...moves }), deep);
+      assert.deepEqual([result.status, result.problems], ['pass', []]);
+    }
+  });
+
+  it('should give south the elements that its own cards need', async () => {
+    const result = await runScenario(client, scene({
+      mana: 2, cards: { foe: minion({ thresholds: { ...NONE, air: 1 }, elements: ['air'] }) },
+      realm: [{ name: 'foe', seat: 'south', at: 'C2' }], hand: ['subject'], refuses: [{ act: 'play', card: 'subject', at: 'A1' }],
+    }), minion());
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
   });
 
   it('should call missing or refused engine data unsupported', async () => {
