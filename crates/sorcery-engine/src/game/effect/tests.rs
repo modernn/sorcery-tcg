@@ -205,6 +205,8 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::If { .. }
         | Effect::BindUnitSet { .. }
         | Effect::ChooseLocation { .. }
+        | Effect::ChooseSite { .. }
+        | Effect::FloodSite { .. }
         | Effect::ChooseDirection {}
         | Effect::Projectile { .. }
         | Effect::DamageGrid { .. }

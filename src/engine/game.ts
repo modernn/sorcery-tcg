@@ -66,7 +66,7 @@ type EffectProgramSelection =
   | EffectProgramUnitSelection
   | EffectProgramLocationSelection
   | EffectProgramSiteSelection;
-type EffectProgramUnitArea = 'source' | 'location' | Readonly<{
+type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
 type EffectProgramUnitCohort = Readonly<{
@@ -176,6 +176,8 @@ type EffectProgramEffect =
   | SummonTokenEffect
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
+  | Readonly<{ op: 'choose-site'; area: 'adjacent-to-source' | 'near-source-body-of-water' }>
+  | Readonly<{ op: 'flood-site'; site: 'chosen'; duration: 'this-turn' | 'until-used-again' }>
   | Readonly<{
     alliedOnly?: boolean;
     excludeSource?: boolean;
@@ -1969,6 +1971,7 @@ const EFFECT_FIELDS = {
   'bind-unit-set': ['id', 'query'],
   'choose-direction': [],
   'choose-location': ['relation'],
+  'choose-site': ['area'],
   'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'recipients'],
@@ -1977,6 +1980,7 @@ const EFFECT_FIELDS = {
   'disable': ['duration', 'recipients'],
   'draw': ['count', 'from', 'zone'],
   'draw-card': [],
+  'flood-site': ['duration', 'site'],
   'give-stealth': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
   'heal': ['amount', 'who'],
@@ -2022,7 +2026,7 @@ function validateEffectProgram(
   program: unknown,
   path: string,
   banished?: GameElement,
-  siteSource = false,
+  entry?: 'activated' | 'site-genesis',
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
@@ -2041,7 +2045,7 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection must be an object`);
     }
     const value = selection as Record<string, unknown>;
-    if (value.kind === 'site' && !siteSource) {
+    if (value.kind === 'site' && entry !== 'site-genesis') {
       throw new RangeError(`${path}.selection site is supported only for site Genesis programs`);
     }
     if (value.kind !== 'unit' && value.kind !== 'location' && value.kind !== 'site') {
@@ -2064,6 +2068,7 @@ function validateEffectProgram(
   let hasLocationChoice = false;
   let hasDirectionChoice = false;
   let hasImpact = false;
+  let hasSiteChoice = false;
   let guardedUntil = 0;
   let declaredUntil = 0;
   const asksWhetherDeclared = (candidate.effects as readonly unknown[]).some((effect) => {
@@ -2202,6 +2207,36 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.amount must be 1-255, or 1-5 such amounts by location`);
       }
     }
+    for (const query of queries) {
+      if (query.area !== 'chosen-site') continue;
+      if (!hasSiteChoice) {
+        throw new RangeError(`${effectPath} query chosen-site requires an earlier choose-site`);
+      }
+      if (query.relation != null) {
+        throw new RangeError(`${effectPath} query chosen-site cannot use a relation`);
+      }
+    }
+    if (value.op === 'choose-site') {
+      if (entry !== 'activated') {
+        throw new RangeError(`${effectPath} choose-site is supported only for activated programs`);
+      }
+      if (index < guardedUntil) {
+        throw new RangeError(`${effectPath} cannot be guarded by a condition`);
+      }
+      if (value.area !== 'adjacent-to-source' && value.area !== 'near-source-body-of-water') {
+        throw new RangeError(`${effectPath}.area is unsupported`);
+      }
+      hasSiteChoice = true;
+    }
+    if (value.op === 'flood-site') {
+      if (!hasSiteChoice) {
+        throw new RangeError(`${effectPath} flood-site requires an earlier choose-site`);
+      }
+      if (value.site !== 'chosen') throw new RangeError(`${effectPath}.site is unsupported`);
+      if (value.duration !== 'this-turn' && value.duration !== 'until-used-again') {
+        throw new RangeError(`${effectPath}.duration is unsupported`);
+      }
+    }
     if (value.op === 'damage-grid') {
       if (value.anchor !== 'target' && value.anchor !== 'impact' && value.anchor !== 'shot-origin') {
         throw new RangeError(`${effectPath}.anchor is unsupported`);
@@ -2307,7 +2342,7 @@ function validateActivatedProgram(value: unknown, path: string): asserts value i
   if (paid.size === 0 && !limited) {
     throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
   }
-  validateEffectProgram(ability.program, `${path}.program`, banished);
+  validateEffectProgram(ability.program, `${path}.program`, banished, 'activated');
   if (ability.program.optionalSelection) {
     throw new RangeError(`${path}.program optional target declaration is unsupported`);
   }
@@ -2471,7 +2506,7 @@ function validateSiteGenesisProgram(
   program: unknown,
   path: string,
 ): asserts program is EffectProgram {
-  validateEffectProgram(program, path, undefined, true);
+  validateEffectProgram(program, path, undefined, 'site-genesis');
   if (program.selection?.kind !== 'site') {
     throw new RangeError(`${path} requires site selection for site Genesis programs`);
   }
@@ -3795,6 +3830,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.activatedProgram !== undefined) {
     validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+    if (card.activatedProgram.program.effects.some((effect) =>
+      effect.op === 'flood-site' && effect.duration === 'until-used-again')) {
+      throw new RangeError(
+        `${path}.activatedProgram a flood until used again requires an avatar source`,
+      );
+    }
     if (card.tapToDamageEachUnitAtAdjacentLocation !== undefined) {
       throw new RangeError(
         `${path}.activatedProgram cannot be mixed with the legacy area damage activation`,

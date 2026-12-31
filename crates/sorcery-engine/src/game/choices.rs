@@ -25,6 +25,7 @@ pub(super) struct PendingAbilityChoice {
 pub(super) enum AbilityChoiceSpec {
     Unit(UnitChoiceSpec),
     Location(SpatialRelation),
+    Site(crate::ability::ChoiceSiteArea),
     TokenLocation(RealmReference),
     SiteTokenLocation,
     DrawCard,
@@ -114,6 +115,14 @@ impl Game {
                 self.selected_locations(frame.source.region, &frame.source.cells, *relation)
             }
             AbilityChoiceSpec::SiteTokenLocation => self.site_token_location_choices(frame)?,
+            AbilityChoiceSpec::Site(area) => self
+                .choice_sites(&frame.source, *area)?
+                .into_iter()
+                .map(|cell| Location {
+                    cell,
+                    region: Region::Surface,
+                })
+                .collect(),
             AbilityChoiceSpec::TokenLocation(reference) => {
                 if !self.realm_reference_exists(reference) {
                     return Ok(Vec::new());
@@ -146,6 +155,7 @@ impl Game {
             AbilityChoiceSpec::TokenLocation(_) => {
                 frame.token_location = Some(ResolvedTokenLocation { location: None });
             }
+            AbilityChoiceSpec::Site(_) => frame.chosen_site = None,
             AbilityChoiceSpec::SiteTokenLocation => {}
             _ => return Err(GameError::IllegalAction),
         }
@@ -202,6 +212,9 @@ impl Game {
             .expect("pending location choice");
         match pending.spec {
             AbilityChoiceSpec::Location(_) => pending.frame.chosen_location = Some(location),
+            AbilityChoiceSpec::Site(_) => {
+                pending.frame.chosen_site = self.capture_site_destination(location.cell)?;
+            }
             AbilityChoiceSpec::SiteTokenLocation => {
                 self.resume_site_token_placement(&mut pending.frame, Some(location))?;
             }
@@ -271,6 +284,7 @@ impl Game {
                 }
             }
             AbilityChoiceSpec::Location(_)
+            | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::SiteTokenLocation => {
                 for location in self.ability_location_choices(&pending.frame, &pending.spec)? {
@@ -466,6 +480,7 @@ impl Game {
                 .ability_unit_choices(&pending.frame.source, *spec)
                 .is_empty(),
             AbilityChoiceSpec::Location(_)
+            | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::SiteTokenLocation => self
                 .ability_location_choices(&pending.frame, &pending.spec)?
@@ -484,6 +499,7 @@ impl Game {
             match pending.spec {
                 AbilityChoiceSpec::Unit(_) => self.select_effect_unit(&mut pending.frame, None)?,
                 AbilityChoiceSpec::Location(_) => pending.frame.chosen_location = None,
+                AbilityChoiceSpec::Site(_) => pending.frame.chosen_site = None,
                 AbilityChoiceSpec::SiteTokenLocation => {
                     self.resume_site_token_placement(&mut pending.frame, None)?;
                 }
@@ -519,6 +535,7 @@ impl Game {
                 AbilityChoiceSpec::Direction => "direction",
                 AbilityChoiceSpec::ProjectileHit => "projectile-hit",
                 AbilityChoiceSpec::Location(_) => "location",
+                AbilityChoiceSpec::Site(_) => "site",
                 AbilityChoiceSpec::TokenLocation(_) => "token-location",
                 AbilityChoiceSpec::SiteTokenLocation => "site-token-location",
             },

@@ -272,6 +272,7 @@ impl AbilityProgram {
                             effect,
                             Effect::ChooseUnit(_)
                                 | Effect::ChooseLocation { .. }
+                                | Effect::ChooseSite { .. }
                                 | Effect::ChooseDirection {}
                                 | Effect::Projectile { .. }
                                 | Effect::DamageGrid { .. }
@@ -413,6 +414,7 @@ impl AbilityProgram {
                         _ => {}
                     }
                 }
+                Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
                 Effect::ChooseLocation { relation } => {
                     validate_relation(*relation)?;
                     location_chosen = true;
@@ -464,6 +466,7 @@ impl AbilityProgram {
                 }
             }
         }
+        self.check_chosen_site()?;
         self.check_undeclared_target()?;
         self.check_source_location_after(|effect| {
             matches!(effect, Effect::Destroy { .. } | Effect::Strike { .. })
@@ -596,6 +599,81 @@ impl AbilityProgram {
         Ok(())
     }
 
+    /// Every unit query of one operation.
+    fn queries(effect: &Effect) -> impl Iterator<Item = &UnitCohort> {
+        let recipients = match effect {
+            Effect::Damage { recipients, .. }
+            | Effect::Untap { recipients }
+            | Effect::Tap { recipients }
+            | Effect::SkipNextUntap { recipients }
+            | Effect::Banish { recipients }
+            | Effect::Destroy { recipients }
+            | Effect::GiveStealth { recipients }
+            | Effect::Disable { recipients, .. }
+            | Effect::Grant { recipients, .. } => match recipients {
+                UnitSet::Query(query) => Some(query),
+                _ => None,
+            },
+            _ => None,
+        };
+        let other = match effect {
+            Effect::Damage {
+                amount: Quantity::Count { count },
+                ..
+            }
+            | Effect::LoseLife {
+                amount: Quantity::Count { count },
+                ..
+            } => Some(count),
+            Effect::If {
+                condition: Condition::Exists { query, .. },
+                ..
+            }
+            | Effect::BindUnitSet { query, .. } => Some(query),
+            _ => None,
+        };
+        recipients.into_iter().chain(other)
+    }
+
+    /// Whatever names the chosen site must follow a `choose-site`.
+    fn check_chosen_site(&self) -> Result<(), String> {
+        let mut chosen = false;
+        for (index, effect) in self.effects.iter().enumerate() {
+            let path = format!("effects[{index}]");
+            for query in Self::queries(effect).filter(|query| query.area == UnitArea::ChosenSite) {
+                if !chosen {
+                    return Err(format!(
+                        "{path} query chosen-site requires an earlier choose-site"
+                    ));
+                }
+                if query.relation.is_some() {
+                    return Err(format!("{path} query chosen-site cannot use a relation"));
+                }
+            }
+            match effect {
+                Effect::ChooseSite { .. } => chosen = true,
+                Effect::FloodSite { .. } if !chosen => {
+                    return Err(format!("{path} flood-site requires an earlier choose-site"));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a flood lasts until its source uses the ability again.
+    pub(crate) fn floods_until_used_again(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::FloodSite {
+                    duration: FloodDuration::UntilUsedAgain,
+                    ..
+                }
+            )
+        })
+    }
+
     /// Whether any selector is measured from where the ability's source stands.
     pub(crate) fn uses_source_geometry(&self) -> bool {
         let anchored = |set: &UnitSet| matches!(set, UnitSet::Query(cohort) if cohort.area == UnitArea::Source);
@@ -608,7 +686,7 @@ impl AbilityProgram {
         self.effects.iter().any(|effect| match effect {
             Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
-            Effect::ChooseDirection {} | Effect::Projectile { .. } => true,
+            Effect::ChooseSite { .. } | Effect::ChooseDirection {} | Effect::Projectile { .. } => true,
             Effect::DamageGrid { anchor, .. } => *anchor != GridAnchor::Target,
             Effect::BindUnitSet { query, .. }
             | Effect::If {
@@ -636,7 +714,7 @@ impl AbilityProgram {
                 condition: Condition::TargetDeclared(_),
                 ..
             } => false,
-            Effect::Draw { .. } | Effect::DrawCard | Effect::Heal { .. } | Effect::Mill { .. } => {
+            Effect::Draw { .. } | Effect::DrawCard | Effect::FloodSite { .. } | Effect::Heal { .. } | Effect::Mill { .. } => {
                 false
             }
         })
@@ -678,6 +756,8 @@ impl AbilityProgram {
             | Effect::If { .. }
             | Effect::BindUnitSet { .. }
             | Effect::ChooseLocation { .. }
+            | Effect::ChooseSite { .. }
+            | Effect::FloodSite { .. }
             | Effect::ChooseDirection {}
             | Effect::Projectile { .. }
             | Effect::DamageGrid { .. }
@@ -797,6 +877,10 @@ impl AbilityProgram {
                 }),
                 Need::SitesNearSource => self.counts_sites_near_source(),
                 Need::AdjacentToSource => self.summons_around_source(),
+                Need::SiteChoice => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ChooseSite { .. })),
             })
     }
 
@@ -1015,6 +1099,8 @@ pub enum UnitArea {
     Source,
     /// The active declared location.
     Location,
+    /// Every region of the site chosen by a preceding `choose-site`.
+    ChosenSite,
     /// The whole realm, optionally restricted to one region.
     Realm {
         /// The region to include, or every region when absent.
@@ -1154,9 +1240,10 @@ impl Effect {
             }
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
-            Self::ChooseDirection {} | Self::Projectile { .. } => true,
+            Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
-            Self::Heal { .. }
+            Self::FloodSite { .. }
+            | Self::Heal { .. }
             | Self::Mill { .. }
             | Self::LoseLife { .. }
             | Self::Draw { .. }
@@ -1422,6 +1509,70 @@ pub struct SiteDestinationQuery {
     pub controller: ControllerRelation,
 }
 
+/// The sites an ability may choose as it resolves.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum ChoiceSiteArea {
+    /// The source's own site and those bordering it.
+    AdjacentToSource,
+    /// The body of water the source is in, and the sites near any part of it.
+    NearSourceBodyOfWater,
+}
+
+/// The one site an operation can name so far.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum ChosenSite {
+    /// The site chosen by a preceding `choose-site`.
+    Chosen,
+}
+
+/// How long a flood lasts.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum FloodDuration {
+    /// Ends with the turn.
+    ThisTurn,
+    /// Ends when the same source floods a site with this ability again.
+    UntilUsedAgain,
+}
+
+/// Reads a unit enum from exactly its word, so `{"word": null}` is refused.
+macro_rules! strict_words {
+    ($name:ident { $($variant:ident = $word:literal),+ $(,)? }) => {
+        impl TryFrom<String> for $name {
+            type Error = String;
+
+            fn try_from(word: String) -> Result<Self, String> {
+                match word.as_str() {
+                    $($word => Ok(Self::$variant),)+
+                    other => Err(format!("unknown word `{other}`")),
+                }
+            }
+        }
+
+        impl From<$name> for &'static str {
+            fn from(value: $name) -> Self {
+                match value {
+                    $($name::$variant => $word,)+
+                }
+            }
+        }
+    };
+}
+
+strict_words!(ChoiceSiteArea {
+    AdjacentToSource = "adjacent-to-source",
+    NearSourceBodyOfWater = "near-source-body-of-water",
+});
+strict_words!(ChosenSite {
+    Chosen = "chosen"
+});
+strict_words!(FloodDuration {
+    ThisTurn = "this-turn",
+    UntilUsedAgain = "until-used-again",
+});
+
 /// The kind and placement capability required of a referenced token definition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TokenRequirement {
@@ -1509,6 +1660,7 @@ enum Need {
     SourceUnit,
     SitesNearSource,
     AdjacentToSource,
+    SiteChoice,
 }
 
 /// One row of the admission table.
@@ -1577,6 +1729,11 @@ const ADMISSION: &[Admission] = {
             need: Need::SiteSelection,
             allowed: &[SiteGenesis],
             refusal: "site selection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::SiteChoice,
+            allowed: &[Activated],
+            refusal: "choose-site is unsupported for {entry} programs",
         },
     ]
 };
@@ -1903,6 +2060,7 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
             return Err("across the realm cannot use a relation".to_owned());
         }
         (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
+        (UnitArea::ChosenSite, _) => return Err("cannot use a chosen site".to_owned()),
     }
     if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
         return Err("orSubtype requires subtype".to_owned());
@@ -2235,6 +2393,18 @@ pub enum Effect {
     ChooseLocation {
         /// Geometry relative to the source; anywhere spans all existing regions.
         relation: SpatialRelation,
+    },
+    /// Chooses a site as the ability resolves, Rubble included, without targeting it.
+    ChooseSite {
+        /// Which sites may be chosen.
+        area: ChoiceSiteArea,
+    },
+    /// Floods the chosen site: it is a water site in addition to what it was.
+    FloodSite {
+        /// The site flooded.
+        site: ChosenSite,
+        /// When the flood ends.
+        duration: FloodDuration,
     },
     /// Performs an ordinary unit choice.
     ChooseUnit(UnitChoiceSpec),

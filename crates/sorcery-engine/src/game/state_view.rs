@@ -83,6 +83,18 @@ impl Game {
                     ),
                 );
             }
+            if !self.position.site_floods.is_empty() {
+                object.insert(
+                    "siteFloods".to_owned(),
+                    json!(
+                        self.position
+                            .site_floods
+                            .iter()
+                            .map(floods::SiteFlood::value)
+                            .collect::<Vec<_>>()
+                    ),
+                );
+            }
             self.insert_pending_genesis_state(object);
             if let Some(pending) = &self.position.pending_damage_order {
                 object.insert("pendingDamageOrder".to_owned(), pending.value(self));

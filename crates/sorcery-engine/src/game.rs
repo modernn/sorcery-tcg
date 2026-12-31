@@ -48,6 +48,7 @@ mod effect_strikes;
 mod elemental_spellcaster_tests;
 #[cfg(test)]
 mod entry_equipment_tests;
+mod floods;
 mod legal_actions;
 mod magic;
 mod magic_choices;
@@ -158,6 +159,7 @@ pub struct Position {
     prng: PrngState,
     rubble: [Option<IdentityHash>; 20],
     site_entry_uses: Vec<RealmReference>,
+    site_floods: Vec<floods::SiteFlood>,
     sites: [Option<SitePosition>; 20],
     state_version: u64,
     temporary_controls: Vec<TemporaryControl>,
@@ -2118,6 +2120,7 @@ impl Game {
                 prng,
                 rubble: std::array::from_fn(|_| None),
                 site_entry_uses: Vec::new(),
+                site_floods: Vec::new(),
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,
                 temporary_controls: Vec::new(),
