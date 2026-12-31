@@ -351,7 +351,6 @@ impl AbilityProgram {
             | Effect::Grant { recipients, .. }
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. } => anchored(recipients),
-            Effect::LoseLife { amount, .. } => !matches!(amount, Quantity::Fixed(_)),
             Effect::Draw { .. } | Effect::DrawCard | Effect::Heal { .. } | Effect::Mill { .. } => {
                 false
             }

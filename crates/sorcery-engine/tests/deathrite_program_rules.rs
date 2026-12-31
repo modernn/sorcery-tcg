@@ -514,6 +514,11 @@ fn unsettled_shapes_fail_closed_at_load() {
             "effects[0] computes its amount",
         ),
         (
+            program(json!([{"op":"lose-life","who":"each","amount":{"count":{
+                "area":"source","kind":"minion"}}}])),
+            "cannot count units for life loss",
+        ),
+        (
             json!({"deathriteProgram":{"effects":[draw],"extra":1}}),
             "unknown field",
         ),
