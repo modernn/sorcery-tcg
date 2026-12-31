@@ -1,7 +1,7 @@
 //! A yes or no, asked while a program resolves.
 
 use super::super::{EffectFrame, Game, GameError, OutcomeLog};
-use crate::ability::Effect;
+use crate::ability::{Effect, UnitSet};
 use crate::game::choices::{AbilityChoiceSpec, PendingAbilityChoice};
 use crate::game::{EngineRandomDraw, IdentityHash, IssuedAction, Phase, Seat, json};
 
@@ -46,8 +46,9 @@ impl Game {
         }
     }
 
-    /// Whether any guarded operation could still do something. Only a strike says so precisely;
-    /// any other operation counts as possible.
+    /// Whether any guarded operation could still do something. A strike and a teleport say so
+    /// precisely, and nothing happens to a unit that is gone or protected; anything else counts
+    /// as possible, a teleport the engine can't settle included.
     pub(in crate::game) fn may_has_effect(&self, frame: &EffectFrame) -> Result<bool, GameError> {
         let guarded = self.may_guards(frame)?;
         let program = self
@@ -59,6 +60,27 @@ impl Game {
                     striker,
                     recipients,
                 } => self.program_strike(frame, *striker, *recipients)?.is_some(),
+                Effect::Teleport { .. } => match self.teleport_moves_target(frame) {
+                    Err(GameError::UnsupportedMechanic(_)) => true,
+                    moves => moves?,
+                },
+                Effect::Damage { recipients, .. }
+                | Effect::Untap { recipients }
+                | Effect::Tap { recipients }
+                | Effect::SkipNextUntap { recipients }
+                | Effect::HealUnits { recipients, .. }
+                | Effect::Banish { recipients }
+                | Effect::Destroy { recipients }
+                | Effect::Grant { recipients, .. }
+                | Effect::GiveStealth { recipients }
+                | Effect::Disable { recipients, .. }
+                    if matches!(
+                        recipients,
+                        UnitSet::Target | UnitSet::Chosen | UnitSet::Source
+                    ) =>
+                {
+                    !self.effect_recipients(frame, *recipients)?.is_empty()
+                }
                 _ => true,
             };
             if possible {

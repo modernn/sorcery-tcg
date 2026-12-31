@@ -21,6 +21,17 @@ impl Game {
         match arrivals[..] {
             [] => {}
             [arrival] => self.teleport_target(frame, arrival, outcomes)?,
+            // A choice is named by its first square, which a unit joined top to bottom can share
+            // between two places.
+            _ if arrivals.iter().enumerate().any(|(index, (location, _))| {
+                arrivals[..index].iter().any(|(other, _)| other == location)
+            }) =>
+            {
+                return Err(GameError::UnsupportedMechanic(
+                    "two arrivals of a large unit with the same first square are not told apart"
+                        .to_owned(),
+                ));
+            }
             _ => return Ok(true),
         }
         Ok(false)
@@ -67,6 +78,27 @@ impl Game {
                 (Location { cell, region }, area)
             })
             .collect())
+    }
+
+    /// Whether the target could now end up on other squares than it stands on.
+    pub(in crate::game) fn teleport_moves_target(
+        &self,
+        frame: &EffectFrame,
+    ) -> Result<bool, GameError> {
+        let Some(target) = self.teleported_minion(frame)? else {
+            return Ok(false);
+        };
+        let from = self.unit_target_location(&target)?;
+        let occupied = self.unit_target_occupied_cells(&target)?;
+        Ok(self
+            .teleport_arrivals(frame)?
+            .iter()
+            .any(|(location, area)| {
+                location.region != from.region
+                    || area
+                        .as_ref()
+                        .map_or(*location != from, |area| area.as_slice() != &occupied[..])
+            }))
     }
 
     fn teleported_minion(&self, frame: &EffectFrame) -> Result<Option<UnitTarget>, GameError> {

@@ -634,7 +634,7 @@ impl Game {
         .then_some(binding.location)
     }
 
-    fn effect_recipients(
+    pub(super) fn effect_recipients(
         &self,
         frame: &EffectFrame,
         set: UnitSet,

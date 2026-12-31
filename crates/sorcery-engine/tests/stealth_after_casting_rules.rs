@@ -186,3 +186,74 @@ fn a_caster_that_left_owes_nothing_and_one_hidden_by_its_own_spell_does() {
         });
     }
 }
+
+#[test]
+fn a_borrowed_caster_goes_home_only_at_the_end() {
+    // South's mage is borrowed until it loses Stealth, then casts for North.
+    let ask = spell(
+        "magic",
+        &json!({"effectProgram":{"effects":[
+        {"op":"choose-unit","relation":"anywhere","kind":"avatar"},
+        {"op":"damage","amount":1,"recipients":"chosen"}]}}),
+    );
+    let borrow = spell(
+        "magic",
+        &json!({"gainControlOfTargetEnemyMinionUntilStealthLost":true}),
+    );
+    let cards = json!({"ask":ask,"borrow":borrow,"mage":minion(&json!({"spellcaster":true}))});
+    scenario(
+        &cards,
+        &LAND,
+        &["ask", "borrow", "mage", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            let mage = summon(session, "mage", "C1", None)?;
+            pass(session, "atlas")?;
+            act(session, |d| {
+                d["cardId"] == "borrow" && d["target"]["instanceId"] == mage
+            })?;
+            assert_eq!(unit(session, &mage)?["controller"], "north");
+            cast(session, "ask", &mage)?;
+            assert_eq!(unit(session, &mage)?["controller"], "north");
+            checkpoint(session);
+            let (_, events) = act(session, |_| true)?;
+            assert!(at(&events, "magic-resolved") < at(&events, "stealth-lost"));
+            assert!(at(&events, "stealth-lost") < at(&events, "minion-control-changed"));
+            assert_eq!(unit(session, &mage)?["controller"], "south");
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_finished_game_owes_nothing() {
+    // The same blow defeats an Avatar at death's door and kills a minion with a Deathrite.
+    let blast = spell(
+        "magic",
+        &json!({"effectProgram":{"effects":[{"op":"damage","amount":20,
+        "recipients":{"query":{"area":{"realm":{}},"controller":"enemy"}}}]}}),
+    );
+    let martyr = minion(&json!({"defense":1,"deathriteProgram":{"effects":[
+        {"op":"draw","zone":"atlas","count":1}]}}));
+    let cards = cards(&json!({"blast":blast,"martyr":martyr}));
+    let deck = ["mage", "blast", "blast", "martyr", "plain", "plain"];
+    scenario(&cards, &LAND, &deck, |session| {
+        play_site(session, "land", "C4")?;
+        let mage = summon(session, "mage", "C4", None)?;
+        act(session, |d| {
+            d["cardId"] == "blast" && d["casterInstanceId"] != mage
+        })?;
+        pass(session, "atlas")?;
+        play_site(session, "land", "C1")?;
+        summon(session, "martyr", "C1", None)?;
+        pass(session, "spellbook")?;
+        assert!(stealthed(session, &mage));
+        cast(session, "blast", &mage)?;
+        assert_eq!(state(session)["phase"], "terminal");
+        assert!(!owed(session));
+        checkpoint(session);
+        Some(())
+    });
+}

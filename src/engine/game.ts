@@ -2306,6 +2306,9 @@ function validateEffectProgram(
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
   }
+  if (candidate.optionalSelection === true && candidate.selection == null) {
+    throw new RangeError(`${path}.optionalSelection requires a selection`);
+  }
   if (candidate.optionalSelection === true && entry === 'magic') {
     throw new RangeError(`${path}.optionalSelection is unsupported for Magic programs`);
   }
@@ -3489,6 +3492,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.activatedProgram !== undefined) {
       validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
       rejectSourceDamageHeal(card.activatedProgram, `${path}.activatedProgram`);
+      const { selection } = card.activatedProgram.program;
+      if (selection?.kind === 'unit' && selection.power !== undefined) {
+        throw new RangeError(`${path}.activatedProgram selection power requires a minion source`);
+      }
     }
     if (card.replaceAdjacentRubbleWithTopAtlasSite !== undefined
       && card.replaceAdjacentRubbleWithTopAtlasSite !== true) {
