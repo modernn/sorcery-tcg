@@ -774,6 +774,15 @@ impl Game {
         })
     }
 
+    fn effect_source_is_stealthed(&self, frame: &EffectFrame) -> bool {
+        frame.source.realm.as_ref().is_some_and(|reference| {
+            self.position
+                .units
+                .iter()
+                .any(|unit| unit.stealthed && reference.matches(&unit.card))
+        })
+    }
+
     fn prepare_effect_source(&self, frame: &mut EffectFrame) -> Result<bool, GameError> {
         if frame
             .source
@@ -1287,27 +1296,28 @@ impl Game {
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
                     let any_recipient = !targets.is_empty();
-                    let mut casualties = self.apply_area_damage(
+                    let casualties = self.apply_area_damage(
                         targets,
                         amount,
                         frame.source.damage,
                         (allocated, &frame.source.instance_id),
                         outcomes,
                     )?;
-                    // Its damage ends the activating minion's Stealth before any Deathrite, even
-                    // when all of it is prevented.
-                    if any_recipient
-                        && frame.entry == AbilityEntry::Activated
-                        && self.end_activation_stealth(&frame, outcomes)?
-                    {
-                        // Minions that went home can take a power bonus with them.
-                        for id in self.static_power_death_ids()? {
-                            if !casualties.minions.contains(&id) {
-                                casualties.minions.push(id);
-                            }
-                        }
-                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    // Damage ends its source's Stealth before any Deathrite, even when all of it is
+                    // prevented. A dying source is leaving anyway. Whether a trigger's damage
+                    // also counts as the source acting this turn is not settled, so a source
+                    // without Stealth keeps its marks.
+                    let reveals = match frame.entry {
+                        AbilityEntry::Activated => true,
+                        AbilityEntry::Deathrite => false,
+                        _ => self.effect_source_is_stealthed(&frame),
+                    };
+                    if any_recipient && reveals {
+                        self.end_stealth_after_damage(&mut frame, outcomes)?;
                     }
+                    // Minions that went home took their power bonuses with them.
+                    let casualties =
+                        self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)?;
                     if frame.entry == AbilityEntry::Deathrite {
                         self.record_deathrite_casualties(&frame, &casualties, outcomes)?;
                     } else if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {

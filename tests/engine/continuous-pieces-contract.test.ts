@@ -98,3 +98,25 @@ test('continuous control loads only where arrival order settles it', () => {
     staticProgram: { effects: [effect] }, subtypes: ['Mortal'],
   })), /another card that changes control/u);
 });
+
+test('a minion may prevent damage to itself, from Deserts or once each turn', () => {
+  const program = (effect: object, extra: object = {}) => ({
+    staticProgram: {
+      effects: [{ op: 'prevent-damage', recipients: 'self', ...effect }], ...extra,
+    },
+  });
+  const from = { site: { subtype: 'Desert' } };
+  createGameManifest(input(program({ limit: 'first-each-turn' })));
+  createGameManifest(input(program({ from }), { subtypes: [] }));
+  for (const [effect, message] of [
+    [{ from, limit: 'first-each-turn' }, /both from and limit/u],
+    [{ limit: 'once' }, /limit must be/u], [{ limit: null }, /limit must be/u],
+    [{ from: null }, /from must/u], [{ from: { site: {} } }, /from must/u],
+    [{ from: { ...from, extra: 1 } }, /extra/u], [{ amount: 1 }, /amount/u],
+    [{ recipients: { area: 'source' } }, /must be self/u],
+  ] as const) {
+    assert.throws(() => createGameManifest(input(program(effect), { subtypes: [] })), message);
+  }
+  assert.throws(() => createGameManifest(
+    input(program({}, { condition: 'source-has-ward' }))), /condition/u);
+});

@@ -56,10 +56,8 @@ impl Game {
         source: &EffectSource,
         area: ChoiceSiteArea,
     ) -> Result<Vec<Cell>, GameError> {
-        let (region, anchor) = self.effect_anchor(source)?;
-        if region == Region::Void {
-            return Ok(Vec::new());
-        }
+        // A site is adjacent to every layer beside it, the void included.
+        let (_, anchor) = self.effect_anchor(source)?;
         let mut cells = BTreeSet::new();
         match area {
             ChoiceSiteArea::AdjacentToSource => {
@@ -161,6 +159,32 @@ impl Game {
         let mut floods = std::mem::take(&mut self.position.site_floods);
         floods.retain(|flood| self.site_destination_cell(&flood.site).is_some());
         self.position.site_floods = floods;
+    }
+
+    /// Ends the floods on Rubble that was destroyed again. The new Rubble keeps the identity of
+    /// the old, but nothing that was put on the old. The caller settles the realm.
+    pub(super) fn end_floods_on_destroyed_rubble(&mut self, cell: Cell) {
+        let ended = self.remove_site_floods(|flood| {
+            matches!(&flood.site, SiteDestinationReference::Rubble { cell: on, .. } if *on == cell)
+        });
+        self.settle_overlay_layers(&ended);
+    }
+
+    /// The floods on `cell` as every player sees them.
+    pub(super) fn site_floods_public_value(&self, cell: Cell) -> Option<Value> {
+        let floods: Vec<_> = self
+            .position
+            .site_floods
+            .iter()
+            .filter(|flood| self.site_destination_cell(&flood.site) == Some(cell))
+            .map(|flood| {
+                json!({
+                    "duration": flood.duration,
+                    "sourceInstanceId": flood.source.instance_id(),
+                })
+            })
+            .collect();
+        (!floods.is_empty()).then(|| json!(floods))
     }
 
     /// Removes the matching floods and returns the squares they were on.

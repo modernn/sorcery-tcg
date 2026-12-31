@@ -40,6 +40,11 @@ pub(in crate::game) struct ProjectileFlight {
     struck: Vec<RealmReference>,
     /// The unit just hit, while its damage may still be declined.
     deciding: Option<RealmReference>,
+    /// The allies where the shot started. It passes them everywhere, however far they reach and
+    /// whatever becomes of them.
+    beside: Vec<RealmReference>,
+    /// A hit, damaged or declined, that an amount listed by location has yet to settle.
+    unsettled: bool,
     /// Hits whose damage is still to be dealt, as one group.
     undealt: Vec<(RealmReference, u16)>,
 }
@@ -50,6 +55,8 @@ impl ProjectileFlight {
             "location": self.location,
             "passed": self.passed,
             "struck": self.struck.iter().map(RealmReference::value).collect::<Vec<_>>(),
+            "beside": self.beside.iter().map(RealmReference::value).collect::<Vec<_>>(),
+            "unsettled": self.unsettled,
             "deciding": self.deciding.as_ref().map(RealmReference::value),
             "undealt": self.undealt.iter().map(|(reference, amount)| {
                 json!({ "object": reference.value(), "amount": amount })
@@ -114,12 +121,17 @@ impl Game {
     ) -> Result<ProjectileStep, GameError> {
         let operands = self.projectile_operands(frame)?;
         if frame.flight.is_none() {
+            // A disabled minion shoots nothing.
+            if self.effect_source_is_disabled(frame) {
+                frame.impact = None;
+                return Ok(ProjectileStep::Landed(DamageCasualties::default()));
+            }
             self.launch_projectile(frame, outcomes)?;
         }
         loop {
             let flight = frame.flight.as_ref().ok_or(GameError::IllegalAction)?;
             let ended = flight.location.is_none();
-            if ended || (operands.settles_each_location() && !flight.undealt.is_empty()) {
+            if ended || (operands.settles_each_location() && flight.unsettled) {
                 let casualties = self.deal_projectile_damage(frame, &operands, outcomes)?;
                 if ended {
                     frame.flight = None;
@@ -169,30 +181,7 @@ impl Game {
                 "sourceInstanceId": frame.source.instance_id,
             })
         });
-        frame.impact = None;
-        frame.flight = Some(ProjectileFlight {
-            location: Some(Location {
-                cell: shot.origin,
-                region,
-            }),
-            passed: 0,
-            struck: Vec::new(),
-            deciding: None,
-            undealt: Vec::new(),
-        });
-        Ok(())
-    }
-
-    /// The units the projectile can hit at its current location, in instance order.
-    fn projectile_hit_candidates(&self, frame: &EffectFrame) -> Result<Vec<UnitTarget>, GameError> {
-        let shot = frame.shot.ok_or(GameError::IllegalAction)?;
-        let flight = frame.flight.as_ref().ok_or(GameError::IllegalAction)?;
-        let Some(location) = flight.location else {
-            return Ok(Vec::new());
-        };
-        let shooter = frame.source.realm.as_ref().or(frame.source.actor.as_ref());
-        // Allies where the shot starts are passed for the whole flight, however far they reach.
-        let beside: Vec<_> = self
+        let beside = self
             .query_units(UnitQuery {
                 region: Some(shot.region),
                 cells: Some(&[shot.origin]),
@@ -201,8 +190,36 @@ impl Game {
                 exclude: None,
             })
             .into_iter()
-            .map(|(instance_id, ..)| instance_id)
-            .collect();
+            .map(|(instance_id, kind, seat)| {
+                self.unit_reference(&match kind {
+                    UnitKind::Avatar => UnitTarget::Avatar { instance_id, seat },
+                    UnitKind::Minion => UnitTarget::Minion { instance_id, seat },
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        frame.impact = None;
+        frame.flight = Some(ProjectileFlight {
+            location: Some(Location {
+                cell: shot.origin,
+                region,
+            }),
+            passed: 0,
+            struck: Vec::new(),
+            beside,
+            unsettled: false,
+            deciding: None,
+            undealt: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// The units the projectile can hit at its current location, in instance order.
+    fn projectile_hit_candidates(&self, frame: &EffectFrame) -> Result<Vec<UnitTarget>, GameError> {
+        let flight = frame.flight.as_ref().ok_or(GameError::IllegalAction)?;
+        let Some(location) = flight.location else {
+            return Ok(Vec::new());
+        };
+        let shooter = frame.source.realm.as_ref().or(frame.source.actor.as_ref());
         let mut candidates = Vec::new();
         for (instance_id, kind, seat) in self.query_units(UnitQuery {
             region: Some(location.region),
@@ -211,11 +228,11 @@ impl Game {
             controller: None,
             exclude: shooter.map(RealmReference::instance_id),
         }) {
-            if beside.contains(&instance_id)
-                || flight
-                    .struck
-                    .iter()
-                    .any(|hit| *hit.instance_id() == instance_id)
+            if flight
+                .struck
+                .iter()
+                .chain(&flight.beside)
+                .any(|passed| *passed.instance_id() == instance_id)
             {
                 continue;
             }
@@ -288,6 +305,7 @@ impl Game {
         let flight = frame.flight.as_mut().ok_or(GameError::IllegalAction)?;
         let location = flight.location.ok_or(GameError::IllegalAction)?;
         let stopped = undealt.is_some() && !operands.piercing;
+        flight.unsettled |= undealt.is_some() || flight.deciding.is_some();
         flight.undealt.extend(undealt);
         flight.deciding = None;
         flight.passed += 1;
@@ -313,6 +331,7 @@ impl Game {
     ) -> Result<DamageCasualties, GameError> {
         let flight = frame.flight.as_mut().ok_or(GameError::IllegalAction)?;
         let undealt = std::mem::take(&mut flight.undealt);
+        flight.unsettled = false;
         if flight.struck.is_empty() {
             return Ok(DamageCasualties::default());
         }
@@ -325,7 +344,7 @@ impl Game {
                     .map(|(kind, seat)| (reference.instance_id().clone(), kind, seat, vec![amount]))
             })
             .collect();
-        let mut casualties = self.deal_damage_group(
+        let casualties = self.deal_damage_group(
             frame,
             hits,
             operands.element,
@@ -337,25 +356,19 @@ impl Game {
         // A caster's own interaction belongs to casting the Magic.
         // A projectile that deals nothing itself leaves both to the grid at its impact.
         if operands.amount.is_some() {
-            self.end_stealth_after_damage(frame, &mut casualties, outcomes)?;
+            self.end_stealth_after_damage(frame, outcomes)?;
         }
-        Ok(casualties)
+        self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)
     }
 
-    /// Ends the Stealth of a source that dealt damage, before any Deathrite. Minions that go
-    /// home then can take a power bonus with them, and whoever dies of that dies in this wave.
-    pub(super) fn end_stealth_after_damage(
+    /// Ends the Stealth of a source that dealt damage. Minions that go home then take their power
+    /// bonuses with them before the group's dead are named.
+    pub(in crate::game) fn end_stealth_after_damage(
         &mut self,
         frame: &mut EffectFrame,
-        casualties: &mut DamageCasualties,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         if self.end_activation_stealth(frame, outcomes)? {
-            for id in self.static_power_death_ids()? {
-                if !casualties.minions.contains(&id) {
-                    casualties.minions.push(id);
-                }
-            }
             frame.pending_settlement = Some(EffectSettlement::Consequences);
         }
         Ok(())

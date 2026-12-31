@@ -72,13 +72,13 @@ impl Game {
         }
         hits.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         let any_recipient = !hits.is_empty();
-        let mut casualties =
+        let casualties =
             self.deal_damage_group(frame, hits, None, "grid-damage-allocated", outcomes)?;
         // Dealing damage is an interaction, and so was the hit that left this impact.
         if any_recipient || anchor == GridAnchor::Impact {
-            self.end_stealth_after_damage(frame, &mut casualties, outcomes)?;
+            self.end_stealth_after_damage(frame, outcomes)?;
         }
-        Ok(casualties)
+        self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)
     }
 
     /// The anchor and the way its grid faces, or `None` when there is nothing to spread from.

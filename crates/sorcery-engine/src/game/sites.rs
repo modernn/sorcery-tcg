@@ -911,6 +911,7 @@ impl Game {
             disable_effects: Vec::new(),
             disabled_until_damaged: false,
             last_activated_turn: None,
+            last_damaged_turn: None,
             last_dropped_artifacts_turn: None,
             last_interacted_turn: None,
             last_picked_up_artifacts_turn: None,
@@ -1185,6 +1186,9 @@ impl Game {
             },
         );
 
+        if target_site.is_none() {
+            self.end_floods_on_destroyed_rubble(target_cell);
+        }
         let mut destroyed = vec![(source_cell, source)];
         if !target_protected
             && let Some(target) = target_site
@@ -1677,7 +1681,7 @@ impl Game {
         let DamageCasualties {
             minions: dead_minions,
             avatars: defeated_avatars,
-        } = self.finish_damage_group(dead_minions, defeated_avatars)?;
+        } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
         if !dead_minions.is_empty() || !defeated_avatars.is_empty() {
             self.begin_minion_deaths(
                 &dead_minions,

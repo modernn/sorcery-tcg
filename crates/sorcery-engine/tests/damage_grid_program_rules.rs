@@ -636,3 +636,33 @@ fn a_stealthed_minion_whose_genesis_burns_someone_is_revealed() {
         assert_eq!(unit(&session, &wyrm)["stealthed"], !revealed);
     }
 }
+
+#[test]
+fn a_minion_that_disabled_itself_deals_no_grid_or_projectile_damage() {
+    let nap = json!({"op":"disable","duration":"until-your-next-turn",
+        "recipients":{"query":{"area":"source","kind":"minion"}}});
+    let blast = json!({"op":"damage-grid","anchor":"shot-origin",
+        "squares":[{"forward":1,"side":0,"amount":3}]});
+    let shot = json!({"op":"projectile","amount":3});
+    for (last, awake) in [
+        (&blast, true),
+        (&blast, false),
+        (&shot, true),
+        (&shot, false),
+    ] {
+        let mut effects = vec![json!({"op":"choose-direction"})];
+        if !awake {
+            effects.push(nap.clone());
+        }
+        effects.push(last.clone());
+        let cards = json!({"dragon":genesis(&json!(effects), &json!({}))});
+        let (mut session, foes) = board(&cards, &["dragon"; 3], &[("plain", "C3")]);
+        summon(&mut session, "dragon", "C4");
+        shoot(&mut session, "south");
+        assert_eq!(
+            unit(&session, &foes[0])["damage"],
+            if awake { 3 } else { 0 },
+            "{last}"
+        );
+    }
+}

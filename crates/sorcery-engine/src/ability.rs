@@ -148,9 +148,27 @@ impl AbilityProgram {
                             "{path}.recipients must not be the target: targeted healing is not built"
                         ));
                     }
-                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
-                    if let HealAmount::Fixed(amount) = amount {
-                        validate_amount(*amount, &path, "amount")?;
+                    let source = *recipients == UnitSet::Source;
+                    if !source {
+                        self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    }
+                    match amount {
+                        HealAmount::Fixed(amount) => validate_amount(*amount, &path, "amount")?,
+                        HealAmount::BodyOfWater { .. } => {}
+                        HealAmount::Damage { .. } => {
+                            if !source
+                                && !minion_only(
+                                    *recipients,
+                                    self.selection,
+                                    previous_choice,
+                                    &bound_sets,
+                                )
+                            {
+                                return Err(format!(
+                                    "{path}.amount damage requires recipients that are minions"
+                                ));
+                            }
+                        }
                     }
                 }
                 Effect::Mill { count, .. } => {
@@ -505,6 +523,25 @@ impl AbilityProgram {
         })
     }
 
+    /// Admits the one program built for the moment after a minion survived damage: it heals
+    /// itself of all of it. That needs no choice and no pause, so it is done where the damage
+    /// is dealt.
+    ///
+    /// # Errors
+    ///
+    /// Any other program.
+    pub(crate) fn validate_after_surviving_damage(&self) -> Result<(), String> {
+        match &self.effects[..] {
+            [
+                Effect::HealUnits {
+                    recipients: UnitSet::Source,
+                    amount: HealAmount::Damage { .. },
+                },
+            ] if self.selection.is_none() && !self.optional_selection => Ok(()),
+            _ => Err("only healing the source of all its damage is supported".to_owned()),
+        }
+    }
+
     /// Refuses a step that uses the target where none may have been declared. A program that
     /// asks reaches every step either way, so each use of the target must be guarded.
     fn check_undeclared_target(&self) -> Result<(), String> {
@@ -574,7 +611,9 @@ impl AbilityProgram {
                 ));
             }
             UnitSet::Source => {
-                return Err(format!("{path}.recipients source is only for a strike"));
+                return Err(format!(
+                    "{path}.recipients source is only for a strike or a heal"
+                ));
             }
             UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => {}
             UnitSet::Query(cohort) => {
@@ -924,6 +963,9 @@ impl AbilityProgram {
                             striker: Striker::Source,
                             ..
                         } | Effect::Strike {
+                            recipients: UnitSet::Source,
+                            ..
+                        } | Effect::HealUnits {
                             recipients: UnitSet::Source,
                             ..
                         }
@@ -1463,6 +1505,11 @@ pub enum HealAmount {
         #[serde(rename = "bodyOfWater")]
         body_of_water: RecipientWord,
     },
+    /// All the damage on each minion.
+    Damage {
+        /// Whose damage, written `"recipient"`.
+        damage: RecipientWord,
+    },
 }
 
 /// Exactly the string `"recipient"`.
@@ -1477,7 +1524,7 @@ impl TryFrom<String> for RecipientWord {
         if word == "recipient" {
             Ok(Self)
         } else {
-            Err("bodyOfWater must be \"recipient\"".to_owned())
+            Err("must be \"recipient\"".to_owned())
         }
     }
 }
@@ -1508,7 +1555,7 @@ pub enum UnitSet {
     Bound(u8),
     /// The unit carrying the source artifact; empty while it lies loose or has left.
     Bearer,
-    /// The source unit itself; only for a strike.
+    /// The source unit itself; only for a strike or a heal.
     Source,
 }
 
@@ -1740,6 +1787,8 @@ pub enum EntryContext {
     SiteActivated,
     /// A minion's `deathriteProgram`.
     Deathrite,
+    /// A minion's `afterSurvivingDamageProgram`.
+    SurvivedDamage,
 }
 
 impl EntryContext {
@@ -1754,6 +1803,7 @@ impl EntryContext {
             Self::Activated => "activated",
             Self::SiteActivated => "site activated",
             Self::Deathrite => "Deathrite",
+            Self::SurvivedDamage => "after-surviving-damage",
         }
     }
 }
@@ -1790,7 +1840,8 @@ struct Admission {
 /// the order refusals are reported.
 const ADMISSION: &[Admission] = {
     use EntryContext::{
-        Activated, Deathrite, Genesis, Magic, SiteActivated, SiteGenesis, TurnEnd, TurnStart,
+        Activated, Deathrite, Genesis, Magic, SiteActivated, SiteGenesis, SurvivedDamage, TurnEnd,
+        TurnStart,
     };
     &[
         Admission {
@@ -1827,13 +1878,20 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::SourceUnit,
-            allowed: &[Genesis, TurnStart, TurnEnd, Activated],
-            refusal: "a strike with the source requires a unit source",
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, SurvivedDamage],
+            refusal: "a strike or heal of the source requires a unit source",
         },
         // Healing among the dead of one wave, or from a site, has not been worked out.
         Admission {
             need: Need::HealUnits,
-            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            allowed: &[
+                Magic,
+                Genesis,
+                TurnStart,
+                TurnEnd,
+                Activated,
+                SurvivedDamage,
+            ],
             refusal: "healing units is unsupported for {entry} programs",
         },
         Admission {
@@ -1950,6 +2008,61 @@ pub enum StaticEffect {
         /// The minions affected: one subtype across the whole realm, whoever controls them.
         recipients: UnitCohort,
     },
+    /// Prevents damage to the source itself.
+    PreventDamage {
+        /// Always the source.
+        recipients: StaticSelf,
+        /// Which damage is prevented, or all of it when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PreventedSource>,
+        /// How often it is prevented, or always when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<PreventionLimit>,
+    },
+}
+
+/// Damage told apart by the card that deals it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreventedSource {
+    /// Damage dealt by a site itself, never by something standing there.
+    pub site: PreventedSite,
+}
+
+/// The sites whose damage is prevented, whoever controls them.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreventedSite {
+    /// The printed subtype the site must have.
+    pub subtype: SubtypeName,
+}
+
+/// How often damage is prevented.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum PreventionLimit {
+    /// The first time in each turn, any player's, that the source would be dealt damage.
+    FirstEachTurn,
+}
+
+impl TryFrom<String> for PreventionLimit {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "first-each-turn" {
+            Ok(Self::FirstEachTurn)
+        } else {
+            Err("limit must be \"first-each-turn\"".to_owned())
+        }
+    }
+}
+
+impl From<PreventionLimit> for String {
+    fn from(limit: PreventionLimit) -> Self {
+        match limit {
+            PreventionLimit::FirstEachTurn => "first-each-turn".to_owned(),
+        }
+    }
 }
 
 /// Who a continuous effect applies to.
@@ -2035,9 +2148,11 @@ impl StaticProgram {
                             "area"
                                 | "cemetery"
                                 | "count"
+                                | "from"
                                 | "per"
                                 | "realm"
                                 | "recipients"
+                                | "site"
                                 | "sites"
                         )
                     }) =>
@@ -2099,6 +2214,16 @@ impl StaticProgram {
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
+            StaticEffect::PreventDamage { .. } => false,
+        })
+    }
+
+    /// What the program prevents of the damage to its own source. It has at most one such effect.
+    #[must_use]
+    pub fn damage_prevention(&self) -> Option<(Option<PreventedSource>, Option<PreventionLimit>)> {
+        self.effects.iter().find_map(|effect| match effect {
+            StaticEffect::PreventDamage { from, limit, .. } => Some((*from, *limit)),
+            _ => None,
         })
     }
 
@@ -2215,7 +2340,23 @@ impl StaticProgram {
                         return Err("effects can gain control once".to_owned());
                     }
                 }
+                StaticEffect::PreventDamage { from, limit, .. } => {
+                    // "The first time" of some damage or of any damage is not settled.
+                    if from.is_some() && limit.is_some() {
+                        return Err(format!("{path} cannot use both from and limit"));
+                    }
+                    if self.condition.is_some() {
+                        return Err(format!("{path} cannot depend on a condition"));
+                    }
+                }
             }
+        }
+        let preventions = self
+            .effects
+            .iter()
+            .filter(|effect| matches!(effect, StaticEffect::PreventDamage { .. }));
+        if preventions.count() > 1 {
+            return Err("effects can prevent damage only once".to_owned());
         }
         Ok(())
     }

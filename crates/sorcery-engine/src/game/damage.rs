@@ -81,6 +81,61 @@ impl Game {
         Ok((total, lethal_dealt, dealt_by_source))
     }
 
+    /// Takes out what the minion's own continuous effect prevents, and records that it was dealt
+    /// damage or would have been. That counts while the effect is suppressed too.
+    fn after_own_prevention<'a>(
+        &mut self,
+        index: usize,
+        sources: &'a [(u16, UnitDamageSource)],
+        prevention: DamagePreventionSnapshot,
+    ) -> Result<std::borrow::Cow<'a, [(u16, UnitDamageSource)]>, GameError> {
+        let mut remaining = std::borrow::Cow::Borrowed(sources);
+        if let Some(subtype) = prevention.site_subtype {
+            for (amount, source) in remaining.to_mut() {
+                let DamageOrigin::Site(card_id) = source.origin else {
+                    continue;
+                };
+                let CardFacts::Site(facts) = &self.rules.cards[usize::from(card_id.0)].facts else {
+                    return Err(GameError::IllegalAction);
+                };
+                let printed = facts.subtypes.as_deref().ok_or(GameError::IllegalAction)?;
+                if printed.iter().any(|name| name == subtype.as_str()) {
+                    *amount = 0;
+                }
+            }
+        }
+        if sources.iter().all(|(amount, _)| *amount == 0) {
+            return Ok(remaining);
+        }
+        if prevention.everything {
+            // Whether damage that something else already prevented uses up the first time is
+            // not settled. A Ward is refused with the other orderings.
+            let (_, _, dealt) = Self::damage_after_prevention(sources, prevention)?;
+            if dealt
+                .iter()
+                .zip(sources)
+                .any(|(left, (amount, _))| left != amount)
+            {
+                return Err(GameError::UnsupportedMechanic(
+                    "ordering the first damage each turn and other damage prevention".to_owned(),
+                ));
+            }
+            for (amount, _) in remaining.to_mut() {
+                *amount = 0;
+            }
+        }
+        let turn = self.position.turn_number;
+        let unit = &mut self.position.units[index];
+        if matches!(&self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+            CardFacts::Minion(facts) if facts.static_program.as_ref()
+                .and_then(|program| program.damage_prevention())
+                .is_some_and(|(_, limit)| limit.is_some()))
+        {
+            unit.last_damaged_turn = Some(turn);
+        }
+        Ok(remaining)
+    }
+
     /// Applies one recipient's snapshotted incoming damage. Prevention applies to each source;
     /// one Ward protects against all simultaneous sources, and only dealt damage can be Lethal.
     /// The caller finalizes power casualties after every recipient and concurrent mutation.
@@ -112,8 +167,9 @@ impl Game {
                 {
                     return Err(GameError::IllegalAction);
                 }
+                let remaining = self.after_own_prevention(index, sources, status.prevention)?;
                 let (unwarded, lethal_dealt, mut dealt_by_source) =
-                    Self::damage_after_prevention(sources, status.prevention)?;
+                    Self::damage_after_prevention(&remaining, status.prevention)?;
                 // Codex Damage lets the controller order prevention. If innate prevention
                 // can save the Ward but Ward-first would consume it, no fixed order is valid
                 // for every player choice. Reject this interaction until that choice is issued.
@@ -122,6 +178,7 @@ impl Game {
                         "ordering Ward and other damage prevention".to_owned(),
                     ));
                 }
+                let recovers = self.recovers_from_damage(&self.position.units[index]);
                 let unit = &mut self.position.units[index];
                 let ward_broken = unwarded > 0 && unit.warded;
                 if ward_broken {
@@ -137,6 +194,9 @@ impl Game {
                 let awakened = dealt > 0 && unit.disabled_until_damaged;
                 if awakened {
                     unit.disabled_until_damaged = false;
+                }
+                if recovers && dealt > 0 {
+                    self.position.damage_to_recover.push(instance_id.clone());
                 }
                 outcomes.push("damage-dealt", || {
                     let mut payload = json!({
@@ -380,6 +440,19 @@ impl Game {
         if let Some(printed) = printed {
             prevention.add(printed)?;
         }
+        if let Some(unit) = minion.map(|index| &self.position.units[index])
+            && let CardFacts::Minion(facts) =
+                &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+            && let Some((from, limit)) = facts
+                .static_program
+                .as_ref()
+                .and_then(|program| program.damage_prevention())
+            && !self.minion_abilities_lost(unit)
+        {
+            prevention.site_subtype = from.map(|from| from.site.subtype);
+            prevention.everything = from.is_none()
+                && (limit.is_none() || unit.last_damaged_turn != Some(self.position.turn_number));
+        }
         if self.rules.has_nearby_damage_prevention {
             for source in &self.position.units {
                 let CardFacts::Minion(facts) =
@@ -467,10 +540,13 @@ impl Game {
 
     /// Finish the entire simultaneous event before testing current defense. Recipient
     /// transactions retain only positive Lethal evidence, never a frozen power verdict.
+    /// Closes a group of damage once every change that came with it is made, such as Stealth and
+    /// control ending: names its dead, and lets the survivors that heal do so.
     pub(super) fn finish_damage_group(
-        &self,
+        &mut self,
         lethal_recipients: Vec<IdentityHash>,
         avatars: Vec<Seat>,
+        outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageCasualties, GameError> {
         let mut minions = self.static_power_death_ids()?;
         for instance_id in lethal_recipients {
@@ -478,7 +554,43 @@ impl Game {
                 minions.push(instance_id);
             }
         }
+        self.recover_from_damage(&minions, outcomes)?;
         Ok(DamageCasualties { minions, avatars })
+    }
+
+    /// Whether the minion now has an ability for surviving damage. One that is only awake again
+    /// because of the damage did not have it when it was hurt.
+    fn recovers_from_damage(&self, unit: &UnitPosition) -> bool {
+        matches!(
+            &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+            CardFacts::Minion(facts) if facts.after_surviving_damage_program.is_some()
+        ) && !self.minion_abilities_lost(unit)
+    }
+
+    /// Heals each hurt minion of all its damage when it survived the group and has an ability
+    /// for that.
+    fn recover_from_damage(
+        &mut self,
+        dead: &[IdentityHash],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        for instance_id in std::mem::take(&mut self.position.damage_to_recover) {
+            let Some(unit) = self
+                .position
+                .units
+                .iter()
+                .find(|unit| unit.card.instance_id == instance_id)
+            else {
+                continue;
+            };
+            if unit.death_marked || dead.contains(&instance_id) || !self.recovers_from_damage(unit)
+            {
+                continue;
+            }
+            let (seat, damage) = (unit.controller, unit.damage);
+            self.apply_heal_target_minion(&instance_id, seat, damage, &instance_id, outcomes)?;
+        }
+        Ok(())
     }
 
     pub(super) fn static_power_death_ids(&self) -> Result<Vec<IdentityHash>, GameError> {

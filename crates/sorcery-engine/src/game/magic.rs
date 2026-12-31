@@ -1966,6 +1966,9 @@ impl Game {
                             defeated_avatars.push(target_seat);
                         }
                     }
+                    if target_site.is_none() {
+                        self.end_floods_on_destroyed_rubble(cell);
+                    }
                     if let Some(site) = target_site.filter(|_| !target_protected) {
                         let (cards, rubble) =
                             self.destroy_sites_into_rubble(vec![(cell, site)], card_instance_id)?;
@@ -1989,7 +1992,7 @@ impl Game {
                     let DamageCasualties {
                         minions: dead_minions,
                         avatars: defeated_avatars,
-                    } = self.finish_damage_group(dead_minions, defeated_avatars)?;
+                    } = self.finish_damage_group(dead_minions, defeated_avatars, outcomes)?;
                     let raw = self.region_settlement_removals();
                     let (raw_deaths, raw_banishments) = &raw;
                     if !raw_deaths.is_empty()

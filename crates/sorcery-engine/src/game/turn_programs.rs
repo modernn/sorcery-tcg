@@ -131,7 +131,8 @@ impl Game {
     /// Builds the triggers that can go on the batch.
     ///
     /// A program with a declared target and no legal candidate cannot be used, so it never
-    /// joins and never competes with another trigger.
+    /// joins and never competes with another trigger. One that says what to do without a target
+    /// can.
     fn turn_program_triggers(
         &self,
         boundary: TurnBoundary,
@@ -144,13 +145,13 @@ impl Game {
                 seat,
                 instance_id: reference.instance_id().clone(),
             })?;
-            let selection = self
+            let program = self
                 .compiled_ability(*card_id, boundary.entry())
-                .ok_or(GameError::IllegalAction)?
-                .selection;
-            if self
-                .selection_choices(seat, source.region, &source.cells, selection)
-                .is_empty()
+                .ok_or(GameError::IllegalAction)?;
+            if !program.asks_whether_declared()
+                && self
+                    .selection_choices(seat, source.region, &source.cells, program.selection)
+                    .is_empty()
             {
                 continue;
             }
