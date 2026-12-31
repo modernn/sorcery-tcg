@@ -688,6 +688,17 @@ function browserReceipt(actionId: string, stateVersion = 0) {
   return { ...body, receiptId: identityHash(body) };
 }
 
+test('embedded browser accepts a receipt that raises the state version by any positive amount', async () => {
+  const page = await (await fetch(origin)).text();
+  const { evaluate } = embeddedBrowser(page.match(/<script>([\s\S]*?)<\/script>/)![1]!);
+  const actionId = identityHash({ fixture: 'browser-version' });
+  const command = { actionId, seat: 'north', stateVersion: 4 };
+  for (const [nextStateVersion, valid] of [[3, false], [4, false], [5, true], [6, true], [6.5, false]] as const) {
+    const receipt = { ...browserReceipt(actionId, 4), nextStateVersion };
+    assert.equal(evaluate(`actionReceipt(${JSON.stringify(receipt)},${JSON.stringify(command)})`), valid);
+  }
+});
+
 test('embedded browser owns every command guard and retains acceptance/replacement evidence across render, refresh and transport faults', async () => {
   const page = await (await fetch(origin)).text();
   const script = page.match(/<script>([\s\S]*?)<\/script>/)![1]!;
