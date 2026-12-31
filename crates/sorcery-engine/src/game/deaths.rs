@@ -1,5 +1,6 @@
 //! Minion deaths, Deathrite order and what resumes after them.
 
+use super::ability::Effect;
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
 
@@ -19,9 +20,14 @@ impl Game {
             return_decision_seat,
             None,
             outcomes,
+            None,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one death wave carries its return point, later work and both receipts"
+    )]
     pub(super) fn begin_minion_deaths_with_continuation(
         &mut self,
         instance_ids: &[IdentityHash],
@@ -30,6 +36,7 @@ impl Game {
         return_decision_seat: Seat,
         continuation: Option<ResolutionContinuation>,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         if self.position.pending_deathrites.is_some()
             || self.position.units.iter().any(|unit| unit.death_marked)
@@ -47,6 +54,7 @@ impl Game {
             }
         }
         let pending = PendingDeathrites {
+            resolving: None,
             batches: batch.into_iter().collect(),
             continuation,
             marked,
@@ -61,7 +69,7 @@ impl Game {
             self.position.pending_deathrites = Some(pending);
             return Ok(());
         }
-        self.drive_deathrites(pending, outcomes, None)
+        self.drive_deathrites(pending, outcomes, random_draws)
     }
 
     pub(super) fn apply_deathrite_order_action(
@@ -131,12 +139,229 @@ impl Game {
                 continue;
             }
             let source = batch.resolving.remove(0);
+            if self
+                .compiled_ability(source.unit.card.card_id, AbilityEntry::Deathrite)
+                .is_some()
+            {
+                let frame = self.deathrite_frame(&source)?;
+                pending.resolving = Some(RealmReference::from_card(&source.unit.card));
+                // The chain stays in the position while its program runs, so work that the
+                // deaths interrupted keeps waiting even when the program pauses on a choice.
+                self.position.pending_deathrites = Some(pending);
+                self.run_effect_frame(frame, outcomes)?;
+                let Some(resolved) = self.take_resolved_deathrite()? else {
+                    return Ok(());
+                };
+                pending = resolved;
+                continue;
+            }
             self.apply_deathrite_source(&source, &mut pending, outcomes)?;
             if self.position.terminal.is_some() {
                 self.position.pending_deathrites = Some(pending);
                 return Ok(());
             }
         }
+    }
+
+    /// Lowers Deathrites again after a unit test edits printed facts in place.
+    #[cfg(test)]
+    pub(super) fn recompile_deathrites(&mut self) {
+        let rules = std::sync::Arc::get_mut(&mut self.rules).expect("unshared fixture rules");
+        for card in &mut rules.cards {
+            card.abilities.deathrite = CompiledAbilities::from_facts(&card.facts).deathrite;
+        }
+    }
+
+    /// Whether `frame` is the Deathrite program that the pending death chain is resolving.
+    pub(super) fn owns_resolving_deathrite(&self, frame: &EffectFrame) -> bool {
+        frame.entry == AbilityEntry::Deathrite
+            && self
+                .position
+                .pending_deathrites
+                .as_ref()
+                .and_then(|pending| pending.resolving.as_ref())
+                .is_some_and(|resolving| frame.source.realm.as_ref() == Some(resolving))
+    }
+
+    /// Starts a triggered program from its live, still-marked source.
+    fn deathrite_frame(&self, source: &PendingDeathriteSource) -> Result<EffectFrame, GameError> {
+        let card_id = source.unit.card.card_id;
+        let program = self
+            .compiled_ability(card_id, AbilityEntry::Deathrite)
+            .ok_or(GameError::IllegalAction)?;
+        let damages = program
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Damage { .. }));
+        self.check_deathrite_source(source, program.uses_source_geometry(), damages)?;
+        let effect_source = self.unit_effect_source(&UnitTarget::Minion {
+            instance_id: source.instance_id.clone(),
+            seat: source.controller,
+        })?;
+        self.effect_frame(
+            card_id,
+            AbilityEntry::Deathrite,
+            effect_source,
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// A trigger whose captured source changed before it resolved has no settled answer.
+    fn check_deathrite_source(
+        &self,
+        source: &PendingDeathriteSource,
+        uses_geometry: bool,
+        damages: bool,
+    ) -> Result<(), GameError> {
+        let reference = RealmReference::from_card(&source.unit.card);
+        let live = self
+            .position
+            .units
+            .iter()
+            .find(|unit| reference.matches(&unit.card))
+            .ok_or_else(|| {
+                GameError::UnsupportedMechanic(
+                    "Deathrite source left the realm before its event started".to_owned(),
+                )
+            })?;
+        if live.controller != source.controller || self.minion_abilities_lost(live) {
+            return Err(GameError::UnsupportedMechanic(
+                "Deathrite source controller or ability status changed before resolution"
+                    .to_owned(),
+            ));
+        }
+        if uses_geometry
+            && (live.location != source.unit.location
+                || live.region != source.unit.region
+                || live.occupied_cells != source.unit.occupied_cells)
+        {
+            return Err(GameError::UnsupportedMechanic(
+                "Deathrite source footprint changed before resolution".to_owned(),
+            ));
+        }
+        if damages {
+            let (_, damage) = self.minion_damage_stats(live)?;
+            if damage.current_power != source.current_power || damage.lethal != source.lethal {
+                return Err(GameError::UnsupportedMechanic(
+                    "Deathrite damage operands changed before resolution".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reclaims the chain after its program ran, unless a choice or the end of the game holds it.
+    fn take_resolved_deathrite(&mut self) -> Result<Option<PendingDeathrites>, GameError> {
+        if self
+            .position
+            .pending_ability_choice
+            .as_ref()
+            .is_some_and(|choice| choice.frame.entry == AbilityEntry::Deathrite)
+        {
+            return Ok(None);
+        }
+        let terminal = self.position.terminal.is_some();
+        let pending = self
+            .position
+            .pending_deathrites
+            .as_mut()
+            .ok_or(GameError::IllegalAction)?;
+        pending.resolving = None;
+        Ok(if terminal {
+            None
+        } else {
+            self.position.pending_deathrites.take()
+        })
+    }
+
+    /// Finishes a paused Deathrite program, then the rest of the chain that was waiting on it.
+    pub(super) fn resume_deathrite_program(
+        &mut self,
+        frame: EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
+    ) -> Result<(), GameError> {
+        if !self.owns_resolving_deathrite(&frame) {
+            return Err(GameError::IllegalAction);
+        }
+        self.run_effect_frame(frame, outcomes)?;
+        match self.take_resolved_deathrite()? {
+            Some(pending) => self.drive_deathrites(pending, outcomes, random_draws),
+            None => Ok(()),
+        }
+    }
+
+    /// Joins the deaths a Deathrite caused to the chain it belongs to. The program finishes its
+    /// remaining operations first; the new triggers then resolve before the older ones.
+    pub(super) fn record_deathrite_casualties(
+        &mut self,
+        frame: &EffectFrame,
+        casualties: &DamageCasualties,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if casualties.minions.is_empty() && casualties.avatars.is_empty() {
+            return Ok(());
+        }
+        if !casualties.avatars.is_empty() && !self.is_single_effect(frame) {
+            return Err(GameError::UnsupportedMechanic(
+                "mixed Deathrite clause at terminal damage".to_owned(),
+            ));
+        }
+        let (sources, marked) = self.collect_minion_deaths(&casualties.minions)?;
+        let batch = self.make_deathrite_batch(sources);
+        let pending = self
+            .position
+            .pending_deathrites
+            .as_mut()
+            .ok_or(GameError::IllegalAction)?;
+        pending.marked.extend(marked);
+        if let Some(batch) = batch {
+            pending.batches.insert(0, batch);
+        }
+        pending.defeated_avatars.extend(&casualties.avatars);
+        if !casualties.avatars.is_empty() {
+            self.finish_current_event_avatar_defeats(&casualties.avatars, outcomes);
+        }
+        Ok(())
+    }
+
+    /// Notes the player who could not draw for a Deathrite, which has just ended the game.
+    pub(super) fn record_deathrite_deck_loss(
+        &mut self,
+        frame: &EffectFrame,
+    ) -> Result<(), GameError> {
+        if frame.entry != AbilityEntry::Deathrite || self.position.terminal.is_none() {
+            return Ok(());
+        }
+        if !self.is_single_effect(frame) {
+            return Err(GameError::UnsupportedMechanic(
+                "mixed Deathrite clause at terminal draw".to_owned(),
+            ));
+        }
+        self.position
+            .pending_deathrites
+            .as_mut()
+            .ok_or(GameError::IllegalAction)?
+            .deck_losers
+            .push(frame.source.controller);
+        Ok(())
+    }
+
+    /// Choosing or binding units is not a clause of its own.
+    fn is_single_effect(&self, frame: &EffectFrame) -> bool {
+        self.compiled_ability(frame.card_id, frame.entry)
+            .is_some_and(|program| {
+                program
+                    .effects
+                    .iter()
+                    .filter(|effect| {
+                        !matches!(effect, Effect::ChooseUnit(_) | Effect::BindUnitSet { .. })
+                    })
+                    .count()
+                    == 1
+            })
     }
 
     #[expect(
@@ -149,50 +374,18 @@ impl Game {
         pending: &mut PendingDeathrites,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let source_reference = RealmReference::from_card(&source.unit.card);
-        let live_source = self
-            .position
-            .units
-            .iter()
-            .find(|unit| source_reference.matches(&unit.card))
-            .ok_or_else(|| {
-                GameError::UnsupportedMechanic(
-                    "Deathrite source left the realm before its event started".to_owned(),
-                )
-            })?;
         let CardFacts::Minion(facts) = self.rules.cards[usize::from(source.unit.card.card_id.0)]
             .facts
             .clone()
         else {
             return Err(GameError::IllegalAction);
         };
-        if live_source.controller != source.controller || self.minion_abilities_lost(live_source) {
-            return Err(GameError::UnsupportedMechanic(
-                "Deathrite source controller or ability status changed before resolution"
-                    .to_owned(),
-            ));
-        }
-        let uses_geometry = facts.deathrite_damage_each_unit_here.is_some()
-            || facts.deathrite_lose_life_per_nearby_site_controlled;
-        if uses_geometry
-            && (live_source.location != source.unit.location
-                || live_source.region != source.unit.region
-                || live_source.occupied_cells != source.unit.occupied_cells)
-        {
-            return Err(GameError::UnsupportedMechanic(
-                "Deathrite source footprint changed before resolution".to_owned(),
-            ));
-        }
-        if facts.deathrite_damage_each_unit_here.is_some() {
-            let (_, damage_source) = self.minion_damage_stats(live_source)?;
-            if damage_source.current_power != source.current_power
-                || damage_source.lethal != source.lethal
-            {
-                return Err(GameError::UnsupportedMechanic(
-                    "Deathrite damage operands changed before resolution".to_owned(),
-                ));
-            }
-        }
+        let damages = facts.deathrite_damage_each_unit_here.is_some();
+        self.check_deathrite_source(
+            source,
+            damages || facts.deathrite_lose_life_per_nearby_site_controlled,
+            damages,
+        )?;
         let mut triggered_deaths = Vec::new();
         if let Some(amount) = facts.deathrite_damage_each_unit_here {
             let targets = self.units_sharing_footprint(&source.unit, false);
@@ -634,6 +827,10 @@ impl Game {
                         None => &mut local,
                     }),
                 )
+            }
+            ResolutionContinuation::EndTurnAuraDispel(continuation) => {
+                restore();
+                self.finish_wildfire_dead_end(&continuation, outcomes, random_draws)
             }
             ResolutionContinuation::EndTurnStart(continuation) => {
                 restore();

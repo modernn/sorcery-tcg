@@ -296,6 +296,9 @@ impl Game {
             "returnDecisionSeat": pending.return_decision_seat,
             "returnPhase": pending.return_phase.as_str(),
         });
+        if let Some(source) = &pending.resolving {
+            value["resolving"] = source.value();
+        }
         if let (Value::Object(object), Some(deferred)) =
             (&mut value, &pending.deferred_magic_resolved)
         {
@@ -390,6 +393,12 @@ impl Game {
                 "heldCard": held_card.as_ref().map(|card| self.card_value(card)),
             }),
             ResolutionContinuation::Effect(frame) => self.effect_frame_value(frame),
+            ResolutionContinuation::EndTurnAuraDispel(continuation) => json!({
+                "kind": "end-turn-aura-dispel",
+                "auraInstanceId": continuation.aura_instance_id,
+                "endingSeat": continuation.ending_seat,
+                "remainingAuraInstanceIds": continuation.remaining_aura_instance_ids,
+            }),
             ResolutionContinuation::Blink(continuation) => json!({
                 "cardId": continuation.card_id,
                 "instanceId": continuation.instance_id,

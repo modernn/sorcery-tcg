@@ -400,6 +400,7 @@ impl Game {
                 None,
                 outcomes,
                 false,
+                None,
             )?;
             self.position.state_version += 1;
             return Ok(());
@@ -756,6 +757,7 @@ impl Game {
                     source_instance_id: source_instance_id.clone(),
                 }),
                 outcomes,
+                None,
             )?;
         }
         self.position.state_version += 1;
@@ -1203,10 +1205,20 @@ impl Game {
             seat,
             stage: EndTurnAuraStage::Move,
         });
-        self.position.decision_seat = seat;
-        self.position.phase = Phase::EndTurnAura;
+        self.await_end_turn_aura(seat);
         self.position.state_version += 1;
         Ok(())
+    }
+
+    /// Opens the Aura's decision now, or once the deaths it caused have finished.
+    fn await_end_turn_aura(&mut self, seat: Seat) {
+        if let Some(pending) = &mut self.position.pending_deathrites {
+            pending.return_phase = Phase::EndTurnAura;
+            pending.return_decision_seat = seat;
+        } else {
+            self.position.phase = Phase::EndTurnAura;
+            self.position.decision_seat = seat;
+        }
     }
 
     pub(super) fn resolve_end_turn_aura_damage(
@@ -1295,6 +1307,7 @@ impl Game {
             seat: action.seat,
             stage: EndTurnAuraStage::Move,
         });
+        self.await_end_turn_aura(action.seat);
         self.position.state_version += 1;
         Ok(())
     }
@@ -1473,20 +1486,38 @@ impl Game {
             return Ok(());
         }
         if destinations.is_empty() {
-            self.dispel_aura(&aura_instance_id, outcomes)?;
-            return self.begin_end_turn_aura(
+            let continuation = EndTurnAuraDispel {
+                aura_instance_id,
                 ending_seat,
-                remaining_aura_instance_ids,
-                outcomes,
-                None,
-            );
+                remaining_aura_instance_ids: remaining_aura_instance_ids.to_vec(),
+            };
+            return if self.position.pending_deathrites.is_some() {
+                self.continue_resolution(
+                    ResolutionContinuation::EndTurnAuraDispel(continuation),
+                    outcomes,
+                )
+            } else {
+                self.finish_wildfire_dead_end(&continuation, outcomes, None)
+            };
         }
-        if self.position.pending_deathrites.is_none() {
-            self.position.phase = Phase::EndTurnAura;
-            self.position.decision_seat = controller;
-        }
+        self.await_end_turn_aura(controller);
         self.position.state_version += 1;
         Ok(())
+    }
+
+    pub(super) fn finish_wildfire_dead_end(
+        &mut self,
+        continuation: &EndTurnAuraDispel,
+        outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
+    ) -> Result<(), GameError> {
+        self.dispel_aura(&continuation.aura_instance_id, outcomes)?;
+        self.begin_end_turn_aura(
+            continuation.ending_seat,
+            &continuation.remaining_aura_instance_ids,
+            outcomes,
+            random_draws,
+        )
     }
 
     pub(super) fn damage_each_unit_here_for_wildfire(

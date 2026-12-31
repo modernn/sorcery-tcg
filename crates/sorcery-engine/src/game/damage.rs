@@ -432,7 +432,10 @@ impl Game {
             else {
                 return Err(GameError::IllegalAction);
             };
-            let has_deathrite = facts.deathrite_damage_each_unit_here.is_some()
+            let has_deathrite = self
+                .compiled_ability(unit.card.card_id, AbilityEntry::Deathrite)
+                .is_some()
+                || facts.deathrite_damage_each_unit_here.is_some()
                 || facts.deathrite_draw_site
                 || facts.deathrite_draw_spells
                 || facts.deathrite_heal.is_some()

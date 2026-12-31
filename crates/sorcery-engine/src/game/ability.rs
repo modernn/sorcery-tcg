@@ -19,6 +19,7 @@ pub(super) struct CompiledAbilities {
     pub(super) genesis: Option<Arc<AbilityProgram>>,
     pub(super) entry: Option<Arc<AbilityProgram>>,
     pub(super) activated: Option<Arc<AbilityProgram>>,
+    pub(super) deathrite: Option<Arc<AbilityProgram>>,
 }
 
 impl CompiledAbilities {
@@ -31,6 +32,7 @@ impl CompiledAbilities {
                 genesis: None,
                 entry: None,
                 activated: None,
+                deathrite: None,
             },
             CardFacts::Minion(facts) => Self {
                 magic: None,
@@ -44,6 +46,7 @@ impl CompiledAbilities {
                     }).collect(),
                 })),
                 activated: compile_minion_activation(facts),
+                deathrite: compile_deathrite(facts),
             },
             CardFacts::Artifact(facts) => Self {
                 magic: None,
@@ -64,12 +67,14 @@ impl CompiledAbilities {
                     }
                     _ => None,
                 },
+                deathrite: None,
             },
             CardFacts::Avatar(_) | CardFacts::Aura(_) | CardFacts::Site(_) => Self {
                 magic: None,
                 genesis: None,
                 entry: None,
                 activated: None,
+                deathrite: None,
             },
         }
     }
@@ -450,6 +455,52 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
         ]));
     }
     None
+}
+
+/// Lowers a Deathrite whose clauses all have shared operations, in printed resolution order.
+/// A body with any other clause stays legacy as a whole.
+fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
+    if let Some(program) = &facts.deathrite_program {
+        return Some(Arc::clone(program));
+    }
+    if facts.deathrite_heal.is_some()
+        || facts.deathrite_lose_life_per_nearby_site_controlled
+        || facts.deathrite_mill_sites
+        || facts.deathrite_mill_spells
+    {
+        return None;
+    }
+    let damage = facts
+        .deathrite_damage_each_unit_here
+        .map(|amount| Effect::Damage {
+            recipients: UnitSet::Query(UnitCohort {
+                area: UnitArea::Source,
+                kind: None,
+                controller: ControllerRelation::Any,
+                relation: None,
+                exclude_source: true,
+                subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
+            }),
+            amount: crate::ability::Quantity::Fixed(u16::from(amount)),
+        });
+    let draw = |enabled: bool, zone| enabled.then_some(Effect::Draw { zone, count: 1 });
+    let effects = [
+        damage,
+        draw(facts.deathrite_draw_site, DeckZone::Atlas),
+        draw(facts.deathrite_draw_spells, DeckZone::Spellbook),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Box<[_]>>();
+    (!effects.is_empty()).then(|| {
+        Arc::new(AbilityProgram {
+            selection: None,
+            optional_selection: false,
+            effects,
+        })
+    })
 }
 
 #[cfg(test)]

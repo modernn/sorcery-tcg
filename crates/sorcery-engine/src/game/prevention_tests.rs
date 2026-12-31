@@ -653,6 +653,7 @@ fn damage_groups_restore_all_power_before_capturing_any_casualty() {
                         panic!("provider")
                     };
                     facts.deathrite_draw_site = true;
+                    game.recompile_deathrites();
                 }
                 let mut targets = vec![
                     (provider.clone(), UnitKind::Minion, seat),
@@ -973,6 +974,7 @@ fn strike_control_reversion_and_consumption_finish_before_one_lethal_cohort() {
                 facts.lethal = true;
                 facts.deathrite_draw_site = true;
                 facts.heals_controller_for_strike_damage = true;
+                game.recompile_deathrites();
                 game.position.units[1].disabled_until_damaged = true;
                 game.position.units[2].stealthed = true;
                 game.position.units[2].damage = 5;
@@ -1270,6 +1272,7 @@ fn deathrite_damage_and_artifact_exit_damage_finish_their_own_wake_group() {
             };
             facts.deathrite_damage_each_unit_here = Some(3);
             facts.other_nearby_allies_power_bonus = false;
+            game.recompile_deathrites();
         } else {
             source_id =
                 crate::canonical::identity_hash(&json!({"synthetic-loose-source":true})).unwrap();

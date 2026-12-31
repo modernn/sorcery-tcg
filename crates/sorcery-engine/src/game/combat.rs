@@ -2655,6 +2655,7 @@ impl Game {
                 self.position.active_seat,
                 continuation,
                 outcomes,
+                None,
             )?;
         }
         Ok(interrupted)

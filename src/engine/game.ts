@@ -790,6 +790,7 @@ export type GameCardDefinition =
     deathriteLoseLifePerNearbySiteControlled?: 1;
     deathriteMillSites?: boolean;
     deathriteMillSpells?: boolean;
+    deathriteProgram?: EffectProgram;
     defense: number;
     entersCarrying?: readonly string[];
     discardSpellToDamageRandomOtherUnitHere?: number;
@@ -1787,7 +1788,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells
+    charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -3164,6 +3165,21 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       `${path}.genesisGainControlOfTappedMinionsHereUntilThisLeaves must be true when defined`,
     );
   }
+  if (card.deathriteProgram !== undefined) {
+    // The Rust engine owns which operations a Deathrite admits.
+    validateEffectProgram(card.deathriteProgram, `${path}.deathriteProgram`);
+    if (card.deathriteProgram.selection) {
+      throw new RangeError(
+        `${path}.deathriteProgram declared selection is unsupported for Deathrite programs`,
+      );
+    }
+    if (Object.keys(card)
+      .some((field) => field.startsWith('deathrite') && field !== 'deathriteProgram')) {
+      throw new RangeError(
+        `${path}.deathriteProgram cannot be mixed with legacy Deathrite effects`,
+      );
+    }
+  }
   if (card.genesisProgram !== undefined) {
     validateEffectProgram(card.genesisProgram, `${path}.genesisProgram`);
     if (card.genesisProgram.selection?.kind === 'location') {
@@ -4087,6 +4103,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.burrowing === true ? { burrowing: true } : {}),
             cardType: 'minion' as const,
             ...(card.disabledUnlessAdjacentAlliedSpellcaster === true ? { disabledUnlessAdjacentAlliedSpellcaster: true as const } : {}),
+            ...(card.deathriteProgram !== undefined
+              ? { deathriteProgram: cloneEffectProgram(card.deathriteProgram) }
+              : {}),
             ...(card.genesisProgram !== undefined
               ? { genesisProgram: cloneEffectProgram(card.genesisProgram) }
               : {}),

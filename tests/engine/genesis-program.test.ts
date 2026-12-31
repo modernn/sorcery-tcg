@@ -108,3 +108,38 @@ test('genesis programs reject legacy Genesis fields and location selection', () 
     /location selection is unsupported for Genesis programs/,
   );
 });
+
+test('deathrite programs cross the manifest boundary and Rust decides which operations load', async () => {
+  const candidate = input({ effects: [{ op: 'draw-card' }] });
+  const card = candidate.cards['north-spell-1'];
+  if (card?.cardType !== 'minion') throw new Error('minion fixture missing');
+  const plain = { ...card };
+  delete plain.genesisProgram;
+  const manifest = (facts: object) => createGameManifest({
+    ...candidate,
+    cards: { ...candidate.cards, 'north-spell-1': { ...plain, ...facts } },
+  });
+  const admitted = manifest({ deathriteProgram: { effects: [{ op: 'draw-card' }] } });
+  assert.throws(
+    () => manifest({ deathriteDrawSite: false, deathriteProgram: { effects: [{ op: 'draw-card' }] } }),
+    /cannot be mixed with legacy Deathrite effects/,
+  );
+  assert.throws(
+    () => manifest({
+      deathriteProgram: {
+        effects: [{ op: 'draw-card' }],
+        selection: { kind: 'unit', relation: 'nearby', unitKind: null },
+      },
+    }),
+    /declared selection is unsupported for Deathrite programs/,
+  );
+  const closed = manifest({ deathriteProgram: { effects: [{ op: 'choose-location', relation: 'nearby' }] } });
+  const client = await RustSessionClient.start();
+  try {
+    await assert.rejects(client.newSession(canonicalJson(closed)), /deathriteProgram/);
+    await client.newSession(canonicalJson(admitted));
+    assert.ok((await client.legalActions('north')).length > 0);
+  } finally {
+    await client.close();
+  }
+});

@@ -718,7 +718,7 @@ impl Game {
             origin_state_version,
             seat,
             abilities_lost,
-        } = continuation;
+        } = continuation.clone();
         let CardFacts::Site(facts) = self.rules.cards[usize::from(card_id.0)].facts.clone() else {
             return Err(GameError::IllegalAction);
         };
@@ -742,6 +742,13 @@ impl Game {
                 });
             }
             self.revert_stealth_bound_controls(outcomes)?;
+            if self.position.pending_deathrites.is_some() {
+                // Resumes from the top: every enemy has already lost Stealth by then.
+                return self.continue_resolution(
+                    ResolutionContinuation::SiteGenesisTail(continuation),
+                    outcomes,
+                );
+            }
         }
         if genesis_spell_draw_count > 0 {
             let count =
