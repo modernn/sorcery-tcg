@@ -815,6 +815,15 @@ impl Game {
             self.settle_covered_layers(rubble_cell, false);
             self.settle_region_occupancy(outcomes)?;
         }
+        if self.position.terminal.is_none() && !abilities_lost && facts.genesis_program.is_some() {
+            if create_rubble_at.is_some() {
+                return Err(GameError::UnsupportedMechanic(
+                    "ordering a site Genesis program with the Avatar's Rubble is unresolved"
+                        .to_owned(),
+                ));
+            }
+            self.begin_site_genesis_program(seat, cell, &card_instance_id, outcomes)?;
+        }
         Ok(())
     }
 
