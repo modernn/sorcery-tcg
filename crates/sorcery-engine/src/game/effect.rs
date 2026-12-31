@@ -749,6 +749,7 @@ impl Game {
                     ref token,
                     count,
                     destination,
+                    ..
                 }
                 | Effect::ConjureToken {
                     ref token,
@@ -756,6 +757,65 @@ impl Game {
                     destination,
                     ..
                 } => {
+                    // Summoned tokens belong to the named player; conjured artifacts keep
+                    // their own ownership rules.
+                    let token_seat = match *effect {
+                        Effect::SummonToken { controller, .. } => {
+                            Self::referenced_player(&frame, controller)
+                        }
+                        _ => frame.source.controller,
+                    };
+                    if destination == TokenDestination::EachAdjacentToSource {
+                        let (region, cells) = self.effect_anchor(&frame.source)?;
+                        let mut adjacent = std::collections::BTreeSet::new();
+                        for cell in cells {
+                            adjacent.insert(cell);
+                            adjacent.extend(cell.bordering(false));
+                        }
+                        // Preflight every location before constructing or entering any member.
+                        let mut locations = Vec::new();
+                        for cell in adjacent {
+                            let location = Location { cell, region };
+                            if self.location_exists_in_region(cell, region)
+                                && self.token_may_enter_location(token_seat, token, location)?
+                            {
+                                locations.push(location);
+                            }
+                        }
+                        let origin_state_version = self.position.state_version;
+                        let entries = locations
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, location)| {
+                                Ok(super::TokenEntryContinuation {
+                                    seat: token_seat,
+                                    token: self.create_token_unit(
+                                        token_seat,
+                                        token,
+                                        &frame.source.instance_id,
+                                        location,
+                                        2048 + (frame.cursor - 1) * 640 + index * 32,
+                                        origin_state_version,
+                                    )?,
+                                    source_instance_id: frame.source.instance_id.clone(),
+                                    mana_paid: 0,
+                                })
+                            })
+                            .collect::<Result<Vec<_>, GameError>>()?;
+                        self.finish_token_entries(entries, outcomes)?;
+                        if self.position.terminal.is_some()
+                            || self.position.pending_deathrites.is_some()
+                            || self.position.pending_damage_order.is_some()
+                            || self.position.pending_trigger_order.is_some()
+                            || self.position.pending_ability_choice.is_some()
+                        {
+                            return self.continue_resolution(
+                                ResolutionContinuation::Effect(Box::new(frame)),
+                                outcomes,
+                            );
+                        }
+                        continue;
+                    }
                     if let TokenDestination::ChooseSite(query) | TokenDestination::EachSite(query) =
                         destination
                     {
@@ -812,12 +872,8 @@ impl Game {
                                 });
                                 location
                                     .map(|location| {
-                                        self.token_may_enter_location(
-                                            frame.source.controller,
-                                            token,
-                                            location,
-                                        )
-                                        .map(|allowed| allowed.then_some(location))
+                                        self.token_may_enter_location(token_seat, token, location)
+                                            .map(|allowed| allowed.then_some(location))
                                     })
                                     .transpose()
                                     .map(Option::flatten)
@@ -831,9 +887,9 @@ impl Game {
                             })
                             .map(|(index, location)| {
                                 Ok(super::TokenEntryContinuation {
-                                    seat: frame.source.controller,
+                                    seat: token_seat,
                                     token: self.create_token_unit(
-                                        frame.source.controller,
+                                        token_seat,
                                         token,
                                         &frame.source.instance_id,
                                         location,
@@ -907,17 +963,13 @@ impl Game {
                                     &frame, token, count, &placement, outcomes,
                                 )?;
                             }
-                        } else if self.token_may_enter_location(
-                            frame.source.controller,
-                            token,
-                            location,
-                        )? {
+                        } else if self.token_may_enter_location(token_seat, token, location)? {
                             let entries = (0..usize::from(count))
                                 .map(|ordinal| {
                                     Ok(super::TokenEntryContinuation {
-                                        seat: frame.source.controller,
+                                        seat: token_seat,
                                         token: self.create_token_unit(
-                                            frame.source.controller,
+                                            token_seat,
                                             token,
                                             &frame.source.instance_id,
                                             location,
@@ -1358,7 +1410,8 @@ impl Game {
             TokenDestination::Location
             | TokenDestination::ChosenLocation
             | TokenDestination::ChooseSite(_)
-            | TokenDestination::EachSite(_) => None,
+            | TokenDestination::EachSite(_)
+            | TokenDestination::EachAdjacentToSource => None,
         }
     }
 
@@ -1368,7 +1421,9 @@ impl Game {
         destination: TokenDestination,
     ) -> Result<Option<Location>, GameError> {
         let (region, cells) = match destination {
-            TokenDestination::ChooseSite(_) | TokenDestination::EachSite(_) => {
+            TokenDestination::ChooseSite(_)
+            | TokenDestination::EachSite(_)
+            | TokenDestination::EachAdjacentToSource => {
                 return Err(GameError::IllegalAction);
             }
             TokenDestination::Source => self.effect_anchor(&frame.source)?,

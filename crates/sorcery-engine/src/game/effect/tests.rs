@@ -3637,6 +3637,144 @@ mod site_token_proofs {
         }
     }
 
+    fn adjacent_summon(
+        game: &mut Game,
+        seat: Seat,
+        at: &str,
+        region: Region,
+        token: &str,
+        controller: crate::ability::PlayerRef,
+    ) -> Vec<(String, serde_json::Value)> {
+        let mut unit = minion(game, "syn:bonus", seat, "adjacent-source", false);
+        unit.location = cell(seat, at);
+        unit.region = region;
+        let mut effect_source =
+            source_for_unit(&unit, seat, 0, Some(RealmReference::from_card(&unit.card)));
+        effect_source.region = region;
+        effect_source.cells = vec![unit.location];
+        game.position.units = vec![unit];
+        let id = install(
+            game,
+            vec![
+                Effect::SummonToken {
+                    token: token.into(),
+                    count: 1,
+                    destination: TokenDestination::EachAdjacentToSource,
+                    controller,
+                },
+                Effect::Draw {
+                    zone: DeckZone::Spellbook,
+                    count: 1,
+                },
+            ],
+        );
+        let frame = game
+            .effect_frame(id, AbilityEntry::Magic, effect_source, None, None, None)
+            .unwrap();
+        let mut events = Vec::new();
+        game.run_effect_frame(frame, &mut OutcomeLog::Record(&mut events))
+            .unwrap();
+        events
+    }
+
+    #[test]
+    fn adjacent_summon_fills_the_sources_location_and_its_borders_for_the_named_player() {
+        for seat in [Seat::North, Seat::South] {
+            let other = super::super::super::other_seat(seat);
+            let mut game = fixture(seat);
+            let hand = game.position.players[seat_index(seat)].hand_spellbook.len();
+            adjacent_summon(
+                &mut game,
+                seat,
+                "C2",
+                Region::Surface,
+                "syn:plain-token",
+                crate::ability::PlayerRef::Opponent,
+            );
+            assert!(game.position.pending_ability_choice.is_none());
+            // C2 and its borders B2 and D2 have sites and C1 is rubble, all surface locations.
+            // C3 is void, and a diagonal such as B1 is not adjacent.
+            let mut tokens: Vec<_> = game
+                .position
+                .units
+                .iter()
+                .filter(|unit| unit.card.card_id == card_id(&game, "syn:plain-token"))
+                .collect();
+            tokens.sort_by_key(|unit| unit.location.index());
+            let mut expected = ["C2", "B2", "D2", "C1"].map(|at| cell(seat, at));
+            expected.sort_by_key(|cell| cell.index());
+            assert_eq!(
+                tokens.iter().map(|unit| unit.location).collect::<Vec<_>>(),
+                expected
+            );
+            assert!(tokens.iter().all(|unit| unit.controller == other
+                && unit.card.owner == other
+                && unit.region == Region::Surface
+                && unit.summoning_sickness));
+            let ids: std::collections::BTreeSet<_> =
+                tokens.iter().map(|unit| &unit.card.instance_id).collect();
+            assert_eq!(ids.len(), 4);
+            // The program continues for the source's controller.
+            assert_eq!(
+                game.position.players[seat_index(seat)].hand_spellbook.len(),
+                hand + 1
+            );
+            let cloned = game.clone();
+            assert_eq!(cloned.state_hash().unwrap(), game.state_hash().unwrap());
+        }
+    }
+
+    #[test]
+    fn adjacent_summon_stays_in_the_sources_region_and_skips_where_the_token_cannot_enter() {
+        // D2 is the only water site at or bordering D2, so it is the only underwater location.
+        let mut game = fixture(Seat::North);
+        adjacent_summon(
+            &mut game,
+            Seat::North,
+            "D2",
+            Region::Underwater,
+            "syn:power2",
+            crate::ability::PlayerRef::Controller,
+        );
+        let tokens: Vec<_> = game
+            .position
+            .units
+            .iter()
+            .filter(|unit| unit.card.card_id == card_id(&game, "syn:power2"))
+            .collect();
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].location, cell(Seat::North, "D2"));
+        assert_eq!(tokens[0].region, Region::Underwater);
+        assert_eq!(tokens[0].controller, Seat::North);
+        assert_eq!(tokens[0].card.owner, Seat::North);
+
+        // A token that cannot be underwater enters nowhere, and the program still continues.
+        let mut game = fixture(Seat::North);
+        let hand = game.position.players[seat_index(Seat::North)]
+            .hand_spellbook
+            .len();
+        adjacent_summon(
+            &mut game,
+            Seat::North,
+            "D2",
+            Region::Underwater,
+            "syn:plain-token",
+            crate::ability::PlayerRef::Controller,
+        );
+        assert!(
+            game.position
+                .units
+                .iter()
+                .all(|unit| unit.card.card_id != card_id(&game, "syn:plain-token"))
+        );
+        assert_eq!(
+            game.position.players[seat_index(Seat::North)]
+                .hand_spellbook
+                .len(),
+            hand + 1
+        );
+    }
+
     #[test]
     fn non_target_geometry_layers_ward_cohort_identity_and_both_seats() {
         for seat in [Seat::North, Seat::South] {
@@ -3659,6 +3797,7 @@ mod site_token_proofs {
                     token: "syn:plain-token".into(),
                     count: 1,
                     destination: query(true),
+                    controller: crate::ability::PlayerRef::Controller,
                 }],
             );
             let mut f = frame(&game, seat, "north-spell-49");
@@ -3712,6 +3851,7 @@ mod site_token_proofs {
                     token: "syn:plain-token".into(),
                     count: 4,
                     destination: query(false),
+                    controller: crate::ability::PlayerRef::Controller,
                 }],
             );
             let mut f = frame(&game, seat, "north-spell-49");
@@ -3731,6 +3871,7 @@ mod site_token_proofs {
                     token: "syn:plain-token".into(),
                     count: 1,
                     destination: query(false),
+                    controller: crate::ability::PlayerRef::Controller,
                 }],
             );
             let f = frame(&game, seat, "north-spell-49");
@@ -3816,6 +3957,7 @@ mod site_token_proofs {
                     token: "syn:power2".into(),
                     count: 1,
                     destination: query(true),
+                    controller: crate::ability::PlayerRef::Controller,
                 }],
             );
             let f = frame(&game, seat, "north-spell-49");
@@ -4022,6 +4164,7 @@ mod site_token_proofs {
                     token: "syn:plain-token".into(),
                     count: 1,
                     destination: query(true),
+                    controller: crate::ability::PlayerRef::Controller,
                 }],
             );
             let mut f = frame(&game, seat, "north-spell-49");
@@ -4829,6 +4972,7 @@ mod site_token_proofs {
                         token: "syn:power2".into(),
                         count: 1,
                         destination: query(true),
+                        controller: crate::ability::PlayerRef::Controller,
                     }],
                 );
                 let f = frame(&game, seat, "north-spell-49");

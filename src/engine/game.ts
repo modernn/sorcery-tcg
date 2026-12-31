@@ -82,8 +82,10 @@ type EffectProgramRecipients = 'target' | 'chosen' | 'bearer'
   | Readonly<{ bound: number }>;
 type EffectDuration = 'this-turn' | 'until-your-next-turn';
 type SummonTokenEffect = Readonly<{
+  controller?: 'controller' | 'opponent';
   count: number;
-  destination: 'source' | 'chosen' | 'target' | 'location' | 'chosen-location';
+  destination: 'source' | 'chosen' | 'target' | 'location' | 'chosen-location'
+    | 'each-adjacent-to-source';
   op: 'summon-token';
   token: string;
 }>;
