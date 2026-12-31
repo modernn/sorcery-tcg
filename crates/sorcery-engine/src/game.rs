@@ -1879,6 +1879,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         minions_here_gain_voidwalk_until_leaving_void: _,
         ordinary: _,
         ordinary_minion_mana_discount: _,
+        playable_at_realm_corner: _,
         prevents_units_with_power_at_least_from_entering: _,
         ranged_units_here_range_bonus: _,
         sacrifice_to_destroy_nearby_site: _,

@@ -613,7 +613,21 @@ impl Game {
             })
     }
 
-    pub(super) fn legal_site_cells(&self, seat: Seat) -> Vec<Cell> {
+    /// Cells where `seat` may play the site card `site`: the ordinary rule, plus the empty
+    /// corners of the realm when that card allows them, which also holds for a first site.
+    pub(super) fn legal_site_cells(&self, seat: Seat, site: &SiteFacts) -> Vec<Cell> {
+        let mut cells = self.ordinary_site_cells(seat);
+        if site.playable_at_realm_corner {
+            cells.extend(Cell::ALL.into_iter().filter(|cell| {
+                cell.is_realm_corner() && self.position.sites[cell.index()].is_none()
+            }));
+            cells.sort_unstable();
+            cells.dedup();
+        }
+        cells
+    }
+
+    fn ordinary_site_cells(&self, seat: Seat) -> Vec<Cell> {
         let player = &self.position.players[seat_index(seat)];
         let controlled_cells: Vec<_> = self.controlled_site_cells(seat).collect();
         if controlled_cells.is_empty() {
