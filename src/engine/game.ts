@@ -148,7 +148,8 @@ type EffectProgramEffect =
     who: 'controller' | 'opponent' | 'each';
   }>
   | Readonly<{
-    condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>;
+    condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>
+      | Readonly<{ 'target-declared': boolean }>;
     op: 'if';
     then: number;
   }>
@@ -161,6 +162,11 @@ type EffectProgramEffect =
     op: 'projectile';
     optionalDamage?: boolean;
     piercing?: boolean;
+  }>
+  | Readonly<{
+    op: 'strike';
+    recipients: EffectProgramRecipients | 'source';
+    striker: 'source' | 'target' | 'chosen';
   }>
   | Readonly<{
     anchor: 'target' | 'impact' | 'shot-origin';
@@ -1979,6 +1985,7 @@ const EFFECT_FIELDS = {
   'mill': ['count', 'who', 'zone'],
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
   'skip-next-untap': ['recipients'],
+  'strike': ['recipients', 'striker'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
   'untap': ['recipients'],
@@ -2058,6 +2065,11 @@ function validateEffectProgram(
   let hasDirectionChoice = false;
   let hasImpact = false;
   let guardedUntil = 0;
+  let declaredUntil = 0;
+  const asksWhetherDeclared = (candidate.effects as readonly unknown[]).some((effect) => {
+    const condition = (effect as Record<string, unknown> | null)?.condition;
+    return condition !== null && typeof condition === 'object' && 'target-declared' in condition;
+  });
   const validateBindingId = (id: unknown, idPath: string): void => {
     if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id > 255) {
       throw new RangeError(`${idPath} must be an integer from 0 to 255`);
@@ -2125,6 +2137,35 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath} cannot be guarded by a condition`);
     }
     if (value.op === 'if' && typeof value.then === 'number') guardedUntil = index + 1 + value.then;
+    const condition = record(value.condition);
+    if (value.op === 'if' && 'target-declared' in condition) {
+      if (typeof condition['target-declared'] !== 'boolean' || Object.keys(condition).length !== 1) {
+        throw new RangeError(`${effectPath}.condition is unsupported`);
+      }
+      if (candidate.optionalSelection !== true) {
+        throw new RangeError(`${effectPath}.condition target-declared requires optionalSelection`);
+      }
+      if (condition['target-declared']) declaredUntil = guardedUntil;
+    }
+    if (asksWhetherDeclared && index >= declaredUntil
+      && [value.recipients, value.striker, value.destination].includes('target')) {
+      throw new RangeError(`${effectPath} uses a target that may not have been declared`);
+    }
+    if (value.op === 'strike') {
+      if (value.striker !== 'source' && value.striker !== 'target' && value.striker !== 'chosen') {
+        throw new RangeError(`${effectPath}.striker must be source, target or chosen`);
+      }
+      if (value.striker === 'target'
+        && record(candidate.selection).kind !== 'unit') {
+        throw new RangeError(`${effectPath}.striker target requires unit selection`);
+      }
+      if (value.striker === 'chosen'
+        && !effects.slice(0, index).some((earlier) => record(earlier).op === 'choose-unit')) {
+        throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
+      }
+    } else if (value.recipients === 'source') {
+      throw new RangeError(`${effectPath}.recipients source is only for a strike`);
+    }
     if (value.op === 'choose-direction') hasDirectionChoice = true;
     if (value.op === 'projectile') {
       if (!hasDirectionChoice) {
@@ -3461,6 +3502,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       if (card.effectProgram.effects.some((effect) =>
         effect.op === 'projectile' && effect.element !== undefined)) {
         throw new RangeError(`${path}.effectProgram element belongs to a source that is not Magic`);
+      }
+      if (card.effectProgram.effects.some((effect) =>
+        effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source'))) {
+        throw new RangeError(`${path}.effectProgram a strike with the source requires a unit source`);
       }
       if (effectCount !== 0) {
         throw new RangeError(`${path}.effectProgram cannot be mixed with legacy Magic effects`);
