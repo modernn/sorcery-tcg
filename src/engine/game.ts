@@ -2326,6 +2326,12 @@ function validateEffectProgram(
         || typeof (relation as Record<string, unknown>).measured !== 'number')) {
       throw new RangeError(`${path}.selection.relation is unsupported`);
     }
+    if (relation !== null && typeof relation === 'object') {
+      const { measured } = relation as { measured: number };
+      if (Object.keys(relation).length !== 1 || !Number.isInteger(measured) || measured < 1 || measured > 255) {
+        throw new RangeError(`${path}.selection.relation must measure 1-255`);
+      }
+    }
   }
   const boundQueries = new Map<unknown, unknown>();
   let mayHaveKilledSource = false;
@@ -3203,11 +3209,6 @@ function validateSiteGenesisProgram(
   }
   if (program.optionalSelection === true) {
     throw new RangeError(`${path}.optionalSelection is unsupported for site Genesis programs`);
-  }
-  const { relation } = program.selection;
-  if (typeof relation === 'object' && (Object.keys(relation).length !== 1
-    || !Number.isInteger(relation.measured) || relation.measured < 1 || relation.measured > 255)) {
-    throw new RangeError(`${path}.selection.relation must measure 1-255`);
   }
   if (program.effects.length < 1 || program.effects.length > 64) {
     throw new RangeError(`${path}.effects must contain 1-64 operations`);
