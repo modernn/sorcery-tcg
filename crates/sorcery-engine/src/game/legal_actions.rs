@@ -730,6 +730,10 @@ impl Game {
             .pending_combat
             .as_ref()
             .ok_or(GameError::IllegalAction)?;
+        // Its own step may have disabled the attacker, as when a Waterbound minion lands.
+        if !self.combatant_can_strike(pending.attacker_kind, &pending.attacker_instance_id) {
+            return Ok(Vec::new());
+        }
         let attacker_airborne = self.combatant_airborne(
             pending.attacker_kind,
             pending.attacking_seat,
