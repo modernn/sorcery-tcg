@@ -28,6 +28,7 @@ fn cards(north: &[&str; 3], south: &Value) -> Value {
         "own":minion(&json!({"ward":true})),
         "plain":south,
         "digger":minion(&json!({"spellcaster":true,"burrowing":true})),
+        "drifter":minion(&json!({"spellcaster":true,"voidwalk":true})),
         "drown":magic("destroyMinionsAtWaterSiteWithinTwoSteps", &json!(true)),
         "raider":minion(&json!({"charge":true})),
         "return-minion":magic("returnTargetMinionToOwnerHand", &json!(true)),
@@ -270,8 +271,147 @@ fn a_ward_takes_an_undefended_strike_on_its_site() {
         }
         position(&receipt, "undefended-site-struck");
         assert_eq!(types(&receipt).contains(&"ward-broken"), warded);
-        assert_eq!(types(&receipt).contains(&"avatar-life-lost"), !warded);
+        assert_eq!(
+            state(&session)["players"]["south"]["avatar"]["life"],
+            if warded { 20 } else { 19 }
+        );
         assert_ne!(site_at(&session, "C1")["warded"], true);
         checkpoint(&mut session);
     }
+}
+
+#[test]
+fn a_caster_in_the_void_may_ward_a_nearby_site() {
+    let mut session = started(&["drifter", "ward", "own"], &minion(&json!({})));
+    let drifter = summon_at(&mut session, "drifter", "C4");
+    south_turn(&mut session, |_| ());
+    act(&mut session, |d| {
+        d["kind"] == "move-and-attack"
+            && d["unitInstanceId"] == drifter
+            && d["to"]["region"] == "void"
+    });
+    if state(&session)["phase"] == "attack" {
+        act(&mut session, |d| d["kind"] == "decline-attack");
+    }
+    assert_eq!(unit(&session, &drifter).unwrap()["region"], "void");
+    let site = site_at(&session, "C4");
+    act(&mut session, |d| {
+        d["kind"] == "cast-magic"
+            && d["cardId"] == "ward"
+            && d["casterInstanceId"] == drifter
+            && d["targetSiteInstanceId"] == site["instanceId"]
+    });
+    assert_eq!(site_at(&session, "C4")["warded"], true);
+    checkpoint(&mut session);
+}
+
+#[test]
+fn stealth_does_not_hide_an_enemy_minion_from_an_untargeted_ward() {
+    let mut session = started(
+        &["ward", "tap-target", "own"],
+        &minion(&json!({"stealth":true})),
+    );
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    act(&mut session, |d| {
+        d["kind"] == "play-site" && d["cell"] == "C1"
+    });
+    let hidden = summon_at(&mut session, "plain", "C4");
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    assert!(!session.legal_actions().unwrap().iter().any(|action| {
+        action.descriptor["cardId"] == "tap-target"
+            && action.descriptor["target"]["instanceId"] == hidden
+    }));
+    cast_at_minion(&mut session, "ward", &hidden);
+    let warded = unit(&session, &hidden).unwrap();
+    assert_eq!(warded["warded"], true);
+    assert_eq!(warded["stealthed"], true);
+    checkpoint(&mut session);
+}
+
+#[test]
+fn drowning_passes_the_casters_own_site_ward_but_spends_the_minions() {
+    let mut session = started(&["drown", "ward", "own"], &minion(&json!({})));
+    let own = summon_at(&mut session, "own", "C4");
+    let site = site_at(&session, "C4");
+    cast_at_site(&mut session, "ward", &site);
+    let (_, receipt) = act(&mut session, |d| {
+        d["kind"] == "cast-magic" && d["cardId"] == "drown" && d["targetLocation"]["cell"] == "C4"
+    });
+    // Any destruction spends a minion's own Ward, whoever causes it.
+    let broken: Vec<_> = receipt
+        .events
+        .iter()
+        .filter(|event| event.event_type == "ward-broken")
+        .map(|event| event.payload["instanceId"].clone())
+        .collect();
+    assert_eq!(broken, std::slice::from_ref(&own));
+    assert_eq!(unit(&session, &own).unwrap()["warded"], false);
+    assert_eq!(site_at(&session, "C4")["warded"], true);
+    checkpoint(&mut session);
+}
+
+/// North wards its site and may defend it; south attacks it with `attacker`.
+fn attack_on_a_warded_site(attacker: &Value, defended: bool) -> (Session, Receipt, Value) {
+    let mut session = started(&["ward", "own", "tap-target"], attacker);
+    let own = summon_at(&mut session, "own", "C4");
+    let site = site_at(&session, "C4");
+    cast_at_site(&mut session, "ward", &site);
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    act(&mut session, |d| {
+        d["kind"] == "play-site" && d["cell"] == "C1"
+    });
+    let attacker_id = summon_at(&mut session, "plain", "C4");
+    act(&mut session, |d| {
+        d["kind"] == "move-and-attack"
+            && d["unitInstanceId"] == attacker_id
+            && d["to"]["cell"] == "C4"
+    });
+    let (_, mut receipt) = act(&mut session, |d| {
+        d["target"]["instanceId"] == site["instanceId"]
+    });
+    if defended {
+        act(&mut session, |d| {
+            d["kind"] == "defend" && d["unitInstanceId"] == own
+        });
+    }
+    if state(&session)["phase"] == "defend" {
+        receipt = act(&mut session, |d| d["kind"] == "close-defend").1;
+    }
+    checkpoint(&mut session);
+    (session, receipt, attacker_id)
+}
+
+#[test]
+fn only_a_strike_that_would_damage_the_site_uses_up_its_ward() {
+    for (attack, breaks) in [(0, false), (2, true)] {
+        let (session, receipt, attacker) = attack_on_a_warded_site(
+            &minion(&json!({"attack":attack,"charge":true,"stealth":true})),
+            false,
+        );
+        position(&receipt, "undefended-site-struck");
+        assert_eq!(types(&receipt).contains(&"ward-broken"), breaks);
+        assert_eq!(site_at(&session, "C4")["warded"] == true, !breaks);
+        // Attacking ends Stealth either way, and no life is lost.
+        assert_eq!(unit(&session, &attacker).unwrap()["stealthed"], false);
+        assert_eq!(state(&session)["players"]["north"]["avatar"]["life"], 20);
+    }
+}
+
+#[test]
+fn a_defended_attack_leaves_the_sites_ward() {
+    let (session, receipt, _) =
+        attack_on_a_warded_site(&minion(&json!({"attack":2,"charge":true})), true);
+    position(&receipt, "fight-started");
+    assert!(!types(&receipt).contains(&"undefended-site-struck"));
+    assert_eq!(site_at(&session, "C4")["warded"], true);
+    assert_eq!(state(&session)["players"]["north"]["avatar"]["life"], 20);
 }

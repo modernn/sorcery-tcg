@@ -530,26 +530,18 @@ impl Game {
         region: Region,
         incoming_site: Option<(Cell, &SiteFacts)>,
     ) -> u16 {
-        let mut bonus = 0_u16;
-        for source in &self.position.units {
-            if source.controller != seat || self.minion_abilities_lost(source) {
-                continue;
-            }
-            let CardFacts::Minion(source_facts) =
-                &self.rules.cards[usize::from(source.card.card_id.0)].facts
-            else {
-                return u16::MAX;
-            };
-            if source_facts.other_nearby_allies_power_bonus
-                && source.region == region
-                && Self::footprints_nearby(Self::unit_occupied_cells(source), cells)
-            {
-                bonus = bonus.saturating_add(1);
-            }
-            if facts.mortal && source_facts.other_controlled_mortals_power_bonus {
-                bonus = bonus.saturating_add(1);
-            }
-        }
+        // An unanswerable continuous effect bars the entry rather than understating power.
+        let mut bonus = self
+            .static_power_bonus(super::statics::StaticSubject {
+                instance_id: None,
+                kind: super::UnitKind::Minion,
+                controller: seat,
+                region,
+                cells,
+                minion: Some(facts),
+                incoming_site: incoming_site.map(|(cell, _)| cell),
+            })
+            .unwrap_or(u16::MAX);
         if region == Region::Surface
             && facts.gains_power_ranged_and_spellcaster_atop_tower
             && !continuous::EffectiveView::new(self).silenced_cells(
@@ -1354,7 +1346,11 @@ impl Game {
         self.minion_has_keyword(
             unit,
             facts.charge,
-            unit.temporary_modifiers.has(TemporaryModifierKind::Charge),
+            unit.temporary_modifiers.has(TemporaryModifierKind::Charge)
+                // Manifest validation rules out an unanswerable recipient query.
+                || self
+                    .static_grants_keyword(unit, crate::ability::StaticKeyword::Charge)
+                    .unwrap_or(false),
         )
     }
 

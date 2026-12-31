@@ -1724,7 +1724,8 @@ impl Game {
             self.mark_unit_interaction(attacker_kind, attacking_seat, &attacker_id)?;
 
         // Ward takes the whole strike: the site is not damaged and its controller loses no life.
-        let warded = self.consume_site_ward(cell, &site_instance_id, outcomes)?;
+        // A strike for nothing leaves it no damage to stop, and attacking is not targeting.
+        let warded = attack > 0 && self.consume_site_ward(cell, &site_instance_id, outcomes)?;
         let attack = if warded { 0 } else { attack };
         let avatar = &mut self.position.players[seat_index(target_seat)].avatar;
         let old_life = avatar.life;

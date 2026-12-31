@@ -1022,6 +1022,284 @@ impl ArtifactTokenPlacement {
     }
 }
 
+/// The continuous effects of one card, in card data. Unlike an [`AbilityProgram`] nothing
+/// here resolves: each effect is read whenever the engine computes the value it changes,
+/// for as long as its source is in the realm with its abilities.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StaticProgram {
+    /// The effects, which apply independently and in any order.
+    pub effects: Box<[StaticEffect]>,
+    /// What must hold, each time a value is read, for any of the effects to apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<StaticCondition>,
+}
+
+/// A fact about the source that switches its continuous effects on.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticCondition {
+    /// The source currently holds a Ward mark.
+    SourceHasWard,
+}
+
+/// A keyword a continuous effect can give.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticKeyword {
+    /// Airborne.
+    Airborne,
+    /// Charge.
+    Charge,
+    /// Lethal.
+    Lethal,
+}
+
+/// What a counted continuous amount counts, afresh each time it is read.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum StaticCount {
+    /// Distinct units matching a query relative to the source.
+    Count {
+        /// The units to count.
+        count: UnitCohort,
+    },
+    /// Site cards matching a query; Rubble is not a site.
+    Sites {
+        /// The sites to count.
+        sites: SiteDestinationQuery,
+    },
+    /// Cards in the cemetery of the source's controller.
+    Cemetery {
+        /// Which of those cards to count.
+        cemetery: CemeteryQuery,
+    },
+}
+
+/// A filter over the cards in one cemetery. With no filter every card counts.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CemeteryQuery {
+    /// Count only minion cards with this subtype.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<SubtypeName>,
+    /// Count only copies of the card with this id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_id: Option<Box<str>>,
+}
+
+/// One continuous effect.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum StaticEffect {
+    /// Each matching unit has this much more power, once or for each thing counted.
+    ModPower {
+        /// The units affected, relative to the source.
+        recipients: StaticRecipients,
+        /// The power added, or added per counted thing.
+        amount: u8,
+        /// What multiplies `amount`, counted afresh each time the power is read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per: Option<StaticCount>,
+    },
+    /// Each matching minion has this keyword as a granted ability.
+    GrantKeyword {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// The keyword given.
+        keyword: StaticKeyword,
+    },
+}
+
+/// Who a continuous effect applies to.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StaticRecipients {
+    /// The source itself, written `"self"`.
+    Source(StaticSelf),
+    /// The units matching a query relative to the source.
+    Query(UnitCohort),
+}
+
+/// The spelling of [`StaticRecipients::Source`]: exactly the string `"self"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct StaticSelf;
+
+impl TryFrom<String> for StaticSelf {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "self" {
+            Ok(Self)
+        } else {
+            Err("recipients must be \"self\" or a unit query".to_owned())
+        }
+    }
+}
+
+impl From<StaticSelf> for String {
+    fn from(_: StaticSelf) -> Self {
+        "self".to_owned()
+    }
+}
+
+impl StaticProgram {
+    /// Reads a program from card data, admitting exactly one spelling of each shape:
+    /// objects are never written as arrays, and a word is never written as an object.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first shape or validation error.
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+        fn strict(value: &serde_json::Value, key: Option<&str>) -> Result<(), String> {
+            match value {
+                serde_json::Value::Array(items) if key == Some("effects") => {
+                    items.iter().try_for_each(|item| match item {
+                        serde_json::Value::Object(_) => strict(item, None),
+                        _ => Err("each effect must be an object".to_owned()),
+                    })
+                }
+                serde_json::Value::Array(_) => {
+                    Err("arrays are only admitted for effects".to_owned())
+                }
+                serde_json::Value::Object(fields) => {
+                    fields.iter().try_for_each(|(name, field)| match field {
+                        // Optional fields may be null; a null never names a variant.
+                        serde_json::Value::Null
+                            if !matches!(
+                                name.as_str(),
+                                "cardId"
+                                    | "condition"
+                                    | "kind"
+                                    | "orSubtype"
+                                    | "per"
+                                    | "region"
+                                    | "relation"
+                                    | "subtype"
+                            ) =>
+                        {
+                            Err(format!("{name} cannot be null"))
+                        }
+                        _ => strict(field, Some(name)),
+                    })
+                }
+                _ => Ok(()),
+            }
+        }
+        if !value.is_object() {
+            return Err("must be an object".to_owned());
+        }
+        strict(value, None)?;
+        let program: Self =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        program.validate()?;
+        Ok(program)
+    }
+
+    /// Whether any query in the program filters by subtype.
+    #[must_use]
+    pub fn reads_subtypes(&self) -> bool {
+        let cohort = |recipients: &StaticRecipients| matches!(recipients, StaticRecipients::Query(cohort) if cohort.subtype.is_some());
+        self.effects.iter().any(|effect| match effect {
+            StaticEffect::ModPower {
+                recipients, per, ..
+            } => {
+                cohort(recipients)
+                    || match per {
+                        Some(StaticCount::Count { count }) => count.subtype.is_some(),
+                        // With a card id only that card is asked for its subtypes.
+                        Some(StaticCount::Cemetery { cemetery }) => {
+                            cemetery.subtype.is_some() && cemetery.card_id.is_none()
+                        }
+                        Some(StaticCount::Sites { .. }) | None => false,
+                    }
+            }
+            StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
+        })
+    }
+
+    /// The card ids whose cemetery copies the program counts only when they print a subtype.
+    pub fn cemetery_subtyped_card_ids(&self) -> impl Iterator<Item = &str> {
+        self.effects.iter().filter_map(|effect| match effect {
+            StaticEffect::ModPower {
+                per: Some(StaticCount::Cemetery { cemetery }),
+                ..
+            } if cemetery.subtype.is_some() => cemetery.card_id.as_deref(),
+            _ => None,
+        })
+    }
+
+    /// Checks the bounds and the selector shapes a continuous effect can evaluate.
+    ///
+    /// # Errors
+    /// Returns the first violated rule.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.effects.is_empty() || self.effects.len() > 8 {
+            return Err("effects must contain 1-8 continuous effects".to_owned());
+        }
+        for (index, effect) in self.effects.iter().enumerate() {
+            let path = format!("effects[{index}]");
+            match effect {
+                StaticEffect::ModPower {
+                    recipients,
+                    amount,
+                    per,
+                } => {
+                    if *amount == 0 || *amount > 100 {
+                        return Err(format!("{path}.amount must be 1-100"));
+                    }
+                    if let StaticRecipients::Query(cohort) = recipients {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                    }
+                    match per {
+                        Some(StaticCount::Count { count }) => validate_static_cohort(count)
+                            .map_err(|error| format!("{path}.per.count {error}"))?,
+                        Some(StaticCount::Cemetery { cemetery })
+                            if cemetery.card_id.as_deref().is_some_and(str::is_empty) =>
+                        {
+                            return Err(format!("{path}.per.cemetery.cardId is empty"));
+                        }
+                        // Every site area can be read at any time from a realm source.
+                        None | Some(StaticCount::Sites { .. } | StaticCount::Cemetery { .. }) => {}
+                    }
+                }
+                StaticEffect::GrantKeyword { recipients, .. } => {
+                    if let StaticRecipients::Query(cohort) = recipients {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                        if cohort.kind != Some(UnitKind::Minion) {
+                            return Err(format!("{path}.recipients must be kind minion"));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A continuous effect has no declared location and measures only "nearby": the source's
+/// own region and footprint, or the whole realm.
+fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
+    match (cohort.area, cohort.relation) {
+        (UnitArea::Source, Some(SpatialRelation::Nearby)) | (UnitArea::Realm { .. }, None) => {}
+        (UnitArea::Source, _) => return Err("near the source must use relation nearby".to_owned()),
+        (UnitArea::Realm { .. }, Some(_)) => {
+            return Err("across the realm cannot use a relation".to_owned());
+        }
+        (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
+    }
+    if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
+        return Err("orSubtype requires subtype".to_owned());
+    }
+    if cohort.subtype.is_some() && cohort.kind != Some(UnitKind::Minion) {
+        return Err("subtype requires kind minion".to_owned());
+    }
+    Ok(())
+}
+
 /// One executable operation in an ordered ability program.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
@@ -1326,6 +1604,44 @@ mod tests {
         ] {
             assert!(
                 serde_json::from_str::<AbilityProgram>(unparsed).is_err(),
+                "{unparsed}"
+            );
+        }
+    }
+
+    #[test]
+    fn static_programs_admit_only_selectors_a_continuous_effect_can_read() {
+        for valid in [
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source","relation":"nearby","controller":"allied","excludeSource":true}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":2,"recipients":{"area":{"realm":{"region":null}},"kind":"minion","subtype":"Beast","orSubtype":"Undead"}}]}"#,
+        ] {
+            serde_json::from_str::<StaticProgram>(valid)
+                .expect(valid)
+                .validate()
+                .expect(valid);
+        }
+        for invalid in [
+            r#"{"effects":[]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":0,"recipients":{"area":{"realm":{}}}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":101,"recipients":{"area":{"realm":{}}}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source","relation":"adjacent"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"location"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"relation":"nearby"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"subtype":"Beast"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"kind":"minion","orSubtype":"Beast"}}]}"#,
+        ] {
+            let program = serde_json::from_str::<StaticProgram>(invalid).expect(invalid);
+            assert!(program.validate().is_err(), "{invalid}");
+        }
+        for unparsed in [
+            r#"{"effects":[{"op":"draw-card"}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":"target"}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}}},"duration":"this-turn"}]}"#,
+            r#"{"effects":[],"selection":null}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<StaticProgram>(unparsed).is_err(),
                 "{unparsed}"
             );
         }
