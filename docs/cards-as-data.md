@@ -251,6 +251,9 @@ settled: before the next step, before an attack or defence opens, and before the
 a program that moved it. A walk that owes one waits in the movement phase. If something else then
 moves the unit, the rest of the walk is lost and it attacks from where it stands.
 
+A minion with a Genesis of its own can't carry one yet, because the two triggers could not be told
+apart when ordered. Deathrites of the same step resolve first.
+
 The game stops as unsupported where no moment or rule exists yet: a strike that directly follows
 the move, a corner on the way of a two-step spell, a site that carries the unit into a corner, two
 corners at once, and a corner entered again after the minion had no abilities there or had left the

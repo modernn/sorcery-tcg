@@ -1183,9 +1183,9 @@ impl Game {
                     json!({
                         "from": from,
                         "instanceId": pending.source_instance_id,
-                        "path": pending.path,
+                        "path": walked,
                         "seat": pending.seat,
-                        "steps": pending.path.len() - 1,
+                        "steps": walked.len() - 1,
                         "to": to,
                     })
                 });

@@ -7,8 +7,8 @@
 use super::effect::{EffectFrame, RealmReference};
 use super::triggers::GenesisTrigger;
 use super::{
-    AbilityEntry, CardFacts, Cell, Game, GameError, IdentityHash, OutcomeLog, UnitTarget, Value,
-    json,
+    AbilityEntry, CardFacts, Cell, Game, GameError, IdentityHash, Location, OutcomeLog, UnitTarget,
+    Value, json,
 };
 
 /// One corner a minion has entered.
@@ -128,11 +128,12 @@ impl Game {
     }
 
     /// A move of several steps that is stored without its way cannot say which corner it passed.
+    /// One that also fits in a single step counts as that step.
     pub(super) fn refuse_unseen_entry(
         &self,
         target: &UnitTarget,
-        from: Cell,
-        to: Cell,
+        from: Location,
+        to: Location,
     ) -> Result<(), GameError> {
         let UnitTarget::Minion { instance_id, .. } = target else {
             return Ok(());
@@ -145,14 +146,34 @@ impl Game {
         else {
             return Ok(());
         };
-        let next = |cell: Cell| cell.bordering(true).chain(cell.diagonals(true));
-        let passes = next(from).any(|middle| {
-            middle.is_realm_corner() && middle != to && next(middle).any(|cell| cell == to)
+        if !self.watches_corners(unit.card.card_id) || from == to {
+            return Ok(());
+        }
+        let steps = self.card_effect_step_destinations(target, from)?;
+        if steps.contains(&to) {
+            return Ok(());
+        }
+        let reference = RealmReference::from_card(&unit.card);
+        let used = |cell: Cell| {
+            self.position
+                .place_entries
+                .iter()
+                .any(|entry| entry.triggered && entry.unit == reference && entry.cell == cell)
+        };
+        // A step reaches the same squares in both directions, except for one-way walkers, whose
+        // corners are refused a little too often.
+        let passes = steps.iter().any(|middle| {
+            middle.cell.is_realm_corner()
+                && middle.cell != from.cell
+                && middle.cell != to.cell
+                && !used(middle.cell)
+                && middle
+                    .cell
+                    .bordering(true)
+                    .chain(middle.cell.diagonals(true))
+                    .any(|cell| cell == to.cell)
         });
-        if self.watches_corners(unit.card.card_id)
-            && (passes || unit.occupied_cells.is_some())
-            && from != to
-        {
+        if passes || unit.occupied_cells.is_some() {
             return Err(unresolved("a corner on an unrecorded way"));
         }
         Ok(())
@@ -189,8 +210,12 @@ impl Game {
             || self.position.pending_ability_choice.is_some()
     }
 
-    /// Whether a program lets entry triggers go before its next operation.
+    /// Whether a program lets entry triggers go before its next operation. Equipment is part of
+    /// arriving, and a Deathrite finishes with its whole death chain first.
     pub(super) fn entries_wait_for(&self, frame: &EffectFrame) -> bool {
-        !self.position.waiting_entries.is_empty() && frame.entry != AbilityEntry::Entry
+        !self.position.waiting_entries.is_empty()
+            && frame.entry != AbilityEntry::Entry
+            && !self.owns_resolving_deathrite(frame)
+            && !self.owns_resolving_deathrite(frame)
     }
 }

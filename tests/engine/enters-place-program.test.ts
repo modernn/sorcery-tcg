@@ -21,5 +21,8 @@ test('other entry abilities are refused', () => {
     { who: 'minion' }, { who: undefined }, { place: 'affected-water-site' }, { limit: 'every-time' },
     { once: true }, { program: undefined }, { program: { effects: [] } },
     { program: { effects: [{ op: 'heal', amount: 1 }] } },
+    { program: { effects: Array(65).fill({ op: 'draw-card' }) } },
+    ...[{ count: 0 }, { count: 33 }, { count: 1.5 }, { count: undefined }, { zone: 'x' }].map((change) => (
+      { program: { effects: [{ op: 'draw', zone: 'atlas', count: 1, ...change }] } })),
   ]) assert.throws(() => validate({ ...ability, ...change }), RangeError, JSON.stringify(change));
 });

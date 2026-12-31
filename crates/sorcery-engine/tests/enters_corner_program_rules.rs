@@ -9,6 +9,8 @@ use common::{
     summon, unit, with,
 };
 use serde_json::{Value, json};
+use sorcery_engine::checkpoint::{create_game_checkpoint, resume_game_checkpoint};
+use sorcery_engine::contract::ActionRequest;
 use sorcery_engine::game::Game;
 use sorcery_engine::session::Session;
 
@@ -185,6 +187,85 @@ fn a_defender_that_enters_a_corner_triggers_before_it_joins() {
 }
 
 #[test]
+fn a_deathrite_from_the_same_step_resolves_first() {
+    let zap = spell(
+        "magic",
+        &json!({"effectProgram":{
+            "selection":{"kind":"unit","relation":"anywhere","unitKind":"minion"},
+            "effects":[{"op":"damage","recipients":"target","amount":1}]}}),
+    );
+    // The walker's nearby bonus keeps the damaged ally alive until it walks away.
+    let aid = json!({"staticProgram":{"effects":[{"op":"mod-power","amount":1,"recipients":{
+        "area":"source","relation":"nearby","controller":"allied","kind":"minion",
+        "excludeSource":true}}]}});
+    for deathrite in [
+        json!({"deathriteProgram":{"effects":[{"op":"draw","zone":"spellbook","count":1}]}}),
+        json!({"deathriteDamageEachUnitHere":1}),
+    ] {
+        let cards = json!({"walker":walker(&aid), "zap":zap,
+            "frail":minion(&with(json!({"defense":1}), &deathrite))});
+        let spells = ["walker", "walker", "frail", "zap", "plain"];
+        scenario(&cards, &["land"; 10], &spells, |session| {
+            row(session)?;
+            let walker = summon(session, "walker", "B4", None)?;
+            let frail = summon(session, "frail", "C4", None)?;
+            act(session, |d| {
+                d["kind"] == "cast-magic"
+                    && d["cardId"] == "zap"
+                    && d["target"]["instanceId"] == frail
+            })?;
+            unit(session, &frail)?;
+            let before = hand(session, "north");
+            let events = walk(session, &walker, &["B4", "A4"])?;
+            assert!(event(&events, "minion-died").is_some());
+            let drawn = usize::from(deathrite.get("deathriteProgram").is_some());
+            assert_eq!(hand(session, "north"), before + drawn);
+            assert_eq!(state(session)["phase"], "ability-choice");
+            checkpoint(session);
+            may(session, false)?;
+            go_on(session)?;
+            assert_eq!(state(session)["phase"], "attack");
+            checkpoint(session);
+            Some(())
+        });
+    }
+}
+
+#[test]
+fn a_two_step_spell_stops_only_when_a_corner_may_have_been_passed() {
+    let cards = json!({"walker":walker(&json!({})),
+        "march":spell("magic", &json!({"allyTakesUpToTwoSteps":true}))});
+    let spells = ["walker", "walker", "march", "march", "plain"];
+    scenario(&cards, &["land"; 10], &spells, |session| {
+        row(session)?;
+        play_site(session, "land", "A3")?;
+        let walker = summon(session, "walker", "B4", None)?;
+        let saved = create_game_checkpoint(session).unwrap();
+        let mut results = std::collections::BTreeMap::new();
+        for action in session.legal_actions().unwrap() {
+            let d = &action.descriptor;
+            if d["cardId"] != "march" || d["ally"]["instanceId"] != walker {
+                continue;
+            }
+            let to = d["allyDestination"]["cell"].as_str().unwrap().to_owned();
+            let mut copy = resume_game_checkpoint(&saved).unwrap();
+            let result = copy.step(ActionRequest {
+                action_id: action.action_id.to_string(),
+                seat: action.seat,
+                state_version: action.state_version,
+            });
+            results.insert(to, result.is_ok());
+        }
+        if results.is_empty() {
+            return None;
+        }
+        assert!(results["A4"] && results["C4"], "one step: {results:?}");
+        assert!(!results["A3"], "through A4: {results:?}");
+        Some(())
+    });
+}
+
+#[test]
 fn a_silenced_minion_does_not_trigger() {
     let cards = json!({"walker":walker(&json!({})), "tow":tow(),
         "hush":spell("magic", &json!({"silenceAndTapNearbyMinionThenMayDrawSpell":true}))});
@@ -258,6 +339,10 @@ fn an_entry_ability_loads_only_as_worked_out() {
         ("limit", json!({"first-per-place":null})),
         ("program", json!({"effects":[{"op":"heal","amount":1}]})),
         ("program", json!({"effects":[]})),
+        (
+            "program",
+            json!({"effects":[{"op":"draw","zone":"atlas","count":33}]}),
+        ),
         ("once", json!(true)),
     ] {
         let mut card = walker(&json!({}));
@@ -268,6 +353,8 @@ fn an_entry_ability_loads_only_as_worked_out() {
             "{field} {value}: {error}"
         );
     }
+    let error = load(walker(&json!({"genesisDrawSpells":1}))).unwrap_err();
+    assert!(error.contains("Genesis"), "{error}");
     for field in ["who", "place", "limit", "program"] {
         let mut card = walker(&json!({}));
         card["atEntersPlaceProgram"]
