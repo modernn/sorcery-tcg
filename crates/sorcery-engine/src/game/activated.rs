@@ -255,7 +255,6 @@ impl Game {
                 "sourceInstanceId": source_instance_id,
             })
         });
-        self.record_unit_interaction(UnitKind::Minion, seat, source_instance_id, outcomes)?;
         let frame = self.effect_frame(
             card_id,
             AbilityEntry::Activated,
@@ -844,7 +843,7 @@ impl Game {
                 .discard_spell_to_damage_random_other_unit_here
                 .ok_or(GameError::IllegalAction)?,
         );
-        if self.minion_is_disabled(source) {
+        if self.minion_abilities_lost(source) {
             return Err(GameError::IllegalAction);
         }
         let source_location = Location {
