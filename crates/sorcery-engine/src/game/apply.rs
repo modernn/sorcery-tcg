@@ -353,6 +353,15 @@ impl Game {
                 spellbook_order,
             } => self.apply_mulligan_action(action.seat, atlas_order, spellbook_order, outcomes),
             ActionDescriptor::PlaySite { .. } => self.apply_play_site_action(action, outcomes),
+            ActionDescriptor::ChooseArtifactEntry {
+                artifact_instance_id,
+                cell,
+            } => self.apply_choose_artifact_entry_action(
+                action.seat,
+                artifact_instance_id,
+                *cell,
+                outcomes,
+            ),
             ActionDescriptor::DeclineFilteredSitePlay => {
                 self.apply_decline_filtered_site_play(action, outcomes)
             }

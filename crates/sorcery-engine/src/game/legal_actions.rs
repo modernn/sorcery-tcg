@@ -30,6 +30,7 @@ impl Game {
             Phase::DiscardCard => self.append_discard_card_actions(&mut actions)?,
             Phase::Draw => self.append_draw_actions(&mut actions)?,
             Phase::EndTurnAura => self.append_end_turn_aura_actions(&mut actions)?,
+            Phase::ArtifactEntry => self.append_artifact_entry_actions(&mut actions)?,
             Phase::FilteredSitePlay => self.append_filtered_site_play_actions(&mut actions)?,
             Phase::Genesis => self.append_genesis_actions(&mut actions)?,
             Phase::Intercept => self.append_intercept_actions(&mut actions)?,
@@ -2822,6 +2823,13 @@ impl Game {
                     cell,
                     mana_cost,
                 };
+                if facts.cast_entry.is_some() {
+                    // The opponent picks the site afterwards; without one it cannot be cast.
+                    if self.artifact_entry_cells(seat).next().is_some() {
+                        descriptors.push(conjure(None, None, None));
+                    }
+                    continue;
+                }
                 descriptors.extend(cells.iter().map(|cell| conjure(None, None, Some(*cell))));
                 if facts.cannot_be_carried {
                     continue;

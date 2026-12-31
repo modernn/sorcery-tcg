@@ -214,6 +214,8 @@ type ConjureTokenEffect = Readonly<{
   placement?: 'loose' | 'carried';
   token: string;
 }>;
+/** When cast, it enters loose underwater at a water site its caster controls; the opponent picks. */
+type ArtifactCastEntry = Readonly<{ chosenBy: 'opponent'; region: 'underwater'; site: 'controlled-water' }>;
 type EffectProgramModifier =
   | 'airborne' | 'cannot-be-disabled' | 'cannot-be-intercepted' | 'takes-no-damage' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
   | 'movement' | 'power' | 'ranged' | 'silence';
@@ -536,6 +538,7 @@ export type GameCardDefinition =
     bearerSpellcasterElements: readonly GameElement[];
     cardType: 'artifact';
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     grantsBearerLethal?: never;
     grantsBearerPower?: never;
     manaCost: number | null;
@@ -557,6 +560,7 @@ export type GameCardDefinition =
     bearerUnitStrike: BearerUnitStrike;
     cardType: 'artifact';
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     grantsBearerLethal?: never;
     grantsBearerPower?: never;
     manaCost: number | null;
@@ -578,6 +582,7 @@ export type GameCardDefinition =
     bearerPowerBonus: number;
     bearerUnitStrike?: BearerUnitStrike;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     grantsBearerLethal?: never;
@@ -600,6 +605,7 @@ export type GameCardDefinition =
     bearerControllerChoosesExtraRandomOutcome?: never;
     bearerUnitStrike?: BearerUnitStrike;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     grantsBearerLethal?: never;
@@ -633,6 +639,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -654,6 +661,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -696,6 +704,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -717,6 +726,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -738,6 +748,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -759,6 +770,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -780,6 +792,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -801,6 +814,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome: true;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -822,6 +836,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -843,6 +858,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -864,6 +880,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn: number;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -885,6 +902,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -1623,7 +1641,7 @@ type PendingDeathriteBatch = Readonly<{
   stage: 'active-order' | 'non-active-order' | 'resolve';
 }>;
 
-type GamePhase = 'allocate' | 'attack' | 'cemetery-summon' | 'chain-magic' | 'damage-order' | 'trigger-order' | 'ability-choice' | 'defend' | 'discard-card' | 'draw' | 'end-turn-aura' | 'filtered-site-play' | 'genesis' | 'intercept' | 'main' | 'movement' | 'mulligan' | 'random-choice' | 'ranged-step' | 'route' | 'start-turn' | 'terminal';
+type GamePhase = 'allocate' | 'artifact-entry' | 'attack' | 'cemetery-summon' | 'chain-magic' | 'damage-order' | 'trigger-order' | 'ability-choice' | 'defend' | 'discard-card' | 'draw' | 'end-turn-aura' | 'filtered-site-play' | 'genesis' | 'intercept' | 'main' | 'movement' | 'mulligan' | 'random-choice' | 'ranged-step' | 'route' | 'start-turn' | 'terminal';
 
 type LeapAttackContinuation = Readonly<{
   ally: GameUnitRef;
@@ -1815,6 +1833,7 @@ export type GameState = Readonly<{
   pendingDamageOrder?: PendingDamageOrder | null;
   pendingDeathrites?: PendingDeathrites | null;
   pendingDiscardCards?: PendingDiscardCards;
+  pendingArtifactEntry?: Readonly<{ cast: GameActionDescriptor; seat: GameSeat }>;
   pendingFilteredSitePlay?: PendingFilteredSitePlay;
   unresolvedCasters?: readonly Readonly<{ instanceId: StateHash; realmEntry: number }>[];
   pendingEndTurnAura?: PendingEndTurnAura | null;
@@ -2207,6 +2226,11 @@ type GameActionDescriptor =
     zone: DeckZone;
   }>
   | Readonly<{
+    artifactInstanceId: StateHash;
+    cell: RealmCell;
+    kind: 'choose-artifact-entry';
+  }>
+  | Readonly<{
     kind: 'decline-filtered-site-play';
   }>
   | Readonly<{
@@ -2291,7 +2315,7 @@ const SUPPORTED_CARD_FIELDS = {
     bearerPowerBonus bearerSpellcasterElements
     atEndOfControllerTurnUntapNearbyAllies
     atEndOfEachTurnSiteControllerLosesLife
-    cannotBeCarried
+    cannotBeCarried castEntry
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn
     bearerControllerChoosesExtraRandomOutcome cardType
     elements
@@ -4520,6 +4544,15 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.cannotBeCarried !== undefined && card.cannotBeCarried !== true) {
       throw new RangeError(`${path}.cannotBeCarried must be true`);
     }
+    if (card.castEntry !== undefined) {
+      const entry: unknown = card.castEntry;
+      const words = { chosenBy: 'opponent', region: 'underwater', site: 'controlled-water' };
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || card.token === true
+        || Object.keys(entry).length !== 3
+        || Object.entries(words).some(([key, word]) => (entry as Record<string, unknown>)[key] !== word)) {
+        throw new RangeError(`${path}.castEntry is unsupported`);
+      }
+    }
     if (card.atEndOfControllerTurnUntapNearbyAllies !== undefined
       && card.atEndOfControllerTurnUntapNearbyAllies !== true) {
       throw new RangeError(`${path}.atEndOfControllerTurnUntapNearbyAllies must be true`);
@@ -4620,7 +4653,8 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
         && card.bearerUnitStrike === undefined
         && card.bearerPowerBonus === undefined
         && card.bearerSpellcasterElements === undefined
-        && card.grantsBearerPower === undefined)) {
+        && card.grantsBearerPower === undefined
+        && card.castEntry === undefined)) {
       throw new RangeError(`${path} must define exactly one supported Artifact effect`);
     }
     if (card.manaCost === null) {
@@ -6099,6 +6133,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               ? { bearerPowerBonus: card.bearerPowerBonus }
               : {}),
             ...(card.cannotBeCarried === true ? { cannotBeCarried: true as const } : {}),
+            ...(card.castEntry !== undefined ? { castEntry: { ...card.castEntry } } : {}),
             ...(card.atEndOfControllerTurnUntapNearbyAllies === true
               ? { atEndOfControllerTurnUntapNearbyAllies: true as const }
               : card.atEndOfEachTurnSiteControllerLosesLife !== undefined
