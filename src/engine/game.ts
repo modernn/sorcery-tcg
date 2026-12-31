@@ -143,9 +143,9 @@ type EffectProgramEffect =
   | Readonly<{ op: 'banish'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'destroy'; recipients: EffectProgramRecipients }>
   | Readonly<{
-    amount: number | Readonly<{ bodyOfWater: 'recipient' }>;
+    amount: number | Readonly<{ bodyOfWater: 'recipient' }> | Readonly<{ damage: 'recipient' }>;
     op: 'heal-units';
-    recipients: EffectProgramRecipients;
+    recipients: EffectProgramRecipients | 'source';
   }>
   | Readonly<{ amount: number; op: 'heal'; who: 'controller' | 'opponent' }>
   | Readonly<{ count: number; op: 'mill'; who: 'controller' | 'opponent'; zone: DeckZone }>
@@ -954,6 +954,7 @@ export type GameCardDefinition =
     atEndOfControllerTurnDamageEachOtherUnitHere?: number;
     activatedProgram?: ActivatedProgram;
     atEndOfControllerTurnProgram?: EffectProgram;
+    afterSurvivingDamageProgram?: EffectProgram;
     atStartOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnControllerGainsLife?: number;
     atStartOfControllerTurnControllerGainsMana?: number;
@@ -1934,7 +1935,7 @@ const SUPPORTED_CARD_FIELDS = {
     teleportNearbyAllyThenDrawCard teleportTargetMinionArtifactOrAuraOneDiagonal thresholds untapTargetMinion untapTargetMinionAfterDamage
   `.trim().split(/\s+/)),
   minion: new Set(`
-    activatedProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
+    activatedProgram afterSurvivingDamageProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
     charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
@@ -2033,6 +2034,33 @@ function validateDamageGrid(squares: unknown, directed: boolean, path: string): 
   }
 }
 
+/** Whether the value names recipients at all; what each word needs is checked with its operation. */
+function isEffectRecipients(value: unknown): boolean {
+  if (typeof value === 'string') return ['target', 'chosen', 'bearer', 'source'].includes(value);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const [[word, operand] = [], ...others] = Object.entries(value);
+  return others.length === 0 && ((word === 'query' && operand !== null && typeof operand === 'object'
+    && !Array.isArray(operand) && 'area' in operand) || word === 'bound');
+}
+
+/** Whether executing the operation asks where the source is at that moment, as the Rust engine reads it. */
+function needsSourceLocation(effect: Record<string, unknown>): boolean {
+  const inner = (part: unknown, key: string): unknown =>
+    part !== null && typeof part === 'object' ? (part as Record<string, unknown>)[key] : undefined;
+  const areas = [effect.query, inner(effect.recipients, 'query'), inner(effect.amount, 'count'),
+    inner(inner(effect.condition, 'exists'), 'query')].map((query) => inner(query, 'area'));
+  if (areas.some((area) => area === 'source' || area === 'source-body-of-water')) return true;
+  switch (effect.op) {
+    case 'choose-direction': case 'choose-site': case 'projectile': return true;
+    case 'choose-location': case 'choose-unit': return effect.relation !== 'anywhere';
+    case 'damage-grid': return effect.anchor === 'shot-origin';
+    case 'conjure-token': return effect.placement !== 'carried' && effect.destination === 'source';
+    case 'summon-token':
+      return effect.destination === 'source' || effect.destination === 'each-adjacent-to-source';
+    default: return false;
+  }
+}
+
 function validateEffectProgram(
   program: unknown,
   path: string,
@@ -2076,6 +2104,7 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection.relation is unsupported`);
     }
   }
+  let mayHaveKilledSource = false;
   let hasLocationChoice = false;
   let hasDirectionChoice = false;
   let hasImpact = false;
@@ -2106,6 +2135,15 @@ function validateEffectProgram(
       }
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
+    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
+    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
+    if (fields.includes('recipients') && !isEffectRecipients(value.recipients)) {
+      throw new RangeError(`${effectPath}.recipients is unsupported`);
+    }
+    if (mayHaveKilledSource && needsSourceLocation(value)) {
+      throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
+    }
+    if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
     if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
       const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
       if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life' && value.op !== 'projectile')) {
@@ -2179,8 +2217,8 @@ function validateEffectProgram(
         && !effects.slice(0, index).some((earlier) => record(earlier).op === 'choose-unit')) {
         throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
       }
-    } else if (value.recipients === 'source') {
-      throw new RangeError(`${effectPath}.recipients source is only for a strike`);
+    } else if (value.recipients === 'source' && value.op !== 'heal-units') {
+      throw new RangeError(`${effectPath}.recipients source is only for a strike or a heal`);
     }
     if (value.op === 'heal-units') {
       if (entry === 'site-genesis') {
@@ -2189,11 +2227,17 @@ function validateEffectProgram(
       if (value.recipients === 'target') {
         throw new RangeError(`${effectPath}.recipients must not be the target for a heal`);
       }
-      const { bodyOfWater, ...unknown } = record(value.amount);
-      const counted = bodyOfWater === 'recipient' && Object.keys(unknown).length === 0;
+      const counts = Object.entries(record(value.amount));
+      const counted = counts.length === 1 && counts[0]![1] === 'recipient'
+        && (counts[0]![0] === 'bodyOfWater' || counts[0]![0] === 'damage');
+      if (counted && counts[0]![0] === 'damage' && value.recipients !== 'source'
+        && value.recipients !== 'chosen' && !('bound' in record(value.recipients))
+        && record(record(value.recipients).query).kind !== 'minion') {
+        throw new RangeError(`${effectPath}.amount damage requires recipients that are minions`);
+      }
       if (!counted && (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
         || value.amount < 1 || value.amount > 255)) {
-        throw new RangeError(`${effectPath}.amount must be 1-255 or {"bodyOfWater":"recipient"}`);
+        throw new RangeError(`${effectPath}.amount must be 1-255, or bodyOfWater or damage of the recipient`);
       }
     }
     if (value.op === 'choose-direction') hasDirectionChoice = true;
@@ -2311,8 +2355,6 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath}.destination chosen-location requires a preceding choose-location`);
     }
 
-    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
-    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
     if (value.op === 'grant'
       && value.duration !== 'this-turn'
       && value.duration !== 'until-your-next-turn') {
@@ -3644,8 +3686,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
         throw new RangeError(`${path}.effectProgram element belongs to a source that is not Magic`);
       }
       if (card.effectProgram.effects.some((effect) =>
-        effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source'))) {
-        throw new RangeError(`${path}.effectProgram a strike with the source requires a unit source`);
+        (effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source'))
+        || (effect.op === 'heal-units' && effect.recipients === 'source'))) {
+        throw new RangeError(`${path}.effectProgram a strike or heal of the source requires a unit source`);
       }
       if (effectCount !== 0) {
         throw new RangeError(`${path}.effectProgram cannot be mixed with legacy Magic effects`);
@@ -3961,6 +4004,18 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (LEGACY_END_OF_TURN_FIELDS.some((field) => card[field] !== undefined)) {
       throw new RangeError(
         `${path}.atEndOfControllerTurnProgram cannot be mixed with legacy end-of-turn effects`,
+      );
+    }
+  }
+  if (card.afterSurvivingDamageProgram !== undefined) {
+    const program: unknown = card.afterSurvivingDamageProgram;
+    validateEffectProgram(program, `${path}.afterSurvivingDamageProgram`);
+    const [heal, ...others] = program.effects;
+    if (heal?.op !== 'heal-units' || heal.recipients !== 'source' || typeof heal.amount !== 'object'
+      || !('damage' in heal.amount) || others.length > 0 || program.selection
+      || program.optionalSelection) {
+      throw new RangeError(
+        `${path}.afterSurvivingDamageProgram only healing the source of all its damage is supported`,
       );
     }
   }
@@ -4913,6 +4968,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.atEndOfControllerTurnProgram !== undefined
               ? { atEndOfControllerTurnProgram: cloneEffectProgram(card.atEndOfControllerTurnProgram) }
+              : {}),
+            ...(card.afterSurvivingDamageProgram !== undefined
+              ? { afterSurvivingDamageProgram: cloneEffectProgram(card.afterSurvivingDamageProgram) }
               : {}),
             ...(card.atStartOfControllerTurnProgram !== undefined
               ? { atStartOfControllerTurnProgram: cloneEffectProgram(card.atStartOfControllerTurnProgram) }
