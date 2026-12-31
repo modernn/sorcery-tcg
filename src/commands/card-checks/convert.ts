@@ -286,6 +286,10 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     case 'skipUntap':
       if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
       return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
+    case 'disable':
+      if (targeted !== 'unit' || !is([{ term: 'target' }], effect.recipients)) no('"disable": whom');
+      if (!is({ op: 'disable', recipients: [{ term: 'target' }], duration: { until: 'untilYourNextTurn' } }, effect)) no('"disable": how long');
+      return [{ op: 'disable', recipients: 'target', duration: 'until-your-next-turn' }];
     case 'strike':
       if (magic || targeted !== 'unit' || !is({ op: 'strike', what: [{ term: 'target' }] }, effect)) no('strike: whom');
       return [{ op: 'strike', striker: 'source', recipients: 'target' }];

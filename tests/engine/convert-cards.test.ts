@@ -112,6 +112,16 @@ const good: readonly (readonly [Row, Json])[] = [
       selection: { kind: 'site', relation: 'adjacent' },
     },
   }],
+  [row('cold snap', 'minion', [{
+    ...when('genesis'), target: [[{ term: 'unit' }, { term: 'adjacent' }]],
+    effects: [{ op: 'disable', duration: { until: 'untilYourNextTurn' }, recipients: [{ term: 'target' }] }],
+  }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, genesisProgram: {
+      effects: [{ op: 'disable', recipients: 'target', duration: 'until-your-next-turn' }],
+      selection: { kind: 'unit', relation: 'adjacent' },
+    },
+  }],
   [row('reed caller', 'minion', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [
       { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [
@@ -465,6 +475,8 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'n', n: 1 }] }] }]), /which site/u],
   ['a flood of many sites that is no spell', row('x', 'minion', [{ kind: 'activated', cost: [{ cost: 'tap' }], effects: [
     { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'adjacent', of: water }] }] }]), /outside a spell/u],
+  ['a disable for this turn only', row('x', 'minion', [{ ...when('genesis'), target: [[{ term: 'unit' }, { term: 'adjacent' }]],
+    effects: [{ op: 'disable', duration: { until: 'thisTurn' }, recipients: [{ term: 'target' }] }] }]), /"disable": how long/u],
   ['a site with no list of subtypes', row('x', 'site', [], { stats: { elements: ['Water'], threshold: { water: 1 } } }), /not listed/u],
   ['a site ability with no limit', row('x', 'site', [{ kind: 'activated', effects: [{ op: 'draw' }] }]), /how a site/u],
   ['an artifact that rolls for another amount', row('x', 'artifact', rolls(3)), /"select"|"grantAbility"|static/u],
