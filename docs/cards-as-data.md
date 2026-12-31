@@ -334,3 +334,10 @@ to minions. Omitting `orNear` preserves existing program bytes and manifest iden
 seen. The split is public and may name an empty deck, whose draw then loses the game as usual.
 Two separate `draw-card` steps are a different card: the first is seen before the second is
 chosen. In a mixed split the player picks the order card by card, which is provisional.
+
+## Casting an Artifact underwater
+
+`"castEntry":{"region":"underwater","site":"controlled-water","chosenBy":"opponent"}` on an
+Artifact: when it is cast, and only then, it enters loose and underwater at a water site its
+caster controls. The opponent picks the site as the card is cast, before the cost is paid.
+Flooded and occupied sites count; without a controlled water site the card cannot be cast.
