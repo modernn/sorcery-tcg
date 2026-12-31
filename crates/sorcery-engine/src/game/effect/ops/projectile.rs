@@ -191,6 +191,18 @@ impl Game {
             return Ok(Vec::new());
         };
         let shooter = frame.source.realm.as_ref().or(frame.source.actor.as_ref());
+        // Allies where the shot starts are passed for the whole flight, however far they reach.
+        let beside: Vec<_> = self
+            .query_units(UnitQuery {
+                region: Some(shot.region),
+                cells: Some(&[shot.origin]),
+                kind: None,
+                controller: Some(frame.source.controller),
+                exclude: None,
+            })
+            .into_iter()
+            .map(|(instance_id, ..)| instance_id)
+            .collect();
         let mut candidates = Vec::new();
         for (instance_id, kind, seat) in self.query_units(UnitQuery {
             region: Some(location.region),
@@ -199,8 +211,7 @@ impl Game {
             controller: None,
             exclude: shooter.map(RealmReference::instance_id),
         }) {
-            // Allies beside the shooter are passed; allies further along are hit.
-            if (location.cell == shot.origin && seat == frame.source.controller)
+            if beside.contains(&instance_id)
                 || flight
                     .struck
                     .iter()
