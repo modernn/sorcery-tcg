@@ -243,6 +243,13 @@ const good: readonly (readonly [Row, Json])[] = [
       program: { effects: [{ op: 'damage', amount: 1, recipients: { query: { area: 'sites-near-source', kind: 'minion' } } }] },
     },
   }],
+  [row('spring bearer', 'minion', [
+    { kind: 'static', effects: [{ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'site' }, { term: 'here' }] }] },
+    { ...when('genesis'), effects: [{ op: 'draw' }] },
+  ]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], genesisProgram: { effects: [{ op: 'draw-card' }] }, manaCost: 2, ordinary: true,
+    staticProgram: { effects: [{ op: 'flood', site: 'source' }] }, subtypes: ['Beast', 'Mortal'], thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+  }],
   [row('host', 'avatar', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [
       { op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] },

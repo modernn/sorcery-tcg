@@ -374,6 +374,8 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
       op: 'modPower', n: '$n', per: { quantity: 'count', of: [{ term: 'connected', via: water }, ...water] },
     }, effect, found)) {
       program.push({ op: 'mod-power', amount: amount(found.n, 'power'), recipients: 'self', per: { bodyOfWater: 'source' } });
+    } else if (card.type === 'minion' && is({ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'here' }, { term: 'site' }] }, effect)) {
+      program.push({ op: 'flood', site: 'source' });
     } else if (card.type === 'site' && is({ op: 'allow', act: 'playSite', at: [{ term: 'corner' }] }, effect)) {
       facts.playProgram = { allow: [{ at: 'realm-corner' }] };
     } else if (card.type === 'minion' && is({
