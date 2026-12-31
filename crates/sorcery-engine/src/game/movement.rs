@@ -6,7 +6,7 @@ use super::*;
 /// The power a site compares when it bars strong units: split power counts as its average,
 /// rounded down. No site's limit exceeds a byte, so anything larger is simply above them all.
 fn average_entry_power(attack: u16, defense: u16) -> u8 {
-    let average = (u32::from(attack) + u32::from(defense)) / 2;
+    let average = attack.midpoint(defense);
     u8::try_from(average).unwrap_or(u8::MAX)
 }
 
@@ -225,20 +225,20 @@ impl Game {
                 profile.connects_top_bottom,
             )?),
         };
-        let moved = Self::unit_standing_at(mover, current, occupied_cells);
-        if self.minion_is_disabled(&moved) {
+        let stepped = Self::unit_standing_at(mover, current, occupied_cells);
+        if self.minion_is_disabled(&stepped) {
             return None;
         }
         let maximum_cost = match profile.cause {
             MovementCause::CardEffect => maximum_cost,
             MovementCause::BasicMovement => {
                 let before = self.minion_basic_movement_steps(mover, facts).ok()?;
-                let here = self.minion_basic_movement_steps(&moved, facts).ok()?;
+                let here = self.minion_basic_movement_steps(&stepped, facts).ok()?;
                 (maximum_cost + here).saturating_sub(before)
             }
         };
         let step = self
-            .minion_movement_profile(&moved, facts, profile.cause, maximum_cost)
+            .minion_movement_profile(&stepped, facts, profile.cause, maximum_cost)
             .ok()?;
         step.maximum_cost?;
         Some(step)

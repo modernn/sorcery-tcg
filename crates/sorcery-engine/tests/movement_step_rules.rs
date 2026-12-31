@@ -170,3 +170,24 @@ fn power_above_a_byte_still_lists_actions() {
     assert!(has(&paths(&session, &mover), "C4-C3"));
     checkpoint(&mut session);
 }
+
+#[test]
+fn a_spellcaster_that_needs_one_nearby_counts_itself_as_it_enters_and_moves() {
+    let mut session = started(&minion(&json!({
+        "disabledUnlessAdjacentAlliedSpellcaster":true, "movementBonus":2,
+        "spellcaster":true, "ward":true})));
+    next_north_turn(&mut session, Some("C1"), "C3");
+    next_north_turn(&mut session, None, "C2");
+    // C1 is two steps away from north's Avatar at C4 and next to nothing allied.
+    let mover = summon_at(&mut session, "mover", "C1");
+    assert_eq!(
+        turn_programs::unit(&session, &mover).unwrap()["warded"],
+        true
+    );
+    end_turn(&mut session);
+    draw_site(&mut session);
+    end_turn(&mut session);
+    draw_site(&mut session);
+    assert!(has(&paths(&session, &mover), "C1-C2-C3-C4"));
+    checkpoint(&mut session);
+}
