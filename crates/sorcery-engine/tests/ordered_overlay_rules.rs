@@ -849,7 +849,7 @@ fn ordinary_water_tower_keeps_entry_restriction_and_tower_grant_under_fate() {
     for seat in [Seat::North, Seat::South] {
         for printed in [false, true] {
             let mut tower = json!({"cardType":"site","elements":["water"],"ordinary":true,
-                "preventsUnitsWithPowerAtLeastFromEntering":4});
+                "preventsUnitsWithPowerAtLeastFromEntering":5});
             if printed {
                 tower["subtypes"] = json!(["Tower"]);
             } else {
@@ -859,8 +859,8 @@ fn ordinary_water_tower_keeps_entry_restriction_and_tower_grant_under_fate() {
             watcher["defense"] = json!(1);
             watcher["gainsPowerRangedAndSpellcasterAtopTower"] = json!(2);
             let mut heavy = minion();
-            heavy["attack"] = json!(4);
-            heavy["defense"] = json!(4);
+            heavy["attack"] = json!(5);
+            heavy["defense"] = json!(5);
             let mut bolt = magic("damageTargetUnit");
             bolt["damageTargetUnit"] = json!(1);
             let mut s = opening(
