@@ -107,6 +107,16 @@ are lowered into the same effects when read, so one rule decides who is affected
 unit in the realm, an Avatar, and a minion about to enter. A card cannot mix them with
 `staticProgram`.
 
+`per` may also be `{"bodyOfWater": "source"}`: the water sites joined edge to edge with the
+source's own site, whoever controls them, flooded Rubble included, and zero off water. The
+source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
+
+## Playing a site
+
+`"playProgram": {"allow": [{"at": "realm-corner"}]}` on a site lets that card also be played at
+an empty corner of the realm (void or Rubble), as a first site too. It is read from the card in
+hand, so it is not a continuous effect of a site in the realm.
+
 ## Rules update of 2026-10-12
 
 Mana availability, Silence, Stealth, Ward and Lance changed. Build or lift those

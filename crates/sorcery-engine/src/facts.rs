@@ -2859,6 +2859,17 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let may_step_after_ranged_strike = true_only(object, "mayStepAfterRangedStrike", path)?;
     let movement_restriction = parse_movement_restriction(object, path)?;
     let occupies_square_area_two = fixed_integer(object, "occupiesSquareArea", 2, path)?;
+    if occupies_square_area_two
+        && static_program
+            .as_ref()
+            .is_some_and(|program| program.counts_body_of_water())
+    {
+        // Its cells could touch two bodies of water, and no rule says which one counts.
+        return Err(FactError::new(
+            format!("{path}.staticProgram"),
+            "a body of water needs a source that occupies one site",
+        ));
+    }
     let ordinary = true_only(object, "ordinary", path)?;
     let ranged = optional_bool(object, "ranged", path)?;
     let shoots_drag_projectile = optional_bool(object, "shootsDragProjectile", path)?;
