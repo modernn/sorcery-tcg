@@ -1078,3 +1078,39 @@ fn a_defender_that_joined_still_fights_after_the_attacked_minion_is_gone() {
         );
     }
 }
+
+#[test]
+fn a_disabled_first_unit_strikes_nobody_and_divides_nothing() {
+    for opponents in [1, 2] {
+        let mut game = fixture();
+        let mut first = minion(&game, "disabled", Seat::North);
+        first.disabled_until_damaged = true;
+        let others: Vec<_> = ["one", "two"][..opponents]
+            .iter()
+            .map(|label| minion(&game, label, Seat::South))
+            .collect();
+        let mut combat = pending(&first);
+        combat.allocations.clear();
+        combat.combatants.clear();
+        combat.original_target = None;
+        combat.origin = super::FightOrigin::Intercept;
+        let combatants = others
+            .iter()
+            .map(|unit| UnitTarget::Minion {
+                instance_id: unit.card.instance_id.clone(),
+                seat: Seat::South,
+            })
+            .collect();
+        game.position.units = std::iter::once(first).chain(others).collect();
+        game.position.pending_combat = Some(combat);
+        let mut events = Vec::new();
+        game.begin_fight(combatants, &mut OutcomeLog::Record(&mut events))
+            .expect("the fight resolves without a division");
+        assert!(game.position.phase != Phase::Allocate);
+        assert!(
+            !events
+                .iter()
+                .any(|(kind, _)| kind == "strike-damage-allocated")
+        );
+    }
+}

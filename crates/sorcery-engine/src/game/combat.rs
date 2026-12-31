@@ -2292,6 +2292,29 @@ impl Game {
             .ok_or(GameError::IllegalAction)?
             .attacker_instance_id
             .clone();
+        let pending = self
+            .position
+            .pending_combat
+            .as_ref()
+            .ok_or(GameError::IllegalAction)?;
+        let attacker_kind = pending.attacker_kind;
+        if !self.combatant_can_strike(attacker_kind, &attacker_instance_id) {
+            // It strikes nobody, so there is nothing to divide.
+            let pending = self
+                .position
+                .pending_combat
+                .as_mut()
+                .ok_or(GameError::IllegalAction)?;
+            pending.allocations = pending
+                .combatants
+                .iter()
+                .map(|target| StrikeAllocation {
+                    amount: 0,
+                    target_instance_id: target.instance_id().clone(),
+                })
+                .collect();
+            return self.resolve_pending_fight(outcomes);
+        }
         if self
             .position
             .pending_combat
