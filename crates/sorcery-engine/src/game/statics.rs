@@ -132,7 +132,12 @@ impl Game {
             // arriving disabled, away from the terrain it is bound to.
             let silenced = super::continuous::EffectiveView::new(self)
                 .silenced_cells(subject.cells, subject.incoming_site);
-            if (facts.waterbound || facts.landbound) && subject.incoming_site.is_some() {
+            // Only its own authored effects are in question: the lowered legacy bonuses
+            // never apply to their own source.
+            if (facts.waterbound || facts.landbound)
+                && facts.static_program.is_some()
+                && subject.incoming_site.is_some()
+            {
                 // What the arriving site is does not reach this question.
                 return Err(GameError::UnsupportedMechanic(
                     "a terrain-bound minion entering with a site is unresolved".to_owned(),

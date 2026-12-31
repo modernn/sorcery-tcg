@@ -4909,6 +4909,37 @@ mod site_token_proofs {
     }
 
     #[test]
+    fn a_terrain_bound_token_without_continuous_effects_may_enter_with_its_site() {
+        for seat in [Seat::North, Seat::South] {
+            let mut game = fixture(seat);
+            let at = cell(seat, "B2");
+            minion_facts_mut(&mut game, "syn:power2").landbound = true;
+            let bar = |game: &Game| {
+                let CardFacts::Site(bar) =
+                    &game.rules.cards[usize::from(card_id(game, "syn:paid-bar").0)].facts
+                else {
+                    panic!()
+                };
+                bar.clone()
+            };
+            // Power 2 under a limit of 3, with nothing continuous to ask about.
+            assert!(
+                game.token_may_enter_played_site(seat, "syn:power2", at, &bar(&game))
+                    .unwrap()
+            );
+            // With its own continuous effect the arriving site's terrain would matter.
+            minion_facts_mut(&mut game, "syn:power2").static_program =
+                static_program(json!({"effects": [
+                    {"op": "mod-power", "amount": 1, "recipients": "self"},
+                ]}));
+            assert!(matches!(
+                game.token_may_enter_played_site(seat, "syn:power2", at, &bar(&game)),
+                Err(GameError::UnsupportedMechanic(_))
+            ));
+        }
+    }
+
+    #[test]
     fn upstream_incoming_live_footprint_and_deferred_guards() {
         for seat in [Seat::North, Seat::South] {
             let mut game = fixture(seat);
