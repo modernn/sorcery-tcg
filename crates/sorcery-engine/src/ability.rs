@@ -1245,6 +1245,13 @@ pub enum StaticCount {
         /// Which of those cards to count.
         cemetery: CemeteryQuery,
     },
+    /// Water sites in the body of water the source is in, flooded Rubble included; zero
+    /// when the source is not in water.
+    #[serde(rename_all = "camelCase")]
+    BodyOfWater {
+        /// Whose body of water, written `"source"`.
+        body_of_water: SourceWord,
+    },
 }
 
 /// A filter over the cards in one cemetery. With no filter every card counts.
@@ -1292,6 +1299,29 @@ pub enum StaticRecipients {
     Query(UnitCohort),
 }
 
+/// Exactly the string `"source"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SourceWord;
+
+impl TryFrom<String> for SourceWord {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "source" {
+            Ok(Self)
+        } else {
+            Err("bodyOfWater must be \"source\"".to_owned())
+        }
+    }
+}
+
+impl From<SourceWord> for String {
+    fn from(_: SourceWord) -> Self {
+        "source".to_owned()
+    }
+}
+
 /// The spelling of [`StaticRecipients::Source`]: exactly the string `"self"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String", into = "String")]
@@ -1333,6 +1363,23 @@ impl StaticProgram {
                 }
                 serde_json::Value::Array(_) => {
                     Err("arrays are only admitted for effects".to_owned())
+                }
+                // A word such as a keyword is never written as an object.
+                serde_json::Value::Object(_)
+                    if key.is_some_and(|key| {
+                        !matches!(
+                            key,
+                            "area"
+                                | "cemetery"
+                                | "count"
+                                | "per"
+                                | "realm"
+                                | "recipients"
+                                | "sites"
+                        )
+                    }) =>
+                {
+                    Err(format!("{} must be a word", key.unwrap_or_default()))
                 }
                 serde_json::Value::Object(fields) => {
                     fields.iter().try_for_each(|(name, field)| match field {
@@ -1383,10 +1430,25 @@ impl StaticProgram {
                         Some(StaticCount::Cemetery { cemetery }) => {
                             cemetery.subtype.is_some() && cemetery.card_id.is_none()
                         }
-                        Some(StaticCount::Sites { .. }) | None => false,
+                        Some(StaticCount::Sites { .. } | StaticCount::BodyOfWater { .. })
+                        | None => false,
                     }
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
+        })
+    }
+
+    /// Whether any amount counts the source's body of water.
+    #[must_use]
+    pub fn counts_body_of_water(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                StaticEffect::ModPower {
+                    per: Some(StaticCount::BodyOfWater { .. }),
+                    ..
+                }
+            )
         })
     }
 
@@ -1433,7 +1495,12 @@ impl StaticProgram {
                             return Err(format!("{path}.per.cemetery.cardId is empty"));
                         }
                         // Every site area can be read at any time from a realm source.
-                        None | Some(StaticCount::Sites { .. } | StaticCount::Cemetery { .. }) => {}
+                        None
+                        | Some(
+                            StaticCount::Sites { .. }
+                            | StaticCount::Cemetery { .. }
+                            | StaticCount::BodyOfWater { .. },
+                        ) => {}
                     }
                 }
                 StaticEffect::GrantKeyword { recipients, .. } => {

@@ -2,9 +2,9 @@
 //! No derived ability is stored in a position or printed card definition.
 use super::{
     ArtifactPosition, AuraEffect, CardDefinition, CardFacts, Cell, ElementSet, Game, GameError,
-    Region, TemporaryModifierKind, UnitKind, UnitPosition,
+    Region, Seat, TemporaryModifierKind, UnitKind, UnitPosition,
 };
-use crate::facts::ArtifactEffect;
+use crate::facts::{ArtifactEffect, MinionFacts};
 use std::cell::OnceCell;
 
 type CasterCapability = Option<Option<ElementSet>>;
@@ -118,20 +118,48 @@ impl<'a> EffectiveView<'a> {
         if !facts.disabled_unless_adjacent_allied_spellcaster {
             return false;
         }
-        // Supported witnesses can witness themselves. Unsupported Spirits never bootstrap a cycle.
-        let occupied = Game::unit_occupied_cells(unit);
-        let avatar = &self.game.position.players[super::seat_index(unit.controller)].avatar;
-        if unit.region == Region::Surface
+        self.lacks_adjacent_spellcaster(
+            unit.controller,
+            unit.region,
+            Game::unit_occupied_cells(unit),
+        )
+    }
+
+    /// Whether no allied Spellcaster in the realm stands here or adjacent. Supported witnesses
+    /// can witness themselves. Unsupported Spirits never bootstrap a cycle.
+    fn lacks_adjacent_spellcaster(
+        &self,
+        controller: Seat,
+        region: Region,
+        occupied: &[Cell],
+    ) -> bool {
+        let avatar = &self.game.position.players[super::seat_index(controller)].avatar;
+        if region == Region::Surface
             && Game::footprints_here_or_bordering(occupied, &[avatar.location])
         {
             return false;
         }
         !self.stage_three().iter().any(|(ally, capability)| {
-            ally.controller == unit.controller
-                && ally.region == unit.region
+            ally.controller == controller
+                && ally.region == region
                 && Game::footprints_here_or_bordering(occupied, Game::unit_occupied_cells(ally))
                 && capability.is_some()
         })
+    }
+
+    /// [`Self::disabled`] by the conditional ability, for a minion that is about to enter. One
+    /// that would itself be a Spellcaster is its own witness.
+    pub(super) fn enters_without_spellcaster(
+        &self,
+        facts: &MinionFacts,
+        controller: Seat,
+        region: Region,
+        cells: &[Cell],
+    ) -> bool {
+        facts.disabled_unless_adjacent_allied_spellcaster
+            && !facts.spellcaster
+            && !facts.gains_power_ranged_and_spellcaster_atop_tower
+            && self.lacks_adjacent_spellcaster(controller, region, cells)
     }
 
     fn stage_three(&self) -> &[SupportedCaster<'a>] {

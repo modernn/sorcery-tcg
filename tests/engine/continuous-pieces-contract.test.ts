@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  createGameManifest,
+  type GameCardDefinition,
+  type GameManifestInput,
+} from '../../src/engine/game.ts';
+
+const plain = {
+  attack: 1, cardType: 'minion', defense: 1, manaCost: 0,
+  thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
+} as const;
+
+function input(minion: object, site: object = {}): GameManifestInput {
+  const deck = {
+    atlas: ['site', 'site', 'site'], avatar: 'avatar', spellbook: ['minion', 'minion', 'minion'],
+  };
+  return {
+    authority: {
+      contentHash: 'sha256:1111111111111111111111111111111111111111111111111111111111111111',
+      mode: 'synthetic',
+      revisionId: 'synthetic-continuous-pieces-test',
+    },
+    cards: {
+      avatar: { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 },
+      minion: { ...plain, ...minion } as GameCardDefinition,
+      site: { cardType: 'site', elements: ['earth'], ...site } as GameCardDefinition,
+    },
+    decks: { north: deck, south: deck },
+    firstSeat: 'north',
+    seed: 1,
+  };
+}
+
+test('a site may name the realm corners and nothing else in playProgram', () => {
+  const playProgram = { allow: [{ at: 'realm-corner' }] };
+  const { site } = createGameManifest(input({}, { playProgram })).cards;
+  assert(site?.cardType === 'site');
+  assert.deepEqual(site.playProgram, playProgram);
+  assert.notEqual(site.playProgram, playProgram);
+  for (const refused of [
+    null, [], {}, { allow: [] }, { allow: [{ at: 'corner' }] }, { allow: [{ at: null }] },
+    { allow: [{ at: 'realm-corner', cost: 1 }] }, { allow: [{ at: 'realm-corner' }], condition: null },
+    { allow: [{ at: 'realm-corner' }, { at: 'realm-corner' }] },
+  ]) {
+    assert.throws(() => createGameManifest(input({}, { playProgram: refused })), /playProgram/u);
+  }
+  assert.throws(() => createGameManifest(input({ playProgram })), /playProgram/u);
+});
+
+test('power may count the body of water of a source on one site', () => {
+  const program = (per: unknown) => ({
+    staticProgram: { effects: [{ amount: 1, op: 'mod-power', per, recipients: 'self' }] },
+  });
+  createGameManifest(input(program({ bodyOfWater: 'source' })));
+  for (const refused of [
+    { bodyOfWater: 'realm' }, { bodyOfWater: { source: null } }, { bodyOfWater: 'source', count: 1 },
+  ]) {
+    assert.throws(() => createGameManifest(input(program(refused))), /per must/u);
+  }
+  assert.throws(
+    () => createGameManifest(input({ ...program({ bodyOfWater: 'source' }), occupiesSquareArea: 2 })),
+    /one site/u,
+  );
+});

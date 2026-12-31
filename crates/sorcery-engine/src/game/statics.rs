@@ -130,8 +130,8 @@ impl Game {
             // It enters with the Ward it prints unless Silence already covers where it
             // lands. Silence there removes its printed continuous effects, and so does
             // arriving disabled, away from the terrain it is bound to.
-            let silenced = super::continuous::EffectiveView::new(self)
-                .silenced_cells(subject.cells, subject.incoming_site);
+            let view = super::continuous::EffectiveView::new(self);
+            let silenced = view.silenced_cells(subject.cells, subject.incoming_site);
             // Only its own authored effects are in question: the lowered legacy bonuses
             // never apply to their own source.
             if (facts.waterbound || facts.landbound)
@@ -145,7 +145,14 @@ impl Game {
             }
             let disabled = (facts.waterbound
                 && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
-                || (facts.landbound && !subject.cells.iter().any(|cell| self.is_land_site(*cell)));
+                || (facts.landbound && !subject.cells.iter().any(|cell| self.is_land_site(*cell)))
+                || (!silenced
+                    && view.enters_without_spellcaster(
+                        facts,
+                        subject.controller,
+                        subject.region,
+                        subject.cells,
+                    ));
             sources.push(StaticSource {
                 instance_id: None,
                 controller: subject.controller,
@@ -336,6 +343,17 @@ impl Game {
                     "a continuous site count while a site is entering is unresolved".to_owned(),
                 ));
             }
+            // Nor does whether the arriving site is water and joins the body.
+            StaticCount::BodyOfWater { .. } if entering.incoming_site.is_some() => {
+                return Err(GameError::UnsupportedMechanic(
+                    "a body of water while a site is entering is unresolved".to_owned(),
+                ));
+            }
+            // A source about to enter is asked at the cell where it will stand.
+            StaticCount::BodyOfWater { .. } => match source.cells {
+                [cell] => self.body_of_water(*cell).len(),
+                _ => return Err(GameError::IllegalAction),
+            },
             StaticCount::Sites { sites } if sites.area == SiteDestinationArea::NearSource => {
                 self.sites_near_cells(source.cells, sites.controller, source.controller)
             }
