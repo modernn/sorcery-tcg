@@ -357,24 +357,59 @@ test('DATA-02 a back face obeys the same uniqueness rules as a front face', () =
   assert.equal(withBack({ subtypes: ['Beast', 'Beast'] }), false);
 });
 
+type LooseIdentity = { artifactKind: string; stableId: string; sourceRefs: { sourceId: string; byteHash: string }[]; payload: Record<string, unknown> };
+type LooseArtifact = { identity: LooseIdentity; contentHash: string };
+type LooseBundle = LooseArtifact & { identity: { parentRefs: object[]; payload: { inputRootHash: string | null;
+  sources: { sourceId: string; byteHash: string }[]; artifacts: LooseArtifact[] } } };
+
 test('DATA-02 a refresh refuses a base whose other records it would drop', async (t) => {
-  const { args } = await workspace(t, 1, [card(0)]);
-  const path = join(args.baseRevisionPath, 'bundle.json');
-  const bundle = JSON.parse(await readFile(path, 'utf8')) as { identity: { payload: { inputRootHash: string | null;
-    sources: { sourceId: string; byteHash: string }[]; artifacts: unknown[] } }; contentHash: string };
-  const { sourceId, byteHash } = bundle.identity.payload.sources[0]!;
-  const identity = {
-    artifactKind: 'rule', stableId: 'rule:synthetic', schemaVersion: 1, parentRefs: [],
-    sourceRefs: [{ sourceId, byteHash }], payload: { note: 'synthetic' },
+  const reference = ({ sourceId, byteHash }: { sourceId: string; byteHash: string }) => ({ sourceId, byteHash });
+  const kind = (bundle: LooseBundle, artifactKind: string) =>
+    bundle.identity.payload.artifacts.find(({ identity }) => identity.artifactKind === artifactKind)!;
+  const cases: Record<string, (bundle: LooseBundle) => void> = {
+    'a rule': (bundle) => {
+      const { artifacts, sources } = bundle.identity.payload;
+      const identity = { artifactKind: 'rule', stableId: 'rule:synthetic', schemaVersion: 1, parentRefs: [],
+        sourceRefs: [reference(sources[0]!)], payload: { note: 'synthetic' } };
+      artifacts.push({ identity, contentHash: '' });
+    },
+    'a second format source': (bundle) => {
+      kind(bundle, 'format').identity.sourceRefs.push(reference(bundle.identity.payload.sources
+        .find(({ sourceId }) => sourceId === 'source:rulebook-synthetic')!));
+    },
+    'a second card source': (bundle) => {
+      kind(bundle, 'card-snapshot').identity.sourceRefs.push(reference(bundle.identity.payload.sources
+        .find(({ sourceId }) => sourceId === 'source:rulebook-synthetic')!));
+    },
+    'precedence in a source manifest': (bundle) => {
+      bundle.identity.payload.inputRootHash = null;
+      const { identity } = kind(bundle, 'source-manifest');
+      identity.sourceRefs = [reference(bundle.identity.payload.sources[0]!)];
+      identity.payload = { precedence: { authorityKind: 'codex', topic: 'synthetic', scope: null, supersedes: [] } };
+    },
   };
-  bundle.identity.payload.artifacts.push({ identity, contentHash: identityHash(identity as unknown as JsonValue) });
-  bundle.contentHash = identityHash(bundle.identity as unknown as JsonValue);
-  await writeFile(path, canonicalJson(bundle as unknown as JsonValue));
-  await rejectsWith(
-    () => refreshCardSnapshot({ ...args, expectedBaseRootHash: bundle.contentHash as `sha256:${string}` }),
-    'unsupported_base_artifacts',
-  );
-  await assert.rejects(access(args.inputRoot), { code: 'ENOENT' });
+  for (const [name, change] of Object.entries(cases)) {
+    const { args } = await workspace(t, 1, [card(0)]);
+    const path = join(args.baseRevisionPath, 'bundle.json');
+    const bundle = JSON.parse(await readFile(path, 'utf8')) as LooseBundle;
+    change(bundle);
+    const { artifacts } = bundle.identity.payload;
+    for (const artifact of artifacts) artifact.contentHash = identityHash(artifact.identity as unknown as JsonValue);
+    bundle.identity.parentRefs = artifacts.map(({ identity, contentHash }) =>
+      ({ artifactKind: identity.artifactKind, stableId: identity.stableId, contentHash }));
+    bundle.contentHash = identityHash(bundle.identity as unknown as JsonValue);
+    await writeFile(path, canonicalJson(bundle as unknown as JsonValue));
+    // Keep the companion files in step, so only the refresh itself can object.
+    await writeFile(join(args.baseRevisionPath, 'formats.json'), canonicalJson({ formats: [kind(bundle, 'format')] } as unknown as JsonValue));
+    await writeFile(join(args.baseRevisionPath, 'cards.normalized.json'), canonicalJson(kind(bundle, 'card-snapshot') as unknown as JsonValue));
+    await t.test(name, async () => {
+      await rejectsWith(
+        () => refreshCardSnapshot({ ...args, expectedBaseRootHash: bundle.contentHash as `sha256:${string}` }),
+        'unsupported_base_artifacts',
+      );
+      await assert.rejects(access(args.inputRoot), { code: 'ENOENT' });
+    });
+  }
 });
 
 test('DATA-02 the current API shape fails closed on anything unreviewed', () => {

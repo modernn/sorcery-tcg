@@ -1,3 +1,4 @@
+import type { JsonValue } from './canonical-json.ts';
 import { identityHash, sha256 } from './hash.ts';
 import { adaptOfficialCardApiSnapshot } from './official-card-api-adapter.ts';
 import {
@@ -56,6 +57,21 @@ function normalizeCard(card: RawCard, source: SourceMetadata): NormalizedCard {
   };
 }
 
+/** The snapshot record as an import writes it, bound to the one card file it came from. */
+export function cardSnapshotArtifact<Payload extends JsonValue>(
+  { sourceId, byteHash }: Pick<SourceMetadata, 'sourceId' | 'byteHash'>,
+  payload: Payload,
+): CanonicalArtifact<Payload> {
+  return createCanonicalArtifact({
+    artifactKind: 'card-snapshot',
+    stableId: stableHash('card-snapshot', { sourceId }),
+    schemaVersion: 1,
+    parentRefs: [],
+    sourceRefs: [{ sourceId, byteHash }],
+    payload,
+  });
+}
+
 export function normalizeCards(
   rawBytes: Uint8Array,
   sourceMetadata: SourceMetadata,
@@ -81,12 +97,5 @@ export function normalizeCards(
 
   const snapshot = validateNormalizedCardSnapshot({ cards });
 
-  return createCanonicalArtifact({
-    artifactKind: 'card-snapshot',
-    stableId: stableHash('card-snapshot', { sourceId: source.sourceId }),
-    schemaVersion: 1,
-    parentRefs: [],
-    sourceRefs: [{ sourceId: source.sourceId, byteHash }],
-    payload: snapshot,
-  });
+  return cardSnapshotArtifact(source, snapshot);
 }

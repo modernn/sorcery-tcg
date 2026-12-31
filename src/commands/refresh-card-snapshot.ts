@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 
 import { canonicalJson, type JsonValue } from '../authority/canonical-json.ts';
 import { identityHash, sha256 } from '../authority/hash.ts';
-import { normalizeCards } from '../authority/normalize-cards.ts';
+import { cardSnapshotArtifact, normalizeCards } from '../authority/normalize-cards.ts';
 import {
   AuthorityValidationError,
   DEFAULT_AUTHORITY_JSON_LIMITS,
@@ -27,12 +27,13 @@ import {
 import {
   OFFICIAL_CARD_API_URL,
   importAuthority,
+  importedBundle,
+  importedFormat,
   type ImportAuthorityResult,
 } from './import-authority.ts';
 
 const MAX_ADDED_SOURCES = 8;
 const MAX_ADDED_SOURCE_BYTES = 256 * 1024 * 1024;
-const CARRIED_ARTIFACT_KINDS: ReadonlySet<string> = new Set(['card-snapshot', 'format', 'source-manifest']);
 const ADDED_SOURCE_KEYS = [
   'effectiveDate', 'mediaType', 'path', 'retrievedAt', 'sourceId', 'url',
 ] as const;
@@ -153,6 +154,30 @@ async function readAddedSources(path: string): Promise<readonly SourceRecord[]> 
     }
   }
   return sources;
+}
+
+/**
+ * A refresh rebuilds a revision from its cards, formats and sources. Anything else the base records, such as
+ * rules, precedence or extra references, would vanish silently, so the base must be exactly what an import
+ * of those three writes. Returns the source of the cards being replaced.
+ */
+function requireReproducibleBase(bundle: AuthorityBundle, revisionId: string): SourceRecord {
+  const { artifacts, inputRootHash, sources } = bundle.identity.payload;
+  const recordedSource = ({ identity }: AuthorityBundle['identity']['payload']['artifacts'][number]) =>
+    sources.find(({ sourceId }) => sourceId === identity.sourceRefs[0]?.sourceId);
+  const cards = artifacts.find(({ identity }) => identity.artifactKind === 'card-snapshot');
+  const cardSource = cards && recordedSource(cards);
+  const formats = artifacts.filter(({ identity }) => identity.artifactKind === 'format').map((artifact) => {
+    const source = recordedSource(artifact);
+    return source && importedFormat(artifact.identity.stableId, source, artifact.identity.payload);
+  }).filter((format) => format !== undefined);
+  if (cards === undefined || cardSource === undefined || inputRootHash === null
+    || importedBundle({
+      revisionId, inputRootHash, sources, cards: cardSnapshotArtifact(cardSource, cards.identity.payload), formats,
+    }).bundle.contentHash !== bundle.contentHash) {
+    fail('/baseRevision/artifacts', 'unsupported_base_artifacts', 'base revision holds records a card refresh cannot carry forward');
+  }
+  return cardSource;
 }
 
 /** Carries the base formats forward, adding a source record when their bytes have to be re-serialised. */
@@ -344,14 +369,11 @@ export async function refreshCardSnapshot(
     stableId: `bundle:${basename(baseRoot)}`,
     contentHash: args.expectedBaseRootHash,
   });
-  // The importer writes only these kinds, so anything else in the base would vanish without a word.
-  if (bundle.identity.payload.artifacts.some(({ identity }) => !CARRIED_ARTIFACT_KINDS.has(identity.artifactKind))) {
-    fail('/baseRevision/artifacts', 'unsupported_base_artifacts', 'base revision holds records a card refresh cannot carry forward');
-  }
   const baseSources = bundle.identity.payload.sources;
   const baseCards = bundle.identity.payload.artifacts
     .filter((artifact) => artifact.identity.artifactKind === 'card-snapshot');
   if (baseCards.length !== 1) fail('/baseRevision/cards', 'invalid_base_cards', 'base revision must hold one card snapshot');
+  const baseCardSource = requireReproducibleBase(bundle, basename(baseRoot));
 
   const cardSource = verbatimSource({
     sourceId: `source:official-cards-${args.retrievedAt.slice(0, 10)}`,
@@ -378,7 +400,7 @@ export async function refreshCardSnapshot(
       storageMode: 'stored',
       bytes: new TextEncoder().encode(canonicalJson({
         sources: [
-          ...baseSources.filter(({ url }) => url !== OFFICIAL_CARD_API_URL),
+          ...baseSources.filter(({ sourceId }) => sourceId !== baseCardSource.sourceId),
           cardSource,
           ...(formats.addedSource === null ? [] : [formats.addedSource]),
           ...addedSources,
