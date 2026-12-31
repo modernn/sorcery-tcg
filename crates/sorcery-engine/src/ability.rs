@@ -580,6 +580,11 @@ impl AbilityProgram {
                     validate_relation(relation)
                         .map_err(|error| format!("{path}.recipients.query.relation: {error}"))?;
                 }
+                if cohort.area == UnitArea::SourceBodyOfWater && cohort.relation.is_some() {
+                    return Err(format!(
+                        "{path}.recipients query source-body-of-water cannot use a relation"
+                    ));
+                }
                 if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
                     return Err(format!(
                         "{path}.recipients query orSubtype requires subtype"
@@ -620,6 +625,8 @@ impl AbilityProgram {
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
+            | Effect::HealUnits { recipients, .. }
+            | Effect::Strike { recipients, .. }
             | Effect::Disable { recipients, .. }
             | Effect::Grant { recipients, .. } => match recipients {
                 UnitSet::Query(query) => Some(query),
@@ -687,10 +694,11 @@ impl AbilityProgram {
 
     /// Whether any selector is measured from where the ability's source stands.
     pub(crate) fn uses_source_geometry(&self) -> bool {
-        let anchored = |set: &UnitSet| matches!(set, UnitSet::Query(cohort) if cohort.area == UnitArea::Source);
+        let anchored =
+            |set: &UnitSet| matches!(set, UnitSet::Query(cohort) if cohort.area.is_at_source());
         let measured = |amount: &Quantity| match amount {
             Quantity::Fixed(_) => false,
-            Quantity::Count { count } => count.area == UnitArea::Source,
+            Quantity::Count { count } => count.area.is_at_source(),
             Quantity::Sites { sites } => sites.area == SiteDestinationArea::NearSource,
             Quantity::Banished { .. } => false,
         };
@@ -705,7 +713,7 @@ impl AbilityProgram {
             | Effect::If {
                 condition: Condition::Exists { query, .. },
                 ..
-            } => query.area == UnitArea::Source,
+            } => query.area.is_at_source(),
             Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
                 matches!(
                     destination,
@@ -1123,12 +1131,21 @@ pub enum UnitArea {
     Location,
     /// Every region of the site chosen by a preceding `choose-site`.
     ChosenSite,
+    /// Every region of the whole body of water the source is in; nobody when it is in none.
+    SourceBodyOfWater,
     /// The whole realm, optionally restricted to one region.
     Realm {
         /// The region to include, or every region when absent.
         #[serde(default)]
         region: Option<crate::board::Region>,
     },
+}
+
+impl UnitArea {
+    /// Whether the area is measured from where the source stands.
+    fn is_at_source(self) -> bool {
+        matches!(self, Self::Source | Self::SourceBodyOfWater)
+    }
 }
 
 /// A controller relation used by a unit query.
@@ -1228,11 +1245,11 @@ impl Effect {
 
     /// Whether executing this operation asks where the source is at that moment.
     fn needs_source_location(&self) -> bool {
-        let at_source = |recipients: &UnitSet| matches!(recipients, UnitSet::Query(query) if query.area == UnitArea::Source);
+        let at_source = |recipients: &UnitSet| matches!(recipients, UnitSet::Query(query) if query.area.is_at_source());
         match self {
             Self::Damage { recipients, amount } => {
                 at_source(recipients)
-                    || matches!(amount, Quantity::Count { count } if count.area == UnitArea::Source)
+                    || matches!(amount, Quantity::Count { count } if count.area.is_at_source())
             }
             Self::Untap { recipients }
             | Self::Tap { recipients }
@@ -1252,7 +1269,7 @@ impl Effect {
             | Self::If {
                 condition: Condition::Exists { query, .. },
                 ..
-            } => query.area == UnitArea::Source,
+            } => query.area.is_at_source(),
             // A token carried by a departed source is simply not made.
             Self::ConjureToken {
                 placement: ArtifactTokenPlacement::Carried,
@@ -2177,6 +2194,9 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
         }
         (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
         (UnitArea::ChosenSite, _) => return Err("cannot use a chosen site".to_owned()),
+        (UnitArea::SourceBodyOfWater, _) => {
+            return Err("cannot use a body of water".to_owned());
+        }
     }
     if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
         return Err("orSubtype requires subtype".to_owned());

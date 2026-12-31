@@ -66,7 +66,7 @@ type EffectProgramSelection =
   | EffectProgramUnitSelection
   | EffectProgramLocationSelection
   | EffectProgramSiteSelection;
-type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | Readonly<{
+type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | 'source-body-of-water' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
 type EffectProgramUnitCohort = Readonly<{
@@ -2231,6 +2231,9 @@ function validateEffectProgram(
       }
     }
     for (const query of queries) {
+      if (query.area === 'source-body-of-water' && query.relation != null) {
+        throw new RangeError(`${effectPath} query source-body-of-water cannot use a relation`);
+      }
       if (query.area !== 'chosen-site') continue;
       if (!hasSiteChoice) {
         throw new RangeError(`${effectPath} query chosen-site requires an earlier choose-site`);
