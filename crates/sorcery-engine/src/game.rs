@@ -937,6 +937,10 @@ struct PendingEndTurnAura {
     remaining_aura_instance_ids: Vec<IdentityHash>,
     seat: Seat,
     stage: EndTurnAuraStage,
+    /// Whether the Aura resolves from the ordered end-of-turn batch.
+    batched: bool,
+    /// The rest of that batch, resumed after the move.
+    after: Option<ResolutionContinuation>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -986,7 +990,8 @@ impl TurnBoundary {
     }
 }
 
-/// A wandering Aura with nowhere left to go, dispelled once the deaths it caused finish.
+/// What a wandering Aura does once its damage and the deaths it caused finish: it moves, or is
+/// dispelled with nowhere left to go.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct EndTurnAuraDispel {
     aura_instance_id: IdentityHash,

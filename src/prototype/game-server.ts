@@ -451,6 +451,9 @@ export function createGamePrototypeServer(
   let opponent = initialOpponent;
   let manifest = reseedManifest(selectedPreset.manifest, initialSeed ?? selectedPreset.manifest.seed);
   let clientPromise = RustSessionClient.start();
+  // Each request reports a failed start itself. Until one comes, the failure must not end the process.
+  clientPromise.catch(() => undefined);
+  let shutDown = false;
   let binding: 'uninitialized' | 'bound' | 'unknown' = 'uninitialized';
   let integrity: 'coherent' | 'unsupported' | 'unknown' = 'coherent';
   let blocked = false;
@@ -581,6 +584,8 @@ export function createGamePrototypeServer(
 
   /** A failed session refuses every later request, so only a new one can hold the replacement match. */
   async function restart(failed: RustSessionClient): Promise<RustSessionClient> {
+    // A Reset that was still queued when the server closed must not leave a new engine behind.
+    if (shutDown) throw new Error('the server has shut down');
     clientPromise = RustSessionClient.start();
     try {
       const started = await clientPromise;
@@ -588,6 +593,7 @@ export function createGamePrototypeServer(
       return started;
     } catch (error) {
       clientPromise = Promise.resolve(failed);
+      if (shutDown) void failed.close();
       throw error;
     }
   }
@@ -644,11 +650,18 @@ export function createGamePrototypeServer(
         ? parseGameCheckpoint(await readText(request, GAME_CHECKPOINT_MAX_BYTES)) : undefined;
       return await queue(async () => {
         let client: RustSessionClient;
-        try { client = await clientPromise; }
-        catch {
+        try {
+          client = await clientPromise.catch((error: unknown) => {
+            // The first engine never started. Replacing the match is the player's way to try again.
+            if (shutDown || request.method !== 'POST' || !['/api/reset', '/api/resume'].includes(url.pathname)) throw error;
+            clientPromise = RustSessionClient.start();
+            clientPromise.catch(() => undefined);
+            return clientPromise;
+          });
+        } catch {
           binding = 'unknown';
           return sendJson(response, 503, { error: 'Native session process is unavailable',
-            recovery: recovery('snapshot', 'Native session process is unavailable; restart is required', 'untrusted') });
+            recovery: recovery('snapshot', 'Native session process is unavailable; replace the match to try again', 'untrusted') });
         }
         if (request.method === 'POST' && url.pathname === '/api/reset' && body) {
           if (!Number.isInteger(body.seed) || (body.seed as number) < 0 || (body.seed as number) > 0xffff_ffff) {
@@ -782,7 +795,11 @@ export function createGamePrototypeServer(
         ? 'Invalid checkpoint request' : 'Invalid request' });
     }
   });
-  server.on('close', () => { void clientPromise.then((client) => client.close()); });
+  server.on('close', () => {
+    shutDown = true;
+    // A client that could not start has nothing to close. `restart` closes the one it goes back to.
+    void clientPromise.then((client) => client.close(), () => undefined);
+  });
   return server;
 }
 

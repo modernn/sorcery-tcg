@@ -2917,6 +2917,14 @@ impl StaticProgram {
         })
     }
 
+    /// Whether any effect changes power.
+    #[must_use]
+    pub fn modifies_power(&self) -> bool {
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect, StaticEffect::ModPower { .. }))
+    }
+
     /// The card ids whose cemetery copies the program counts only when they print a subtype.
     pub fn cemetery_subtyped_card_ids(&self) -> impl Iterator<Item = &str> {
         self.effects.iter().filter_map(|effect| match effect {

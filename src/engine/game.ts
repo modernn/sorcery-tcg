@@ -1396,9 +1396,10 @@ type PendingDeathrites = Readonly<{
 }>;
 
 type PendingEndTurnAura = Readonly<{
+  after?: JsonValue;
   auraInstanceId: StateHash;
   outcomeInstanceIds?: readonly StateHash[];
-  remainingAuraInstanceIds: readonly StateHash[];
+  remainingAuraInstanceIds?: readonly StateHash[];
   seat: GameSeat;
   stage: 'move' | 'random';
 }>;
@@ -1599,6 +1600,8 @@ export type GameObservation = Readonly<{
         floods?: readonly ObservedFlood[];
         subtypes?: readonly string[];
         instanceId: StateHash;
+        /** The turn, when it used its ability in this one. */
+        lastActivatedTurn?: number;
         owner: GameSeat;
         /** Whether it is a water site now, after every effect on it. */
         water: boolean;
@@ -2146,6 +2149,51 @@ function isEffectRecipients(value: unknown): boolean {
     && !Array.isArray(operand) && 'area' in operand) || word === 'bound');
 }
 
+/** Mirrors the Rust `UnitCohort`: every field and word a query for units may have. */
+function validateUnitQuery(value: unknown, path: string): void {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new RangeError(`${path} must be an object`);
+  }
+  const query = value as Record<string, unknown>;
+  const refuse = (field: string): never => {
+    throw new RangeError(`${path}.${field} is unsupported`);
+  };
+  const extra = Object.keys(query).find((key) => !['area', 'controller', 'excludeCaster', 'excludeSource',
+    'kind', 'orSubtype', 'relation', 'subtype', 'withoutKeyword'].includes(key));
+  if (extra !== undefined) refuse(extra);
+  const onlyField = (part: unknown, field: string): part is Record<string, unknown> =>
+    part !== null && typeof part === 'object' && !Array.isArray(part)
+    && Object.keys(part).every((key) => key === field);
+  const { area, controller, excludeSource, kind, relation } = query;
+  if (typeof area === 'string') {
+    if (!['source', 'location', 'chosen-site', 'source-body-of-water', 'sites-near-source'].includes(area)) {
+      refuse('area');
+    }
+  } else if (!onlyField(area, 'realm') || !onlyField(area.realm, 'region')
+    || (area.realm.region != null
+      && !['surface', 'underground', 'underwater', 'void'].includes(area.realm.region as string))) {
+    refuse('area');
+  }
+  if (kind != null && kind !== 'minion' && kind !== 'avatar') refuse('kind');
+  if (controller !== undefined && !['any', 'allied', 'enemy'].includes(controller as string)) {
+    refuse('controller');
+  }
+  if (excludeSource !== undefined && typeof excludeSource !== 'boolean') refuse('excludeSource');
+  if (relation != null && !['anywhere', 'nearby', 'adjacent'].includes(relation as string)
+    && !(onlyField(relation, 'measured') && Number.isInteger(relation.measured)
+      && (relation.measured as number) >= 1 && (relation.measured as number) <= 255)) {
+    refuse('relation');
+  }
+  for (const field of ['subtype', 'orSubtype'] as const) {
+    const name = query[field];
+    if (name == null) continue;
+    if (typeof name !== 'string' || name.length < 1 || new TextEncoder().encode(name).length > 32) {
+      refuse(field);
+    }
+    if (kind !== 'minion' || query.subtype == null) refuse(field);
+  }
+}
+
 /** Whether executing the operation asks where the source is at that moment, as the Rust engine reads it. */
 function needsSourceLocation(effect: Record<string, unknown>): boolean {
   const inner = (part: unknown, key: string): unknown =>
@@ -2303,6 +2351,18 @@ function validateEffectProgram(
     if (fields.includes('recipients') && !isEffectRecipients(value.recipients)) {
       throw new RangeError(`${effectPath}.recipients is unsupported`);
     }
+    for (const [query, at] of [
+      // Submerging asks for minions and artifacts together and checks its own query.
+      [value.op === 'submerge' ? undefined : member(value.recipients, 'query'), 'recipients.query'],
+      [value.op === 'bind-unit-set' ? value.query : undefined, 'query'],
+      [member(value.amount, 'count'), 'amount.count'],
+      [value.op === 'if' ? member(member(value.condition, 'exists'), 'query') : undefined,
+        'condition.exists.query'],
+    ] as const) if (query !== undefined) validateUnitQuery(query, `${effectPath}.${at}`);
+    if (value.op === 'damage' && typeof value.amount === 'number'
+      && (!Number.isInteger(value.amount) || value.amount < 1 || value.amount > 255)) {
+      throw new RangeError(`${effectPath}.amount must be an integer from 1 to 255`);
+    }
     if (mayHaveKilledSource && needsSourceLocation(value)) {
       throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
     }
@@ -2346,7 +2406,10 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.recipients.query.area is unsupported`);
       }
     }
-    if (value.op === 'bind-unit-set') boundQueries.set(value.id, value.query);
+    if (value.op === 'bind-unit-set') {
+      if (boundQueries.has(value.id)) throw new RangeError(`${effectPath}.id repeats a bound set`);
+      boundQueries.set(value.id, value.query);
+    }
     if (value.op === 'bind-unit-set') {
       validateBindingId(value.id, `${effectPath}.id`);
       if (value.query === null || typeof value.query !== 'object' || Array.isArray(value.query)) {
@@ -2769,6 +2832,31 @@ function validatePlayProgram(program: unknown, path: string): void {
   }
   if (onlyField(allow[0], 'at', `${path}.allow[0]`) !== 'realm-corner') {
     throw new RangeError(`${path}.allow[0].at must be realm-corner`);
+  }
+}
+
+/** Mirrors the Rust `banishing_costs_answerable` and the part of `static_programs_answerable`
+ *  about elements: what a card asks of the elements of others must be listed on them. */
+function validateListedElements(cards: readonly GameCardDefinition[]): void {
+  const listed = (card: GameCardDefinition, element: GameElement): boolean =>
+    card.cardType === 'avatar' || card.cardType === 'site'
+      || card.thresholds[element] > 0 || card.elements !== undefined;
+  for (const card of cards) {
+    if (card.cardType === 'minion' || card.cardType === 'avatar') {
+      for (const paid of card.activatedProgram?.cost ?? []) {
+        if (paid.cost !== 'banish-dead') continue;
+        if (cards.some((other) => other.cardType === 'minion' && (!listed(other, paid.element)
+          || Object.values(other.thresholds).some((threshold) => threshold > 20)))) {
+          throw new RangeError('a cost that banishes dead minions of an element requires every minion to list its elements, with thresholds of at most 20');
+        }
+      }
+    }
+    if (card.cardType !== 'minion') continue;
+    for (const effect of card.staticProgram?.effects ?? []) {
+      if (effect.op === 'replace-damage' && cards.some((other) => !listed(other, effect.from.element))) {
+        throw new RangeError('replacing damage of an element requires every minion, Magic, artifact and Aura to list its elements');
+      }
+    }
   }
 }
 
@@ -4406,6 +4494,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       throw new RangeError(`${path}.staticProgram a flood needs a source that occupies one site, `
         + 'cannot burrow, and does not depend on where it is');
     }
+    if (card.disabledUnlessAdjacentAlliedSpellcaster === true && card.spellcaster !== true
+      && card.staticProgram.effects.some((effect) => effect.op === 'mod-power')
+      && (card.burrowing === true || card.submerge === true || card.entersCarrying !== undefined
+        || card.gainsPowerRangedAndSpellcasterAtopTower !== undefined)) {
+      throw new RangeError(`${path}.staticProgram a minion that needs a Spellcaster and changes power `
+        + 'must have one way to enter');
+    }
     if (card.otherNearbyAlliesPowerBonus !== undefined
       || card.otherControlledMortalsPowerBonus !== undefined) {
       throw new RangeError(
@@ -4927,6 +5022,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
     }
   }
   validateContinuousControl(cardEntries);
+  validateListedElements(cardEntries.map(([, card]) => card));
   if (cardEntries.some(([, card]) => card.cardType === 'minion' && card.siteProvidesNoThreshold === true)
     && cardEntries.some(([, card]) => card.cardType === 'minion'
       && card.staticProgram?.effects.some((effect) =>

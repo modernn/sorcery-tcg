@@ -823,12 +823,22 @@ impl Game {
                 "mixed regional settlement during marked minion work".to_owned(),
             ));
         }
-        let (deaths, banishments) = self.collect_region_settlement_removals(outcomes, raw);
+        let (mut deaths, banishments) = self.collect_region_settlement_removals(outcomes, raw);
         if deaths.is_empty() && banishments.is_empty() {
             return Ok(());
         }
         let mut banished = Vec::new();
         self.banish_units(&banishments, &mut OutcomeLog::Record(&mut banished))?;
+        if !deaths.is_empty() {
+            // The same change may have cost a hurt minion the power that kept it alive. Both
+            // die together, so the player orders their Deathrites (e598f1a7, 56de42f7).
+            self.settle_continuous_control(outcomes)?;
+            for instance_id in self.static_power_death_ids()? {
+                if !deaths.contains(&instance_id) {
+                    deaths.push(instance_id);
+                }
+            }
+        }
         let deaths_start = outcomes.len();
         if !deaths.is_empty() {
             self.begin_minion_deaths(

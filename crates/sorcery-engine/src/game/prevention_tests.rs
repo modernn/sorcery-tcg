@@ -1236,6 +1236,8 @@ fn issued_ranged_and_fixed_projectiles_use_restored_recipient_defense() {
         game.position.units[1].summoning_sickness = false;
         game.position.players[0].avatar.location = Cell::parse("A1").unwrap();
         game.position.players[1].avatar.location = Cell::parse("E4").unwrap();
+        // It floats over the void, so untapped it would first need a site (Codex af65379e).
+        game.position.players[1].avatar.tapped = true;
         let card = game.position.players[1].hand_atlas.remove(0);
         game.position.sites[Cell::parse("C2").unwrap().index()] = Some(SitePosition {
             card,
