@@ -10,14 +10,26 @@ impl Game {
     /// nothing when `cell` is not a water site now. Flooded Rubble joins and counts; diagonal
     /// neighbours do not touch.
     pub(super) fn body_of_water(&self, cell: Cell) -> BTreeSet<Cell> {
-        let mut body = BTreeSet::new();
-        let mut pending = vec![cell];
+        Self::joined_cells(cell, |cell| self.is_water_site(cell))
+    }
+
+    /// Every cell of the land that contains `cell`, whoever controls its sites, dry Rubble
+    /// included, or nothing when `cell` is not a land site now.
+    pub(super) fn connected_land(&self, cell: Cell) -> BTreeSet<Cell> {
+        Self::joined_cells(cell, |cell| {
+            self.surface_location_exists(cell) && !self.is_water_site(cell)
+        })
+    }
+
+    fn joined_cells(start: Cell, belongs: impl Fn(Cell) -> bool) -> BTreeSet<Cell> {
+        let mut found = BTreeSet::new();
+        let mut pending = vec![start];
         while let Some(cell) = pending.pop() {
-            if self.is_water_site(cell) && body.insert(cell) {
+            if belongs(cell) && found.insert(cell) {
                 pending.extend(cell.bordering(false));
             }
         }
-        body
+        found
     }
 
     /// The one body of water a unit on `cells` is in, or nothing. A large unit is in it once,

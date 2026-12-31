@@ -112,6 +112,13 @@ const good: readonly (readonly [Row, Json])[] = [
       selection: { kind: 'site', relation: 'adjacent' },
     },
   }],
+  [row('spreading root', 'minion', [{ kind: 'static', effects: [{
+    op: 'modPower', n: 1, per: { quantity: 'count', of: [{ term: 'site' }, { term: 'land' }, { term: 'connected', via: [{ term: 'site' }, { term: 'land' }] }] },
+  }] }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+    staticProgram: { effects: [{ op: 'mod-power', amount: 1, recipients: 'self', per: { connectedLand: 'source' } }] },
+  }],
   [row('cold snap', 'minion', [{
     ...when('genesis'), target: [[{ term: 'unit' }, { term: 'adjacent' }]],
     effects: [{ op: 'disable', duration: { until: 'untilYourNextTurn' }, recipients: [{ term: 'target' }] }],

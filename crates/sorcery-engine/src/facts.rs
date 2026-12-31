@@ -3144,12 +3144,12 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     if occupies_square_area_two
         && static_program
             .as_ref()
-            .is_some_and(|program| program.counts_body_of_water())
+            .is_some_and(|program| program.counts_connected_sites())
     {
-        // Its cells could touch two bodies of water, and no rule says which one counts.
+        // Its cells could touch two bodies of water or of land, and no rule says which one counts.
         return Err(FactError::new(
             format!("{path}.staticProgram"),
-            "a body of water needs a source that occupies one site",
+            "connected sites need a source that occupies one site",
         ));
     }
     let ordinary = true_only(object, "ordinary", path)?;

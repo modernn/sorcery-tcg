@@ -459,11 +459,16 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
   const program: Json[] = [];
   for (const effect of effects) {
     const water = [{ term: 'site' }, { term: 'water' }];
+    const land = [{ term: 'site' }, { term: 'land' }];
     const found: Record<string, JsonValue> = {};
     if (card.type === 'minion' && matches({
       op: 'modPower', n: '$n', per: { quantity: 'count', of: [{ term: 'connected', via: water }, ...water] },
     }, effect, found)) {
       program.push({ op: 'mod-power', amount: amount(found.n, 'power'), recipients: 'self', per: { bodyOfWater: 'source' } });
+    } else if (card.type === 'minion' && matches({
+      op: 'modPower', n: '$n', per: { quantity: 'count', of: [{ term: 'connected', via: land }, ...land] },
+    }, effect, found)) {
+      program.push({ op: 'mod-power', amount: amount(found.n, 'power'), recipients: 'self', per: { connectedLand: 'source' } });
     } else if (card.type === 'minion' && matches({ op: 'modPower', n: '$n', recipients: '$who' }, effect, found)) {
       program.push({ op: 'mod-power', amount: amount(found.n, 'power'), recipients: kindred(found.who, 'power') });
     } else if (card.type === 'minion' && matches({ op: 'gainControl', recipients: '$who' }, effect, found)) {

@@ -2321,7 +2321,8 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
                 Some(
                     StaticCount::Count { .. }
                     | StaticCount::Cemetery { .. }
-                    | StaticCount::BodyOfWater { .. },
+                    | StaticCount::BodyOfWater { .. }
+                    | StaticCount::ConnectedLand { .. },
                 )
                 | None => None,
             },
@@ -2858,6 +2859,13 @@ pub enum StaticCount {
         /// Whose body of water, written `"source"`.
         body_of_water: SourceWord,
     },
+    /// Land sites joined edge to edge with the site the source is on or under, that site and
+    /// Rubble included; zero when the source is not at a land site.
+    #[serde(rename_all = "camelCase")]
+    ConnectedLand {
+        /// Whose land, written `"source"`.
+        connected_land: SourceWord,
+    },
 }
 
 /// A filter over the cards in one cemetery. With no filter every card counts.
@@ -3186,7 +3194,11 @@ impl StaticProgram {
                         Some(StaticCount::Cemetery { cemetery }) => {
                             cemetery.subtype.is_some() && cemetery.card_id.is_none()
                         }
-                        Some(StaticCount::Sites { .. } | StaticCount::BodyOfWater { .. })
+                        Some(
+                            StaticCount::Sites { .. }
+                            | StaticCount::BodyOfWater { .. }
+                            | StaticCount::ConnectedLand { .. },
+                        )
                         | None => false,
                     }
             }
@@ -3241,14 +3253,14 @@ impl StaticProgram {
             .any(|effect| matches!(effect, StaticEffect::Flood { .. }))
     }
 
-    /// Whether any amount counts the source's body of water.
+    /// Whether any amount counts the water or land joined to the source's own site.
     #[must_use]
-    pub fn counts_body_of_water(&self) -> bool {
+    pub fn counts_connected_sites(&self) -> bool {
         self.effects.iter().any(|effect| {
             matches!(
                 effect,
                 StaticEffect::ModPower {
-                    per: Some(StaticCount::BodyOfWater { .. }),
+                    per: Some(StaticCount::BodyOfWater { .. } | StaticCount::ConnectedLand { .. }),
                     ..
                 }
             )
@@ -3311,7 +3323,8 @@ impl StaticProgram {
                         | Some(
                             StaticCount::Sites { .. }
                             | StaticCount::Cemetery { .. }
-                            | StaticCount::BodyOfWater { .. },
+                            | StaticCount::BodyOfWater { .. }
+                            | StaticCount::ConnectedLand { .. },
                         ) => {}
                     }
                 }

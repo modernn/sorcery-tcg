@@ -424,7 +424,9 @@ impl Game {
             }
             // Whose site is arriving, whether it replaces one and whether it is water do not
             // reach these counts.
-            StaticCount::Sites { .. } | StaticCount::BodyOfWater { .. }
+            StaticCount::Sites { .. }
+            | StaticCount::BodyOfWater { .. }
+            | StaticCount::ConnectedLand { .. }
                 if entering.incoming_site.is_some() =>
             {
                 return Err(GameError::UnsupportedMechanic(
@@ -434,6 +436,10 @@ impl Game {
             // A source about to enter is asked at the cell where it will stand.
             StaticCount::BodyOfWater { .. } => match source.cells {
                 [cell] => self.body_of_water(*cell).len(),
+                _ => return Err(GameError::IllegalAction),
+            },
+            StaticCount::ConnectedLand { .. } => match source.cells {
+                [cell] => self.connected_land(*cell).len(),
                 _ => return Err(GameError::IllegalAction),
             },
             StaticCount::Sites { sites } if sites.area == SiteDestinationArea::NearSource => {

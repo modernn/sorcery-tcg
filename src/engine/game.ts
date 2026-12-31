@@ -127,6 +127,7 @@ type StaticEffect = Readonly<{
   amount: number;
   op: 'mod-power';
   per?: Readonly<{ bodyOfWater: 'source' }>
+    | Readonly<{ connectedLand: 'source' }>
     | Readonly<{ count: EffectProgramUnitCohort }>
     | Readonly<{ sites: EffectProgramSiteQuery }>
     | Readonly<{ cemetery: Readonly<{ cardId?: string; subtype?: string }> }>;
@@ -3292,8 +3293,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
           && (typeof cemetery.cardId !== 'string' || cemetery.cardId.length === 0)) {
           throw new RangeError(`${effectPath}.per.cemetery.cardId must be a card id`);
         }
-      } else if (keys[0] !== 'sites' && (keys[0] !== 'bodyOfWater' || per.bodyOfWater !== 'source')) {
-        throw new RangeError(`${effectPath}.per must count units, sites, cemetery cards or a body of water`);
+      } else if (keys[0] !== 'sites' && !((keys[0] === 'bodyOfWater' || keys[0] === 'connectedLand') && per[keys[0]] === 'source')) {
+        throw new RangeError(`${effectPath}.per must count units, sites, cemetery cards, a body of water or connected land`);
       }
     }
   });
@@ -4670,8 +4671,8 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   if (card.staticProgram !== undefined) {
     validateStaticProgram(card.staticProgram, `${path}.staticProgram`);
     if (card.occupiesSquareArea !== undefined && card.staticProgram.effects.some((effect) =>
-      effect.op === 'mod-power' && effect.per != null && 'bodyOfWater' in effect.per)) {
-      throw new RangeError(`${path}.staticProgram a body of water needs a source that occupies one site`);
+      effect.op === 'mod-power' && effect.per != null && ('bodyOfWater' in effect.per || 'connectedLand' in effect.per))) {
+      throw new RangeError(`${path}.staticProgram connected sites need a source that occupies one site`);
     }
     if (card.staticProgram.effects.some((effect) => effect.op === 'flood')
       && (card.occupiesSquareArea !== undefined || card.burrowing === true || card.waterbound === true

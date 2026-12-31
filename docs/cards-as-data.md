@@ -161,6 +161,8 @@ unit in the realm, an Avatar, and a minion about to enter. A card cannot mix the
 source's own site, whoever controls them, flooded Rubble included, and zero off water. A site
 whose affinity a minion switches off is not water. The
 source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
+`{"connectedLand": "source"}` counts land sites the same way, dry Rubble included, and is zero
+when the source is not at a land site.
 
 `{"op": "flood", "site": "source"}` makes the site or Rubble the source is on or under a water
 site in addition to what it was, whoever controls it. The flood moves with the source and is not

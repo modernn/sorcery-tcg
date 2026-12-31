@@ -49,6 +49,18 @@ test('a site may name the realm corners and nothing else in playProgram', () => 
   assert.throws(() => createGameManifest(input({ playProgram })), /playProgram/u);
 });
 
+test('power may count the land joined to a source on one site', () => {
+  const program = (per: unknown) => ({
+    staticProgram: { effects: [{ amount: 1, op: 'mod-power', per, recipients: 'self' }] },
+  });
+  createGameManifest(input(program({ connectedLand: 'source' })));
+  for (const refused of [{ connectedLand: 'realm' }, { connectedLand: 'source', count: 1 }]) {
+    assert.throws(() => createGameManifest(input(program(refused))), /per must/u);
+  }
+  assert.throws(
+    () => createGameManifest(input({ ...program({ connectedLand: 'source' }), occupiesSquareArea: 2 })), /one site/u);
+});
+
 test('power may count the body of water of a source on one site', () => {
   const program = (per: unknown) => ({
     staticProgram: { effects: [{ amount: 1, op: 'mod-power', per, recipients: 'self' }] },
