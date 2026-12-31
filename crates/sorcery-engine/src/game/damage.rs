@@ -250,7 +250,6 @@ impl Game {
                         "ordering Ward and other damage prevention".to_owned(),
                     ));
                 }
-                let recovers = self.recovers_from_damage(&self.position.units[index]);
                 let unit = &mut self.position.units[index];
                 let ward_broken = unwarded > 0 && unit.warded;
                 if ward_broken {
@@ -267,7 +266,7 @@ impl Game {
                 if awakened {
                     unit.disabled_until_damaged = false;
                 }
-                if recovers && dealt > 0 {
+                if status.recovers && dealt > 0 {
                     self.position.damage_to_recover.push(instance_id.clone());
                 }
                 outcomes.push("damage-dealt", || {
@@ -553,7 +552,13 @@ impl Game {
                 }
             }
         }
-        Ok(UnitDamageStatus { prevention, minion })
+        let recovers =
+            minion.is_some_and(|index| self.recovers_from_damage(&self.position.units[index]));
+        Ok(UnitDamageStatus {
+            prevention,
+            minion,
+            recovers,
+        })
     }
 
     pub(super) fn make_deathrite_batch(
@@ -632,7 +637,7 @@ impl Game {
     }
 
     /// Whether the minion now has an ability for surviving damage. One that is only awake again
-    /// because of the damage did not have it when it was hurt.
+    /// because of the damage, its own or a neighbour's, did not have it when it was hurt.
     fn recovers_from_damage(&self, unit: &UnitPosition) -> bool {
         matches!(
             &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
@@ -818,12 +823,22 @@ impl Game {
                 "mixed regional settlement during marked minion work".to_owned(),
             ));
         }
-        let (deaths, banishments) = self.collect_region_settlement_removals(outcomes, raw);
+        let (mut deaths, banishments) = self.collect_region_settlement_removals(outcomes, raw);
         if deaths.is_empty() && banishments.is_empty() {
             return Ok(());
         }
         let mut banished = Vec::new();
         self.banish_units(&banishments, &mut OutcomeLog::Record(&mut banished))?;
+        if !deaths.is_empty() {
+            // The same change may have cost a hurt minion the power that kept it alive. Both
+            // die together, so the player orders their Deathrites (e598f1a7, 56de42f7).
+            self.settle_continuous_control(outcomes)?;
+            for instance_id in self.static_power_death_ids()? {
+                if !deaths.contains(&instance_id) {
+                    deaths.push(instance_id);
+                }
+            }
+        }
         let deaths_start = outcomes.len();
         if !deaths.is_empty() {
             self.begin_minion_deaths(

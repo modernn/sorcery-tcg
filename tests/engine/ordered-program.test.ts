@@ -444,6 +444,27 @@ test('healing units is admitted as strictly as the Rust engine does', () => {
   }
 });
 
+test('chosen and bound recipients need the step that names them, and minions for a heal of all damage', () => {
+  const load = (effects: readonly unknown[]) =>
+    createGameManifest(input({ effects } as Parameters<typeof input>[0]));
+  const choose = (kind?: string) => ({ op: 'choose-unit', relation: 'nearby', ...(kind === undefined ? {} : { kind }) });
+  const bind = (kind?: string) => ({
+    op: 'bind-unit-set', id: 1, query: { area: { realm: {} }, ...(kind === undefined ? {} : { kind }) },
+  });
+  const heal = (recipients: unknown) => ({ op: 'heal-units', amount: { damage: 'recipient' }, recipients });
+  const strike = (recipients: unknown) => ({ op: 'strike', striker: 'chosen', recipients });
+  load([choose('minion'), heal('chosen')]);
+  load([bind('minion'), heal({ bound: 1 })]);
+  load([choose(), bind(), strike({ bound: 1 })]);
+  for (const effects of [
+    [heal('chosen')], [choose(), heal('chosen')], [choose('avatar'), heal('chosen')],
+    [choose('minion'), choose(), heal('chosen')],
+    [heal({ bound: 1 })], [bind(), heal({ bound: 1 })], [bind('minion'), heal({ bound: 2 })],
+    [choose(), strike({ bound: 1 })], [strike({ bound: 1 }), bind()],
+    [{ op: 'damage', amount: 1, recipients: 'chosen' }],
+  ]) assert.throws(() => load(effects), RangeError, JSON.stringify(effects));
+});
+
 test('a body of water query takes no relation', () => {
   const hit = (query: object) => ({ effects: [{
     op: 'damage', amount: 1, recipients: { query: { area: 'source-body-of-water', kind: 'minion', ...query } },
@@ -471,4 +492,16 @@ test('shapes the Rust engine rejects are rejected before any other check can end
   ]) {
     assert.throws(() => load(program), RangeError, JSON.stringify(program));
   }
+});
+
+test('cannot-be-intercepted lasts this turn and has no strength', () => {
+  const load = (extra: object) => createGameManifest(input({ effects: [
+    { op: 'choose-unit', relation: 'nearby' },
+    {
+      op: 'grant', recipients: 'chosen', modifier: 'cannot-be-intercepted', amount: 1, duration: 'this-turn', ...extra,
+    },
+  ] } as Parameters<typeof input>[0]));
+  load({});
+  assert.throws(() => load({ amount: 2 }), RangeError);
+  assert.throws(() => load({ duration: 'until-your-next-turn' }), RangeError);
 });

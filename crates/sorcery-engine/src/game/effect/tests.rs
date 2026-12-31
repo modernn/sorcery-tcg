@@ -189,6 +189,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
                 kind: None,
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             UnitSet::Query(UnitCohort {
                 area: UnitArea::Location,
@@ -216,6 +217,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::ChooseSite { .. }
         | Effect::FloodSite { .. }
         | Effect::Submerge { .. }
+        | Effect::Surface { .. }
         | Effect::ChooseDirection {}
         | Effect::Projectile { .. }
         | Effect::DamageGrid { .. }
@@ -473,6 +475,7 @@ fn selection_is_revalidated_before_protection_but_not_after_an_effect_starts() {
         kind: Some(super::super::UnitKind::Minion),
         relation: SpatialRelation::Nearby,
         power: None,
+        exclude_source: false,
     });
     let frame = game
         .effect_frame(
@@ -718,6 +721,7 @@ fn magic_moved_caster_with_spatial_selection_returns_explicit_unsupported_error(
         kind: Some(super::super::UnitKind::Minion),
         relation: SpatialRelation::Nearby,
         power: None,
+        exclude_source: false,
     });
     let mut effect_source = source("moved-source", Seat::North, 0, None);
     effect_source.instance_id = magic_id.clone();
@@ -2024,6 +2028,7 @@ fn ordinary_unit_choice_resumes_one_effect_and_survives_checkpoint_cloning() {
                 exclude_source: false,
                 kind: None,
                 relation: SpatialRelation::Adjacent,
+                from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
                 optional: false,
             }),
@@ -2102,6 +2107,7 @@ fn emptied_choice_after_source_departure_resumes_independent_effects() {
                 exclude_source: false,
                 kind: Some(super::super::UnitKind::Minion),
                 relation: SpatialRelation::Adjacent,
+                from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
                 optional: false,
             }),
@@ -2155,6 +2161,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
         exclude_source: false,
         kind: Some(UnitKind::Minion),
         relation: SpatialRelation::Anywhere,
+        from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
         optional: false,
     };
@@ -2178,6 +2185,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             })
         )
         .is_empty()
@@ -2397,6 +2405,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
                 exclude_source: false,
                 kind: None,
                 relation: SpatialRelation::Adjacent,
+                from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
                 optional: false,
             }),
@@ -2581,6 +2590,7 @@ fn empty_second_choice_does_not_reuse_first_chosen_unit() {
         exclude_source: false,
         kind: Some(UnitKind::Avatar),
         relation: SpatialRelation::Anywhere,
+        from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
         optional: false,
     };
@@ -3130,6 +3140,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
             Effect::ChooseUnit(crate::ability::UnitChoiceSpec {
                 kind: Some(super::super::UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
+                from: crate::ability::ChoiceAnchor::Source,
                 exclude_source: false,
                 allied_only: false,
                 optional: false,
@@ -3525,6 +3536,7 @@ fn ordinary_choice_excludes_only_the_sources_original_realm_incarnation() {
     let spec = crate::ability::UnitChoiceSpec {
         kind: Some(super::super::UnitKind::Minion),
         relation: SpatialRelation::Anywhere,
+        from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
         exclude_source: true,
         optional: false,
@@ -5202,11 +5214,13 @@ mod site_token_proofs {
             let actor = minion(&game, "syn:bonus", seat, "departed-actor", false);
             f.source.actor = Some(RealmReference::from_card(&actor.card));
             let before = game.authoritative_state();
-            assert!(matches!(
-                game.run_effect_frame(f, &mut OutcomeLog::Ignore),
-                Err(GameError::UnsupportedMechanic(_))
-            ));
-            assert_eq!(before, game.authoritative_state());
+            // Gone before the start, so nothing happens (Codex 081fc13c).
+            let mut departed = game.clone();
+            departed
+                .run_effect_frame(f, &mut OutcomeLog::Ignore)
+                .unwrap();
+            assert_eq!(before["realm"], departed.authoritative_state()["realm"]);
+            assert!(departed.position.pending_ability_choice.is_none());
             let f = frame(&game, seat, "north-spell-49");
             game.run_effect_frame(f, &mut OutcomeLog::Ignore).unwrap();
             let location = game

@@ -85,6 +85,7 @@ impl CompiledAbilities {
                                 kind: None,
                                 relation: SpatialRelation::Measured(2),
                                 power: None,
+                                exclude_source: false,
                             }),
                             [Effect::Damage {
                                 recipients: UnitSet::Target,
@@ -172,6 +173,7 @@ fn ally_grant(
         Effect::ChooseUnit(UnitChoiceSpec {
             kind,
             relation: SpatialRelation::Anywhere,
+            from: crate::ability::ChoiceAnchor::Source,
             exclude_source: false,
             allied_only: true,
             optional: false,
@@ -256,6 +258,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
+                    exclude_source: false,
                 }),
                 [Effect::Destroy {
                     recipients: UnitSet::Target,
@@ -267,6 +270,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Effect::ChooseUnit(UnitChoiceSpec {
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
+                    from: crate::ability::ChoiceAnchor::Source,
                     allied_only: true,
                     exclude_source: false,
                     optional: false,
@@ -326,6 +330,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     SpatialRelation::Anywhere
                 },
                 power: None,
+                exclude_source: false,
             });
             return Some(if *untap_target_minion_after_damage {
                 ability_with_selection(
@@ -347,6 +352,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
+                    exclude_source: false,
                 }),
                 [Effect::GiveStealth {
                     recipients: UnitSet::Target,
@@ -382,6 +388,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
+                    exclude_source: false,
                 }),
                 [Effect::Tap {
                     recipients: UnitSet::Target,
@@ -394,6 +401,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
+                    exclude_source: false,
                 }),
                 [Effect::Submerge {
                     recipients: CardSet::Target(TargetWord::Target),
@@ -406,6 +414,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
+                    exclude_source: false,
                 }),
                 [Effect::Untap {
                     recipients: UnitSet::Target,
@@ -418,6 +427,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Nearby,
                     power: None,
+                    exclude_source: false,
                 }),
                 [Effect::Disable {
                     recipients: UnitSet::Target,
@@ -609,6 +619,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 kind: None,
                 relation: SpatialRelation::Adjacent,
                 power: None,
+                exclude_source: false,
             }),
             true,
             [Effect::Damage {
@@ -622,6 +633,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             Effect::ChooseUnit(UnitChoiceSpec {
                 kind: None,
                 relation: SpatialRelation::Adjacent,
+                from: crate::ability::ChoiceAnchor::Source,
                 exclude_source: false,
                 allied_only: true,
                 optional: false,
@@ -806,6 +818,7 @@ mod tests {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             })
         );
     }
@@ -825,6 +838,7 @@ mod tests {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Nearby,
                 power: None,
+                exclude_source: false,
             })
         );
 
@@ -862,6 +876,7 @@ mod tests {
                 kind: None,
                 relation: SpatialRelation::Measured(2),
                 power: None,
+                exclude_source: false,
             })
         );
 
@@ -920,6 +935,7 @@ mod tests {
                 kind: None,
                 relation: SpatialRelation::Adjacent,
                 power: None,
+                exclude_source: false,
             })
         );
         assert_eq!(
@@ -946,6 +962,7 @@ mod tests {
                 Effect::ChooseUnit(UnitChoiceSpec {
                     kind: None,
                     relation: SpatialRelation::Adjacent,
+                    from: crate::ability::ChoiceAnchor::Source,
                     exclude_source: false,
                     allied_only: true,
                     optional: false,

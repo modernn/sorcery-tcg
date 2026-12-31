@@ -158,3 +158,20 @@ test('a minion may gain power this turn in place of damage of one element', () =
     elements: ['fire'], staticProgram: { effects: [effect, { op: 'prevent-damage', recipients: 'self' }] },
   })), /only once/u);
 });
+
+test('a minion that needs a Spellcaster must have one way to enter', () => {
+  const needy = {
+    disabledUnlessAdjacentAlliedSpellcaster: true,
+    staticProgram: { effects: [{ amount: 1, op: 'mod-power', recipients: 'self' }] },
+  };
+  createGameManifest(input(needy));
+  createGameManifest(input({ ...needy, spellcaster: true, submerge: true }));
+  const keyword = { keyword: 'charge', op: 'grant-keyword', recipients: 'self' };
+  createGameManifest(input({ ...needy, staticProgram: { effects: [keyword] }, submerge: true }));
+  for (const extra of [
+    { burrowing: true }, { submerge: true }, { gainsPowerRangedAndSpellcasterAtopTower: 2 },
+    { entersCarrying: ['minion'] },
+  ]) {
+    assert.throws(() => createGameManifest(input({ ...needy, ...extra })), /one way to enter/u);
+  }
+});

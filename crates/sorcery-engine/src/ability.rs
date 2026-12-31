@@ -317,6 +317,16 @@ impl AbilityProgram {
                                 ));
                             }
                         }
+                        Condition::SourceSurfaced(_) => {
+                            if !self.effects[..index]
+                                .iter()
+                                .any(|effect| matches!(effect, Effect::Surface { .. }))
+                            {
+                                return Err(format!(
+                                    "{path}.condition source-surfaced requires an earlier surface"
+                                ));
+                            }
+                        }
                     }
                     self.validate_guarded(index, *then, &path)?;
                 }
@@ -489,21 +499,40 @@ impl AbilityProgram {
                 }
                 Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
                 Effect::Submerge { recipients } => self.validate_cards(*recipients, &path)?,
+                Effect::Surface { .. } => {}
                 Effect::ChooseLocation { relation } => {
                     validate_relation(*relation)?;
                     location_chosen = true;
                 }
                 Effect::ChooseUnit(spec) => {
                     validate_relation(spec.relation)?;
+                    if spec.from == ChoiceAnchor::Target
+                        && (spec.relation == SpatialRelation::Anywhere
+                            || !matches!(
+                                self.selection,
+                                Some(SelectionSpec::Location { .. } | SelectionSpec::Site { .. })
+                            ))
+                    {
+                        return Err(format!(
+                            "{path}.from target needs a distance from a declared location or site"
+                        ));
+                    }
                     previous_choice = Some(*spec);
                 }
                 Effect::Grant {
                     recipients,
                     modifier,
                     amount,
-                    duration: _,
+                    duration,
                 } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if *modifier == TemporaryModifierKind::CannotBeIntercepted
+                        && *duration != EffectDuration::ThisTurn
+                    {
+                        return Err(format!(
+                            "{path}.duration must be this-turn for this modifier"
+                        ));
+                    }
                     validate_grant(
                         *recipients,
                         *modifier,
@@ -866,7 +895,7 @@ impl AbilityProgram {
             Quantity::Banished { .. } => false,
         };
         self.effects.iter().any(|effect| match effect {
-            Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Effect::ChooseUnit(spec) => spec.is_at_source(),
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Effect::ChooseSite { .. } | Effect::ChooseDirection {} | Effect::Projectile { .. } => {
                 true
@@ -898,7 +927,7 @@ impl AbilityProgram {
             | Effect::Step { recipients, .. }
             | Effect::Disable { recipients, .. } => anchored(recipients),
             Effect::If {
-                condition: Condition::TargetDeclared(_),
+                condition: Condition::TargetDeclared(_) | Condition::SourceSurfaced(_),
                 ..
             } => false,
             Effect::Teleport { .. } => true,
@@ -907,6 +936,7 @@ impl AbilityProgram {
             | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
+            | Effect::Surface { .. }
             | Effect::Heal { .. }
             | Effect::Mill { .. } => false,
         })
@@ -956,6 +986,7 @@ impl AbilityProgram {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
+            | Effect::Surface { .. }
             | Effect::ChooseDirection {}
             | Effect::Projectile { .. }
             | Effect::DamageGrid { .. }
@@ -1006,6 +1037,13 @@ impl AbilityProgram {
             .iter()
             .any(|effect| matches!(effect, Effect::ChooseUnit(spec) if spec.exclude_source))
             || self.cohorts().any(|cohort| cohort.exclude_source)
+            || matches!(
+                self.selection,
+                Some(SelectionSpec::Unit {
+                    exclude_source: true,
+                    ..
+                })
+            )
     }
 
     /// Every cohort position, shared by structural validation and entry admission.
@@ -1069,10 +1107,8 @@ impl AbilityProgram {
 
     /// Everything this program asks of the place it is written, in table order.
     fn needs(&self) -> impl Iterator<Item = Need> + '_ {
-        ADMISSION
-            .iter()
-            .map(|row| row.need)
-            .filter(|need| match need {
+        ADMISSION.iter().map(|row| row.need).filter(|need| {
+            match need {
                 Need::LocationAnchor => self.uses_location_anchor(),
                 Need::OptionalSelection => self.optional_selection,
                 Need::DeclaredSelection => self.selection.is_some(),
@@ -1091,6 +1127,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::Submerge { .. })),
+                Need::Surface => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Surface { .. })),
                 Need::SiteTerrain => matches!(
                     self.selection,
                     Some(SelectionSpec::Site {
@@ -1154,7 +1194,11 @@ impl AbilityProgram {
                 Need::UnitsAtNearbySites => self
                     .cohorts()
                     .any(|cohort| cohort.area == UnitArea::SitesNearSource),
-            })
+                Need::ChoiceNearTarget => self.effects.iter().any(|effect| {
+                    matches!(effect, Effect::ChooseUnit(spec) if spec.from == ChoiceAnchor::Target)
+                }),
+            }
+        })
     }
 
     /// Admits the program for one place a card can carry it, by the single table
@@ -1175,6 +1219,19 @@ impl AbilityProgram {
             }
         }
         Ok(())
+    }
+
+    /// Whether a step heals the source of all the damage it has, a number only a minion has.
+    pub(crate) fn heals_source_by_damage(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::HealUnits {
+                    recipients: UnitSet::Source,
+                    amount: HealAmount::Damage { .. },
+                }
+            )
+        })
     }
 
     /// Card definitions required by this program, including multiple token kinds.
@@ -1296,6 +1353,13 @@ pub enum SelectionSpec {
             skip_serializing_if = "Option::is_none"
         )]
         power: Option<TargetPower>,
+        /// Leaves the source itself out, for "another" unit.
+        #[serde(
+            default,
+            rename = "excludeSource",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        exclude_source: bool,
     },
     /// A location target.
     Location {
@@ -1386,6 +1450,28 @@ impl SelectionSpec {
     }
 }
 
+/// What a choice of a unit is measured from.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum ChoiceAnchor {
+    /// The source, or the caster of a Magic.
+    #[default]
+    Source,
+    /// The declared location or site, in its own region wherever the source is. Nobody can be
+    /// chosen once that target is gone or a Ward protected it.
+    Target,
+}
+
+impl ChoiceAnchor {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde skip predicate signature"
+    )]
+    fn is_source(&self) -> bool {
+        *self == Self::Source
+    }
+}
+
 /// A unit choice performed during an ability program.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1395,6 +1481,9 @@ pub struct UnitChoiceSpec {
     pub kind: Option<UnitKind>,
     /// Restricts the chosen unit's distance.
     pub relation: SpatialRelation,
+    /// Where that distance is measured from.
+    #[serde(default, skip_serializing_if = "ChoiceAnchor::is_source")]
+    pub from: ChoiceAnchor,
     /// Restricts the choice to allied units.
     #[serde(default)]
     pub allied_only: bool,
@@ -1404,6 +1493,13 @@ pub struct UnitChoiceSpec {
     /// Allows declining the choice.
     #[serde(default)]
     pub optional: bool,
+}
+
+impl UnitChoiceSpec {
+    /// Whether the choice is measured from where the source stands.
+    pub(crate) fn is_at_source(&self) -> bool {
+        self.from == ChoiceAnchor::Source && self.relation != SpatialRelation::Anywhere
+    }
 }
 
 /// Unit kinds understood by authored selectors.
@@ -1608,7 +1704,8 @@ impl Effect {
             | Self::DamageGrid { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
-            | Self::ChooseUnit(_) => false,
+            | Self::Surface { .. } => false,
+            Self::ChooseUnit(spec) => spec.from == ChoiceAnchor::Target,
         }
     }
 
@@ -1633,7 +1730,7 @@ impl Effect {
             | Self::Step { recipients, .. }
             | Self::Disable { recipients, .. } => at_source(recipients),
             Self::If {
-                condition: Condition::TargetDeclared(_),
+                condition: Condition::TargetDeclared(_) | Condition::SourceSurfaced(_),
                 ..
             } => false,
             Self::BindUnitSet { query, .. }
@@ -1653,12 +1750,13 @@ impl Effect {
                 )
             }
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
-            Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Self::ChooseUnit(spec) => spec.is_at_source(),
             Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
             Self::Teleport { .. } => true,
             Self::FloodSite { .. }
             | Self::Submerge { .. }
+            | Self::Surface { .. }
             | Self::May { .. }
             | Self::Heal { .. }
             | Self::Mill { .. }
@@ -1770,6 +1868,9 @@ pub enum Condition {
     /// gone, illegal or protected. A program that asks this goes on without a target; any other
     /// is skipped whole when none is declared.
     TargetDeclared(bool),
+    /// Whether the last `surface` step of this program moved its source. What happens to the
+    /// source afterwards does not change the answer.
+    SourceSurfaced(bool),
 }
 
 /// An amount that is either printed or computed when its operation executes.
@@ -1895,6 +1996,8 @@ impl TryFrom<String> for Striker {
 pub enum TemporaryModifierKind {
     /// Grants the Airborne keyword.
     Airborne,
+    /// Nobody can intercept the unit. It can still be defended against.
+    CannotBeIntercepted,
     /// Grants the Charge keyword.
     Charge,
     /// Grants the First Strike keyword.
@@ -2133,6 +2236,10 @@ strict_words!(SiteTerrain { Water = "water" });
 strict_words!(TargetPower {
     LessThanSource = "less-than-source",
 });
+strict_words!(ChoiceAnchor {
+    Source = "source",
+    Target = "target",
+});
 strict_words!(ChosenSite {
     Chosen = "chosen"
 });
@@ -2297,7 +2404,9 @@ enum Need {
     AdjacentToSource,
     SiteChoice,
     Submerge,
+    Surface,
     UnitsAtNearbySites,
+    ChoiceNearTarget,
 }
 
 /// One row of the admission table.
@@ -2446,10 +2555,22 @@ const ADMISSION: &[Admission] = {
             allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
             refusal: "submerge is unsupported for {entry} programs",
         },
+        // Only an ability has been checked: the others need their own answer on a source that moves.
+        Admission {
+            need: Need::Surface,
+            allowed: &[Activated],
+            refusal: "surface is unsupported for {entry} programs",
+        },
         Admission {
             need: Need::UnitsAtNearbySites,
             allowed: &[SiteActivated],
             refusal: "sites-near-source is unsupported for {entry} programs",
+        },
+        // A trigger can go on without its target, and what is near it then is not settled.
+        Admission {
+            need: Need::ChoiceNearTarget,
+            allowed: &[Magic, Activated],
+            refusal: "choosing a unit near the target is unsupported for {entry} programs",
         },
     ]
 };
@@ -2904,6 +3025,14 @@ impl StaticProgram {
                 }
             )
         })
+    }
+
+    /// Whether any effect changes power.
+    #[must_use]
+    pub fn modifies_power(&self) -> bool {
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect, StaticEffect::ModPower { .. }))
     }
 
     /// The card ids whose cemetery copies the program counts only when they print a subtype.
@@ -3438,6 +3567,12 @@ pub enum Effect {
         /// The cards moved.
         recipients: CardSet,
     },
+    /// Moves the source from underwater to the surface of the sites it is under. Nothing happens
+    /// when it is anywhere else. It does not enter those sites again.
+    Surface {
+        /// Always the source itself.
+        recipients: SourceWord,
+    },
     /// Performs an ordinary unit choice.
     ChooseUnit(UnitChoiceSpec),
     /// Grants a temporary modifier to a recipient cohort.
@@ -3896,6 +4031,7 @@ mod tests {
                 kind: None,
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -3929,6 +4065,7 @@ mod tests {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -3946,6 +4083,7 @@ mod tests {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -4166,6 +4304,7 @@ mod tests {
                 kind: Some(UnitKind::Avatar),
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::GiveStealth {
@@ -4206,6 +4345,7 @@ mod tests {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Nearby,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Disable {
@@ -4231,6 +4371,7 @@ mod tests {
             kind: Some(UnitKind::Avatar),
             relation: SpatialRelation::Nearby,
             power: None,
+            exclude_source: false,
         });
         program.effects[0] = Effect::Disable {
             recipients: UnitSet::Target,

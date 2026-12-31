@@ -274,6 +274,16 @@ impl Game {
                 Some(first) => first.followed_by(continuation),
                 None => continuation,
             });
+        } else if let Some(pending) = self
+            .position
+            .pending_end_turn_aura
+            .as_mut()
+            .filter(|pending| pending.batched)
+        {
+            pending.after = Some(match pending.after.take() {
+                Some(first) => first.followed_by(continuation),
+                None => continuation,
+            });
         } else {
             self.resume_resolution_continuation(
                 continuation,

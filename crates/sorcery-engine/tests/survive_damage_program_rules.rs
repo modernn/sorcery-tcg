@@ -35,7 +35,8 @@ fn manifest(cards: &Value, north: &[&str], south: &[&str]) -> String {
             .unwrap()
             .iter()
             .filter(|(id, card)| {
-                card["token"] == true
+                ["avatar", "site"].contains(&id.as_str())
+                    || card["token"] == true
                     || north.contains(&id.as_str())
                     || south.contains(&id.as_str())
             })
@@ -300,6 +301,94 @@ fn simultaneous_strikes_add_up_but_first_strikes_come_before() {
     assert_eq!(heals, 0);
     let (hydra, heals) = fight(1, &json!({"strikesFirstWhileDefending":true}));
     assert_eq!((&hydra["damage"], heals), (&json!(0), 2));
+}
+
+/// The healer was still switched off when the group hurt it, whichever of the two is hurt first.
+#[test]
+fn a_neighbour_the_same_damage_wakes_does_not_switch_it_on_in_time() {
+    let healer = hydra(&json!({"disabledUnlessAdjacentAlliedSpellcaster":true}));
+    let sleeper = minion(&json!({"spellcaster":true,"genesisDisableSelfUntilDamaged":true}));
+    let cards = json!({"healer":healer,"sleeper":sleeper,"hits":hits(&[1]),"twice":hits(&[1, 1])});
+    // Units are hurt in the order of their identities, which follow from the deck order.
+    let mut healer_was_first = std::collections::BTreeSet::new();
+    for deck in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        for (spell, damage) in [("hits", 1), ("twice", 0)] {
+            let deck = deck.map(|index| ["healer", "sleeper", spell][index]);
+            let (mut session, _) = board(&cards, &deck, &[]);
+            let healer = summon(&mut session, "healer", "C2");
+            let sleeper = summon(&mut session, "sleeper", "C2");
+            assert_eq!(unit(&session, &sleeper)["disabledUntilDamaged"], true);
+            let receipt = cast(&mut session, spell);
+            assert_eq!(count(&receipt, "minion-awakened"), 1);
+            // By the second group it is awake and heals the damage of both.
+            assert_eq!(unit(&session, &healer)["damage"], damage, "{deck:?}");
+            let first = receipt
+                .events
+                .iter()
+                .find(|event| event.event_type == "damage-dealt")
+                .unwrap();
+            healer_was_first.insert(first.payload["instanceId"] == *healer);
+        }
+    }
+    assert_eq!(healer_was_first.len(), 2, "both orders are covered");
+}
+
+#[test]
+fn one_that_dies_with_the_site_it_was_under_does_not_heal_first() {
+    let crater = json!({"cardType":"magic","manaCost":0,"destroyTargetSite":true,
+        "discardSiteAsAdditionalCost":true,
+        "damageUnitsAboveAndBelowTargetSiteByManhattanDistance":[1, 1, 1, 1, 1],
+        "thresholds":{"air":0,"earth":0,"fire":0,"water":0}});
+    let cards = json!({"hydra":hydra(&json!({"submerge":true})),"crater":crater,
+        "site":{"cardType":"site","elements":["water"]}});
+    let (mut session, _) = board(&cards, &["hydra", "hydra", "crater"], &[]);
+    let mut enter = |cell: &str| {
+        act(&mut session, |d| {
+            d["kind"] == "summon-minion" && d["cell"] == cell && d["region"] == "underwater"
+        })
+    };
+    enter("C2");
+    enter("C3");
+    let receipt = act(&mut session, |d| {
+        d["kind"] == "cast-magic" && d.to_string().contains("\"C2\"")
+    });
+    checkpoint(&mut session);
+    assert_eq!(count(&receipt, "minion-died"), 1);
+    // The other one keeps its site, and heals.
+    assert_eq!(count(&receipt, "minion-healed"), 1);
+    let units = state(&session)["realm"]["units"].clone();
+    assert_eq!(units.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&units[0]["location"], &units[0]["damage"]),
+        (&json!("C3"), &json!(0))
+    );
+}
+
+#[test]
+fn only_a_minion_can_activate_a_heal_of_all_its_damage() {
+    let program = |amount: Value| {
+        json!({"cost":[{"cost":"tap"}],"program":{"effects":[
+            {"op":"heal-units","recipients":"source","amount":amount}]}})
+    };
+    let avatar = |amount: Value| {
+        json!({"avatar":{"cardType":"avatar","attack":1,"defense":1,"life":20,"drawSpell":false,
+            "activatedProgram":program(amount)},"plain":minion(&json!({}))})
+    };
+    let loads =
+        |cards: &Value| Session::new(&manifest(cards, &["plain"; 3], &["plain"; 3])).is_ok();
+    assert!(loads(&avatar(json!(3))));
+    assert!(loads(&avatar(json!({"bodyOfWater":"recipient"}))));
+    assert!(!loads(&avatar(json!({"damage":"recipient"}))));
+    assert!(loads(&json!({"plain":minion(
+        &json!({"activatedProgram":program(json!({"damage":"recipient"}))})
+    )})));
 }
 
 #[test]

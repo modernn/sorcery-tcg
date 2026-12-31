@@ -76,17 +76,34 @@ impl Game {
         )
     }
 
+    /// The units an open or coming choice of this program offers.
+    pub(super) fn frame_unit_choices(
+        &self,
+        frame: &EffectFrame,
+        spec: UnitChoiceSpec,
+    ) -> Vec<UnitTarget> {
+        if spec.from == crate::ability::ChoiceAnchor::Source {
+            return self.ability_unit_choices(&frame.source, spec);
+        }
+        let Some(Location { cell, region }) = self.live_target_location(frame) else {
+            return Vec::new();
+        };
+        let mut source = frame.source.clone();
+        (source.region, source.cells) = (region, vec![cell]);
+        self.ability_unit_choices(&source, spec)
+    }
+
     pub(super) fn begin_ability_unit_choice(
         &mut self,
         mut frame: EffectFrame,
         spec: UnitChoiceSpec,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        if spec.relation != SpatialRelation::Anywhere {
+        if spec.is_at_source() {
             (frame.source.region, frame.source.cells) = self.effect_anchor(&frame.source)?;
         }
         self.select_effect_unit(&mut frame, None)?;
-        if self.ability_unit_choices(&frame.source, spec).is_empty() {
+        if self.frame_unit_choices(&frame, spec).is_empty() {
             return self.run_effect_frame(frame, outcomes);
         }
         let controller = frame.source.controller;
@@ -277,7 +294,7 @@ impl Game {
         };
         match &pending.spec {
             AbilityChoiceSpec::Unit(spec) => {
-                for target in self.ability_unit_choices(&pending.frame.source, *spec) {
+                for target in self.frame_unit_choices(&pending.frame, *spec) {
                     self.push_ability_choice(
                         actions,
                         &pending.frame.source.instance_id,
@@ -374,7 +391,7 @@ impl Game {
         let offered = match (&pending.spec, target) {
             (AbilityChoiceSpec::Unit(spec), None) => spec.optional,
             (AbilityChoiceSpec::Unit(spec), Some(target)) => self
-                .ability_unit_choices(&pending.frame.source, *spec)
+                .frame_unit_choices(&pending.frame, *spec)
                 .contains(target),
             (AbilityChoiceSpec::ProjectileHit, Some(target)) => self
                 .projectile_hit_choices(&pending.frame)?
@@ -500,9 +517,9 @@ impl Game {
             return Ok(());
         };
         let empty = match &pending.spec {
-            AbilityChoiceSpec::Unit(spec) => self
-                .ability_unit_choices(&pending.frame.source, *spec)
-                .is_empty(),
+            AbilityChoiceSpec::Unit(spec) => {
+                self.frame_unit_choices(&pending.frame, *spec).is_empty()
+            }
             AbilityChoiceSpec::Location(_)
             | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)

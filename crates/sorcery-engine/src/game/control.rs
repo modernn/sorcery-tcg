@@ -289,6 +289,14 @@ impl Game {
             return Err(unresolved("while its trigger or its damage waits"));
         }
         if position
+            .pending_end_turn_aura
+            .as_ref()
+            .and_then(|pending| pending.after.as_ref())
+            .is_some_and(|after| continuation_names(after, &moved))
+        {
+            return Err(unresolved("while its trigger or its damage waits"));
+        }
+        if position
             .pending_deathrites
             .as_ref()
             .and_then(|pending| pending.continuation.as_ref())

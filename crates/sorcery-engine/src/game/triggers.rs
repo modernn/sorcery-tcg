@@ -15,6 +15,11 @@ pub(super) enum GenesisTrigger {
         card_id: CardId,
         source: EffectSource,
     },
+    /// An Aura that burns its square and moves on at the end of every turn.
+    WanderingAura {
+        card_id: CardId,
+        source: EffectSource,
+    },
     Legacy {
         card_id: CardId,
         source: EffectSource,
@@ -25,13 +30,17 @@ impl GenesisTrigger {
     pub(super) fn card_id(&self) -> CardId {
         match self {
             Self::Compiled(frame) => frame.card_id,
-            Self::Legacy { card_id, .. } | Self::ReturnArtifact { card_id, .. } => *card_id,
+            Self::Legacy { card_id, .. }
+            | Self::ReturnArtifact { card_id, .. }
+            | Self::WanderingAura { card_id, .. } => *card_id,
         }
     }
     fn source(&self) -> &EffectSource {
         match self {
             Self::Compiled(frame) => &frame.source,
-            Self::Legacy { source, .. } | Self::ReturnArtifact { source, .. } => source,
+            Self::Legacy { source, .. }
+            | Self::ReturnArtifact { source, .. }
+            | Self::WanderingAura { source, .. } => source,
         }
     }
 }
@@ -237,6 +246,18 @@ impl Game {
                     outcomes,
                 )
             }
+            GenesisTrigger::WanderingAura { card_id, source } => {
+                if self.settle_within_turn_programs(outcomes)? {
+                    return self.continue_resolution(
+                        ResolutionContinuation::Genesis(GenesisTrigger::WanderingAura {
+                            card_id,
+                            source,
+                        }),
+                        outcomes,
+                    );
+                }
+                self.resolve_wandering_aura(&source, outcomes)
+            }
             GenesisTrigger::Legacy { card_id, source } => {
                 let reference = source.realm.as_ref().ok_or(GameError::IllegalAction)?;
                 if !self.realm_reference_exists(reference) {
@@ -342,7 +363,9 @@ impl Game {
     ) -> Option<&std::sync::Arc<AbilityProgram>> {
         match trigger {
             GenesisTrigger::Compiled(frame) => self.compiled_ability(frame.card_id, frame.entry),
-            GenesisTrigger::ReturnArtifact { .. } | GenesisTrigger::Legacy { .. } => None,
+            GenesisTrigger::ReturnArtifact { .. }
+            | GenesisTrigger::WanderingAura { .. }
+            | GenesisTrigger::Legacy { .. } => None,
         }
     }
 
@@ -575,6 +598,11 @@ impl Game {
             }
             GenesisTrigger::ReturnArtifact { card_id, source } => json!({
                 "kind":"after-turn-artifact-return",
+                "cardId":self.rules.cards[usize::from(card_id.0)].id,
+                "source":source.value(),
+            }),
+            GenesisTrigger::WanderingAura { card_id, source } => json!({
+                "kind":"end-turn-aura",
                 "cardId":self.rules.cards[usize::from(card_id.0)].id,
                 "source":source.value(),
             }),

@@ -291,6 +291,17 @@ Avatars, cards that are not on the surface, cards on land and large minions part
 A minion takes what it carries along. An artifact that sinks without its bearer is dropped. A
 minion that cannot live underwater then dies, which is not damage. Deathrites may not submerge.
 
+## Surfacing
+
+`{"op": "surface", "recipients": "source"}` in an activated ability brings its own minion up from
+under water, with what it carries. All of the minion must be under water sites; anywhere else the
+step does nothing and the cost is not returned. It does not enter the sites again, so nothing that
+stops or answers entering applies, and it does not end Stealth.
+
+`{"op": "if", "condition": {"source-surfaced": true}, "then": 1}` asks whether that step moved the
+minion. The answer is kept from the moment it moved, whatever the realm settling afterwards does to
+the minion. A `strike` by a source that is gone or disabled by then does nothing.
+
 ## Playing a site
 
 `"playProgram": {"allow": [{"at": "realm-corner"}]}` on a site lets that card also be played at

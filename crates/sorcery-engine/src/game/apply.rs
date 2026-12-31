@@ -460,6 +460,7 @@ impl Game {
         self.reject_late_turn_triggers()?;
         if self.position.terminal.is_some() {
             self.position.turn_programs = None;
+            self.position.pending_end_turn_aura = None;
         }
         if self.position.terminal.is_some() && self.position.pending_deathrites.is_some() {
             let continuing_cast = self.action_owes_ability_choice()
@@ -516,6 +517,7 @@ impl Game {
         outcomes.move_tail_before_completion(settlement_start);
         if self.position.terminal.is_some() {
             self.position.turn_programs = None;
+            self.position.pending_end_turn_aura = None;
         }
         if self.position.terminal.is_some()
             && self.position.pending_deathrites.is_none()

@@ -532,6 +532,10 @@ impl Game {
             pending.attacker_kind,
             pending.attacking_seat,
             &pending.attacker_instance_id,
+        )? || self.combatant_evades_interception(
+            pending.attacker_kind,
+            pending.attacking_seat,
+            &pending.attacker_instance_id,
         )? {
             return Ok(Vec::new());
         }

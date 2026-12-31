@@ -24,6 +24,7 @@ impl Game {
                     SpatialRelation::Anywhere
                 },
                 power: None,
+                exclude_source: false,
             }),
         ))
     }

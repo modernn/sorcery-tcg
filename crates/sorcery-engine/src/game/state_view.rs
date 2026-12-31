@@ -168,6 +168,19 @@ impl Game {
                     self.trigger_order_value(pending),
                 );
             }
+            if let Some(pending) = &self.position.pending_end_turn_aura
+                && pending.batched
+            {
+                object.insert(
+                    "pendingEndTurnAura".to_owned(),
+                    json!({
+                        "after": pending.after.as_ref().map(|after| self.resolution_continuation_value(after)),
+                        "auraInstanceId": pending.aura_instance_id,
+                        "seat": pending.seat,
+                        "stage": "move",
+                    }),
+                );
+            }
             if let Some(pending) = &self.position.pending_ability_choice {
                 object.insert(
                     "pendingAbilityChoice".to_owned(),
