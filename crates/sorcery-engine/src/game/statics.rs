@@ -337,16 +337,13 @@ impl Game {
                 }
                 matching
             }
-            // Whose site is arriving, and whether it replaces one, does not reach this count.
-            StaticCount::Sites { .. } if entering.incoming_site.is_some() => {
+            // Whose site is arriving, whether it replaces one and whether it is water do not
+            // reach these counts.
+            StaticCount::Sites { .. } | StaticCount::BodyOfWater { .. }
+                if entering.incoming_site.is_some() =>
+            {
                 return Err(GameError::UnsupportedMechanic(
                     "a continuous site count while a site is entering is unresolved".to_owned(),
-                ));
-            }
-            // Nor does whether the arriving site is water and joins the body.
-            StaticCount::BodyOfWater { .. } if entering.incoming_site.is_some() => {
-                return Err(GameError::UnsupportedMechanic(
-                    "a body of water while a site is entering is unresolved".to_owned(),
                 ));
             }
             // A source about to enter is asked at the cell where it will stand.
