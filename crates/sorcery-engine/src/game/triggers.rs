@@ -5,7 +5,8 @@ use super::effect::{EffectFrame, EffectSource};
 use super::{
     AbilityEntry, ActionDescriptor, CardFacts, CardId, EngineRandomDraw, Game, GameError,
     IdentityHash, IssuedAction, Location, OutcomeLog, Phase, ResolutionContinuation, Seat,
-    TriggerBatch, TriggerIdentity, TriggerOrderStage, TriggerSource, UnitTarget, Value, json,
+    TriggerBatch, TriggerIdentity, TriggerOrderStage, TriggerSource, TurnBoundary, UnitTarget,
+    Value, json,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -225,10 +226,14 @@ impl Game {
                         outcomes,
                     );
                 }
-                if matches!(
-                    frame.entry,
-                    AbilityEntry::EndOfControllerTurn | AbilityEntry::StartOfControllerTurn
-                ) && (frame.declined() || !self.waiting_turn_trigger_resolves(&frame.source)?)
+                let boundary = match frame.entry {
+                    AbilityEntry::StartOfControllerTurn => Some(TurnBoundary::Start),
+                    AbilityEntry::EndOfControllerTurn => Some(TurnBoundary::End),
+                    _ => None,
+                };
+                if let Some(boundary) = boundary
+                    && (frame.declined()
+                        || !self.waiting_turn_trigger_resolves(boundary, &frame.source)?)
                 {
                     return Ok(());
                 }

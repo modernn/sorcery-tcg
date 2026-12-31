@@ -186,3 +186,82 @@ fn deaths_with_a_choice_finish_before_the_move_and_the_next_trigger() {
         Some(())
     });
 }
+
+/// North's minion holds South's tapped one on C2, where South's Aura burns at North's turn end.
+fn holding_a_stolen_minion(
+    session: &mut Session,
+    stolen: &str,
+    thief: &str,
+) -> Option<(Value, Value)> {
+    two_sites(session)?;
+    pass(session, "atlas")?;
+    play_site(session, "land", "C2")?;
+    let gun = summon(session, stolen, "C2", None)?;
+    act(session, |d| {
+        d["kind"].as_str().unwrap().contains("mana")
+            && d.to_string().contains(gun.as_str().unwrap())
+    })?;
+    let aura = cast(session, "C1")?;
+    end(session)?;
+    while state(session)["phase"] == "trigger-order" {
+        order(session, &aura)?;
+    }
+    wander_to(session, "C2")?;
+    act(session, |d| d["kind"] == "draw")?;
+    summon(session, thief, "C2", None)?;
+    (unit(session, &gun)?["controller"] == "north").then_some((gun, aura))
+}
+
+#[test]
+fn a_stolen_minion_sent_home_by_the_burn_loses_its_waiting_trigger() {
+    let ready = json!({"tapForMana":1,"charge":true});
+    let older = common::with(
+        minion(&json!({"defense":9,"atEndOfControllerTurnControllerGainsLife":1})),
+        &ready,
+    );
+    for (stolen, trigger) in [
+        (older, "avatar-life-gained"),
+        (common::with(legion(9), &ready), "site-drawn"),
+    ] {
+        let cards = json!({"wander":wander(), "stolen":stolen, "thief":minion(&json!({
+            "defense":2,"genesisGainControlOfTappedMinionsHereUntilThisLeaves":true}))});
+        scenario(
+            &cards,
+            &LAND,
+            &["wander", "stolen", "thief", "plain"],
+            |session| {
+                let (gun, _) = holding_a_stolen_minion(session, "stolen", "thief")?;
+                let mut events = end(session)?;
+                assert_eq!(unit(session, &gun)?["controller"], "south");
+                assert_eq!(state(session)["phase"], "end-turn-aura");
+                checkpoint(session);
+                events.extend(act(session, |_| true)?.1);
+                assert!(event(&events, trigger).is_none(), "{trigger}");
+                assert!(event(&events, "turn-ended").is_some());
+                assert_eq!(state(session)["activeSeat"], "south");
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn a_minion_woken_by_the_burn_does_not_trigger_this_turn() {
+    let cards = json!({"wander":wander(), "sleeper":minion(&json!({"defense":9,
+        "genesisDisableSelfUntilDamaged":true,"atEndOfControllerTurnDamageEachOtherUnitHere":1}))});
+    scenario(&cards, &LAND, &["wander", "sleeper", "plain"], |session| {
+        two_sites(session)?;
+        let sleeper = summon(session, "sleeper", "C4", None)?;
+        cast(session, "C4")?;
+        let mut events = end(session)?;
+        let burned = unit(session, &sleeper)?["damage"].clone();
+        assert_eq!(burned, 3);
+        checkpoint(session);
+        events.extend(wander_to(session, "C3")?);
+        assert!(event(&events, "turn-ended").is_some());
+        assert_eq!(state(session)["activeSeat"], "south");
+        checkpoint(session);
+        Some(())
+    });
+}

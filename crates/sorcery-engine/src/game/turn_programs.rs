@@ -319,6 +319,20 @@ impl Game {
         }
     }
 
+    /// Whether a changed source is ignored at this boundary rather than refused.
+    ///
+    /// A wandering Aura burns at every end of turn, so its deaths and damage can send a stolen
+    /// minion home or wake a sleeping one in ordinary play. Until the rules settle it, only the
+    /// triggers recorded as the window opened count, and each needs its source unchanged.
+    pub(super) fn ignores_changed_turn_triggers(&self, boundary: TurnBoundary) -> bool {
+        boundary == TurnBoundary::End
+            && self
+                .rules
+                .cards
+                .iter()
+                .any(|card| Self::wanders(&card.facts))
+    }
+
     /// The rules do not say whether a source that arrives or regains its ability while turn
     /// triggers resolve still triggers. One that has no legal target could not trigger either way.
     ///
@@ -328,6 +342,9 @@ impl Game {
         let Some(programs) = &self.position.turn_programs else {
             return Ok(());
         };
+        if self.ignores_changed_turn_triggers(programs.boundary) {
+            return Ok(());
+        }
         let seat = self.position.active_seat;
         let mut late = self.turn_program_sources(programs.boundary, seat);
         late.retain(|(_, reference)| !programs.sources.contains(reference));
@@ -349,6 +366,7 @@ impl Game {
     /// controller first.
     pub(super) fn waiting_turn_trigger_resolves(
         &self,
+        boundary: TurnBoundary,
         source: &effect::EffectSource,
     ) -> Result<bool, GameError> {
         let Some(unit) = source.realm.as_ref().and_then(|reference| {
@@ -360,6 +378,9 @@ impl Game {
             return Ok(false);
         };
         if unit.controller != source.controller || self.minion_abilities_lost(unit) {
+            if self.ignores_changed_turn_triggers(boundary) {
+                return Ok(false);
+            }
             return Err(GameError::UnsupportedMechanic(
                 "turn trigger whose source lost its ability or changed controller is unresolved"
                     .to_owned(),
