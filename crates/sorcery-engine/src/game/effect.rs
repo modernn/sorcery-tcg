@@ -685,6 +685,7 @@ impl Game {
                 .ok_or(GameError::IllegalAction)?,
         );
         while self.position.terminal.is_none() {
+            self.reject_late_end_turn_triggers()?;
             if let Some(settlement) = frame.pending_settlement {
                 let units_before = self.position.units.len();
                 frame.pending_settlement = match settlement {
@@ -1087,6 +1088,7 @@ impl Game {
                 ),
             }
         }
+        self.reject_late_end_turn_triggers()?;
         self.finish_effect_frame(frame, outcomes);
         Ok(())
     }

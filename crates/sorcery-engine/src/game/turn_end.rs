@@ -17,6 +17,19 @@ impl Game {
             return Err(GameError::IllegalAction);
         }
         let programs = self.end_turn_program_sources(seat);
+        if self
+            .rules
+            .cards
+            .iter()
+            .any(|card| card.abilities.end_of_controller_turn.is_some())
+        {
+            self.position.end_turn_program_sources = Some(
+                programs
+                    .iter()
+                    .map(|(_, reference)| reference.clone())
+                    .collect(),
+            );
+        }
         if !programs.is_empty() {
             self.begin_end_turn_programs(seat, &programs, outcomes)?;
             self.position.state_version += 1;
@@ -106,8 +119,10 @@ impl Game {
                                     .at_end_of_controller_turn_damage_each_other_unit_here
                                     .is_some()
                                 || facts.dies_at_end_of_controller_turn
-                                || facts.end_turn_stealth.is_some()
-                                || facts.untaps_at_end_of_controller_turn
+                                // Cleanup already skips these two for a silenced source.
+                                || ((facts.end_turn_stealth.is_some()
+                                    || facts.untaps_at_end_of_controller_turn)
+                                    && !self.minion_abilities_lost(unit))
                     )
                     && !self.minion_is_disabled(unit)
             }))
@@ -154,13 +169,7 @@ impl Game {
                 None,
             )?));
         }
-        let complete = ResolutionContinuation::EndTurnProgramsComplete {
-            seat,
-            triggered: sources
-                .iter()
-                .map(|(_, reference)| reference.clone())
-                .collect(),
-        };
+        let complete = ResolutionContinuation::EndTurnProgramsComplete { seat };
         let next = match TriggerBatch::new(triggers, seat) {
             Some(batch) => ResolutionContinuation::TriggerBatch(Box::new(PendingTriggerOrder {
                 batch,
@@ -173,32 +182,33 @@ impl Game {
         self.continue_resolution(next, outcomes)
     }
 
+    /// Closes the end-of-turn trigger window and moves on to end-phase cleanup.
     pub(super) fn finish_end_turn_programs(
         &mut self,
         seat: Seat,
-        triggered: &[RealmReference],
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        self.reject_late_end_turn_programs(seat, triggered)?;
-        if self.has_uncompiled_end_turn_trigger(seat)? {
-            return Err(GameError::UnsupportedMechanic(
-                "end-of-turn trigger gained during the end phase is unresolved".to_owned(),
-            ));
-        }
+        self.reject_late_end_turn_triggers()?;
+        self.position.end_turn_program_sources = None;
         self.finish_end_turn_cleanup(seat, outcomes)
     }
 
     /// The rules do not say whether a source that arrives or regains its ability during the end
     /// phase still triggers in it.
-    pub(super) fn reject_late_end_turn_programs(
-        &self,
-        seat: Seat,
-        triggered: &[RealmReference],
-    ) -> Result<(), GameError> {
+    ///
+    /// Runs wherever such a source can appear and before anything can remove or suppress it, so
+    /// one that is gone again by the end of the phase is still reported.
+    pub(super) fn reject_late_end_turn_triggers(&self) -> Result<(), GameError> {
+        let Some(triggered) = &self.position.end_turn_program_sources else {
+            return Ok(());
+        };
+        let seat = self.position.active_seat;
         if self
             .end_turn_program_sources(seat)
             .iter()
             .any(|(_, reference)| !triggered.contains(reference))
+            // An authored batch starts only when no uncompiled trigger is due.
+            || (!triggered.is_empty() && self.has_uncompiled_end_turn_trigger(seat)?)
         {
             return Err(GameError::UnsupportedMechanic(
                 "end-of-turn trigger gained during the end phase is unresolved".to_owned(),

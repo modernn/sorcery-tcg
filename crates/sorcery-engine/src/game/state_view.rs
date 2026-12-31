@@ -93,6 +93,12 @@ impl Game {
                     self.pending_deathrites_value(pending),
                 );
             }
+            if let Some(sources) = &self.position.end_turn_program_sources {
+                object.insert(
+                    "endTurnProgramSources".to_owned(),
+                    sources.iter().map(RealmReference::value).collect(),
+                );
+            }
             if let Some(pending) = &self.position.pending_trigger_order {
                 object.insert(
                     "pendingTriggerOrder".to_owned(),
@@ -418,10 +424,9 @@ impl Game {
                 }
                 value
             }
-            ResolutionContinuation::EndTurnProgramsComplete { seat, triggered } => json!({
+            ResolutionContinuation::EndTurnProgramsComplete { seat } => json!({
                 "kind": "end-turn-programs-complete",
                 "seat": seat,
-                "triggered": triggered.iter().map(RealmReference::value).collect::<Vec<_>>(),
             }),
             ResolutionContinuation::EndTurnStart(continuation) => json!({
                 "kind": "end-turn-start",

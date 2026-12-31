@@ -479,7 +479,7 @@ fn trigger_gained_during_the_end_phase_fails_closed() {
             &["maker", "plain", "plain"],
             &json!({
                 "maker": programmed(&json!([
-                    {"op":"summon-token","token":"token","count":1,"destination":"source"}])),
+                    make_token()])),
                 "token": token,
             }),
         );
@@ -488,6 +488,101 @@ fn trigger_gained_during_the_end_phase_fails_closed() {
             &mut session,
             |d| d["kind"] == "end-turn",
             "gained during the end phase",
+        );
+    }
+}
+
+fn make_token() -> Value {
+    json!({"op":"summon-token","token":"token","count":1,"destination":"source"})
+}
+
+#[test]
+fn trigger_gained_and_lost_again_during_the_end_phase_fails_closed() {
+    let cases = [
+        json!([make_token(), damage_others_here(1)]),
+        json!([make_token(), disable_others_here()]),
+        json!([make_token(), {"op":"draw","zone":"spellbook","count":4}]),
+    ];
+    for token in [
+        programmed(&json!([draw_spell()])),
+        minion(&json!({"diesAtEndOfControllerTurn":true})),
+        minion(&json!({"atEndOfControllerTurnControllerGainsLife":1})),
+    ] {
+        let mut token = token;
+        token["token"] = json!(true);
+        token["defense"] = json!(1);
+        for effects in &cases {
+            let mut session = opened(
+                &["maker", "plain", "plain"],
+                &json!({"maker": programmed(effects), "token": token}),
+            );
+            summon(&mut session, "maker");
+            unsupported(
+                &mut session,
+                |d| d["kind"] == "end-turn",
+                "gained during the end phase",
+            );
+        }
+        // The same loss caused by the next program in the batch.
+        let mut session = opened(
+            &["maker", "pulse", "plain"],
+            &json!({
+                "maker": programmed(&json!([make_token()])),
+                "pulse": programmed(&json!([damage_others_here(1)])),
+                "token": token,
+            }),
+        );
+        let maker = summon(&mut session, "maker");
+        summon(&mut session, "pulse");
+        end_turn(&mut session);
+        unsupported(
+            &mut session,
+            |d| d["kind"] == "order-triggers" && d["sourceInstanceId"] == maker,
+            "gained during the end phase",
+        );
+    }
+}
+
+#[test]
+fn token_without_an_end_of_turn_trigger_may_come_and_go() {
+    let mut token = minion(&json!({"defense":1}));
+    token["token"] = json!(true);
+    let mut session = opened(
+        &["maker", "plain", "plain"],
+        &json!({
+            "maker": programmed(&json!([make_token(), damage_others_here(1)])),
+            "token": token,
+        }),
+    );
+    summon(&mut session, "maker");
+    let receipt = end_turn(&mut session);
+    assert!(position(&receipt, "minion-died") < position(&receipt, "turn-ended"));
+    checkpoint(&mut session);
+}
+
+#[test]
+fn uncompiled_artifact_trigger_beside_a_program_fails_closed() {
+    let zero = json!({"air":0,"earth":0,"fire":0,"water":0});
+    for fact in [
+        json!({"atEndOfEachTurnSiteControllerLosesLife":1}),
+        json!({"atEndOfControllerTurnUntapNearbyAllies":true}),
+    ] {
+        let mut artifact = json!({"cardType":"artifact","manaCost":0,"thresholds":zero});
+        for (key, value) in fact.as_object().unwrap() {
+            artifact[key] = value.clone();
+        }
+        let mut session = opened(
+            &["draw", "relic", "plain"],
+            &json!({"draw": programmed(&json!([draw_spell()])), "relic": artifact}),
+        );
+        summon(&mut session, "draw");
+        act(&mut session, |d| {
+            d["kind"] == "cast-artifact" && d["cardId"] == "relic"
+        });
+        unsupported(
+            &mut session,
+            |d| d["kind"] == "end-turn",
+            "uncompiled end-of-turn trigger",
         );
     }
 }

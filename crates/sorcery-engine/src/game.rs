@@ -137,6 +137,9 @@ pub struct Position {
     pending_genesis_spell_order: PendingField<PendingGenesisSpellOrder>,
     pending_genesis_token: PendingField<PendingGenesisToken>,
     pending_end_turn_aura: Option<PendingEndTurnAura>,
+    /// Set while end-of-turn triggers resolve, when any card has an authored one: the
+    /// sources that triggered when the turn ended.
+    end_turn_program_sources: Option<Vec<RealmReference>>,
     pending_player_controllers: [Option<PendingPlayerControl>; 2],
     pending_random_outcome: Option<PendingRandomOutcome>,
     pending_ranged_step: PendingField<PendingRangedStep>,
@@ -916,7 +919,6 @@ enum ResolutionContinuation {
     /// Every end-of-turn program of the ending turn has resolved.
     EndTurnProgramsComplete {
         seat: Seat,
-        triggered: Vec<RealmReference>,
     },
     EndTurnStart(EndTurnStartContinuation),
     Effect(Box<EffectFrame>),
@@ -2033,6 +2035,7 @@ impl Game {
                 pending_genesis_spell_order: PendingField::Absent,
                 pending_genesis_token: PendingField::Absent,
                 pending_end_turn_aura: None,
+                end_turn_program_sources: None,
                 pending_player_controllers: [None, None],
                 pending_random_outcome: None,
                 pending_ranged_step: PendingField::Absent,

@@ -534,7 +534,7 @@ impl Game {
                 pending.batches.insert(0, batch);
             }
         }
-        Ok(())
+        self.reject_late_end_turn_triggers()
     }
 
     /// Restores the interrupted phase and hands control back to whatever the deaths interrupted.
@@ -635,9 +635,9 @@ impl Game {
                     }),
                 )
             }
-            ResolutionContinuation::EndTurnProgramsComplete { seat, triggered } => {
+            ResolutionContinuation::EndTurnProgramsComplete { seat } => {
                 restore();
-                self.finish_end_turn_programs(seat, &triggered, outcomes)
+                self.finish_end_turn_programs(seat, outcomes)
             }
             ResolutionContinuation::EndTurnStart(continuation) => {
                 restore();
