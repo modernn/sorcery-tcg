@@ -176,6 +176,8 @@ const MODIFIERS = new Set(['airborne', 'charge', 'lethal', 'movement', 'ranged']
 
 /** What "it" means to the next effect: the site just chosen, or the units just affected. */
 type Before = { it?: 'site' | 'units' };
+/** Minions and artifacts together, which only submerging can name. */
+const THINGS = { anyOf: [{ term: 'artifact' }, { term: 'minion' }] };
 /** The size of the body of water that "it" is in. */
 const HELD_WATER = {
   quantity: 'count', of: [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }], of: [{ term: 'it' }] }, { term: 'site' }, { term: 'water' }],
@@ -233,6 +235,19 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     case 'skipUntap':
       if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
       return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
+    case 'submerge': {
+      only(effect, 'submerge', 'op', 'recipients');
+      if (is([{ term: 'target' }], effect.recipients)) {
+        return targeted === 'unit' || targeted === 'minion-or-artifact' ? [{ op: 'submerge', recipients: 'target' }] : no('submerge: a target it never picks');
+      }
+      const area = is([THINGS, { term: 'at', of: [{ term: 'target' }] }], effect.recipients) && targeted === 'location' ? 'location'
+        : is([THINGS, { term: 'atop', of: [{ term: 'site' }, { term: 'water' }] }], effect.recipients) ? 'realm' : no('submerge: what');
+      return [{ op: 'submerge', recipients: { query: { area, kind: 'minion-or-artifact' } } }];
+    }
+    case 'heal':
+      // A minion heals no more than its damage, so 99 is all of it.
+      if (!is({ op: 'heal', n: 99, recipients: [{ term: 'self' }] }, effect)) no('heal: whom, or how much');
+      return [{ op: 'heal-units', recipients: 'source', amount: { damage: 'recipient' } }];
     case 'projectile':
       if (effect.dir !== undefined) no('projectile: a direction outside a repeat');
       return [{ op: 'choose-direction' }, shot(effect)];
@@ -278,6 +293,7 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
 /** A declared target. */
 function selection(target: JsonValue): Json {
   if (!Array.isArray(target) || target.length !== 1) return no('target: more than one choice of kinds');
+  if (is([THINGS], target[0])) return { kind: 'minion-or-artifact', relation: 'anywhere' };
   const wanted = terms(target[0], 'target');
   const found: Record<string, JsonValue> = {};
   if (matches([{ term: 'within', n: '$n', of: [{ term: 'caster' }] }, { term: 'location' }], wanted, found)) {
@@ -320,6 +336,11 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
       if (card.type === 'minion' && is({ cond: 'exists', of: [{ term: 'at', of: [{ term: terrain }] }, ...self], not: true }, condition)
         && is([{ op: 'disable' }], effects as JsonValue[])) return { [fact]: true };
     }
+    // It is the attacked or defending minion itself that doesn't strike back. The engine knows when that is.
+    if (card.type === 'minion' && is({ cond: 'exists', of: [{ term: 'defending' }, ...self] }, condition)
+      && is([{ op: 'cant', act: 'strikeBack' }], effects as JsonValue[])) {
+      return { staticProgram: { effects: [{ op: 'cannot', act: 'strike-back', recipients: 'self' }] } };
+    }
     return no('its condition');
   }
   const facts: Record<string, JsonValue> = {};
@@ -356,6 +377,10 @@ function entry(card: VerifiedCard, shell: Json): string {
   if (card.type === 'minion') {
     if (is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)) return 'genesisProgram';
     if (is({ kind: 'triggered', trigger: [{ event: 'deathrite' }] }, shell)) return 'deathriteProgram';
+    if (is({
+      kind: 'triggered', trigger: [{ event: 'damaged', who: [{ term: 'self' }] }],
+      condition: { cond: 'exists', of: [{ term: 'diedThisTurn', not: true }, { term: 'self' }] },
+    }, shell)) return 'afterSurvivingDamageProgram';
     if (is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: you }] }, shell)) return 'atStartOfControllerTurnProgram';
     if (is({ kind: 'triggered', trigger: [{ event: 'endTurn', who: you }] }, shell)) return 'atEndOfControllerTurnProgram';
   }
@@ -364,6 +389,10 @@ function entry(card: VerifiedCard, shell: Json): string {
   if (card.type === 'site' && is({ kind: 'activated', ...EACH_TURN }, shell)) return 'activatedProgram';
   return no(`how ${/^[aeiou]/u.test(card.type) ? 'an' : 'a'} ${card.type}'s ${label(shell)} ability starts`);
 }
+
+/** Kinds that only a site is, as the engine writes them. Any other kind could also be a minion's. */
+const SITE_SUBTYPES: Readonly<Record<string, string>> = { desert: 'Desert', river: 'River', tower: 'Tower' };
+const prevention = (which: Json): Json => ({ staticProgram: { effects: [{ op: 'prevent-damage', recipients: 'self', ...which }] } });
 
 /** Abilities the engine has as one named fact, because their parts have no operations yet. */
 function named(card: VerifiedCard, ability: Json): Json | undefined {
@@ -387,7 +416,14 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
     const found: Record<string, JsonValue> = {};
     if (matches({ op: 'preventDamage', from: [{ term: 'element', e: '$e' }, { term: 'magic' }] }, list[0]!, found)
       && ELEMENTS.includes(String(found.e))) return { preventsDamageFrom: `${String(found.e)}-magic` };
+    // With no number the notation means all of the damage, and with no one named the minion itself.
+    if (matches({ op: 'preventDamage', from: [{ term: 'sub', type: '$type' }] }, list[0]!, found)) {
+      const subtype = SITE_SUBTYPES[String(found.type).toLowerCase()];
+      if (subtype !== undefined) return prevention({ from: { site: { subtype } } });
+    }
   }
+  const firstTime = { kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: 'self' }] }], limit: { limit: 'nth', n: 1 } };
+  if (card.type === 'minion' && target === undefined && is(firstTime, shell) && is([{ op: 'preventDamage' }], list)) return prevention({ limit: 'first-each-turn' });
   return undefined;
 }
 
@@ -417,6 +453,7 @@ function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   if (card.type === 'minion' && matches({ keyword: 'spellcaster', e: '$e' }, keyword, found) && ELEMENTS.includes(String(found.e))) {
     return { spellcaster: true, spellcasterElements: [found.e!] };
   }
+  if (card.type === 'minion' && matches({ keyword: 'movement', n: '$n' }, keyword, found)) return { movementBonus: amount(found.n, 'movement') };
   return no(`keyword ${label(keyword)} on a ${card.type}`);
 }
 
@@ -485,7 +522,7 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
   const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
     || ops.some((op) => op.op === 'damage-grid' && op.anchor === 'target');
-  if (selected && !uses(selected.kind === 'unit' ? 'target' : 'location')) problems.push('a target its effects do not use');
+  if (selected && !uses(selected.kind === 'unit' || selected.kind === 'minion-or-artifact' ? 'target' : 'location')) problems.push('a target its effects do not use');
   if (problems.length > 0) return no(problems.join('; '));
   const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
   return { [place!]: place === 'activatedProgram' ? { ...(card.type === 'site' ? { limit: 'once-per-turn' } : { cost: [{ cost: 'tap' }] }), program } : program };
