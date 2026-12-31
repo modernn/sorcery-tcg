@@ -5,7 +5,7 @@
 mod common;
 
 use common::{act, checkpoint, event, minion, pass, play_site, scenario, spell, state, summon};
-use serde_json::{Value, json};
+use serde_json::json;
 use sorcery_engine::session::Session;
 
 /// Casts `card` with a choice that names `text`.

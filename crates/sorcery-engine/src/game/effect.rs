@@ -1743,11 +1743,11 @@ impl Game {
     }
 
     /// The number of site cards at or near any of `cells`, in every region, that stand in
-    /// `controller` relation to `side`. Rubble is not a site.
+    /// `query.controller` relation to `side`. Rubble is not a site.
     pub(super) fn sites_near_cells(
         &self,
         cells: &[Cell],
-        controller: ControllerRelation,
+        query: SiteDestinationQuery,
         side: Seat,
     ) -> usize {
         let mut nearby = std::collections::BTreeSet::new();
@@ -1758,10 +1758,11 @@ impl Game {
         }
         nearby
             .into_iter()
+            .filter(|cell| self.site_destination_filter_matches(query, *cell))
             .filter(|cell| {
                 self.position.sites[cell.index()]
                     .as_ref()
-                    .is_some_and(|site| match controller {
+                    .is_some_and(|site| match query.controller {
                         ControllerRelation::Any => true,
                         ControllerRelation::Allied => site.controller == side,
                         ControllerRelation::Enemy => site.controller != side,
@@ -1793,7 +1794,7 @@ impl Game {
             {
                 // A site is counted wherever it is nearby, whatever region the source is in.
                 let (_, cells) = self.effect_anchor(&frame.source)?;
-                self.sites_near_cells(&cells, sites.controller, side)
+                self.sites_near_cells(&cells, sites, side)
             }
             crate::ability::Quantity::Sites { sites } => self
                 .site_destination_cells(sites, side)
@@ -2086,6 +2087,21 @@ impl Game {
         Ok(())
     }
 
+    /// Reads only current terrain: matched neighbours never become water anchors.
+    fn site_destination_filter_matches(&self, query: SiteDestinationQuery, cell: Cell) -> bool {
+        match query.adjacent_to {
+            None => true,
+            Some(crate::ability::SiteTerrain::Water) => {
+                self.surface_location_exists(cell)
+                    && (self.is_water_site(cell)
+                        || cell
+                            .bordering(false)
+                            .into_iter()
+                            .any(|neighbour| self.is_water_site(neighbour)))
+            }
+        }
+    }
+
     pub(super) fn site_destination_cells(
         &self,
         query: SiteDestinationQuery,
@@ -2104,6 +2120,7 @@ impl Game {
             .into_iter()
             .filter(|cell| {
                 self.surface_location_exists(*cell)
+                    && self.site_destination_filter_matches(query, *cell)
                     && Self::site_scope_contains(scope, anchor, *cell)
                     && match query.controller {
                         ControllerRelation::Any => true,

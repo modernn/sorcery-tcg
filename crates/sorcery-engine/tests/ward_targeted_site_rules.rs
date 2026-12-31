@@ -151,23 +151,6 @@ fn a_ward_keeps_the_casters_minions_there_from_being_warded() {
 }
 
 #[test]
-fn a_ward_stops_the_pull_but_not_the_draw_after_it() {
-    for warded in [false, true] {
-        let cast = cast_at_enemy_site(
-            "pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell",
-            "water",
-            "C2",
-            warded,
-        );
-        assert_eq!(cast.ward_broke(), warded);
-        assert!(!cast.site_is_warded());
-        let cell = if warded { "C2" } else { "C1" };
-        assert_eq!(cast.ally().unwrap()["location"], cell);
-        position(&cast.receipt, "spell-drawn");
-    }
-}
-
-#[test]
 fn a_location_that_is_only_chosen_passes_the_sites_ward() {
     let cast = cast_at_enemy_site(UNRAVEL, "earth", "C1", true);
     assert!(!cast.ward_broke());

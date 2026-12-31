@@ -1476,8 +1476,18 @@ impl Game {
             .collect()
     }
 
-    /// Squares with a site or Rubble beside the Aura that it has not been to. It stays on the
-    /// surface, so it never enters the void.
+    /// Where a wandering Aura at `cell` is: the surface of a site or Rubble, or the void once
+    /// that has left.
+    pub(super) fn wandering_region(&self, cell: Cell) -> Region {
+        if self.surface_location_exists(cell) {
+            Region::Surface
+        } else {
+            Region::Void
+        }
+    }
+
+    /// Squares of the Aura's own region beside it that it has not been to. On the surface it
+    /// never enters the void, and from the void it never enters a site.
     pub(super) fn wildfire_unvisited_adjacent(&self, aura: &AuraPosition) -> Vec<Cell> {
         let Some(current) = aura.cells.first().copied() else {
             return Vec::new();
@@ -1485,7 +1495,8 @@ impl Game {
         current
             .bordering(false)
             .filter(|cell| {
-                !aura.visited_cells.contains(cell) && self.surface_location_exists(*cell)
+                !aura.visited_cells.contains(cell)
+                    && self.wandering_region(*cell) == self.wandering_region(current)
             })
             .collect()
     }
@@ -1588,7 +1599,7 @@ impl Game {
     ) -> Result<(), GameError> {
         let targets = self.units_at_location(Location {
             cell,
-            region: Region::Surface,
+            region: self.wandering_region(cell),
         });
         let casualties = self.apply_area_damage(
             targets,

@@ -131,6 +131,37 @@
      }
     }
    ]
+  },
+  "a target at a measured distance": {
+   "selection": {
+    "kind": "unit",
+    "unitKind": null,
+    "relation": {
+     "measured": 255
+    }
+   },
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "target"
+    }
+   ]
+  },
+  "a query": {
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": {
+      "query": {
+       "area": "source",
+       "relation": "nearby",
+       "kind": "minion"
+      }
+     }
+    }
+   ]
   }
  },
  "refused": {
@@ -400,6 +431,119 @@
      "amount": 1,
      "recipients": {
       "bound": 1
+     }
+    }
+   ]
+  },
+  "a target at distance zero": {
+   "selection": {
+    "kind": "unit",
+    "unitKind": null,
+    "relation": {
+     "measured": 0
+    }
+   },
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "target"
+    }
+   ]
+  },
+  "a target at distance 256": {
+   "selection": {
+    "kind": "unit",
+    "unitKind": null,
+    "relation": {
+     "measured": 256
+    }
+   },
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "target"
+    }
+   ]
+  },
+  "a target distance with another field": {
+   "selection": {
+    "kind": "unit",
+    "unitKind": null,
+    "relation": {
+     "measured": 2,
+     "steps": 1
+    }
+   },
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "target"
+    }
+   ]
+  },
+  "a query at distance zero": {
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": {
+      "query": {
+       "area": "source",
+       "relation": {
+        "measured": 0
+       },
+       "kind": "minion"
+      }
+     }
+    }
+   ]
+  },
+  "a misspelt query area": {
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": {
+      "query": {
+       "area": "sorce",
+       "relation": "nearby",
+       "kind": "minion"
+      }
+     }
+    }
+   ]
+  },
+  "an unknown query field": {
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": {
+      "query": {
+       "area": "source",
+       "relation": "nearby",
+       "kind": "minion",
+       "near": true
+      }
+     }
+    }
+   ]
+  },
+  "excludeSource as text in a query": {
+   "effects": [
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": {
+      "query": {
+       "area": "source",
+       "relation": "nearby",
+       "kind": "minion",
+       "excludeSource": "yes"
+      }
      }
     }
    ]
