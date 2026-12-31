@@ -5,7 +5,9 @@
 mod turn_programs;
 
 use serde_json::{Value, json};
-use turn_programs::{act, checkpoint, draw_spell, minion, opened, position, state, types, unit};
+use turn_programs::{
+    act, checkpoint, draw_spell, end_turn, minion, opened, position, state, types, unit,
+};
 
 fn disable_here(exclude_source: bool) -> Value {
     json!({"op":"disable","duration":"until-your-next-turn","recipients":{"query":{
@@ -33,6 +35,40 @@ fn a_minion_that_disables_itself_deals_no_later_damage_but_still_draws() {
         assert_eq!(life, if spares_itself { 16 } else { 18 });
         position(&receipt, "spell-drawn");
         checkpoint(&mut session);
+    }
+}
+
+#[test]
+fn a_turn_trigger_that_disables_its_own_minion_deals_no_later_damage_but_still_draws() {
+    let enemy_avatar = json!({"area":{"realm":{}},"kind":"avatar","controller":"enemy"});
+    for (timing, turns) in [
+        ("atEndOfControllerTurnProgram", 1),
+        ("atStartOfControllerTurnProgram", 2),
+    ] {
+        for spares_itself in [true, false] {
+            let mut source = minion(&json!({}));
+            source[timing] = json!({"effects":[
+                damage(&enemy_avatar), disable_here(spares_itself), damage(&enemy_avatar),
+                draw_spell()]});
+            let mut session = opened(&["source", "plain", "plain"], &json!({"source":source}));
+            act(&mut session, |d| {
+                d["kind"] == "summon-minion" && d["cardId"] == "source" && d["cell"] == "C4"
+            });
+            let mut receipt = end_turn(&mut session);
+            if turns == 2 {
+                act(&mut session, |d| {
+                    d["kind"] == "draw" && d["zone"] == "atlas"
+                });
+                act(&mut session, |d| {
+                    d["kind"] == "play-site" && d["cell"] == "C1"
+                });
+                receipt = end_turn(&mut session);
+            }
+            let life = state(&session)["players"]["south"]["avatar"]["life"].clone();
+            assert_eq!(life, if spares_itself { 16 } else { 18 }, "{timing}");
+            position(&receipt, "spell-drawn");
+            checkpoint(&mut session);
+        }
     }
 }
 

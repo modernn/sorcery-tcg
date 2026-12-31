@@ -2471,12 +2471,10 @@ impl Game {
             cell: origin_cell,
             region: shooter.region,
         };
-        // An ally sharing the shooter's square is behind the shot, whatever else it covers.
+        // An ally on the square the shot starts from is behind it, whatever else that ally covers.
+        // A large shooter's other squares are ordinary path.
         let ignored = |unit: &UnitPosition| {
-            unit.controller == seat
-                && Self::unit_occupied_cells(unit)
-                    .iter()
-                    .any(|cell| Self::unit_occupies_cell(shooter, *cell))
+            unit.controller == seat && Self::unit_occupies_cell(unit, origin_cell)
         };
         let mut options = Vec::new();
         for direction in [
@@ -2489,13 +2487,12 @@ impl Game {
             loop {
                 let location = path.last().copied().unwrap_or(origin);
                 let mut hits = Vec::new();
-                let on_own_footprint = Self::unit_occupies_cell(shooter, location.cell);
                 for target_seat in [Seat::North, Seat::South] {
                     let avatar = &self.position.players[seat_index(target_seat)].avatar;
                     if origin.region == Region::Surface
                         && avatar.card.instance_id != *shooter_instance_id
                         && avatar.location == location.cell
-                        && (!on_own_footprint || target_seat != seat)
+                        && (location.cell != origin_cell || target_seat != seat)
                     {
                         hits.push(UnitTarget::Avatar {
                             instance_id: avatar.card.instance_id.clone(),
