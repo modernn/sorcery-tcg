@@ -1204,8 +1204,12 @@ type PendingCombat = Readonly<{
   cell: RealmCell;
   combatants: readonly GameUnitRef[];
   defenders: readonly GameUnitRef[];
+  /** Present only when an effect started the fight, so nobody attacks or defends. */
+  origin?: 'effect';
   originalTarget: CombatTarget | null;
   region?: 'underground' | 'underwater' | 'void';
+  /** Combatants that already struck in the first window, while the attacker divides its damage. */
+  struckFirst?: readonly StateHash[];
   targetRemoved: boolean;
 }>;
 

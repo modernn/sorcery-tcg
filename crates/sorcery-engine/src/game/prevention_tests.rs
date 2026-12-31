@@ -1898,3 +1898,292 @@ fn surviving_first_striker_control_reversion_refreshes_attacker_and_defender_in_
         }
     }
 }
+
+/// A surface site at C3, so that nobody there falls into the void.
+fn fight_ground(game: &mut Game) {
+    game.position.sites[Cell::parse("C3").unwrap().index()] = Some(SitePosition {
+        card: game.position.players[0].hand_atlas.remove(0),
+        controller: Seat::North,
+        last_flight_turn: None,
+        warded: false,
+    });
+    game.position.active_seat = Seat::North;
+}
+
+fn edit_minion(game: &mut Game, id: &IdentityHash, edit: impl Fn(&mut crate::facts::MinionFacts)) {
+    let card_id = fighter(game, id).card.card_id;
+    let rules = Arc::get_mut(&mut game.rules).unwrap();
+    let CardFacts::Minion(facts) = &mut rules.cards[usize::from(card_id.0)].facts else {
+        panic!("minion")
+    };
+    edit(facts);
+}
+
+fn fighter<'a>(game: &'a mut Game, id: &IdentityHash) -> &'a mut UnitPosition {
+    game.position
+        .units
+        .iter_mut()
+        .find(|unit| unit.card.instance_id == *id)
+        .unwrap()
+}
+
+fn grant_first_strike(game: &mut Game, id: &IdentityHash) {
+    fighter(game, id)
+        .temporary_modifiers
+        .grant(TemporaryModifierKind::FirstStrike, 1, id.clone());
+}
+
+fn borrow_until_stealth_lost(game: &mut Game, id: &IdentityHash, home: Seat) {
+    fighter(game, id).stealthed = true;
+    game.position.temporary_controls.push(TemporaryControl {
+        expiry: TemporaryControlExpiry::UntilStealthLost,
+        instance_id: id.clone(),
+        revert_to: home,
+        source_instance_id: id.clone(),
+    });
+}
+
+/// North's `attacker` fights south's `targets` at C3, up to the first decision.
+fn start_fight(
+    game: &mut Game,
+    attacker: (UnitKind, &IdentityHash),
+    targets: &[IdentityHash],
+    origin: FightOrigin,
+) {
+    game.position.pending_combat = Some(PendingCombat {
+        allocations: Vec::new(),
+        attacker_instance_id: attacker.1.clone(),
+        attacker_kind: attacker.0,
+        attacking_seat: Seat::North,
+        cell: Cell::parse("C3").unwrap(),
+        combatants: Vec::new(),
+        defenders: Vec::new(),
+        origin,
+        original_target: targets
+            .get(1)
+            .filter(|_| origin == FightOrigin::Attack)
+            .map(|id| CombatTarget::Minion {
+                instance_id: id.clone(),
+                seat: Seat::South,
+            }),
+        region: Region::Surface,
+        struck_first: Vec::new(),
+        target_removed: false,
+    });
+    let targets = targets
+        .iter()
+        .map(|id| UnitTarget::Minion {
+            instance_id: id.clone(),
+            seat: Seat::South,
+        })
+        .collect();
+    game.begin_fight(targets, &mut OutcomeLog::Ignore).unwrap();
+}
+
+/// Divides the attacker's damage in the order the engine asks.
+fn divide(game: &mut Game, amounts: &[(&IdentityHash, u64)]) {
+    assert_eq!(game.position.phase, Phase::Allocate);
+    while game.position.phase == Phase::Allocate {
+        let pending = game.position.pending_combat.as_ref().unwrap();
+        let next = pending.combatants[pending.allocations.len()]
+            .instance_id()
+            .clone();
+        let amount = amounts.iter().find(|(id, _)| **id == next).unwrap().1;
+        game.apply_allocate_strike_action(Seat::North, amount, &next, &mut OutcomeLog::Ignore)
+            .unwrap();
+    }
+}
+
+/// One early striker goes home when it loses Stealth, and there exposes the next one. Both have
+/// changed sides before the attacker divides its damage.
+#[test]
+fn a_division_after_first_strikes_sees_every_borrowed_fighter_go_home() {
+    let mut game = fixture(&json!({"preventsDamageFrom":"magic"}));
+    fight_ground(&mut game);
+    let attacker = add_minion(&mut game, true, Seat::North, "C3", Region::Surface);
+    let fighters: Vec<_> = (0..3)
+        .map(|_| add_minion(&mut game, false, Seat::South, "C3", Region::Surface))
+        .collect();
+    edit_minion(&mut game, &attacker, |facts| {
+        facts.defense = 9;
+        facts.other_nearby_allies_power_bonus = false;
+    });
+    edit_minion(&mut game, &fighters[0], |facts| {
+        facts.nearby_enemies_permanently_lose_stealth = true;
+    });
+    for borrowed in &fighters[..2] {
+        borrow_until_stealth_lost(&mut game, borrowed, Seat::North);
+    }
+    grant_first_strike(&mut game, &fighters[0]);
+    start_fight(
+        &mut game,
+        (UnitKind::Minion, &attacker),
+        &fighters,
+        FightOrigin::Attack,
+    );
+    assert_eq!(game.position.phase, Phase::Allocate);
+    // What every action settles at its end finds nothing left to change.
+    game.settle_nearby_enemy_stealth(&mut OutcomeLog::Ignore)
+        .unwrap();
+    // The attacked minion is the second one, which has changed sides. The fight goes on.
+    game.reconcile_projectile_continuations().unwrap();
+    let pending = game.position.pending_combat.as_ref().unwrap();
+    assert_eq!(pending.struck_first, fighters[..1]);
+    for (id, seat) in fighters.iter().zip([Seat::North, Seat::North, Seat::South]) {
+        assert!(pending.combatants.contains(&UnitTarget::Minion {
+            instance_id: id.clone(),
+            seat,
+        }));
+    }
+    divide(
+        &mut game,
+        &[(&fighters[0], 1), (&fighters[1], 1), (&fighters[2], 0)],
+    );
+    assert!(game.position.pending_combat.is_none());
+    let damage: Vec<_> = game.position.units.iter().map(|unit| unit.damage).collect();
+    // One early strike and two later ones, all of power 1.
+    assert_eq!(damage, [3, 1, 1, 0]);
+}
+
+/// The two weaker fighters live on a bonus that goes home with the early striker, so the attacker
+/// has one opponent left and nothing to divide.
+#[test]
+fn fighters_that_die_of_the_first_strikes_are_not_divided_among() {
+    let mut game = fixture(&json!({"preventsDamageFrom":"magic"}));
+    fight_ground(&mut game);
+    let attacker = add_minion(&mut game, true, Seat::North, "C3", Region::Surface);
+    edit_minion(&mut game, &attacker, |facts| facts.defense = 9);
+    let mut fighters = vec![add_minion(
+        &mut game,
+        true,
+        Seat::South,
+        "C3",
+        Region::Surface,
+    )];
+    fighters
+        .extend((0..2).map(|_| add_minion(&mut game, false, Seat::South, "C3", Region::Surface)));
+    for weak in &fighters[1..] {
+        fighter(&mut game, weak).damage = 8;
+    }
+    borrow_until_stealth_lost(&mut game, &fighters[0], Seat::North);
+    grant_first_strike(&mut game, &fighters[0]);
+    start_fight(
+        &mut game,
+        (UnitKind::Minion, &attacker),
+        &fighters,
+        FightOrigin::Attack,
+    );
+    assert!(game.position.pending_combat.is_none());
+    assert_eq!(game.position.phase, Phase::Main);
+    assert_eq!(game.position.units.len(), 2, "both weaker fighters died");
+    assert_eq!(
+        fighter(&mut game, &attacker).damage,
+        2,
+        "struck once, early"
+    );
+    // All of the attacker's power, with the bonus its opponent now gives it.
+    assert_eq!(fighter(&mut game, &fighters[0]).damage, 3);
+}
+
+/// Lance and a granted first strike need no attack; abilities for attacking and defending do.
+#[test]
+fn lance_and_granted_first_strike_work_in_an_intercept() {
+    for lance in [false, true] {
+        let mut game = fixture(&json!({"preventsDamageFrom":"magic"}));
+        fight_ground(&mut game);
+        let mover = add_minion(&mut game, true, Seat::North, "C3", Region::Surface);
+        let interceptor = add_minion(&mut game, false, Seat::South, "C3", Region::Surface);
+        edit_minion(&mut game, &mover, |facts| facts.defense = 1);
+        if lance {
+            fighter(&mut game, &interceptor).carried_lance_count = 1;
+        } else {
+            grant_first_strike(&mut game, &interceptor);
+        }
+        start_fight(
+            &mut game,
+            (UnitKind::Minion, &mover),
+            std::slice::from_ref(&interceptor),
+            FightOrigin::Intercept,
+        );
+        assert_eq!(game.position.units.len(), 1, "the mover died first");
+        let interceptor = fighter(&mut game, &interceptor);
+        assert_eq!(interceptor.damage, 0);
+        assert_eq!(interceptor.carried_lance_count, 0);
+    }
+}
+
+/// An attacker that strikes late divides its strike with the bonus its artifact adds, and uses
+/// that artifact up once.
+#[test]
+fn a_late_division_includes_the_attackers_one_strike_bonus() {
+    let mut game = fixture(&json!({"preventsDamageFrom":"magic"}));
+    fight_ground(&mut game);
+    let attacker = add_minion(&mut game, true, Seat::North, "C3", Region::Surface);
+    edit_minion(&mut game, &attacker, |facts| facts.defense = 9);
+    let fighters: Vec<_> = (0..2)
+        .map(|_| add_minion(&mut game, false, Seat::South, "C3", Region::Surface))
+        .collect();
+    let card = {
+        let player = &mut game.position.players[0];
+        let is_equipment =
+            |card: &CardInstance| game.rules.cards[usize::from(card.card_id.0)].id == "equipment";
+        let zone = if player.hand_spellbook.iter().any(is_equipment) {
+            &mut player.hand_spellbook
+        } else {
+            &mut player.spellbook
+        };
+        let index = zone.iter().position(is_equipment).unwrap();
+        zone.remove(index)
+    };
+    game.position.artifacts.push(ArtifactPosition {
+        card,
+        placement: ArtifactPlacement::Carried {
+            bearer: UnitTarget::Minion {
+                instance_id: attacker.clone(),
+                seat: Seat::North,
+            },
+            cell: None,
+        },
+    });
+    grant_first_strike(&mut game, &fighters[0]);
+    start_fight(
+        &mut game,
+        (UnitKind::Minion, &attacker),
+        &fighters,
+        FightOrigin::Attack,
+    );
+    assert_eq!(fighter(&mut game, &attacker).damage, 1);
+    // Power 2, 2 more from carrying the artifact and 1 more for this strike.
+    divide(&mut game, &[(&fighters[0], 1), (&fighters[1], 4)]);
+    assert_eq!(fighter(&mut game, &fighters[0]).damage, 1);
+    assert_eq!(fighter(&mut game, &fighters[1]).damage, 4);
+    assert_eq!(fighter(&mut game, &attacker).damage, 2);
+    assert!(game.position.artifacts.is_empty());
+}
+
+#[test]
+fn an_attacking_avatar_divides_after_its_defenders_first_strikes() {
+    let mut game = fixture(&json!({"preventsDamageFrom":"magic"}));
+    fight_ground(&mut game);
+    let avatar = game.position.players[0].avatar.card.instance_id.clone();
+    let fighters: Vec<_> = (0..3)
+        .map(|_| add_minion(&mut game, false, Seat::South, "C3", Region::Surface))
+        .collect();
+    for early in &fighters[..2] {
+        grant_first_strike(&mut game, early);
+    }
+    start_fight(
+        &mut game,
+        (UnitKind::Avatar, &avatar),
+        &fighters,
+        FightOrigin::Attack,
+    );
+    assert_eq!(game.position.players[0].avatar.life, 18);
+    divide(
+        &mut game,
+        &[(&fighters[0], 0), (&fighters[1], 0), (&fighters[2], 1)],
+    );
+    assert_eq!(game.position.players[0].avatar.life, 17);
+    assert_eq!(fighter(&mut game, &fighters[2]).damage, 1);
+    assert!(game.position.pending_combat.is_none());
+}

@@ -1994,3 +1994,103 @@ fn token_that_arrives_disabled_has_no_ward_before_a_waiting_deathrite() {
         );
     }
 }
+
+/// A stolen first striker goes home with the power bonus its side lives on. The attacked minion
+/// dies of that between the two strikes, and the attacker still divides its damage among the
+/// others.
+#[test]
+fn the_attacked_minion_may_die_before_the_attacker_divides_its_damage() {
+    let provider = minion(&json!({"defense":5, "otherNearbyAlliesPowerBonus":1,
+        "strikesFirstWhileDefending":true}));
+    for deathrite in [false, true] {
+        let mut attacked = minion(&json!({"attack":2, "defense":1}));
+        attacked["deathriteDrawSite"] = json!(deathrite);
+        if !deathrite {
+            attacked
+                .as_object_mut()
+                .unwrap()
+                .remove("deathriteDrawSite");
+        }
+        let cards = [
+            ("attacker", minion(&json!({"attack":3, "defense":9}))),
+            ("provider", provider.clone()),
+            ("steal", steal()),
+            ("attacked", attacked),
+            ("other", minion(&json!({"attack":2, "defense":9}))),
+            ("area", area()),
+        ];
+        let north = ["attacker", "provider", "area"];
+        let south = ["steal", "attacked", "other"];
+        scenario(&cards, &north, &south, 20, |session| {
+            site(session, "C4")?;
+            let attacker = summon(session, "attacker", "C4")?;
+            let provider = summon(session, "provider", "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            cast_at(session, "steal", &provider)?;
+            let attacked = summon(session, "attacked", "C4")?;
+            let other = summon(session, "other", "C4")?;
+            // The stolen minion arrives tapped; it untaps on its new side's next turn.
+            for _ in 0..3 {
+                pass(session, "atlas")?;
+            }
+            // Everyone is hurt once, and only the bonus keeps the attacked minion alive.
+            cast(session, "area")?;
+            act(session, |d| {
+                d["kind"] == "move-and-attack"
+                    && d["unitInstanceId"] == attacker
+                    && d["to"]["cell"] == "C4"
+            })?;
+            act(session, |d| {
+                d["kind"] == "declare-attack" && d["target"]["instanceId"] == attacked
+            })?;
+            for defender in [&provider, &other] {
+                act(session, |d| {
+                    d["kind"] == "defend" && d["unitInstanceId"] == *defender
+                })?;
+            }
+            let (_, events) = act(session, |d| {
+                d["kind"] == "close-defend" && d["originalTargetParticipates"] == true
+            })?;
+            assert_order(&events, &["damage-dealt", "stealth-lost", "minion-died"]);
+            assert_eq!(has(&events, "site-drawn"), deathrite);
+            let choosing = state(session);
+            assert_eq!(choosing["phase"], "allocate");
+            assert_eq!(choosing["pendingCombat"]["struckFirst"], json!([provider]));
+            let fighters = choosing["pendingCombat"]["combatants"].as_array().unwrap();
+            assert_eq!(fighters.len(), 2);
+            for fighter in fighters {
+                let home = fighter["instanceId"] == provider;
+                assert!(home || fighter["instanceId"] == other);
+                assert_eq!(fighter["seat"], if home { "north" } else { "south" });
+            }
+            checkpoint(session);
+            while state(session)["phase"] == "allocate" {
+                act(session, |d| {
+                    let wanted = if d["targetInstanceId"] == other { 4 } else { 0 };
+                    d["kind"] == "allocate-strike" && d["amount"] == wanted
+                })
+                .expect("the bonus that came home is divided too");
+            }
+            let after = state(session);
+            assert!(after.get("pendingCombat").is_none_or(Value::is_null));
+            assert_eq!(after["phase"], "main");
+            let damage = |id: &Value| {
+                after["realm"]["units"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|unit| unit["instanceId"] == *id)
+                    .unwrap()["damage"]
+                    .clone()
+            };
+            // Struck early for 1, then by the one that lost its bonus for 2.
+            assert_eq!(damage(&attacker), 1 + 3);
+            assert_eq!(damage(&other), 1 + 4);
+            assert_eq!(damage(&provider), 1);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        });
+    }
+}
