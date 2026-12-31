@@ -766,6 +766,7 @@ fn mixed_unravel_terminal_rollback_fixture() -> Game {
     assert!(!facts.deathrite_mill_sites);
     assert!(!facts.deathrite_mill_spells);
     assert_eq!(facts.deathrite_heal, Some(1));
+    game.recompile_deathrites();
     game.position.units.push(
         SummonPlacement {
             card: deathrite_card,
@@ -2353,6 +2354,7 @@ fn damage_source_split_power_is_shared_by_genesis_activation_and_deathrite_snaps
         &source,
         Some(&target_ref),
         &mut OutcomeLog::Ignore,
+        None,
     )
     .expect("targeted Genesis");
     game.apply_genesis_here_damage(&source, false, &mut OutcomeLog::Ignore)
@@ -4571,6 +4573,7 @@ fn crater_terminal_mixed_deathrite_rolls_back_all_execution_modes() {
             facts.deathrite_damage_each_unit_here = Some(1);
             facts.deathrite_draw_site = false;
             facts.deathrite_heal = Some(1);
+            game.recompile_deathrites();
             let unit = game
                 .position
                 .units
@@ -4709,6 +4712,7 @@ fn crater_terminal_mixed_deathrite_rolls_back_all_execution_modes() {
     };
     quiet_facts.deathrite_damage_each_unit_here = None;
     quiet_facts.deathrite_heal = None;
+    same_cast_terminal.recompile_deathrites();
     let quiet = same_cast_terminal
         .position
         .units
@@ -5193,6 +5197,7 @@ fn disable_control_power_loss_propagates_nested_unsupported() {
     source_facts.defense = 1;
     source_facts.deathrite_damage_each_unit_here = Some(1);
     source_facts.deathrite_heal = Some(1);
+    game.recompile_deathrites();
     assert_eq!(
         game.position
             .units
@@ -5529,6 +5534,7 @@ fn nearby_stealth_loss_control_power_loss_propagates_nested_unsupported() {
     source_facts.defense = 1;
     source_facts.deathrite_damage_each_unit_here = Some(1);
     source_facts.deathrite_heal = Some(1);
+    game.recompile_deathrites();
     game.position
         .units
         .iter_mut()
@@ -6032,6 +6038,7 @@ fn crater_site_power_loss_reversion_precedes_combined_deathrite_capture() {
         facts.deathrite_draw_site = true;
         facts.deathrite_heal = None;
         facts.damage_prevention = Some(DamagePrevention::TakesLessDamage(1));
+        game.recompile_deathrites();
         let source = game
             .position
             .units
@@ -7440,6 +7447,7 @@ fn rubble_layer_fixture(
     landbound_facts.defense = 4;
     landbound_facts.deathrite_damage_each_unit_here = None;
     landbound_facts.deathrite_draw_site = false;
+    game.recompile_deathrites();
     let landbound_id = landbound_card.instance_id.clone();
     let mut landbound = SummonPlacement {
         card: landbound_card,
@@ -7467,6 +7475,7 @@ fn rubble_layer_fixture(
     burrow_facts.deathrite_draw_site = false;
     burrow_facts.burrowing = !submerge_only;
     burrow_facts.submerge = true;
+    game.recompile_deathrites();
     let burrow_id = burrow_card.instance_id.clone();
     let mut burrow = SummonPlacement {
         card: burrow_card,
@@ -7910,6 +7919,7 @@ fn ranged_stealth_control_reversion_joins_hit_and_power_loss_deaths() {
         facts.defense = 1;
         facts.deathrite_damage_each_unit_here = None;
         facts.deathrite_draw_site = true;
+        game.recompile_deathrites();
         let body = game
             .position
             .units

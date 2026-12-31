@@ -296,6 +296,9 @@ impl Game {
             "returnDecisionSeat": pending.return_decision_seat,
             "returnPhase": pending.return_phase.as_str(),
         });
+        if let Some(source) = &pending.resolving {
+            value["resolving"] = source.value();
+        }
         if let (Value::Object(object), Some(deferred)) =
             (&mut value, &pending.deferred_magic_resolved)
         {

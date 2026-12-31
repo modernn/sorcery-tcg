@@ -813,6 +813,8 @@ impl TriggerSource for PendingDeathriteSource {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PendingDeathrites {
+    /// Source of the one Deathrite program now resolving, which may be paused on a choice.
+    resolving: Option<RealmReference>,
     batches: Vec<PendingDeathriteBatch>,
     continuation: Option<ResolutionContinuation>,
     marked: Vec<RealmReference>,
@@ -1817,6 +1819,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         deathrite_lose_life_per_nearby_site_controlled: _,
         deathrite_mill_sites: _,
         deathrite_mill_spells: _,
+        deathrite_program: _,
         defense: _,
         demon: _,
         elements: _,

@@ -242,6 +242,26 @@ impl AbilityProgram {
         Ok(())
     }
 
+    /// Whether any selector is measured from where the ability's source stands.
+    pub(crate) fn uses_source_geometry(&self) -> bool {
+        let anchored = |set: &UnitSet| matches!(set, UnitSet::Query(cohort) if cohort.area == UnitArea::Source);
+        self.effects.iter().any(|effect| match effect {
+            Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
+            Effect::BindUnitSet { query, .. } => query.area == UnitArea::Source,
+            Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
+                *destination == TokenDestination::Source
+            }
+            Effect::Damage { recipients, .. }
+            | Effect::Untap { recipients }
+            | Effect::Tap { recipients }
+            | Effect::Grant { recipients, .. }
+            | Effect::GiveStealth { recipients }
+            | Effect::Disable { recipients, .. } => anchored(recipients),
+            Effect::Draw { .. } | Effect::DrawCard => false,
+        })
+    }
+
     /// Card definitions required by this program, including multiple token kinds.
     pub fn token_references(&self) -> impl Iterator<Item = (&str, TokenRequirement)> {
         self.effects.iter().filter_map(|effect| match effect {

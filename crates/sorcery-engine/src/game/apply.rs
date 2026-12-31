@@ -359,6 +359,7 @@ impl Game {
                 source_instance_id,
                 *location,
                 outcomes,
+                random_draws,
             ),
             ActionDescriptor::ChooseAbilityDraw {
                 source_instance_id,
@@ -368,6 +369,7 @@ impl Game {
                 source_instance_id,
                 *zone,
                 outcomes,
+                random_draws,
             ),
             ActionDescriptor::ChooseAbility {
                 source_instance_id,
@@ -377,6 +379,7 @@ impl Game {
                 source_instance_id,
                 target.as_ref(),
                 outcomes,
+                random_draws,
             ),
             ActionDescriptor::ResolveEndTurnAuraRandom { .. } => {
                 self.apply_resolve_end_turn_aura_random_action(action, outcomes, random_draws)

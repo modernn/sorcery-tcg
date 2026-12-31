@@ -3,8 +3,9 @@
 use super::ability::{SpatialRelation, UnitChoiceSpec};
 use super::effect::{EffectSource, RealmReference, ResolvedTokenLocation};
 use super::{
-    ActionDescriptor, EffectFrame, Game, GameError, IdentityHash, IssuedAction, OutcomeLog, Phase,
-    ResolutionContinuation, Seat, UnitQuery, UnitTarget, Value, json,
+    AbilityEntry, ActionDescriptor, EffectFrame, EngineRandomDraw, Game, GameError, IdentityHash,
+    IssuedAction, OutcomeLog, Phase, ResolutionContinuation, Seat, UnitQuery, UnitTarget, Value,
+    json,
 };
 use super::{Location, Region};
 use crate::action::DeckZone;
@@ -157,6 +158,7 @@ impl Game {
         source: &IdentityHash,
         location: Location,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         let pending = self
             .position
@@ -193,7 +195,7 @@ impl Game {
             "ability-location-choice-committed",
             || json!({"seat": seat, "sourceInstanceId": source, "location": location}),
         );
-        self.resume_ability_choice(*pending, outcomes)?;
+        self.resume_ability_choice(*pending, outcomes, random_draws)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -276,6 +278,7 @@ impl Game {
         source: &IdentityHash,
         target: Option<&UnitTarget>,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         let Some(pending) = &self.position.pending_ability_choice else {
             return self.apply_genesis_target_choice(seat, source, target, outcomes);
@@ -302,7 +305,7 @@ impl Game {
             .expect("pending choice");
         self.select_effect_unit(&mut pending.frame, target)?;
         Self::emit_ability_choice(seat, source, target, outcomes);
-        self.resume_ability_choice(*pending, outcomes)?;
+        self.resume_ability_choice(*pending, outcomes, random_draws)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -329,6 +332,7 @@ impl Game {
         source: &IdentityHash,
         zone: DeckZone,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         let Some(pending) = &self.position.pending_ability_choice else {
             return Err(GameError::IllegalAction);
@@ -350,7 +354,8 @@ impl Game {
             || json!({"seat": seat, "sourceInstanceId": source, "zone": zone}),
         );
         self.apply_genesis_draws(seat, source, zone, 1, outcomes);
-        self.resume_ability_choice(*pending, outcomes)?;
+        self.record_deathrite_deck_loss(&pending.frame)?;
+        self.resume_ability_choice(*pending, outcomes, random_draws)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -359,10 +364,18 @@ impl Game {
         &mut self,
         pending: PendingAbilityChoice,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         if self.position.terminal.is_none() {
             self.position.phase = pending.return_phase;
             self.position.decision_seat = pending.return_decision_seat;
+        }
+        if pending.frame.entry == AbilityEntry::Deathrite {
+            // Later work waits on the death chain, never on the choice inside it.
+            if pending.continuation.is_some() {
+                return Err(GameError::IllegalAction);
+            }
+            return self.resume_deathrite_program(*pending.frame, outcomes, random_draws);
         }
         let mut steps = vec![ResolutionContinuation::Effect(pending.frame)];
         steps.extend(pending.continuation);
@@ -411,7 +424,7 @@ impl Game {
                 }
                 AbilityChoiceSpec::DrawCard => {}
             }
-            self.resume_ability_choice(*pending, outcomes)?;
+            self.resume_ability_choice(*pending, outcomes, None)?;
         }
         Ok(())
     }

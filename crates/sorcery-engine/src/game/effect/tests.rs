@@ -1858,6 +1858,7 @@ fn ordinary_unit_choice_resumes_one_effect_and_survives_checkpoint_cloning() {
         &source_id,
         Some(&selected),
         &mut OutcomeLog::Record(&mut outcomes),
+        None,
     )
     .expect("choose self");
     branch
@@ -1866,6 +1867,7 @@ fn ordinary_unit_choice_resumes_one_effect_and_survives_checkpoint_cloning() {
             &source_id,
             Some(&selected),
             &mut OutcomeLog::Record(&mut branch_outcomes),
+            None,
         )
         .expect("same branch choice");
     assert_eq!(game.authoritative_state(), branch.authoritative_state());
@@ -2160,6 +2162,7 @@ fn empty_second_choice_does_not_reuse_first_chosen_unit() {
         &source_id,
         Some(&selected),
         &mut OutcomeLog::Ignore,
+        None,
     )
     .unwrap();
     let modifiers = &game.position.players[0].avatar.temporary_modifiers;
@@ -2443,6 +2446,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
             seat: Seat::South,
         }),
         &mut OutcomeLog::Ignore,
+        None,
     )
     .unwrap();
     let enemy = game
@@ -2583,6 +2587,7 @@ fn disable_settlement_survives_region_and_static_power_interruptions() {
         }
     }
 
+    game.recompile_deathrites();
     let mut site = card(
         &game,
         "south-site-1",
@@ -2994,7 +2999,7 @@ mod site_token_proofs {
                 .into_iter()
                 .find(|location| location.region == Region::Surface)
                 .unwrap();
-            game.apply_ability_location_choice_action(seat, &source, location, outcomes)
+            game.apply_ability_location_choice_action(seat, &source, location, outcomes, None)
                 .unwrap();
         }
     }
@@ -3196,6 +3201,7 @@ mod site_token_proofs {
                     &source,
                     location,
                     &mut OutcomeLog::Ignore,
+                    None,
                 ) {
                     Ok(()) => {}
                     Err(GameError::UnsupportedMechanic(_)) => break,
@@ -3629,6 +3635,7 @@ mod site_token_proofs {
                     AbilityEntry::Genesis => abilities.genesis = program,
                     AbilityEntry::Entry => abilities.entry = program,
                     AbilityEntry::Activated => abilities.activated = program,
+                    AbilityEntry::Deathrite => unreachable!("runs only inside a death chain"),
                 }
                 let mut f = frame(&game, seat, "syn:single-site");
                 f.entry = entry;
@@ -3736,7 +3743,8 @@ mod site_token_proofs {
                         cell: cell(seat, "B2"),
                         region: Region::Surface
                     },
-                    &mut OutcomeLog::Record(&mut events)
+                    &mut OutcomeLog::Record(&mut events),
+                    None,
                 ),
                 Err(GameError::IllegalAction)
             ));
