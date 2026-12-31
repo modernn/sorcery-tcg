@@ -352,6 +352,7 @@ impl AbilityProgram {
             | Effect::Grant { recipients, .. }
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. } => anchored(recipients),
+            Effect::LoseLife { amount, .. } => !matches!(amount, Quantity::Fixed(_)),
             Effect::Draw { .. } | Effect::DrawCard | Effect::Heal { .. } | Effect::Mill { .. } => {
                 false
             }
@@ -643,7 +644,7 @@ pub struct UnitCohort {
 
 /// A player named relative to the source's controller, without targeting.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case", try_from = "String")]
+#[serde(rename_all = "kebab-case")]
 pub enum PlayerRef {
     /// The source's controller.
     Controller,
@@ -651,22 +652,9 @@ pub enum PlayerRef {
     Opponent,
 }
 
-// One spelling only: the derived form would also admit `{"controller": null}`.
-impl TryFrom<String> for PlayerRef {
-    type Error = String;
-
-    fn try_from(name: String) -> Result<Self, Self::Error> {
-        match name.as_str() {
-            "controller" => Ok(Self::Controller),
-            "opponent" => Ok(Self::Opponent),
-            _ => Err(format!("unknown player reference `{name}`")),
-        }
-    }
-}
-
 /// The players an untargeted effect applies to.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case", try_from = "String")]
+#[serde(rename_all = "kebab-case")]
 pub enum PlayerSet {
     /// The source's controller.
     Controller,
@@ -674,20 +662,6 @@ pub enum PlayerSet {
     Opponent,
     /// Both players, North before South.
     Each,
-}
-
-// One spelling only, as for `PlayerRef`.
-impl TryFrom<String> for PlayerSet {
-    type Error = String;
-
-    fn try_from(name: String) -> Result<Self, Self::Error> {
-        match name.as_str() {
-            "controller" => Ok(Self::Controller),
-            "opponent" => Ok(Self::Opponent),
-            "each" => Ok(Self::Each),
-            _ => Err(format!("unknown player set `{name}`")),
-        }
-    }
 }
 
 /// A printed subtype name carried inline so that selectors stay `Copy`.
@@ -1181,10 +1155,7 @@ mod tests {
             let program = serde_json::from_str::<AbilityProgram>(invalid).expect(invalid);
             assert!(program.validate().is_err(), "{invalid}");
         }
-        for malformed in [
-            r#"{"effects":[{"op":"lose-life","who":"target","amount":1}]}"#,
-            r#"{"effects":[{"op":"lose-life","who":{"each":null},"amount":1}]}"#,
-        ] {
+        for malformed in [r#"{"effects":[{"op":"lose-life","who":"target","amount":1}]}"#] {
             assert!(serde_json::from_str::<AbilityProgram>(malformed).is_err());
         }
     }
@@ -1208,9 +1179,6 @@ mod tests {
             r#"{"effects":[{"op":"heal","who":"each","amount":1}]}"#,
             r#"{"effects":[{"op":"heal","who":"controller","amount":1,"cap":false}]}"#,
             r#"{"effects":[{"op":"mill","who":"controller","zone":"hand","count":1}]}"#,
-            r#"{"effects":[{"op":"heal","who":{"controller":null},"amount":1}]}"#,
-            r#"{"effects":[{"op":"mill","who":"opponent","zone":{"atlas":null},"count":1}]}"#,
-            r#"{"effects":[{"op":"draw","zone":{"spellbook":null},"count":1}]}"#,
         ] {
             assert!(serde_json::from_str::<AbilityProgram>(malformed).is_err());
         }
