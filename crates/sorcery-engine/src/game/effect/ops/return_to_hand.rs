@@ -35,6 +35,7 @@ impl Game {
                 "return would move a death-marked minion".to_owned(),
             ));
         }
+        self.refuse_form_return(&self.position.units[index].card)?;
         let unit = self.position.units.remove(index);
         let instance_id = &unit.card.instance_id.clone();
         let card_id = self.rules.cards[usize::from(unit.card.card_id.0)]

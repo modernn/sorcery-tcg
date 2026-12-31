@@ -8,7 +8,7 @@ use super::{
 };
 use crate::ability::{
     ArtifactTokenPlacement, ChosenSite, ControllerRelation, EffectDuration, PullRoute,
-    SiteDestinationArea, SiteDestinationQuery, TokenDestination,
+    SiteDestinationArea, SiteDestinationQuery, SourceWord, TokenDestination,
 };
 
 mod ops;
@@ -1501,6 +1501,17 @@ impl Game {
                 } => {
                     self.op_suppress_sites(&frame, sites, how, duration, outcomes)?;
                     frame.pending_settlement = Some(EffectSettlement::Consequences);
+                }
+                Effect::TransformSelf { ref form } => {
+                    self.op_transform_self(&frame, form, outcomes)?;
+                }
+                Effect::PlaceRubble {
+                    at: SourceWord,
+                    flooded,
+                } => {
+                    if self.op_place_rubble(&frame, flooded, outcomes)? {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
                 }
                 Effect::Submerge { recipients } => {
                     if self.op_submerge(&frame, recipients, outcomes)? {

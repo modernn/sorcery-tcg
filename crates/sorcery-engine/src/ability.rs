@@ -838,6 +838,7 @@ impl AbilityProgram {
                     self.validate_cards(*recipients, &path)?;
                 }
                 Effect::Surface { .. } | Effect::ReturnSourceToHand {} => {}
+                Effect::TransformSelf { .. } | Effect::PlaceRubble { .. } => {}
                 Effect::ChooseLocation { relation } => {
                     validate_relation(*relation)?;
                     location_chosen = true;
@@ -1261,6 +1262,10 @@ impl AbilityProgram {
                 Effect::Throw { .. } | Effect::SwapSites { .. } if !chosen => {
                     return Err(format!("{path} requires an earlier choose-site"));
                 }
+                Effect::FloodSite {
+                    duration: FloodDuration::Lasting,
+                    ..
+                } => return Err(format!("{path}.duration lasting is only for new Rubble")),
                 _ => {}
             }
         }
@@ -1356,6 +1361,8 @@ impl AbilityProgram {
             | Effect::RaiseDamageNearby { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
+            | Effect::TransformSelf { .. }
+            | Effect::PlaceRubble { .. }
             | Effect::Submerge { .. }
             | Effect::ReturnToHand { .. }
             | Effect::SacrificeSite { .. }
@@ -1431,6 +1438,8 @@ impl AbilityProgram {
             | Effect::RaiseDamageNearby { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
+            | Effect::TransformSelf { .. }
+            | Effect::PlaceRubble { .. }
             | Effect::Submerge { .. }
             | Effect::ReturnToHand { .. }
             | Effect::SacrificeSite { .. }
@@ -1815,6 +1824,12 @@ impl AbilityProgram {
                             _ => false,
                         })
                 }
+                Need::SiteForm => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::TransformSelf { .. } | Effect::PlaceRubble { .. }
+                    )
+                }),
                 Need::ChoiceNearTarget => self.effects.iter().any(|effect| {
                     matches!(effect, Effect::ChooseUnit(spec) if spec.from == ChoiceAnchor::Target)
                 }),
@@ -1868,10 +1883,19 @@ impl AbilityProgram {
         })
     }
 
+    /// The minion form this program turns its source into.
+    pub(crate) fn source_form(&self) -> Option<&str> {
+        self.effects.iter().find_map(|effect| match effect {
+            Effect::TransformSelf { form } => Some(form.as_str()),
+            _ => None,
+        })
+    }
+
     /// Card definitions required by this program, including multiple token kinds.
     pub fn token_references(&self) -> impl Iterator<Item = (&str, TokenRequirement)> {
         self.effects.iter().filter_map(|effect| match effect {
             Effect::SummonToken { token, .. } => Some((token.as_str(), TokenRequirement::Minion)),
+            Effect::TransformSelf { form } => Some((form.as_str(), TokenRequirement::Form)),
             Effect::ConjureToken {
                 token, placement, ..
             } => Some((
@@ -2459,6 +2483,8 @@ impl Effect {
             | Self::ReturnToHand { .. }
             | Self::SacrificeSite { .. }
             | Self::PlayTopSite { .. }
+            | Self::TransformSelf { .. }
+            | Self::PlaceRubble { .. }
             | Self::Surface { .. } => false,
             Self::ChooseUnit(spec) => spec.from == ChoiceAnchor::Target,
         }
@@ -2533,6 +2559,7 @@ impl Effect {
                     }
                 }
             ),
+            Self::TransformSelf { .. } | Self::PlaceRubble { .. } => true,
             Self::FloodSite { .. }
             | Self::DestroySource { .. }
             | Self::Emerge {}
@@ -3160,6 +3187,8 @@ pub enum FloodDuration {
     ThisTurn,
     /// Ends when the same source floods a site with this ability again.
     UntilUsedAgain,
+    /// Lasts as long as the Rubble it was made with. No `flood-site` step can ask for it.
+    Lasting,
 }
 
 /// Where a pull leads.
@@ -3316,6 +3345,7 @@ strict_words!(CardKind {
 strict_words!(FloodDuration {
     ThisTurn = "this-turn",
     UntilUsedAgain = "until-used-again",
+    Lasting = "lasting",
 });
 
 /// The kind and placement capability required of a referenced token definition.
@@ -3325,6 +3355,8 @@ pub enum TokenRequirement {
     Minion,
     /// A conjurable artifact, optionally required to be carriable.
     Artifact { carried: bool },
+    /// The minion form of a site, which is no token.
+    Form,
 }
 
 /// Initial holding relationship for a conjured artifact token.
@@ -3510,6 +3542,7 @@ enum Need {
     Push,
     ForMagic,
     ChoiceNearTarget,
+    SiteForm,
 }
 
 /// One row of the admission table.
@@ -3671,6 +3704,12 @@ const ADMISSION: &[Admission] = {
             need: Need::StepOntoTarget,
             allowed: &[Magic],
             refusal: "a step onto the target is unsupported for {entry} programs",
+        },
+        // Only a site has a minion form and leaves Rubble behind.
+        Admission {
+            need: Need::SiteForm,
+            allowed: &[SiteActivated],
+            refusal: "transform-self and place-rubble are unsupported for {entry} programs",
         },
         Admission {
             need: Need::SiteChoice,
@@ -5067,6 +5106,20 @@ pub enum Effect {
         sites: SiteSet,
         /// When the floods end.
         duration: FloodDuration,
+    },
+    /// Turns the source, a site, into its minion form. It stays the same card and the same realm
+    /// object: it neither leaves nor enters, and keeps its controller.
+    TransformSelf {
+        /// The definition of the form, which is never in a deck.
+        form: String,
+    },
+    /// Puts Rubble that nobody controls under the source, where its site was.
+    PlaceRubble {
+        /// Where the Rubble goes.
+        at: SourceWord,
+        /// Whether that Rubble is flooded for as long as it is there.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flooded: bool,
     },
     /// Moves minions and artifacts from the surface of water sites to underwater, all at once.
     /// Avatars, cards that are not on the surface, and minions partly on land stay. A minion

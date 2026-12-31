@@ -90,6 +90,13 @@ impl Game {
                     ),
                 );
             }
+            if !self.position.new_form_sites.is_empty() {
+                let sites = self.position.new_form_sites.iter();
+                object.insert(
+                    "newFormSites".to_owned(),
+                    sites.map(RealmReference::value).collect(),
+                );
+            }
             if !self.position.site_entry_uses.is_empty() {
                 object.insert(
                     "siteEntryUses".to_owned(),

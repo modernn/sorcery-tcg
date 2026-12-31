@@ -352,6 +352,9 @@ type EffectProgramEffect =
     sites: Readonly<{ query: Readonly<{ area: 'realm'; controller: 'any'; adjacentTo: 'water' }> }>;
     duration: 'this-turn';
   }>
+  /** A site turns into its minion form and leaves Rubble. The two steps come only together. */
+  | Readonly<{ form: string; op: 'transform-self' }>
+  | Readonly<{ at: 'source'; flooded?: boolean; op: 'place-rubble' }>
   | Readonly<{ op: 'submerge'; recipients: EffectProgramCards }>
   | Readonly<{
     alliedOnly?: boolean;
@@ -456,13 +459,18 @@ const LEGACY_END_OF_TURN_FIELDS = [
 ] as const;
 
 /** Returns direct token references; callers follow the returned IDs transitively. */
-type TokenRequirement = Readonly<{ cardId: string; kind: 'artifact' | 'minion'; placement?: 'carried' }>;
+type TokenRequirement = Readonly<{
+  cardId: string;
+  kind: 'artifact' | 'minion' | 'form';
+  placement?: 'carried';
+}>;
 
 function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[] {
   const requirements: TokenRequirement[] = [];
   const addProgramRequirements = (effects: readonly EffectProgramEffect[]): void => {
     for (const effect of effects) {
       if (effect.op === 'summon-token') requirements.push({ cardId: effect.token, kind: 'minion' });
+      if (effect.op === 'transform-self') requirements.push({ cardId: effect.form, kind: 'form' });
       if (effect.op === 'conjure-token') requirements.push({
         cardId: effect.token,
         kind: 'artifact',
@@ -1357,6 +1365,8 @@ export type GameCardDefinition =
     tapForMana?: number;
     takesLessDamage?: number;
     thresholds: GameThresholds;
+    /** The minion form of a site, which is no card of its own. */
+    form?: true;
     token?: true;
     doesNotUntapDuringControllersStartPhase?: true;
     untapsAtEndOfControllerTurn?: true;
@@ -1861,7 +1871,7 @@ type ObservedPlayer = Readonly<{
 }>;
 
 type ObservedFlood = Readonly<{
-  duration: 'this-turn' | 'until-used-again';
+  duration: 'lasting' | 'this-turn' | 'until-used-again';
   sourceInstanceId: StateHash;
 }>;
 
@@ -2355,7 +2365,7 @@ const SUPPORTED_CARD_FIELDS = {
     otherNearbyAlliesPowerBonus staticProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
     sacrificeMinionAtSummoningLocationForManaDiscount shootsDragProjectile siteProvidesNoThreshold
     spellcaster spellcasterElements stealth strikesFirstWhileAttacking strikesFirstWhileDefending submerge summonToAnySite
-    tapToDamageEachUnitAtAdjacentLocation tapToShootProjectileDamage tapForMana takesLessDamage thresholds token
+    tapToDamageEachUnitAtAdjacentLocation tapToShootProjectileDamage tapForMana takesLessDamage thresholds token form
     doesNotUntapDuringControllersStartPhase untapsAtEndOfControllerTurn voidwalk ward waterbound
   `.trim().split(/\s+/)),
   site: new Set(`
@@ -2410,6 +2420,7 @@ const EFFECT_FIELDS = {
   'lose-life': ['amount', 'who'],
   'may': ['then'],
   'mill': ['count', 'who', 'zone'],
+  'place-rubble': ['at', 'flooded'],
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing', 'range'],
   'pull': ['recipients', 'through', 'toward'],
   'skip-next-untap': ['recipients'],
@@ -2437,6 +2448,7 @@ const EFFECT_FIELDS = {
   'tap': ['recipients'],
   'teleport': ['destination', 'recipients'],
   'throw': ['recipients', 'site'],
+  'transform-self': ['form'],
   'untap': ['recipients'],
 } satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
 
@@ -2556,7 +2568,7 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
     || area === 'sites-near-source' || area === 'near-source')) return true;
   switch (effect.op) {
     case 'choose-direction': case 'choose-site': case 'projectile': case 'teleport':
-    case 'swap-sites': case 'carry-forward': return true;
+    case 'swap-sites': case 'carry-forward': case 'transform-self': case 'place-rubble': return true;
     case 'choose-location': return effect.relation !== 'anywhere';
     case 'choose-unit': return effect.relation !== 'anywhere' && effect.from !== 'target';
     case 'damage-grid': return effect.anchor === 'shot-origin' || effect.anchor === 'source';
@@ -3261,6 +3273,18 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.duration must be this-turn`);
       }
     }
+    if (value.op === 'transform-self' || value.op === 'place-rubble') {
+      if (entry !== 'site-activated') {
+        throw new RangeError(`${effectPath} ${value.op} is supported only for site activated programs`);
+      }
+      if (value.op === 'transform-self' && typeof value.form !== 'string') {
+        throw new RangeError(`${effectPath}.form must be a card id`);
+      }
+      if (value.op === 'place-rubble'
+        && (value.at !== 'source' || value.flooded !== undefined && typeof value.flooded !== 'boolean')) {
+        throw new RangeError(`${effectPath} must be at the source, flooded or not`);
+      }
+    }
     const selected = record(candidate.selection).kind;
     if (value.op === 'submerge') {
       if (entry === 'deathrite') {
@@ -3469,6 +3493,14 @@ function rejectSourceDamageHeal(ability: ActivatedProgram, path: string): void {
   }
 }
 
+/** Whether a program turns its source, a site, into its minion form. */
+function transformsSource(program: unknown): boolean {
+  const effects = program !== null && typeof program === 'object'
+    ? (program as Record<string, unknown>).effects : undefined;
+  return Array.isArray(effects) && effects.some((effect: unknown) =>
+    effect !== null && typeof effect === 'object' && (effect as Record<string, unknown>).op === 'transform-self');
+}
+
 function validateActivatedProgram(
   value: unknown,
   path: string,
@@ -3519,7 +3551,8 @@ function validateActivatedProgram(
     if (paid.has(cost)) throw new RangeError(`${at} repeats a cost`);
     paid.add(cost);
   }
-  if (paid.size === 0 && !limited) {
+  const transforms = onSite && transformsSource(ability.program);
+  if (paid.size === 0 && !limited && !transforms) {
     throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
   }
   const { requires } = ability;
@@ -3650,6 +3683,31 @@ function validateContinuousControl(cards: readonly (readonly [string, GameCardDe
     throw new RangeError(
       `cards.${other[0]} continuous control with another card that changes control is unsupported`,
     );
+  }
+}
+
+/** Mirrors the Rust `site_forms_answerable`: a form belongs to one site that can be changed. */
+function validateSiteForms(cards: Readonly<Record<string, GameCardDefinition>>): void {
+  const forms = new Set<string>();
+  for (const [cardId, card] of Object.entries(cards)) {
+    if (card.cardType !== 'site') continue;
+    for (const effect of card.activatedProgram?.program.effects ?? []) {
+      if (effect.op !== 'transform-self') continue;
+      if (forms.has(effect.form)) {
+        throw new RangeError(`minion form ${effect.form} belongs to more than one site`);
+      }
+      forms.add(effect.form);
+      if (card.cannotBeMovedDestroyedOrModified === true) {
+        throw new RangeError(`cards.${cardId} a site that cannot be modified cannot transform`);
+      }
+      const form = cards[effect.form];
+      const controlled = Object.values(cards).some((other) => other.cardType === 'minion'
+        && other.staticProgram?.effects.some((control) => control.op === 'gain-control'
+          && form?.cardType === 'minion' && form.subtypes?.includes(control.recipients.subtype!)));
+      if (controlled) {
+        throw new RangeError("continuous control of the subtype of a site's minion form is unsupported");
+      }
+    }
   }
 }
 
@@ -3889,6 +3947,17 @@ function validateSiteActivatedProgram(value: unknown, path: string): void {
   validateActivatedProgram(value, path, true);
   const costs = value.cost ?? [];
   if (value.limit === 'once-per-game') throw new RangeError(`${path}.limit once-per-game goes with a Trap`);
+  const { effects } = value.program;
+  if (effects.some(({ op }) => op === 'transform-self' || op === 'place-rubble')) {
+    if (costs.length > 0 || value.limit != null) {
+      throw new RangeError(`${path} a site that transforms has no cost or limit`);
+    }
+    if (effects.length !== 2 || effects[0]!.op !== 'transform-self' || effects[1]!.op !== 'place-rubble'
+      || value.program.selection != null) {
+      throw new RangeError(`${path} a site that transforms does only transform-self and then place-rubble`);
+    }
+    return;
+  }
   const sacrifices = costs.some(({ cost }) => cost === 'sacrifice-self');
   if (costs.some(({ cost }) => cost !== 'sacrifice-self')) {
     throw new RangeError(`${path}.cost is unsupported for site activated programs`);
@@ -4069,6 +4138,25 @@ function validateSiteAffinity(
     if ((value > 0) !== elements.includes(element)) {
       throw new RangeError(`${path}.siteAffinity.${element} must match printed elements membership`);
     }
+  }
+}
+
+const FORM_FIELDS = [
+  'attack', 'cardType', 'defense', 'elements', 'form', 'manaCost', 'provides', 'subtypes', 'thresholds',
+];
+
+/** A site's minion form has no cost, no threshold and no ability, and lists what it is. */
+function validateForm(card: Extract<GameCardDefinition, { cardType: 'minion' }>, path: string): void {
+  if (card.form === undefined) return;
+  if (card.form !== true) throw new RangeError(`${path}.form must be true when defined`);
+  const extra = Object.keys(card).find((field) => !FORM_FIELDS.includes(field));
+  if (extra !== undefined) throw new RangeError(`${path}.${extra} is unsupported for the form of a site`);
+  if (card.manaCost !== null) throw new RangeError(`${path}.manaCost must be null for the form of a site`);
+  if (Object.values(card.thresholds).some((threshold) => threshold !== 0)) {
+    throw new RangeError(`${path}.thresholds must be zero for the form of a site`);
+  }
+  if (card.elements === undefined || card.subtypes === undefined) {
+    throw new RangeError(`${path} the form of a site must list its elements and subtypes`);
   }
 }
 
@@ -5843,6 +5931,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     throw new RangeError(`${path}.provides must be a supported element`);
   }
   validateMinionMetadata(card, path, elements);
+  validateForm(card, path);
   for (const field of ['attack', 'defense'] as const) {
     if (!Number.isSafeInteger(card[field])
       || card[field] < 0
@@ -5854,7 +5943,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     throw new RangeError(`${path}.manaCost must be defined`);
   }
   if (card.manaCost === null) {
-    if (card.token !== true) {
+    if (card.token !== true && card.form !== true) {
       throw new RangeError(`${path}.manaCost may be null only for token minions`);
     }
   } else if (!Number.isSafeInteger(card.manaCost) || card.manaCost < 0) {
@@ -5895,7 +5984,7 @@ function validateDeck(
       && definition?.cardType !== 'aura'
       && definition?.cardType !== 'minion'
       && definition?.cardType !== 'magic')
-      || definition?.cardType === 'minion' && definition.token === true
+      || definition?.cardType === 'minion' && (definition.token === true || definition.form === true)
       || definition?.cardType === 'artifact' && definition.token === true) {
       throw new RangeError(`${path}.${zone}[${index}] references an unsupported spell`);
     }
@@ -5929,6 +6018,13 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
     if (definition === undefined) continue;
     for (const requirement of tokenRequirements(definition)) {
       const token = input.cards[requirement.cardId];
+      if (requirement.kind === 'form') {
+        if (token?.cardType !== 'minion' || token.form !== true) {
+          throw new RangeError(`cards.${cardId} transform-self must reference a minion form`);
+        }
+        referencedCardIds.add(requirement.cardId);
+        continue;
+      }
       if (token?.cardType !== requirement.kind || token.token !== true
         || (requirement.placement === 'carried'
           && token.cardType === 'artifact' && token.cannotBeCarried === true)) {
@@ -5959,6 +6055,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
     }
   }
   validateContinuousControl(cardEntries);
+  validateSiteForms(input.cards);
   validateListedElements(cardEntries.map(([, card]) => card));
   validateDeck(input.decks.north, 'decks.north', input.cards);
   validateDeck(input.decks.south, 'decks.south', input.cards);
@@ -6669,6 +6766,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.takesLessDamage !== undefined ? { takesLessDamage: card.takesLessDamage } : {}),
             thresholds: { ...card.thresholds },
             ...(card.token === true ? { token: true as const } : {}),
+            ...(card.form === true ? { form: true as const } : {}),
             ...(card.doesNotUntapDuringControllersStartPhase === true
               ? { doesNotUntapDuringControllersStartPhase: true as const }
               : {}),

@@ -20,6 +20,7 @@ mod submerge;
 mod surface;
 mod teleport;
 mod throw;
+mod transform_site;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};
 pub(in crate::game) use pull::PullPlan;

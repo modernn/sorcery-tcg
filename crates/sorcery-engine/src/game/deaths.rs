@@ -488,7 +488,7 @@ impl Game {
             if !token {
                 self.position.players[seat_index(owner)]
                     .cemetery
-                    .push(corpse.card.clone());
+                    .push(self.printed_card(corpse.card.clone()));
             }
             self.release_carried_artifacts(
                 UnitKind::Minion,

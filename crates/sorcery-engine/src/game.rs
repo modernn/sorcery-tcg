@@ -203,6 +203,8 @@ pub struct Position {
     sprung_traps: Vec<RealmReference>,
     /// Units that burn what they leave behind this turn.
     fire_trails: Vec<fire_trails::FireTrail>,
+    /// Sites with a minion form that entered this turn: that form will have summoning sickness.
+    new_form_sites: Vec<RealmReference>,
     site_entry_uses: Vec<RealmReference>,
     site_floods: Vec<floods::SiteFlood>,
     /// Squares near which units are dealt more damage this turn.
@@ -2100,6 +2102,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         tap_to_shoot_projectile_damage: _,
         thresholds: _,
         token: _,
+        form: _,
         undead: _,
         untaps_at_end_of_controller_turn: _,
         voidwalk: _,
@@ -2283,6 +2286,7 @@ impl Game {
                 site_activations: Vec::new(),
                 sprung_traps: Vec::new(),
                 fire_trails: Vec::new(),
+                new_form_sites: Vec::new(),
                 site_entry_uses: Vec::new(),
                 place_entries: Vec::new(),
                 waiting_entries: Vec::new(),
@@ -3196,6 +3200,58 @@ fn continuous_control(facts: &CardFacts) -> Option<&crate::ability::SubtypeName>
     }
 }
 
+/// The minion form this site turns into.
+fn site_form(facts: &CardFacts) -> Option<&str> {
+    match facts {
+        CardFacts::Site(site) => site.activated_program.as_ref()?.program.source_form(),
+        _ => None,
+    }
+}
+
+/// A form belongs to one site, so that the card can be found again when it leaves the realm.
+fn site_forms_answerable<'a>(
+    cards: impl Iterator<Item = &'a str> + Clone,
+    facts: &BTreeMap<String, CardFacts>,
+) -> Result<(), GameError> {
+    let mut forms = BTreeSet::new();
+    for id in cards.clone() {
+        let Some(form) = site_form(&facts[id]) else {
+            continue;
+        };
+        if !forms.insert(form) {
+            return Err(invalid(format!(
+                "minion form {form} belongs to more than one site"
+            )));
+        }
+        if matches!(&facts[id], CardFacts::Site(site) if site.cannot_be_moved_destroyed_or_modified)
+        {
+            return Err(invalid(format!(
+                "cards.{id}: a site that cannot be modified cannot transform"
+            )));
+        }
+        // Continuous control goes by arrival, and a form never arrives.
+        let CardFacts::Minion(minion) = &facts[form] else {
+            continue;
+        };
+        let controlled = cards
+            .clone()
+            .filter_map(|id| continuous_control(&facts[id]));
+        for subtype in controlled {
+            if minion
+                .subtypes
+                .iter()
+                .flatten()
+                .any(|own| **own == *subtype.as_str())
+            {
+                return Err(invalid(
+                    "continuous control of the subtype of a site's minion form is unsupported",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether this card changes who controls a minion in any other way.
 fn changes_control(facts: &CardFacts) -> bool {
     match facts {
@@ -3254,7 +3310,7 @@ fn referenced_manifest_cards<'a>(
     for deck in [&decks.north, &decks.south] {
         validate_deck(deck, facts)?;
         for card_id in deck.spellbook.iter().chain(&deck.collection) {
-            if matches!(facts.get(card_id), Some(CardFacts::Minion(f)) if f.token)
+            if matches!(facts.get(card_id), Some(CardFacts::Minion(f)) if f.token || f.form)
                 || matches!(facts.get(card_id), Some(CardFacts::Artifact(f)) if f.token)
             {
                 return Err(invalid("spellbook references an unsupported token spell"));
@@ -3337,6 +3393,7 @@ fn referenced_manifest_cards<'a>(
                     (crate::ability::TokenRequirement::Minion, Some(CardFacts::Minion(f))) => {
                         f.token
                     }
+                    (crate::ability::TokenRequirement::Form, Some(CardFacts::Minion(f))) => f.form,
                     (
                         crate::ability::TokenRequirement::Artifact { carried },
                         Some(CardFacts::Artifact(f)),
@@ -3357,6 +3414,9 @@ fn referenced_manifest_cards<'a>(
                         }
                         crate::ability::TokenRequirement::Minion => {
                             "token effect must reference a token minion"
+                        }
+                        crate::ability::TokenRequirement::Form => {
+                            "transform-self must reference a minion form"
                         }
                     }));
                 }
@@ -3399,6 +3459,7 @@ fn referenced_manifest_cards<'a>(
     static_programs_answerable(depths.keys().copied(), facts)?;
     banishing_costs_answerable(depths.keys().copied(), facts)?;
     continuous_control_orderable(depths.keys().copied(), facts)?;
+    site_forms_answerable(depths.keys().copied(), facts)?;
     Ok(depths.into_keys().collect())
 }
 

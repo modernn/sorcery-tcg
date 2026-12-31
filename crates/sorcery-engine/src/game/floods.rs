@@ -292,7 +292,7 @@ impl Game {
             FloodDuration::UntilUsedAgain => self.remove_site_floods(|flood| {
                 flood.duration == FloodDuration::UntilUsedAgain && flood.source == *source
             }),
-            FloodDuration::ThisTurn => Vec::new(),
+            FloodDuration::ThisTurn | FloodDuration::Lasting => Vec::new(),
         };
         let older_auras = self.terrain_aura_references();
         let mut changed = ended.clone();

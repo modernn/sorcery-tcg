@@ -487,6 +487,7 @@ impl Game {
             last_flight_turn: None,
             warded: false,
         });
+        self.record_new_form_site(cell);
         self.drop_departed_site_floods();
         self.settle_covered_layers(cell, replacing_rubble_with_water);
         self.settle_overlay_layers(std::slice::from_ref(&cell));
@@ -1085,6 +1086,7 @@ impl Game {
             last_flight_turn: None,
             warded: false,
         });
+        self.record_new_form_site(target_cell);
         self.drop_departed_site_floods();
         self.settle_covered_layers(target_cell, replacing_with_water);
         self.settle_overlay_layers(std::slice::from_ref(&target_cell));
@@ -1401,7 +1403,7 @@ impl Game {
 
     /// A site stopped supplying its controller's mana. Only the active player holds mana,
     /// and the next turn counts sites afresh, so nothing changes on the other player's turn.
-    fn site_left_control(&mut self, controller: Seat) -> Result<(), GameError> {
+    pub(super) fn site_left_control(&mut self, controller: Seat) -> Result<(), GameError> {
         if controller != self.position.active_seat {
             return Ok(());
         }

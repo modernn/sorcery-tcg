@@ -660,6 +660,8 @@ pub struct MinionFacts {
     pub tap_to_shoot_projectile_damage: Option<u8>,
     pub thresholds: Thresholds,
     pub token: bool,
+    /// This defines the minion form of a site. It is no card of its own.
+    pub form: bool,
     pub undead: bool,
     pub untaps_at_end_of_controller_turn: bool,
     pub voidwalk: bool,
@@ -1279,7 +1281,21 @@ const MAGIC_FIELDS: &[&str] = &[
     "untapTargetMinionAfterDamage",
 ];
 
+/// What a site's minion form may have: no ability, so nothing it could do or lose by the change.
+const FORM_FIELDS: &[&str] = &[
+    "attack",
+    "cardType",
+    "defense",
+    "elements",
+    "form",
+    "manaCost",
+    "provides",
+    "subtypes",
+    "thresholds",
+];
+
 const MINION_FIELDS: &[&str] = &[
+    "form",
     "disabledUnlessAdjacentAlliedSpellcaster",
     "afterSurvivingDamageProgram",
     "airborne",
@@ -3092,7 +3108,9 @@ fn parse_activated_program(
             }
         }
     }
-    if !ability.taps
+    let transforms = on_site && ability.program.source_form().is_some();
+    if !transforms
+        && !ability.taps
         && ability.mana == 0
         && ability.banishes_dead.is_none()
         && !ability.banishes_one_dead
@@ -3240,11 +3258,40 @@ fn check_trap(ability: &ActivatedAbility) -> Result<(), String> {
     Ok(())
 }
 
+/// A site turns into its form and leaves Rubble in one go, so its square is never void. The change
+/// ends the ability, which is why it needs neither a cost nor a limit.
+fn check_site_transformation(ability: &ActivatedAbility) -> Result<(), String> {
+    use crate::ability::Effect;
+
+    if ability.taps
+        || ability.mana > 0
+        || ability.banishes_dead.is_some()
+        || ability.sacrifices_self
+        || ability.once_per_turn
+    {
+        return Err("a site that transforms has no cost or limit".to_owned());
+    }
+    match &ability.program.effects[..] {
+        [Effect::TransformSelf { .. }, Effect::PlaceRubble { .. }] => Ok(()),
+        _ => {
+            Err("a site that transforms does only transform-self and then place-rubble".to_owned())
+        }
+    }
+}
+
 /// A site is no unit: it has nothing to tap. It may choose and flood a site for free, or damage
 /// the units at the sites near it, and only for that may it sacrifice itself.
 fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
     use crate::ability::{Effect, Quantity, UnitArea, UnitSet};
 
+    if ability.program.effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::TransformSelf { .. } | Effect::PlaceRubble { .. }
+        )
+    }) {
+        return check_site_transformation(ability);
+    }
     if ability.taps || ability.mana > 0 || ability.banishes_dead.is_some() {
         return Err("cost is unsupported for site activated programs".to_owned());
     }
@@ -3404,12 +3451,42 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
     Ok(())
 }
 
+/// A form has no cost, no threshold and no ability, and lists what it is.
+fn check_form(object: &Map<String, Value>, path: &str) -> Result<(), FactError> {
+    reject_unknown(object, FORM_FIELDS, path)?;
+    if object.get("manaCost") != Some(&Value::Null) {
+        return Err(FactError::new(
+            format!("{path}.manaCost"),
+            "must be null for the form of a site",
+        ));
+    }
+    if parse_thresholds(object, path)?.canonical() != [0; 4] {
+        return Err(FactError::new(
+            format!("{path}.thresholds"),
+            "must be zero for the form of a site",
+        ));
+    }
+    for field in ["elements", "subtypes"] {
+        if !object.contains_key(field) {
+            return Err(FactError::new(
+                format!("{path}.{field}"),
+                "is required for the form of a site",
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the flat minion schema mirrors one external validation contract"
 )]
 fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, FactError> {
     reject_unknown(object, MINION_FIELDS, path)?;
+    let form = true_only(object, "form", path)?;
+    if form {
+        check_form(object, path)?;
+    }
     let elements = object
         .contains_key("elements")
         .then(|| parse_elements(object, path))
@@ -3850,6 +3927,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     )?
     .map(compact_u8);
     Ok(MinionFacts {
+        form,
         disabled_unless_adjacent_allied_spellcaster: true_only(
             object,
             "disabledUnlessAdjacentAlliedSpellcaster",
@@ -3965,7 +4043,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             path,
         )?,
         mana_cost: match object.get("manaCost") {
-            Some(Value::Null) if token => None,
+            Some(Value::Null) if token || form => None,
             _ => Some(required_nonnegative_integer(
                 object,
                 "manaCost",

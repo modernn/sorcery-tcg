@@ -352,6 +352,7 @@ impl Game {
             unit.summoning_sickness = false;
         }
         self.position.fire_trails.clear();
+        self.position.new_form_sites.clear();
         let expired_modifiers = self.take_expired_modifiers(None);
         let floods_ended = self.end_this_turn_floods(outcomes);
         self.settle_nearby_enemy_stealth(outcomes)?;

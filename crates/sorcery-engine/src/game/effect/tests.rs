@@ -245,6 +245,8 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::SacrificeSite { .. }
         | Effect::PlayTopSite { .. }
         | Effect::ReplaceSites { .. }
+        | Effect::TransformSelf { .. }
+        | Effect::PlaceRubble { .. }
         | Effect::Submerge { .. }
         | Effect::Surface { .. }
         | Effect::ReturnSourceToHand {}
