@@ -94,6 +94,10 @@ fn finish_manifest(mut value: Value) -> String {
 }
 
 fn tower_manifest(seed: u32) -> String {
+    tower_manifest_with(seed, &corpse(false), &tower_blocked(), &dummy())
+}
+
+fn tower_manifest_with(seed: u32, corpse: &Value, tower: &Value, dummy: &Value) -> String {
     finish_manifest(json!({
         "authority": {
             "contentHash": identity_hash(&json!({ "fixture": "free-summon-tower" }))
@@ -103,12 +107,12 @@ fn tower_manifest(seed: u32) -> String {
         },
         "cards": {
             "north-avatar": avatar(),
-            "north-corpse": corpse(false),
+            "north-corpse": corpse,
             "north-open": site(),
             "north-raise": raise_dead(),
-            "north-tower": tower_blocked(),
+            "north-tower": tower,
             "south-avatar": avatar(),
-            "south-dummy": dummy(),
+            "south-dummy": dummy,
             "south-site": site(),
         },
         "decks": {
@@ -319,8 +323,12 @@ fn assert_exact_replay(session: &Session) {
 }
 
 fn tower_opening() -> Session {
+    opening_from(tower_manifest)
+}
+
+fn opening_from(manifest: impl Fn(u32) -> String) -> Session {
     (1..=4096)
-        .map(tower_manifest)
+        .map(manifest)
         .find_map(|candidate| {
             let session = Session::new(&candidate).expect("free-summon Tower candidate");
             let atlas = opening_ids(&session, "atlas");
@@ -448,6 +456,43 @@ fn rule_catalog_0329_free_placement_uses_prospective_power_on_a_tower() {
         "free placement may still choose an enemy open site"
     );
     accept_where(&mut session, raise_on("north-corpse", "C4"));
+    assert_exact_replay(&session);
+}
+
+/// A minion that counts its own cemetery has left it once it stands in the realm, so the
+/// copy being raised does not raise its own power past the site's limit.
+#[test]
+fn a_minion_raised_from_the_cemetery_does_not_count_itself_there() {
+    let mut counter = dummy();
+    counter["attack"] = json!(2);
+    counter["defense"] = json!(2);
+    counter["diesAtEndOfControllerTurn"] = json!(true);
+    counter["subtypes"] = json!(["Beast"]);
+    counter["staticProgram"] = json!({"effects": [{
+        "op": "mod-power", "amount": 1, "recipients": "self",
+        "per": {"cemetery": {"subtype": "Beast"}},
+    }]});
+    let mut listed = dummy();
+    listed["subtypes"] = json!([]);
+    let mut session = opening_from(|seed| tower_manifest_with(seed, &counter, &blocked(), &listed));
+    keep(&mut session);
+    keep(&mut session);
+    play_named_site(&mut session, "north-open", "C4");
+    accept_where(&mut session, |descriptor| {
+        descriptor["kind"] == "summon-minion"
+            && descriptor["cardId"] == "north-corpse"
+            && descriptor["cell"] == "C4"
+    });
+    south_plays_c1_and_passes(&mut session);
+    play_named_site(&mut session, "north-tower", "C3");
+    accept_where(&mut session, |descriptor| {
+        descriptor["kind"] == "cast-magic" && descriptor["cardId"] == "north-raise"
+    });
+    assert!(
+        offers(&session, raise_on("north-corpse", "C3")),
+        "printed 2 with no other Beast in the cemetery stays under the limit of 3"
+    );
+    accept_where(&mut session, raise_on("north-corpse", "C3"));
     assert_exact_replay(&session);
 }
 

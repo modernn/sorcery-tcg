@@ -8,7 +8,7 @@ impl Game {
         &mut self,
         seat: Seat,
         outcomes: &mut OutcomeLog<'_>,
-        random_draws: Option<&mut Vec<EngineRandomDraw>>,
+        mut random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         if self.position.phase != Phase::Main
             || seat != self.position.active_seat
@@ -16,46 +16,37 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        if self.open_turn_programs(TurnBoundary::End, seat, outcomes)? {
+        if self.open_turn_programs(
+            TurnBoundary::End,
+            seat,
+            outcomes,
+            random_draws.as_deref_mut(),
+        )? {
             self.position.state_version += 1;
             return Ok(());
         }
         self.resolve_end_of_each_turn_site_controller_life_loss(seat, outcomes)?;
-        self.resolve_end_of_controller_turn_controller_life(seat, outcomes)?;
-        let pulses: Vec<_> = self
-            .position
-            .units
-            .iter()
-            .filter_map(|unit| {
-                if unit.controller != seat || self.minion_abilities_lost(unit) {
-                    return None;
-                }
-                matches!(
-                    &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
-                    CardFacts::Minion(facts)
-                        if facts.at_end_of_controller_turn_damage_each_other_unit_here.is_some()
-                )
-                .then(|| unit.card.instance_id.clone())
-            })
-            .collect();
-        let triggered: Vec<_> = self
-            .position
-            .units
-            .iter()
-            .filter_map(|unit| {
-                if unit.controller != seat || self.minion_abilities_lost(unit) {
-                    return None;
-                }
-                matches!(
-                    &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
-                    CardFacts::Minion(facts) if facts.dies_at_end_of_controller_turn
-                )
-                .then(|| unit.card.instance_id.clone())
-            })
-            .collect();
-        self.continue_end_turn_effects(seat, &pulses, &triggered, outcomes, random_draws)?;
+        let dying = self.end_turn_death_ids(seat);
+        self.continue_end_turn_deaths(seat, &dying, outcomes, random_draws)?;
         self.position.state_version += 1;
         Ok(())
+    }
+
+    /// Minions that die as `seat`'s turn ends.
+    pub(super) fn end_turn_death_ids(&self, seat: Seat) -> Vec<IdentityHash> {
+        self.position
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.controller == seat
+                    && !self.minion_abilities_lost(unit)
+                    && matches!(
+                        &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                        CardFacts::Minion(facts) if facts.dies_at_end_of_controller_turn
+                    )
+            })
+            .map(|unit| unit.card.instance_id.clone())
+            .collect()
     }
 
     /// Reports an end-of-turn trigger that still resolves in a fixed slot instead of the
@@ -87,12 +78,7 @@ impl Game {
                     && matches!(
                         &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
                         CardFacts::Minion(facts)
-                            if facts.at_end_of_controller_turn_controller_gains_life.is_some()
-                                || facts.at_end_of_controller_turn_controller_loses_life.is_some()
-                                || facts
-                                    .at_end_of_controller_turn_damage_each_other_unit_here
-                                    .is_some()
-                                || facts.dies_at_end_of_controller_turn
+                            if facts.dies_at_end_of_controller_turn
                                 || facts.end_turn_stealth.is_some()
                                 || facts.untaps_at_end_of_controller_turn
                     )
@@ -116,42 +102,6 @@ impl Game {
         self.reject_late_turn_triggers()?;
         self.position.turn_programs = None;
         self.finish_end_turn_cleanup(seat, outcomes)
-    }
-
-    pub(super) fn resolve_end_of_controller_turn_controller_life(
-        &mut self,
-        seat: Seat,
-        outcomes: &mut OutcomeLog<'_>,
-    ) -> Result<(), GameError> {
-        let sources: Vec<_> = self
-            .position
-            .units
-            .iter()
-            .filter_map(|unit| {
-                if unit.controller != seat || self.minion_abilities_lost(unit) {
-                    return None;
-                }
-                let CardFacts::Minion(facts) =
-                    &self.rules.cards[usize::from(unit.card.card_id.0)].facts
-                else {
-                    return None;
-                };
-                Some((
-                    unit.card.instance_id.clone(),
-                    facts.at_end_of_controller_turn_controller_gains_life,
-                    facts.at_end_of_controller_turn_controller_loses_life,
-                ))
-            })
-            .collect();
-        for (instance_id, gain, loss) in sources {
-            if let Some(amount) = gain {
-                self.heal_avatar(seat, u64::from(amount), &instance_id, outcomes)?;
-            }
-            if let Some(amount) = loss {
-                self.apply_avatar_life_loss(seat, u16::from(amount), &instance_id, outcomes);
-            }
-        }
-        Ok(())
     }
 
     /// Charges each Artifact's current site controller the life the Artifact's card names, in the
@@ -240,57 +190,6 @@ impl Game {
         Ok(())
     }
 
-    pub(super) fn continue_end_turn_effects(
-        &mut self,
-        seat: Seat,
-        remaining_pulse_ids: &[IdentityHash],
-        remaining_death_ids: &[IdentityHash],
-        outcomes: &mut OutcomeLog<'_>,
-        mut random_draws: Option<&mut Vec<EngineRandomDraw>>,
-    ) -> Result<(), GameError> {
-        for (index, instance_id) in remaining_pulse_ids.iter().enumerate() {
-            let Some(amount) = self.end_turn_here_damage_amount(seat, instance_id) else {
-                continue;
-            };
-            let began_deaths = self.apply_here_area_damage(
-                instance_id,
-                u16::from(amount),
-                "end-turn-damage-allocated",
-                Some(ResolutionContinuation::EndTurn(EndTurnContinuation {
-                    remaining_here_damage_ids: remaining_pulse_ids[index + 1..].to_vec(),
-                    remaining_instance_ids: remaining_death_ids.to_vec(),
-                    seat,
-                })),
-                outcomes,
-                false,
-                random_draws.as_deref_mut(),
-            )?;
-            if began_deaths || self.position.terminal.is_some() {
-                return Ok(());
-            }
-        }
-        self.continue_end_turn_deaths(seat, remaining_death_ids, outcomes, random_draws)
-    }
-
-    pub(super) fn end_turn_here_damage_amount(
-        &self,
-        seat: Seat,
-        instance_id: &IdentityHash,
-    ) -> Option<u8> {
-        let unit = self
-            .position
-            .units
-            .iter()
-            .find(|unit| unit.card.instance_id == *instance_id)?;
-        if unit.controller != seat || self.minion_abilities_lost(unit) {
-            return None;
-        }
-        match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
-            CardFacts::Minion(facts) => facts.at_end_of_controller_turn_damage_each_other_unit_here,
-            _ => None,
-        }
-    }
-
     pub(super) fn continue_end_turn_deaths(
         &mut self,
         seat: Seat,
@@ -298,6 +197,18 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
         random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
+        // The batch before this may have left a death or a returning minion behind.
+        if self.settle_within_turn_programs(outcomes)? {
+            return self.continue_resolution_with_draws(
+                ResolutionContinuation::EndTurn(EndTurnContinuation {
+                    remaining_instance_ids: remaining_instance_ids.to_vec(),
+                    seat,
+                }),
+                outcomes,
+                random_draws,
+            );
+        }
+        self.finish_older_turn_programs()?;
         for (index, instance_id) in remaining_instance_ids.iter().enumerate() {
             if !self
                 .position
@@ -313,7 +224,6 @@ impl Game {
                 Phase::Main,
                 seat,
                 Some(ResolutionContinuation::EndTurn(EndTurnContinuation {
-                    remaining_here_damage_ids: Vec::new(),
                     remaining_instance_ids: remaining_instance_ids[index + 1..].to_vec(),
                     seat,
                 })),
@@ -582,7 +492,7 @@ impl Game {
             })
         });
         self.position.phase = Phase::StartTurn;
-        if self.open_turn_programs(TurnBoundary::Start, next_seat, outcomes)? {
+        if self.open_turn_programs(TurnBoundary::Start, next_seat, outcomes, None)? {
             return Ok(());
         }
         let start_turn_trigger_ids = self.start_turn_trigger_instance_ids(next_seat);

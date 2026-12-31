@@ -677,12 +677,172 @@ fn site_artifact_on_rubble_does_not_compete_with_a_program() {
     checkpoint(&mut session);
 }
 
+/// Each older damage trigger kills the other minion, so whichever goes first survives.
+#[test]
+fn controller_orders_older_damage_triggers_beside_each_other_and_a_program() {
+    let older = minion(&json!({"defense":1,"atEndOfControllerTurnDamageEachOtherUnitHere":1}));
+    let authored = |card: Value| {
+        let mut card = card;
+        card[PROGRAM] = json!({"effects":[damage_others_here(1)]});
+        card
+    };
+    for second in [older.clone(), authored(minion(&json!({"defense":1})))] {
+        for first_wins in [true, false] {
+            let mut session = opened(
+                &["first", "second", "plain"],
+                &json!({"first": older, "second": second}),
+            );
+            let first = summon(&mut session, "first");
+            let second = summon(&mut session, "second");
+            let receipt = end_turn(&mut session);
+            assert!(!types(&receipt).contains(&"end-turn-damage-allocated"));
+            assert_eq!(state(&session)["phase"], "trigger-order");
+            assert_eq!(state(&session)["decisionSeat"], "north");
+            checkpoint(&mut session);
+            let (winner, loser) = if first_wins {
+                (&first, &second)
+            } else {
+                (&second, &first)
+            };
+            let (_, receipt) = act(&mut session, |d| {
+                d["kind"] == "order-triggers" && d["sourceInstanceId"] == *winner
+            });
+            let sources: Vec<_> = receipt
+                .events
+                .iter()
+                .filter(|event| event.event_type == "end-turn-damage-allocated")
+                .map(|event| event.payload["sourceInstanceId"].clone())
+                .collect();
+            assert!(!sources.is_empty());
+            assert!(
+                sources.iter().all(|source| source == winner),
+                "the dead minion's trigger is ignored: {sources:?}"
+            );
+            assert!(unit(&session, winner).is_some());
+            assert!(unit(&session, loser).is_none());
+            assert_eq!(state(&session)["phase"], "draw");
+            checkpoint(&mut session);
+        }
+    }
+}
+
+/// Two of these facts would not say whether they are one trigger or two.
+#[test]
+fn combined_older_facts_are_refused() {
+    let facts = [
+        "atEndOfControllerTurnControllerGainsLife",
+        "atEndOfControllerTurnControllerLosesLife",
+        "atEndOfControllerTurnDamageEachOtherUnitHere",
+    ];
+    for (index, first) in facts.iter().enumerate() {
+        for second in &facts[index + 1..] {
+            let card = minion(&json!({*first: 1, *second: 1}));
+            let encoded = manifest(1, &["bad", "plain", "plain"], &json!({"bad": card}));
+            let error = Game::from_manifest_json(&encoded)
+                .expect_err("ambiguous end-of-turn facts admitted")
+                .to_string();
+            assert!(error.contains("cannot be combined"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn waiting_older_trigger_whose_source_lost_its_ability_fails_closed() {
+    let mut session = opened(
+        &["disabler", "older", "plain"],
+        &json!({
+            "disabler": programmed(&json!([disable_others_here()])),
+            "older": minion(&json!({"atEndOfControllerTurnControllerGainsLife":1})),
+        }),
+    );
+    let disabler = summon(&mut session, "disabler");
+    summon(&mut session, "older");
+    end_turn(&mut session);
+    unsupported(
+        &mut session,
+        |d| d["kind"] == "order-triggers" && d["sourceInstanceId"] == disabler,
+        "lost its ability or changed controller",
+    );
+}
+
+/// Whether or not such a trigger was due, the steps behind the batch are saved as they were
+/// before these facts became programs.
+#[test]
+fn older_trigger_leaves_no_trace_in_the_saved_state_outside_its_batch() {
+    for due in [false, true] {
+        let aura = json!({"cardType":"aura","manaCost":0,
+        "thresholds":{"air":0,"earth":0,"fire":0,"water":0},
+        "atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep":3});
+        let mut session = opened(
+            &["older", "aura", "plain"],
+            &json!({"older": minion(&json!({"atEndOfControllerTurnControllerGainsLife":1})),
+            "aura": aura}),
+        );
+        if due {
+            summon(&mut session, "older");
+        }
+        act(&mut session, |d| {
+            d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+        });
+        end_turn(&mut session);
+        assert_eq!(
+            state(&session)["activeSeat"],
+            "north",
+            "the Aura waits for its move"
+        );
+        assert!(state(&session)["endTurnPrograms"].is_null());
+        checkpoint(&mut session);
+    }
+}
+
+/// Older triggers that are not programs keep their fixed places around the ordered ones.
+#[test]
+fn ordered_older_triggers_keep_deaths_and_aura_draws_behind_them() {
+    let mut session = opened(
+        &["pulse", "burning", "aura"],
+        &json!({
+            "pulse": minion(&json!({"defense":9,"atEndOfControllerTurnControllerLosesLife":1})),
+            "burning": minion(&json!({"defense":9,"diesAtEndOfControllerTurn":true,
+                "atEndOfControllerTurnDamageEachOtherUnitHere":1})),
+            "aura": {"cardType":"aura","manaCost":0,
+                "thresholds":{"air":0,"earth":0,"fire":0,"water":0},
+                "atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep":3},
+        }),
+    );
+    let pulse = summon(&mut session, "pulse");
+    let burning = summon(&mut session, "burning");
+    act(&mut session, |d| {
+        d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+    });
+    end_turn(&mut session);
+    assert_eq!(state(&session)["phase"], "trigger-order");
+    checkpoint(&mut session);
+    let (_, receipt) = act(&mut session, |d| {
+        d["kind"] == "order-triggers" && d["sourceInstanceId"] == burning
+    });
+    let order = [
+        "end-turn-damage-allocated",
+        "avatar-life-lost",
+        "minion-died",
+        "aura-end-turn-damage-allocated",
+    ]
+    .map(|kind| {
+        receipt
+            .events
+            .iter()
+            .rposition(|event| event.event_type == kind)
+            .unwrap_or_else(|| panic!("missing {kind} in {:?}", types(&receipt)))
+    });
+    assert!(order.is_sorted(), "{:?}", types(&receipt));
+    assert_eq!(receipt.random_draws.len(), 1);
+    assert!(unit(&session, &burning).is_none());
+    assert!(unit(&session, &pulse).is_some());
+    checkpoint(&mut session);
+}
+
 #[test]
 fn uncompiled_end_of_turn_trigger_beside_a_program_fails_closed() {
     for extra in [
-        json!({"atEndOfControllerTurnControllerGainsLife":1}),
-        json!({"atEndOfControllerTurnControllerLosesLife":1}),
-        json!({"atEndOfControllerTurnDamageEachOtherUnitHere":1}),
         json!({"diesAtEndOfControllerTurn":true}),
         json!({"gainsStealthAtEndOfTurn":true}),
         json!({"untapsAtEndOfControllerTurn":true}),
