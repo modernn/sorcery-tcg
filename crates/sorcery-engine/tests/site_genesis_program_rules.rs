@@ -462,6 +462,10 @@ fn admission_refuses_what_a_site_source_has_not_settled() {
         changed(&|program| program["selection"]["extra"] = json!(1)),
         "unknown field",
     );
+    refused(
+        changed(&|program| program["selection"]["relation"] = json!({"nearby":null})),
+        "relation must be",
+    );
     let query = "/effects/0/recipients/query";
     for (key, value) in [
         ("area", json!("source")),

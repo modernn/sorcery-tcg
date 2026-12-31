@@ -1525,6 +1525,11 @@ type ObservedPlayer = Readonly<{
   spellbookCount: number;
 }>;
 
+type ObservedFlood = Readonly<{
+  duration: 'this-turn' | 'until-used-again';
+  sourceInstanceId: StateHash;
+}>;
+
 export type GameObservation = Readonly<{
   activeSeat: GameSeat;
   decisionSeat: GameSeat;
@@ -1557,16 +1562,21 @@ export type GameObservation = Readonly<{
         cardId: 'rubble';
         controller: null;
         elements: readonly [];
+        floods?: readonly ObservedFlood[];
         instanceId: StateHash;
         rubble: true;
+        water: boolean;
       }>
       | Readonly<{
         cardId: string;
         controller: GameSeat;
         elements: readonly GameElement[];
+        floods?: readonly ObservedFlood[];
         subtypes?: readonly string[];
         instanceId: StateHash;
         owner: GameSeat;
+        /** Whether it is a water site now, after every effect on it. */
+        water: boolean;
       }>>>>;
     units: readonly Readonly<{
       airborne: boolean;
@@ -2225,15 +2235,6 @@ function validateEffectProgram(
       }
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
-    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
-    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
-    if (fields.includes('recipients') && !isEffectRecipients(value.recipients)) {
-      throw new RangeError(`${effectPath}.recipients is unsupported`);
-    }
-    if (mayHaveKilledSource && needsSourceLocation(value)) {
-      throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
-    }
-    if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
     const member = (object: unknown, key: string): unknown =>
       object !== null && typeof object === 'object' && !Array.isArray(object)
         ? (object as Record<string, unknown>)[key] : undefined;
@@ -2243,6 +2244,15 @@ function validateEffectProgram(
       value.op === 'damage' ? member(value.amount, 'count') : undefined,
       value.op === 'if' ? member(member(value.condition, 'exists'), 'query') : undefined,
     ]);
+    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
+    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
+    if (fields.includes('recipients') && !isEffectRecipients(value.recipients)) {
+      throw new RangeError(`${effectPath}.recipients is unsupported`);
+    }
+    if (mayHaveKilledSource && needsSourceLocation(value)) {
+      throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
+    }
+    if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
     if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
       const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
       if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life' && value.op !== 'projectile')) {
@@ -2925,6 +2935,7 @@ function validateSiteGenesisProgram(
     const query = effect.op === 'damage' && typeof effect.amount === 'number'
       && Number.isInteger(effect.amount) && effect.amount >= 1 && effect.amount <= 255
       && typeof effect.recipients === 'object' && 'query' in effect.recipients
+      && Object.keys(effect.recipients).length === 1
       ? effect.recipients.query : undefined;
     const extra = Object.keys(query ?? {}).find((key) =>
       !['area', 'controller', 'excludeCaster', 'excludeSource', 'kind', 'orSubtype', 'relation', 'subtype',
