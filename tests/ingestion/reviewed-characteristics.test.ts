@@ -158,3 +158,14 @@ test('official keywords and umbrellas are never dropped without a review that na
   const untagged = { ...plain, officialDetails: noTags };
   assert.equal(baselineGameDefinition(untagged).cardType, 'minion');
 });
+
+test('a Demon whose facts neither list subtypes nor say demon is refused', () => {
+  const demon = { ...source, subtypes: ['Demon'] };
+  const load = (extra: object) => mergeReviewedCardBindings(binding({
+    ...row, characteristicSupplement: undefined, sourceCardHash: identityHash(demon as unknown as JsonValue),
+    facts: { ...facts, elements: [], subtypes: undefined, ...extra },
+  }), { ...authority, cards: [demon] }, new Map());
+  assert.throws(() => load({}), /source demon/);
+  assert.doesNotThrow(() => load({ demon: true }));
+  assert.doesNotThrow(() => load({ subtypes: ['Demon'] }));
+});

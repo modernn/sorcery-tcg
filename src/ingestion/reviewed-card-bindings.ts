@@ -100,9 +100,7 @@ export function mergeReviewedCardBindings(
     if (source.cardType === 'minion' && definition.cardType === 'minion') {
       for (const [key, name] of [['mortal', 'Mortal'], ['undead', 'Undead'], ['demon', 'Demon']] as const) {
         const actual = definition.subtypes?.includes(name) ?? row.facts[key] === true;
-        // Preserve old Demon review behavior for legacy facts without a complete subtype list.
-        if ((key !== 'demon' || definition.subtypes !== undefined)
-          && actual !== subtypes.includes(name)) {
+        if (actual !== subtypes.includes(name)) {
           throw new Error(`reviewed binding differs from source ${key}: ${row.cardId}`);
         }
       }
