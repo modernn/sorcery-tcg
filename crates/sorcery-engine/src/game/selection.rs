@@ -40,6 +40,12 @@ impl Game {
                     .map(|location| location.cell)
                     .collect(),
             ),
+            SpatialRelation::SourceBodyOfWater => Some(
+                anchor
+                    .iter()
+                    .flat_map(|cell| self.body_of_water(*cell))
+                    .collect(),
+            ),
         }
     }
 
@@ -86,12 +92,16 @@ impl Game {
         relation: SpatialRelation,
         targeted_by: Option<Seat>,
     ) -> Vec<UnitTarget> {
+        // A body of water is one whole: its surface and everything underwater.
+        let through_water = relation == SpatialRelation::SourceBodyOfWater;
+        let region = query.region.filter(|_| !through_water);
         let cells = match query.region {
             Some(region) => self.selection_cells(region, query.cells.unwrap_or(&[]), relation),
             None if relation == SpatialRelation::Anywhere => None,
             None => return Vec::new(),
         };
         let query = UnitQuery {
+            region,
             cells: cells.as_deref(),
             ..query
         };

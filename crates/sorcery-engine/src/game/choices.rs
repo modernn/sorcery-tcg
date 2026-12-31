@@ -8,6 +8,7 @@ use super::{
     json,
 };
 use super::{Location, Region};
+use crate::ability::StepLayer;
 use crate::action::DeckZone;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,6 +31,8 @@ pub(super) enum AbilityChoiceSpec {
     SiteTokenLocation,
     /// Where the next pulled unit ends up, when more than one place is possible.
     PullLanding,
+    /// Where the target's own step leads, when there is more than one way.
+    StepLanding(StepLayer),
     DrawCard,
     Direction,
     ProjectileHit,
@@ -121,6 +124,7 @@ impl Game {
             AbilityChoiceSpec::SiteTokenLocation => self.site_token_location_choices(frame)?,
             AbilityChoiceSpec::TeleportPlace => self.teleport_choices(frame)?,
             AbilityChoiceSpec::PullLanding => self.pull_landing_choices(frame)?,
+            AbilityChoiceSpec::StepLanding(layer) => self.step_destinations(frame, *layer)?,
             AbilityChoiceSpec::Site(area) => self
                 .choice_sites(&frame.source, *area)?
                 .into_iter()
@@ -164,7 +168,8 @@ impl Game {
             AbilityChoiceSpec::Site(_) => frame.chosen_site = None,
             AbilityChoiceSpec::SiteTokenLocation
             | AbilityChoiceSpec::TeleportPlace
-            | AbilityChoiceSpec::PullLanding => {}
+            | AbilityChoiceSpec::PullLanding
+            | AbilityChoiceSpec::StepLanding(_) => {}
             _ => return Err(GameError::IllegalAction),
         }
         if self.ability_location_choices(&frame, &spec)?.is_empty() {
@@ -230,6 +235,9 @@ impl Game {
                 self.answer_teleport_choice(&mut pending.frame, location, outcomes)?;
             }
             AbilityChoiceSpec::PullLanding => Self::decide_pull(&mut pending.frame, location.cell)?,
+            AbilityChoiceSpec::StepLanding(layer) => {
+                self.answer_step(&mut pending.frame, layer, location, outcomes)?;
+            }
             AbilityChoiceSpec::TokenLocation(_) => {
                 pending.frame.token_location = Some(ResolvedTokenLocation {
                     location: Some(location),
@@ -300,6 +308,7 @@ impl Game {
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
+            | AbilityChoiceSpec::StepLanding(_)
             | AbilityChoiceSpec::SiteTokenLocation => {
                 for location in self.ability_location_choices(&pending.frame, &pending.spec)? {
                     self.push_ability_location_choice(
@@ -499,6 +508,7 @@ impl Game {
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
+            | AbilityChoiceSpec::StepLanding(_)
             | AbilityChoiceSpec::SiteTokenLocation => self
                 .ability_location_choices(&pending.frame, &pending.spec)?
                 .is_empty(),
@@ -530,7 +540,8 @@ impl Game {
                 AbilityChoiceSpec::PullLanding => return Err(GameError::IllegalAction),
                 AbilityChoiceSpec::DrawCard
                 | AbilityChoiceSpec::Direction
-                | AbilityChoiceSpec::TeleportPlace => {}
+                | AbilityChoiceSpec::TeleportPlace
+                | AbilityChoiceSpec::StepLanding(_) => {}
             }
             self.resume_ability_choice(*pending, outcomes, None)?;
         }
@@ -564,6 +575,7 @@ impl Game {
                 AbilityChoiceSpec::May => "may",
                 AbilityChoiceSpec::TeleportPlace => "teleport-place",
                 AbilityChoiceSpec::PullLanding => "pull-landing",
+                AbilityChoiceSpec::StepLanding(_) => "step-landing",
             },
             "locationReference": match &pending.spec { AbilityChoiceSpec::TokenLocation(reference) => Some(reference.value()), _ => None },
             "returnPhase": pending.return_phase.as_str(),
