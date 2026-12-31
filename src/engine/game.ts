@@ -50,6 +50,8 @@ export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell]
 type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | Readonly<{ measured: number }>;
 type EffectProgramUnitSelection = Readonly<{
   kind: 'unit';
+  /** Leaves the source itself out, for "another" unit; needs a source in the realm. */
+  excludeSource?: boolean;
   /** Only for a minion target of a minion's own ability. */
   power?: 'less-than-source';
   relation: EffectProgramRelation;
@@ -2206,11 +2208,19 @@ function validateEffectProgram(
     }
     const unknownSelectionField = Object.keys(value).find((key) =>
       key !== 'kind' && key !== 'relation'
-      && !((key === 'unitKind' || key === 'power') && value.kind === 'unit')
+      && !((key === 'unitKind' || key === 'power' || key === 'excludeSource') && value.kind === 'unit')
       && !(key === 'terrain' && value.kind === 'site')
       && !(key === 'orNear' && value.kind === 'location'));
     if (unknownSelectionField) {
       throw new RangeError(`${path}.selection.${unknownSelectionField} is unsupported`);
+    }
+    if (value.excludeSource !== undefined) {
+      if (typeof value.excludeSource !== 'boolean') {
+        throw new RangeError(`${path}.selection.excludeSource must be a boolean`);
+      }
+      if (value.excludeSource && (hasSpellcaster || entry === 'site-genesis')) {
+        throw new RangeError(`${path}.selection.excludeSource requires a realm unit source`);
+      }
     }
     if (value.power !== undefined) {
       if (value.power !== 'less-than-source') {

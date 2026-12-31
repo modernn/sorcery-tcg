@@ -1016,6 +1016,13 @@ impl AbilityProgram {
             .iter()
             .any(|effect| matches!(effect, Effect::ChooseUnit(spec) if spec.exclude_source))
             || self.cohorts().any(|cohort| cohort.exclude_source)
+            || matches!(
+                self.selection,
+                Some(SelectionSpec::Unit {
+                    exclude_source: true,
+                    ..
+                })
+            )
     }
 
     /// Every cohort position, shared by structural validation and entry admission.
@@ -1314,6 +1321,13 @@ pub enum SelectionSpec {
             skip_serializing_if = "Option::is_none"
         )]
         power: Option<TargetPower>,
+        /// Leaves the source itself out, for "another" unit.
+        #[serde(
+            default,
+            rename = "excludeSource",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        exclude_source: bool,
     },
     /// A location target.
     Location {
@@ -3865,6 +3879,7 @@ mod tests {
                 kind: None,
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -3898,6 +3913,7 @@ mod tests {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -3915,6 +3931,7 @@ mod tests {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -4135,6 +4152,7 @@ mod tests {
                 kind: Some(UnitKind::Avatar),
                 relation: SpatialRelation::Anywhere,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::GiveStealth {
@@ -4175,6 +4193,7 @@ mod tests {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Nearby,
                 power: None,
+                exclude_source: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Disable {
@@ -4200,6 +4219,7 @@ mod tests {
             kind: Some(UnitKind::Avatar),
             relation: SpatialRelation::Nearby,
             power: None,
+            exclude_source: false,
         });
         program.effects[0] = Effect::Disable {
             recipients: UnitSet::Target,
