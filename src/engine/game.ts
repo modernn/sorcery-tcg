@@ -3395,6 +3395,15 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       `${path}.atEndOfControllerTurnDamageEachOtherUnitHere must be a safe integer between 1 and ${MAX_COMBAT_STAT}`,
     );
   }
+  if ([
+    card.atEndOfControllerTurnControllerGainsLife,
+    card.atEndOfControllerTurnControllerLosesLife,
+    card.atEndOfControllerTurnDamageEachOtherUnitHere,
+  ].filter((fact) => fact !== undefined).length > 1) {
+    throw new RangeError(
+      `${path} end-of-turn life and damage facts cannot be combined: write one ability as atEndOfControllerTurnProgram`,
+    );
+  }
   if (card.atEndOfControllerTurnControllerGainsLife !== undefined
     && (!Number.isSafeInteger(card.atEndOfControllerTurnControllerGainsLife)
       || card.atEndOfControllerTurnControllerGainsLife < 1

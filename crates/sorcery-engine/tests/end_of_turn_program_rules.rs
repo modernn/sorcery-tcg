@@ -726,32 +726,24 @@ fn controller_orders_older_damage_triggers_beside_each_other_and_a_program() {
     }
 }
 
-/// Facts on one minion are one ability, so a minion that dies first loses all of them.
+/// Two of these facts would not say whether they are one trigger or two.
 #[test]
-fn older_facts_on_one_minion_resolve_together() {
-    let drainer = minion(
-        &json!({"defense":1,"atEndOfControllerTurnControllerLosesLife":2,
-        "atEndOfControllerTurnDamageEachOtherUnitHere":1}),
-    );
-    let mut session = opened(
-        &["first", "second", "plain"],
-        &json!({"first": drainer, "second": drainer}),
-    );
-    let first = summon(&mut session, "first");
-    let second = summon(&mut session, "second");
-    end_turn(&mut session);
-    let (_, receipt) = act(&mut session, |d| {
-        d["kind"] == "order-triggers" && d["sourceInstanceId"] == second
-    });
-    let losses = types(&receipt)
-        .iter()
-        .filter(|kind| **kind == "avatar-life-lost")
-        .count();
-    // Two life from the ability and one from its damage to the Avatar standing here.
-    assert_eq!(state(&session)["players"]["north"]["avatar"]["life"], 17);
-    assert!(losses > 0);
-    assert!(unit(&session, &first).is_none());
-    checkpoint(&mut session);
+fn combined_older_facts_are_refused() {
+    let facts = [
+        "atEndOfControllerTurnControllerGainsLife",
+        "atEndOfControllerTurnControllerLosesLife",
+        "atEndOfControllerTurnDamageEachOtherUnitHere",
+    ];
+    for (index, first) in facts.iter().enumerate() {
+        for second in &facts[index + 1..] {
+            let card = minion(&json!({*first: 1, *second: 1}));
+            let encoded = manifest(1, &["bad", "plain", "plain"], &json!({"bad": card}));
+            let error = Game::from_manifest_json(&encoded)
+                .expect_err("ambiguous end-of-turn facts admitted")
+                .to_string();
+            assert!(error.contains("cannot be combined"), "{error}");
+        }
+    }
 }
 
 #[test]
@@ -773,29 +765,34 @@ fn waiting_older_trigger_whose_source_lost_its_ability_fails_closed() {
     );
 }
 
-/// Having such a card in the deck adds nothing to a turn end in which none triggers, so games
-/// saved before these facts became programs keep their hashes.
+/// Whether or not such a trigger was due, the steps behind the batch are saved as they were
+/// before these facts became programs.
 #[test]
-fn older_trigger_that_is_not_due_leaves_no_trace_in_the_saved_state() {
-    let aura = json!({"cardType":"aura","manaCost":0,
+fn older_trigger_leaves_no_trace_in_the_saved_state_outside_its_batch() {
+    for due in [false, true] {
+        let aura = json!({"cardType":"aura","manaCost":0,
         "thresholds":{"air":0,"earth":0,"fire":0,"water":0},
         "atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep":3});
-    let mut session = opened(
-        &["older", "aura", "plain"],
-        &json!({"older": minion(&json!({"atEndOfControllerTurnControllerGainsLife":1})),
+        let mut session = opened(
+            &["older", "aura", "plain"],
+            &json!({"older": minion(&json!({"atEndOfControllerTurnControllerGainsLife":1})),
             "aura": aura}),
-    );
-    act(&mut session, |d| {
-        d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
-    });
-    end_turn(&mut session);
-    assert_eq!(
-        state(&session)["activeSeat"],
-        "north",
-        "the Aura waits for its move"
-    );
-    assert!(state(&session)["endTurnPrograms"].is_null());
-    checkpoint(&mut session);
+        );
+        if due {
+            summon(&mut session, "older");
+        }
+        act(&mut session, |d| {
+            d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+        });
+        end_turn(&mut session);
+        assert_eq!(
+            state(&session)["activeSeat"],
+            "north",
+            "the Aura waits for its move"
+        );
+        assert!(state(&session)["endTurnPrograms"].is_null());
+        checkpoint(&mut session);
+    }
 }
 
 /// Older triggers that are not programs keep their fixed places around the ordered ones.

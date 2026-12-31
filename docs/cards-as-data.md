@@ -81,8 +81,9 @@ resolve, and when a legacy trigger is due at the same boundary as an authored on
 Lifting those legacy facts removes the last case.
 
 The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
-each minion's facts describe one printed ability, compile into one program in that order,
-and join the batch. A card with separate end-of-turn abilities must not combine them. When no
+each compiles into a program and joins the batch. A card cannot combine them, because
+they would not say whether they are one ability or several: write one combined ability as
+a program. When no
 authored program is due, the facts still outside it keep fixed places: site life loss
 before the batch, then deaths, Auras, untapping and Stealth after it.
 

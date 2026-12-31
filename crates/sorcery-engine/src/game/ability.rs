@@ -412,25 +412,20 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
     Some(ability_with_selection(selection, [effect]))
 }
 
-/// One minion's older end-of-turn facts describe one printed ability: gain life, lose life,
-/// damage, always in that order. Separate end-of-turn abilities on one minion would each be
-/// ordered by the controller, which these facts cannot express.
+/// An older end-of-turn life or damage fact is one trigger; admission refuses two on one card.
 fn compile_end_of_turn(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
-    let mut effects = Vec::new();
-    if let Some(amount) = facts.at_end_of_controller_turn_controller_gains_life {
-        effects.push(Effect::Heal {
+    let effect = if let Some(amount) = facts.at_end_of_controller_turn_controller_gains_life {
+        Effect::Heal {
             who: crate::ability::PlayerRef::Controller,
             amount: u16::from(amount),
-        });
-    }
-    if let Some(amount) = facts.at_end_of_controller_turn_controller_loses_life {
-        effects.push(Effect::LoseLife {
+        }
+    } else if let Some(amount) = facts.at_end_of_controller_turn_controller_loses_life {
+        Effect::LoseLife {
             who: crate::ability::PlayerSet::Controller,
             amount: Quantity::Fixed(u16::from(amount)),
-        });
-    }
-    if let Some(amount) = facts.at_end_of_controller_turn_damage_each_other_unit_here {
-        effects.push(Effect::Damage {
+        }
+    } else {
+        Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
                 area: UnitArea::Source,
                 kind: None,
@@ -441,16 +436,16 @@ fn compile_end_of_turn(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 or_subtype: None,
                 legacy_subtype_flags: false,
             }),
-            amount: Quantity::Fixed(u16::from(amount)),
-        });
-    }
-    (!effects.is_empty()).then(|| {
-        Arc::new(AbilityProgram {
-            selection: None,
-            optional_selection: false,
-            effects: effects.into_boxed_slice(),
-        })
-    })
+            amount: Quantity::Fixed(u16::from(
+                facts.at_end_of_controller_turn_damage_each_other_unit_here?,
+            )),
+        }
+    };
+    Some(Arc::new(AbilityProgram {
+        selection: None,
+        optional_selection: false,
+        effects: Box::new([effect]),
+    }))
 }
 
 fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {

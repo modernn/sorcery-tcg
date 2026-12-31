@@ -1074,51 +1074,35 @@ fn typed_effects_should_retain_only_normalized_values() {
         facts.at_start_of_controller_turn_controller_loses_life,
         Some(1)
     );
-    let CardFacts::Minion(facts) = parse_card_definition(
-        "end-turn-gain-loss-stack",
-        &with(
-            with(
-                minion(),
-                "atEndOfControllerTurnControllerGainsLife",
-                json!(2),
+    assert!(
+        parse_card_definition(
+            "end-turn-gain-loss-stack",
+            &with(
+                with(
+                    minion(),
+                    "atEndOfControllerTurnControllerGainsLife",
+                    json!(2),
+                ),
+                "atEndOfControllerTurnControllerLosesLife",
+                json!(1),
             ),
-            "atEndOfControllerTurnControllerLosesLife",
-            json!(1),
-        ),
-    )
-    .expect("valid stacked end-turn life gain and loss minion") else {
-        panic!("expected minion facts");
-    };
-    assert_eq!(
-        facts.at_end_of_controller_turn_controller_gains_life,
-        Some(2)
+        )
+        .is_err()
     );
-    assert_eq!(
-        facts.at_end_of_controller_turn_controller_loses_life,
-        Some(1)
-    );
-    let CardFacts::Minion(facts) = parse_card_definition(
-        "end-turn-gain-here-damage-stack",
-        &with(
-            with(
-                minion(),
-                "atEndOfControllerTurnControllerGainsLife",
-                json!(2),
+    assert!(
+        parse_card_definition(
+            "end-turn-gain-here-damage-stack",
+            &with(
+                with(
+                    minion(),
+                    "atEndOfControllerTurnControllerGainsLife",
+                    json!(2),
+                ),
+                "atEndOfControllerTurnDamageEachOtherUnitHere",
+                json!(1),
             ),
-            "atEndOfControllerTurnDamageEachOtherUnitHere",
-            json!(1),
-        ),
-    )
-    .expect("valid stacked end-turn life gain and here damage minion") else {
-        panic!("expected minion facts");
-    };
-    assert_eq!(
-        facts.at_end_of_controller_turn_controller_gains_life,
-        Some(2)
-    );
-    assert_eq!(
-        facts.at_end_of_controller_turn_damage_each_other_unit_here,
-        Some(1)
+        )
+        .is_err()
     );
     let CardFacts::Site(facts) = parse_card_definition(
         "site-discard-draw-stack",

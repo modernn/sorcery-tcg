@@ -208,6 +208,7 @@ impl Game {
                 random_draws,
             );
         }
+        self.finish_older_turn_programs()?;
         for (index, instance_id) in remaining_instance_ids.iter().enumerate() {
             if !self
                 .position

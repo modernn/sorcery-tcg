@@ -184,6 +184,29 @@ impl Game {
         Ok(())
     }
 
+    /// Ends a batch of older end-of-turn triggers before the fixed steps behind it.
+    ///
+    /// Those steps then resolve, and are saved, as in a turn where none of them was due.
+    pub(super) fn finish_older_turn_programs(&mut self) -> Result<(), GameError> {
+        if self
+            .position
+            .turn_programs
+            .as_ref()
+            .is_some_and(|programs| programs.fixed_slots)
+        {
+            self.reject_late_turn_triggers()?;
+            if self.has_authored_turn_program(TurnBoundary::End) {
+                if let Some(programs) = &mut self.position.turn_programs {
+                    programs.batched = false;
+                    programs.fixed_slots = false;
+                }
+            } else {
+                self.position.turn_programs = None;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether an authored turn batch is resolving.
     pub(super) fn turn_programs_resolving(&self) -> bool {
         self.position
