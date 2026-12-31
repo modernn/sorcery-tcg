@@ -233,6 +233,10 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     case 'skipUntap':
       if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
       return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
+    case 'heal':
+      // A minion heals no more than its damage, so 99 is all of it.
+      if (!is({ op: 'heal', n: 99, recipients: [{ term: 'self' }] }, effect)) no('heal: whom, or how much');
+      return [{ op: 'heal-units', recipients: 'source', amount: { damage: 'recipient' } }];
     case 'projectile':
       if (effect.dir !== undefined) no('projectile: a direction outside a repeat');
       return [{ op: 'choose-direction' }, shot(effect)];
@@ -356,6 +360,10 @@ function entry(card: VerifiedCard, shell: Json): string {
   if (card.type === 'minion') {
     if (is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)) return 'genesisProgram';
     if (is({ kind: 'triggered', trigger: [{ event: 'deathrite' }] }, shell)) return 'deathriteProgram';
+    if (is({
+      kind: 'triggered', trigger: [{ event: 'damaged', who: [{ term: 'self' }] }],
+      condition: { cond: 'exists', of: [{ term: 'diedThisTurn', not: true }, { term: 'self' }] },
+    }, shell)) return 'afterSurvivingDamageProgram';
     if (is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: you }] }, shell)) return 'atStartOfControllerTurnProgram';
     if (is({ kind: 'triggered', trigger: [{ event: 'endTurn', who: you }] }, shell)) return 'atEndOfControllerTurnProgram';
   }
@@ -364,6 +372,10 @@ function entry(card: VerifiedCard, shell: Json): string {
   if (card.type === 'site' && is({ kind: 'activated', ...EACH_TURN }, shell)) return 'activatedProgram';
   return no(`how ${/^[aeiou]/u.test(card.type) ? 'an' : 'a'} ${card.type}'s ${label(shell)} ability starts`);
 }
+
+/** Kinds that only a site is. Any other kind could also be a minion's. */
+const SITE_SUBTYPES = new Set(['Desert', 'River', 'Tower']);
+const prevention = (which: Json): Json => ({ staticProgram: { effects: [{ op: 'prevent-damage', recipients: 'self', ...which }] } });
 
 /** Abilities the engine has as one named fact, because their parts have no operations yet. */
 function named(card: VerifiedCard, ability: Json): Json | undefined {
@@ -387,7 +399,13 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
     const found: Record<string, JsonValue> = {};
     if (matches({ op: 'preventDamage', from: [{ term: 'element', e: '$e' }, { term: 'magic' }] }, list[0]!, found)
       && ELEMENTS.includes(String(found.e))) return { preventsDamageFrom: `${String(found.e)}-magic` };
+    // With no number the notation means all of the damage, and with no one named the minion itself.
+    if (matches({ op: 'preventDamage', from: [{ term: 'sub', type: '$type' }] }, list[0]!, found) && SITE_SUBTYPES.has(String(found.type))) {
+      return prevention({ from: { site: { subtype: found.type! } } });
+    }
   }
+  const firstTime = { kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: 'self' }] }], limit: { limit: 'nth', n: 1 } };
+  if (card.type === 'minion' && target === undefined && is(firstTime, shell) && is([{ op: 'preventDamage' }], list)) return prevention({ limit: 'first-each-turn' });
   return undefined;
 }
 
@@ -417,6 +435,7 @@ function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   if (card.type === 'minion' && matches({ keyword: 'spellcaster', e: '$e' }, keyword, found) && ELEMENTS.includes(String(found.e))) {
     return { spellcaster: true, spellcasterElements: [found.e!] };
   }
+  if (card.type === 'minion' && matches({ keyword: 'movement', n: '$n' }, keyword, found)) return { movementBonus: amount(found.n, 'movement') };
   return no(`keyword ${label(keyword)} on a ${card.type}`);
 }
 

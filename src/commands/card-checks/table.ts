@@ -57,7 +57,10 @@ export function scenarioManifest(
   seed = 1,
 ): Json {
   const cards: Record<string, JsonValue> = { padding: PADDING, ...tokens };
-  for (const [name, definition] of Object.entries(scenario.cards)) cards[name] = definition as Json;
+  // An invented site that lists no subtypes has none. The engine would take that as unknown.
+  for (const [name, definition] of Object.entries(scenario.cards)) {
+    cards[name] = definition.cardType === 'site' ? { subtypes: [], ...definition as Json } : definition as Json;
+  }
   // A card that is nowhere on the board is in no deck, and the engine takes no unused cards.
   const absent = ![...scenario.realm.map(({ name }) => name), ...scenario.hand, ...Object.values(scenario.avatars)].includes(scenario.subject);
   if (scenario.subject !== undefined && !absent) {
@@ -82,7 +85,7 @@ export function scenarioManifest(
     for (let index = 0; index < lands + (home || mine.some(isSite) ? 0 : 8); index += 1) {
       const name = `${seat}-land-${index}`;
       atlas.push(name);
-      cards[name] = { cardType: 'site', elements: [] };
+      cards[name] = { cardType: 'site', elements: [], subtypes: [] };
     }
     while (spells.length < 8) spells.push('padding');
     return { atlas: atlas.sort(), avatar, spellbook: spells.sort() };
@@ -95,7 +98,7 @@ export function scenarioManifest(
   const ordered = Object.entries(blankAffinity(scenario, cards)).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   for (let index = 0; index < lands; index += 1) {
     const elements = ordered.filter(([, count]) => index < count).map(([name]) => name);
-    cards[`north-land-${index}`] = { cardType: 'site', elements };
+    cards[`north-land-${index}`] = { cardType: 'site', elements, subtypes: [] };
   }
   const body = {
     authority: { contentHash: identityHash({ fixture: 'card-check-v1' }), mode: 'synthetic', revisionId: 'card-check-v1' },
