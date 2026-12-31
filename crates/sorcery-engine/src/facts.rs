@@ -227,6 +227,8 @@ pub struct SiteFacts {
     pub minions_here_gain_voidwalk_until_leaving_void: bool,
     pub ordinary: bool,
     pub ordinary_minion_mana_discount: bool,
+    /// This card may also be played at an empty corner of the realm.
+    pub playable_at_realm_corner: bool,
     pub prevents_units_with_power_at_least_from_entering: Option<u8>,
     pub ranged_units_here_range_bonus: bool,
     pub sacrifice_to_destroy_nearby_site: bool,
@@ -1027,6 +1029,7 @@ const SITE_FIELDS: &[&str] = &[
     "minionsHereGainVoidwalkUntilLeavingVoid",
     "ordinary",
     "ordinaryMinionManaDiscount",
+    "playProgram",
     "preventsUnitsWithPowerAtLeastFromEntering",
     "rangedUnitsHereRangeBonus",
     "sacrificeToDestroyNearbySite",
@@ -1450,6 +1453,34 @@ fn parse_site_affinity(
     Ok(affinity)
 }
 
+/// Extra places a site may be played, read from the card while it is in hand. The only one
+/// is `{"allow":[{"at":"realm-corner"}]}`.
+fn parse_play_program(card: &Map<String, Value>, path: &str) -> Result<bool, FactError> {
+    let Some(value) = card.get("playProgram") else {
+        return Ok(false);
+    };
+    let path = format!("{path}.playProgram");
+    let program = object(value, &path)?;
+    reject_unknown(program, &["allow"], &path)?;
+    let Some([permission]) = program
+        .get("allow")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return Err(FactError::new(
+            format!("{path}.allow"),
+            "must contain exactly one permission",
+        ));
+    };
+    let path = format!("{path}.allow[0]");
+    let permission = object(permission, &path)?;
+    reject_unknown(permission, &["at"], &path)?;
+    if permission.get("at").and_then(Value::as_str) != Some("realm-corner") {
+        return Err(FactError::new(format!("{path}.at"), "must be realm-corner"));
+    }
+    Ok(true)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the site effect list intentionally mirrors the fail-closed Site contract"
@@ -1562,6 +1593,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
             1,
             path,
         )?,
+        playable_at_realm_corner: parse_play_program(object, path)?,
         prevents_units_with_power_at_least_from_entering: optional_bounded_integer(
             object,
             "preventsUnitsWithPowerAtLeastFromEntering",
@@ -2932,6 +2964,17 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let may_step_after_ranged_strike = true_only(object, "mayStepAfterRangedStrike", path)?;
     let movement_restriction = parse_movement_restriction(object, path)?;
     let occupies_square_area_two = fixed_integer(object, "occupiesSquareArea", 2, path)?;
+    if occupies_square_area_two
+        && static_program
+            .as_ref()
+            .is_some_and(|program| program.counts_body_of_water())
+    {
+        // Its cells could touch two bodies of water, and no rule says which one counts.
+        return Err(FactError::new(
+            format!("{path}.staticProgram"),
+            "a body of water needs a source that occupies one site",
+        ));
+    }
     let ordinary = true_only(object, "ordinary", path)?;
     let ranged = optional_bool(object, "ranged", path)?;
     let shoots_drag_projectile = optional_bool(object, "shootsDragProjectile", path)?;
@@ -2970,6 +3013,24 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     .map(compact_u8);
     let token = true_only(object, "token", path)?;
     let enters_carrying = parse_reference_list(object, "entersCarrying", path, 32)?;
+    if static_program
+        .as_ref()
+        .is_some_and(|program| program.modifies_power())
+        && object.contains_key("disabledUnlessAdjacentAlliedSpellcaster")
+        && !spellcaster
+        && (burrowing
+            || submerge
+            || !enters_carrying.is_empty()
+            || gains_power_ranged_and_spellcaster_atop_tower)
+    {
+        // The region it enters, the Tower it lands on and what it carries each decide whether it
+        // enters disabled, and the forecast of its entry power knows none of them. Every power
+        // effect is refused, also one that could not reach the minion itself.
+        return Err(FactError::new(
+            format!("{path}.staticProgram"),
+            "a minion that needs a Spellcaster and changes power must have one way to enter",
+        ));
+    }
     let voidwalk = optional_bool(object, "voidwalk", path)?;
     let landbound = optional_bool(object, "landbound", path)?;
     let waterbound = optional_bool(object, "waterbound", path)?;

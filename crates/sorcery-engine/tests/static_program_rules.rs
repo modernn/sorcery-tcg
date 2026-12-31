@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use sorcery_engine::canonical::{canonical_json, identity_hash};
+use sorcery_engine::contract::ActionRequest;
 use sorcery_engine::session::Session;
 
 fn minion(extra: &Value) -> Value {
@@ -15,20 +16,27 @@ fn minion(extra: &Value) -> Value {
 }
 
 fn load(source: &Value, other: &Value) -> Result<(), String> {
+    session(
+        source,
+        other,
+        &json!({"cardType":"site","elements":["earth"]}),
+    )
+    .map(|_| ())
+}
+
+fn session(source: &Value, other: &Value, site: &Value) -> Result<Session, String> {
     let mut value = json!({
         "schemaVersion":1,"engineVersion":"sorcery-core-v1","firstSeat":"north","seed":1,
         "authority":{"mode":"synthetic","revisionId":"synthetic-static-program-v1",
             "contentHash":identity_hash(&json!({"fixture":"static-program"})).unwrap()},
-        "cards":{"site":{"cardType":"site","elements":["earth"]},
+        "cards":{"site":site,
             "avatar":{"cardType":"avatar","attack":1,"defense":1,"life":20,"drawSpell":false},
             "source":source,"other":other},
         "decks":{
             "north":{"avatar":"avatar","atlas":vec!["site";10],"spellbook":["source","other","other"]},
             "south":{"avatar":"avatar","atlas":vec!["site";10],"spellbook":["source","other","other"]}}});
     value["manifestId"] = json!(identity_hash(&value).unwrap());
-    Session::new(&canonical_json(&value).unwrap())
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    Session::new(&canonical_json(&value).unwrap()).map_err(|error| error.to_string())
 }
 
 fn program(effects: Value) -> Value {
@@ -86,5 +94,107 @@ fn a_cemetery_count_by_card_asks_only_that_card_for_subtypes() {
     assert!(
         error.contains("subtype metadata on the counted card"),
         "{error}"
+    );
+}
+
+#[test]
+fn a_word_is_never_written_as_an_object() {
+    let other = minion(&json!({"subtypes":[]}));
+    let grant = |keyword: Value| {
+        program(json!([{"op":"grant-keyword","recipients":"self","keyword":keyword}]))
+    };
+    load(&grant(json!("charge")), &other).unwrap();
+    let error = load(&grant(json!({"charge":{}})), &other).unwrap_err();
+    assert!(error.contains("must be a word"), "{error}");
+}
+
+#[test]
+fn a_minion_that_needs_a_spellcaster_must_have_one_way_to_enter() {
+    let needy = |extra: &Value| {
+        let mut card = minion(&json!({"disabledUnlessAdjacentAlliedSpellcaster":true,
+            "staticProgram":{"effects":[{"op":"mod-power","amount":1,"recipients":"self"}]}}));
+        card.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        load(&card, &minion(&json!({})))
+    };
+    needy(&json!({})).unwrap();
+    for extra in [
+        json!({"burrowing":true}),
+        json!({"submerge":true}),
+        json!({"gainsPowerRangedAndSpellcasterAtopTower":2}),
+        json!({"entersCarrying":["other"]}),
+    ] {
+        let error = needy(&extra).unwrap_err();
+        assert!(error.contains("one way to enter"), "{error}");
+    }
+    // Its own Spellcaster answers the question wherever it lands.
+    needy(&json!({"submerge":true,"spellcaster":true})).unwrap();
+    // A keyword does not change the power it enters with.
+    let keyword =
+        json!({"effects":[{"op":"grant-keyword","keyword":"charge","recipients":"self"}]});
+    needy(&json!({"submerge":true,"staticProgram":keyword})).unwrap();
+}
+
+/// Whether north may summon a one-power minion with +1 power of its own at C2 and at C4, when
+/// every site keeps out power 2 and that minion is disabled away from an allied Spellcaster.
+#[test]
+fn a_minion_arriving_without_the_spellcaster_it_needs_brings_no_bonus() {
+    let act = |session: &mut Session, wanted: &dyn Fn(&Value) -> bool| {
+        let action = session
+            .legal_actions()
+            .unwrap()
+            .into_iter()
+            .find(|action| wanted(&action.descriptor))
+            .unwrap();
+        session
+            .step(ActionRequest {
+                action_id: action.action_id.to_string(),
+                seat: action.seat,
+                state_version: action.state_version,
+            })
+            .unwrap();
+    };
+    let source = minion(
+        &json!({"subtypes":[],"disabledUnlessAdjacentAlliedSpellcaster":true,
+        "staticProgram":{"effects":[{"op":"mod-power","amount":1,"recipients":"self"}]}}),
+    );
+    let mut session = session(
+        &source,
+        &source,
+        &json!({"cardType":"site","elements":["earth"],
+            "preventsUnitsWithPowerAtLeastFromEntering":2}),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        act(&mut session, &|d| {
+            d["kind"] == "mulligan"
+                && d["atlasOrder"] == json!([])
+                && d["spellbookOrder"] == json!([])
+        });
+    }
+    act(&mut session, &|d| {
+        d["kind"] == "play-site" && d["cell"] == "C4"
+    });
+    act(&mut session, &|d| d["kind"] == "end-turn");
+    act(&mut session, &|d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    act(&mut session, &|d| {
+        d["kind"] == "play-site" && d["cell"] == "C1"
+    });
+    act(&mut session, &|d| d["kind"] == "end-turn");
+    act(&mut session, &|d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    let at = |cell: &str| {
+        session.legal_actions().unwrap().iter().any(|action| {
+            action.descriptor["kind"] == "summon-minion" && action.descriptor["cell"] == cell
+        })
+    };
+    assert!(!at("C4"), "beside its Avatar it is enabled and has power 2");
+    assert!(
+        at("C1"),
+        "away from any Spellcaster it is disabled and has power 1"
     );
 }

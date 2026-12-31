@@ -613,7 +613,33 @@ impl Game {
             })
     }
 
-    pub(super) fn legal_site_cells(&self, seat: Seat) -> Vec<Cell> {
+    /// Cells where `seat` may play the site card `site`: the ordinary rule, plus the empty
+    /// corners of the realm when that card allows them, once its Avatar stands on a site or Rubble.
+    pub(super) fn legal_site_cells(&self, seat: Seat, site: &SiteFacts) -> Vec<Cell> {
+        self.with_allowed_corners(seat, self.ordinary_site_cells(seat), site)
+    }
+
+    /// Adds to the ordinary cells of a seat those that the site card `site` allows besides.
+    pub(super) fn with_allowed_corners(
+        &self,
+        seat: Seat,
+        ordinary: Vec<Cell>,
+        site: &SiteFacts,
+    ) -> Vec<Cell> {
+        let mut cells = ordinary;
+        // An Avatar in the void must first get a site under it (Codex af65379e).
+        let avatar = self.position.players[seat_index(seat)].avatar.location;
+        if site.playable_at_realm_corner && self.surface_location_exists(avatar) {
+            cells.extend(Cell::ALL.into_iter().filter(|cell| {
+                cell.is_realm_corner() && self.position.sites[cell.index()].is_none()
+            }));
+            cells.sort_unstable();
+            cells.dedup();
+        }
+        cells
+    }
+
+    pub(super) fn ordinary_site_cells(&self, seat: Seat) -> Vec<Cell> {
         let player = &self.position.players[seat_index(seat)];
         let controlled_cells: Vec<_> = self.controlled_site_cells(seat).collect();
         if controlled_cells.is_empty() {
