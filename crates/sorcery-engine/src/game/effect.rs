@@ -21,6 +21,7 @@ pub(super) enum AbilityEntry {
     Entry,
     Activated,
     EndOfControllerTurn,
+    Deathrite,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -157,7 +158,7 @@ struct SiteTokenPlacement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct EffectFrame {
     pub(super) card_id: CardId,
-    entry: AbilityEntry,
+    pub(super) entry: AbilityEntry,
     cursor: usize,
     started: bool,
     pub(super) source: EffectSource,
@@ -174,10 +175,6 @@ pub(super) struct EffectFrame {
 }
 
 impl EffectFrame {
-    pub(super) const fn entry(&self) -> AbilityEntry {
-        self.entry
-    }
-
     /// Declining the declared target skipped every operation before the frame started.
     pub(super) const fn declined(&self) -> bool {
         !self.started && self.cursor > 0
@@ -236,6 +233,7 @@ impl Game {
             AbilityEntry::Entry => &abilities.entry,
             AbilityEntry::Activated => &abilities.activated,
             AbilityEntry::EndOfControllerTurn => &abilities.end_of_controller_turn,
+            AbilityEntry::Deathrite => &abilities.deathrite,
         }
         .as_ref()
     }
@@ -695,10 +693,12 @@ impl Game {
         mut frame: EffectFrame,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        if self.position.pending_damage_order.is_some()
-            || self.position.pending_deathrites.is_some()
-            || self.position.pending_trigger_order.is_some()
-            || self.position.pending_ability_choice.is_some()
+        // The death chain's own program runs now, whatever decision the deaths interrupted.
+        if !self.owns_resolving_deathrite(&frame)
+            && (self.position.pending_damage_order.is_some()
+                || self.position.pending_deathrites.is_some()
+                || self.position.pending_trigger_order.is_some()
+                || self.position.pending_ability_choice.is_some())
         {
             return self
                 .continue_resolution(ResolutionContinuation::Effect(Box::new(frame)), outcomes);
@@ -1021,6 +1021,7 @@ impl Game {
                         }
                         AbilityEntry::Activated => "area-damage-allocated",
                         AbilityEntry::EndOfControllerTurn => "end-turn-damage-allocated",
+                        AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
                     let casualties = self.apply_area_damage(
                         targets,
@@ -1029,7 +1030,9 @@ impl Game {
                         (allocated, &frame.source.instance_id),
                         outcomes,
                     )?;
-                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                    if frame.entry == AbilityEntry::Deathrite {
+                        self.record_deathrite_casualties(&frame, &casualties, outcomes)?;
+                    } else if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
                         return self.begin_minion_deaths_with_continuation(
                             &casualties.minions,
                             &casualties.avatars,
@@ -1037,6 +1040,7 @@ impl Game {
                             self.position.active_seat,
                             Some(ResolutionContinuation::Effect(Box::new(frame))),
                             outcomes,
+                            None,
                         );
                     }
                 }
@@ -1170,13 +1174,16 @@ impl Game {
                         )?;
                     }
                 }
-                Effect::Draw { zone, count } => self.apply_genesis_draws(
-                    frame.source.controller,
-                    &frame.source.instance_id,
-                    zone,
-                    count,
-                    outcomes,
-                ),
+                Effect::Draw { zone, count } => {
+                    self.apply_genesis_draws(
+                        frame.source.controller,
+                        &frame.source.instance_id,
+                        zone,
+                        count,
+                        outcomes,
+                    );
+                    self.record_deathrite_deck_loss(&frame)?;
+                }
             }
         }
         self.reject_late_end_turn_triggers()?;
@@ -1540,7 +1547,7 @@ impl Game {
     pub(super) fn effect_frame_value(&self, frame: &EffectFrame) -> Value {
         let mut value = json!({
             "kind": "effect", "cardId": self.rules.cards[usize::from(frame.card_id.0)].id,
-            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn" },
+            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn" },
             "cursor": frame.cursor, "started": frame.started,
             "declarationPending": frame.declaration_pending,
             "source": frame.source.value(),

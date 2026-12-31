@@ -189,7 +189,7 @@ impl Game {
     ) -> Result<(), GameError> {
         match trigger {
             GenesisTrigger::Compiled(frame) => {
-                if frame.entry() == AbilityEntry::EndOfControllerTurn
+                if frame.entry == AbilityEntry::EndOfControllerTurn
                     && (frame.declined() || !self.waiting_turn_trigger_resolves(&frame.source)?)
                 {
                     return Ok(());
@@ -304,7 +304,7 @@ impl Game {
         trigger: &GenesisTrigger,
     ) -> Option<&std::sync::Arc<AbilityProgram>> {
         match trigger {
-            GenesisTrigger::Compiled(frame) => self.compiled_ability(frame.card_id, frame.entry()),
+            GenesisTrigger::Compiled(frame) => self.compiled_ability(frame.card_id, frame.entry),
             GenesisTrigger::ReturnArtifact { .. } | GenesisTrigger::Legacy { .. } => None,
         }
     }
@@ -469,7 +469,7 @@ impl Game {
     pub(super) fn genesis_trigger_value(&self, trigger: &GenesisTrigger) -> Value {
         match trigger {
             GenesisTrigger::Compiled(frame) => {
-                let kind = match frame.entry() {
+                let kind = match frame.entry {
                     AbilityEntry::EndOfControllerTurn => "end-turn",
                     _ => "genesis",
                 };

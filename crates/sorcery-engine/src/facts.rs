@@ -501,6 +501,7 @@ pub struct MinionFacts {
     pub deathrite_lose_life_per_nearby_site_controlled: bool,
     pub deathrite_mill_sites: bool,
     pub deathrite_mill_spells: bool,
+    pub deathrite_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub defense: u8,
     /// Artifact card IDs to create as unsuppressible carried entry equipment.
     pub enters_carrying: Vec<String>,
@@ -1198,6 +1199,7 @@ const MINION_FIELDS: &[&str] = &[
     "deathriteLoseLifePerNearbySiteControlled",
     "deathriteMillSites",
     "deathriteMillSpells",
+    "deathriteProgram",
     "defense",
     "entersCarrying",
     "elements",
@@ -2462,6 +2464,88 @@ fn parse_end_of_controller_turn_program(
     Ok(Some(std::sync::Arc::new(program)))
 }
 
+/// Admits only the operations whose behaviour inside a Deathrite is settled. A Deathrite
+/// resolves while its source and every other dying minion are still in the realm, so
+/// operations that enter, move or settle realm objects stay closed until they are proved here.
+fn parse_deathrite_program(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
+    use crate::ability::{AbilityProgram, Effect, Quantity};
+
+    let Some(value) = object.get("deathriteProgram") else {
+        return Ok(None);
+    };
+    let error = |message: String| FactError::new(format!("{path}.deathriteProgram"), message);
+    if object
+        .keys()
+        .any(|field| field.starts_with("deathrite") && field != "deathriteProgram")
+    {
+        return Err(error(
+            "cannot be mixed with legacy Deathrite effects".to_owned(),
+        ));
+    }
+    let program: AbilityProgram =
+        serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
+    program.validate().map_err(error)?;
+    if program.selection.is_some() {
+        return Err(error(
+            "declared selection is unsupported for Deathrite programs".to_owned(),
+        ));
+    }
+    if program.uses_bearer() {
+        return Err(error("bearer requires an artifact source".to_owned()));
+    }
+    let mut damaged = false;
+    let mut drawn_after_damage = 0_u8;
+    for (index, effect) in program.effects.iter().enumerate() {
+        // Deaths from one damage step wait for the rest of the program. How a second wave, or
+        // the pause between several draws, orders against them is not settled.
+        match effect {
+            Effect::Damage { .. } if damaged => {
+                return Err(error(format!(
+                    "effects[{index}] repeats damage, which is unsupported for Deathrite programs"
+                )));
+            }
+            Effect::Damage {
+                amount: Quantity::Fixed(_),
+                ..
+            } => damaged = true,
+            Effect::Damage { .. } => {
+                return Err(error(format!(
+                    "effects[{index}] computes its amount, which is unsupported for Deathrite programs"
+                )));
+            }
+            Effect::Draw { count, .. } if damaged => {
+                drawn_after_damage = drawn_after_damage.saturating_add(*count);
+            }
+            Effect::DrawCard if damaged => {
+                drawn_after_damage = drawn_after_damage.saturating_add(1);
+            }
+            _ => {}
+        }
+        if drawn_after_damage > 1 {
+            return Err(error(format!(
+                "effects[{index}] draws several cards after damage, which is unsupported for Deathrite programs"
+            )));
+        }
+        if !matches!(
+            effect,
+            Effect::BindUnitSet { .. }
+                | Effect::ChooseUnit(_)
+                | Effect::Damage { .. }
+                | Effect::Draw { .. }
+                | Effect::DrawCard
+                | Effect::Untap { .. }
+        ) {
+            return Err(error(format!(
+                "effects[{index}] is unsupported for Deathrite programs"
+            )));
+        }
+    }
+    Ok(Some(std::sync::Arc::new(program)))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the flat minion schema mirrors one external validation contract"
@@ -2774,6 +2858,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         )?,
         deathrite_mill_sites: optional_bool(object, "deathriteMillSites", path)?,
         deathrite_mill_spells: optional_bool(object, "deathriteMillSpells", path)?,
+        deathrite_program: parse_deathrite_program(object, path)?,
         defense: compact_u8(required_nonnegative_integer(
             object,
             "defense",

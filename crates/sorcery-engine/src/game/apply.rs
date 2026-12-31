@@ -359,6 +359,7 @@ impl Game {
                 source_instance_id,
                 *location,
                 outcomes,
+                random_draws,
             ),
             ActionDescriptor::ChooseAbilityDraw {
                 source_instance_id,
@@ -368,6 +369,7 @@ impl Game {
                 source_instance_id,
                 *zone,
                 outcomes,
+                random_draws,
             ),
             ActionDescriptor::ChooseAbility {
                 source_instance_id,
@@ -377,6 +379,7 @@ impl Game {
                 source_instance_id,
                 target.as_ref(),
                 outcomes,
+                random_draws,
             ),
             ActionDescriptor::ResolveEndTurnAuraRandom { .. } => {
                 self.apply_resolve_end_turn_aura_random_action(action, outcomes, random_draws)
@@ -412,7 +415,7 @@ impl Game {
             self.position.end_turn_programs = None;
         }
         if self.position.terminal.is_some() && self.position.pending_deathrites.is_some() {
-            let continuing_cast = self.position.pending_ability_choice.is_some()
+            let continuing_cast = self.action_owes_ability_choice()
                 || self.position.pending_trigger_order.is_some()
                 || self.position.pending_cemetery_summon.is_some()
                 || self.position.pending_discard_cards.is_some()
@@ -421,9 +424,6 @@ impl Game {
                     action.descriptor,
                     ActionDescriptor::CastMagic {
                         ally_destination: Some(_),
-                        ..
-                    } | ActionDescriptor::CastMagic {
-                        draw_zone: Some(_),
                         ..
                     }
                 );
@@ -468,7 +468,7 @@ impl Game {
             self.emit_interrupted_magic_resolved(pending.continuation.as_ref(), outcomes);
         }
         // Magic that owns its own resolution event resumes through its continuation instead.
-        let continuing_cast = self.position.pending_ability_choice.is_some()
+        let continuing_cast = self.action_owes_ability_choice()
             || self.position.pending_trigger_order.is_some()
             || self.position.pending_cemetery_summon.is_some()
             || self.position.pending_discard_cards.is_some()
@@ -477,9 +477,6 @@ impl Game {
                 action.descriptor,
                 ActionDescriptor::CastMagic {
                     ally_destination: Some(_),
-                    ..
-                } | ActionDescriptor::CastMagic {
-                    draw_zone: Some(_),
                     ..
                 }
             );

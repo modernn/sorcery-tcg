@@ -282,6 +282,48 @@ fn controller_orders_programs_and_the_second_waits_for_deathrites() {
 }
 
 #[test]
+fn deathrite_program_with_a_choice_interrupts_the_batch() {
+    let mut dying = minion(&json!({"defense":1}));
+    dying["deathriteProgram"] = json!({"effects":[
+        {"op":"choose-unit","relation":"adjacent","kind":"minion","excludeSource":true},
+        {"op":"damage","amount":1,"recipients":"chosen"}]});
+    let mut session = opened(
+        &["pulse", "draw", "dying"],
+        &json!({
+            "pulse": programmed(&json!([damage_others_here(1), {"op":"draw","zone":"atlas","count":1}])),
+            "draw": programmed(&json!([draw_spell()])),
+            "dying": dying,
+        }),
+    );
+    let pulse = summon(&mut session, "pulse");
+    let draw = summon(&mut session, "draw");
+    let dying = summon(&mut session, "dying");
+    end_turn(&mut session);
+    let receipt = order_first(&mut session, &pulse);
+    assert_eq!(state(&session)["phase"], "ability-choice");
+    assert!(!types(&receipt).contains(&"site-drawn"));
+    checkpoint(&mut session);
+    let (_, receipt) = act(&mut session, |d| {
+        d["kind"] == "choose-ability"
+            && d["sourceInstanceId"] == dying
+            && d["target"]["instanceId"] == draw
+    });
+    let order: Vec<_> = [
+        "deathrite-damage-allocated",
+        "minion-died",
+        "site-drawn",
+        "spell-drawn",
+        "turn-ended",
+    ]
+    .iter()
+    .map(|kind| position(&receipt, kind))
+    .collect();
+    assert!(order.is_sorted(), "{:?}", types(&receipt));
+    assert_eq!(state(&session)["phase"], "draw");
+    checkpoint(&mut session);
+}
+
+#[test]
 fn departed_source_leaves_its_waiting_program_ignored() {
     let mut session = opened(
         &["pulse", "draw", "plain"],
