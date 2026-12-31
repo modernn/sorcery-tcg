@@ -219,6 +219,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::ChooseLocation { .. }
         | Effect::ChooseSite { .. }
         | Effect::FloodSite { .. }
+        | Effect::FloodSites { .. }
         | Effect::Submerge { .. }
         | Effect::Surface { .. }
         | Effect::ChooseDirection {}

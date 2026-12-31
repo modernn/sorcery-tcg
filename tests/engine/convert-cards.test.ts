@@ -198,6 +198,12 @@ const good: readonly (readonly [Row, Json])[] = [
       effects: [{ op: 'submerge', recipients: { query: { area: 'realm', kind: 'minion-or-artifact' } } }, { op: 'draw-card' }],
     },
   }],
+  [row('wide tide', 'magic', [{ kind: 'spell', effects: [
+    { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'adjacent', of: water }] }, { op: 'draw' }] }]), {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+      effects: [{ op: 'flood-sites', sites: { query: { area: 'realm', controller: 'any', adjacentTo: 'water' } }, duration: 'this-turn' }, { op: 'draw-card' }],
+    },
+  }],
   [row('anchor', 'magic', [{ kind: 'spell', target: [[things]], effects: [{ op: 'submerge', recipients: [{ term: 'target' }] }, { op: 'draw' }] }]), {
     cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
       effects: [{ op: 'submerge', recipients: 'target' }, { op: 'draw-card' }], selection: { kind: 'minion-or-artifact', relation: 'anywhere' },
@@ -457,6 +463,8 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     ...when('genesis'), effects: [damage(1, [{ term: 'nearby' }, { term: 'unit' }, { term: 'other', than: [{ term: 'caster' }] }])] }]), /selector other/u],
   ['a flood around nothing in particular', row('x', 'minion', [{ kind: 'activated', cost: [{ cost: 'tap' }], effects: [
     { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'n', n: 1 }] }] }]), /which site/u],
+  ['a flood of many sites that is no spell', row('x', 'minion', [{ kind: 'activated', cost: [{ cost: 'tap' }], effects: [
+    { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'adjacent', of: water }] }] }]), /outside a spell/u],
   ['a site with no list of subtypes', row('x', 'site', [], { stats: { elements: ['Water'], threshold: { water: 1 } } }), /not listed/u],
   ['a site ability with no limit', row('x', 'site', [{ kind: 'activated', effects: [{ op: 'draw' }] }]), /how a site/u],
   ['an artifact that rolls for another amount', row('x', 'artifact', rolls(3)), /"select"|"grantAbility"|static/u],

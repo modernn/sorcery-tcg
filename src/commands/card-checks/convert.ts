@@ -257,6 +257,12 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     case 'setTerrain': {
       const found: Record<string, JsonValue> = {};
       if (!matches({ op: 'setTerrain', t: 'flooded', recipients: '$who', duration: { until: '$until' } }, effect, found)) no('terrain: what it becomes');
+      // Next to a site includes the site itself, so this takes the water sites too.
+      if (is([{ term: 'adjacent', of: [{ term: 'site' }, { term: 'water' }] }, { term: 'site' }], found.who)) {
+        if (!magic) no('terrain: many sites outside a spell');
+        if (found.until !== 'thisTurn') no('terrain: how long');
+        return [{ op: 'flood-sites', sites: { query: { area: 'realm', controller: 'any', adjacentTo: 'water' } }, duration: 'this-turn' }];
+      }
       const area = is([{ term: 'n', n: 1 }, { term: 'nearby', of: BODY }, { term: 'site' }], found.who) ? 'near-source-body-of-water'
         : is([{ term: 'n', n: 1 }, { term: 'adjacent' }, { term: 'site' }], found.who) ? 'adjacent-to-source' : no('terrain: which site');
       if (found.until !== 'untilUsedAgain' && found.until !== 'thisTurn') no('terrain: how long');
