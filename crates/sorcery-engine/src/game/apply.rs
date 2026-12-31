@@ -361,6 +361,20 @@ impl Game {
                 outcomes,
                 random_draws,
             ),
+            ActionDescriptor::ChooseAbilityDirection {
+                origin,
+                shot_direction,
+                source_instance_id,
+            } => self.apply_ability_direction_choice_action(
+                action.seat,
+                source_instance_id,
+                super::effect::ShotDirection {
+                    origin: *origin,
+                    direction: *shot_direction,
+                },
+                outcomes,
+                random_draws,
+            ),
             ActionDescriptor::ChooseAbilityDraw {
                 source_instance_id,
                 zone,

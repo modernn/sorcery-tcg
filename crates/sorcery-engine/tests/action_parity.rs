@@ -85,6 +85,7 @@ fn descriptor_kind(descriptor: &ActionDescriptor) -> &'static str {
         ActionDescriptor::Intercept { .. } => "intercept",
         ActionDescriptor::OrderTriggers { .. } => "order-triggers",
         ActionDescriptor::ChooseAbility { .. } => "choose-ability",
+        ActionDescriptor::ChooseAbilityDirection { .. } => "choose-ability-direction",
         ActionDescriptor::ChooseAbilityDraw { .. } => "choose-ability-draw",
         ActionDescriptor::ChooseAbilityLocation { .. } => "choose-ability-location",
         ActionDescriptor::ShootProjectile { .. } => "shoot-projectile",
