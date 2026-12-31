@@ -527,3 +527,39 @@ fn unsettled_shapes_fail_closed_at_load() {
         assert!(error.contains(reason), "{reason}: {error}");
     }
 }
+
+#[test]
+fn heal_mill_and_life_loss_load_only_without_a_step_that_can_end_the_game() {
+    let load = |effects: &[&Value]| {
+        Session::new(&manifest(
+            &[(
+                "body",
+                minion(&json!({"deathriteProgram":{"effects":effects}})),
+            )],
+            &["body", "body", "area"],
+            &["body", "body", "body"],
+            8,
+        ))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    };
+    let quiet = [
+        json!({"op":"heal","who":"controller","amount":1}),
+        json!({"op":"mill","who":"controller","zone":"atlas","count":1}),
+        json!({"op":"lose-life","who":"each","amount":1}),
+    ];
+    load(&quiet.iter().collect::<Vec<_>>()).unwrap();
+    let ending = [
+        json!({"op":"damage","amount":1,"recipients":{"query":{"area":"source","excludeSource":true}}}),
+        json!({"op":"draw","zone":"spellbook","count":1}),
+        json!({"op":"draw-card"}),
+    ];
+    for quiet in &quiet {
+        for ending in &ending {
+            for pair in [[quiet, ending], [ending, quiet]] {
+                let error = load(&pair).unwrap_err();
+                assert!(error.contains("with a draw or damage"), "{error}");
+            }
+        }
+    }
+}
