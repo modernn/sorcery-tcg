@@ -116,14 +116,11 @@ fn corners_are_added_for_that_card_alone_and_only_while_empty() {
 }
 
 #[test]
-fn a_first_site_may_take_a_corner_or_the_avatars_square() {
+fn a_first_site_goes_under_the_avatar_and_not_to_a_corner() {
     let mut session = before_first_site("wreck");
     assert_eq!(cells(&session, "site"), set(&["C4"]));
-    assert_eq!(
-        cells(&session, "corner"),
-        set(&["A1", "A4", "C4", "E1", "E4"])
-    );
-    play(&mut session, "corner", "E4");
+    assert_eq!(cells(&session, "corner"), set(&["C4"]));
+    play(&mut session, "corner", "C4");
     checkpoint(&mut session);
 }
 
@@ -165,6 +162,7 @@ fn only_the_exact_shape_loads() {
         json!({"allow":[{"at":"corner"}]}),
         json!({"allow":[{"at":{"realm-corner":null}}]}),
         json!({"allow":[{"at":"realm-corner","cost":1}]}),
+        json!({"allow":[{"at":"realm-corner"}],"":1}),
         json!({"allow":[{"at":"realm-corner"},{"at":"realm-corner"}]}),
         json!({"allow":[{"at":"realm-corner"}],"condition":null}),
     ] {
