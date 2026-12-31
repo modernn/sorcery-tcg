@@ -1,9 +1,9 @@
 //! Controller-ordered damage replacements, before prevention and source consumption.
 
 use super::{
-    ActionDescriptor, EffectStrikes, Game, GameError, IdentityHash, IssuedAction, OutcomeLog,
-    PendingCombat, Phase, RealmReference, ResolutionContinuation, Seat, StrikeStats, UnitKind,
-    UnitTarget, Value, json, other_seat,
+    ActionDescriptor, EffectFrame, EffectStrikes, Game, GameError, IdentityHash, IssuedAction,
+    OutcomeLog, PendingCombat, Phase, RealmReference, ResolutionContinuation, Seat, StrikeStats,
+    UnitKind, UnitTarget, Value, json, other_seat,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,6 +80,15 @@ pub(super) struct PendingDamageOrder {
 }
 
 impl PendingDamageOrder {
+    /// The paused card program whose operation dealt this damage, if one did.
+    pub(super) fn effect_frame(&self) -> Option<&EffectFrame> {
+        match &self.continuation {
+            DamageContinuation::Ranged(_) => None,
+            DamageContinuation::Fight(fight) => fight.continuation.as_ref()?.effect_frame(),
+            DamageContinuation::Effect(_) => self.after.as_ref()?.effect_frame(),
+        }
+    }
+
     // Independent packets commute. Finish the active player bucket first; within
     // each packet this still strictly precedes the non-active player replacements.
     fn choosing_seat(&self) -> Option<Seat> {

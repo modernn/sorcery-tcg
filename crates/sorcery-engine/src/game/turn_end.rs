@@ -243,6 +243,7 @@ impl Game {
         seat: Seat,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        outcomes.enter_rule(|| self.authoritative_state_without_cards(), "turn-end");
         let next_seat = other_seat(seat);
         for player in &mut self.position.players {
             if player.air_thresholds_cast_this_turn.is_some() {
@@ -416,6 +417,7 @@ impl Game {
             expired_disable_effects,
             seat: next_seat,
         } = continuation;
+        outcomes.enter_rule(|| self.authoritative_state_without_cards(), "turn-start");
         // After-turn Storyline choices still belong to the ending turn's players.
         // Activate the incoming turn and its player control only once those events finish.
         self.position.turn_number += 1;

@@ -272,3 +272,47 @@ createInterface({input:process.stdin}).on('line',line=>{
     await rm(directory, { force: true, recursive: true });
   }
 });
+
+test('a step result is refused when its record of causes is missing or does not fit the move', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sorcery-causes-client-'));
+  const executablePath = join(directory, 'session-json');
+  // This stand-in engine answers with whatever result the action id spells out.
+  await writeFile(executablePath, `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+createInterface({input:process.stdin}).on('line',line=>{
+ const r=JSON.parse(line);
+ process.stdout.write(JSON.stringify({id:r.id,schemaVersion:1,result:JSON.parse(r.params.actionId)})+'\\n');
+});
+`);
+  await chmod(executablePath, 0o755);
+  const expectedSha256 = createHash('sha256').update(await readFile(executablePath)).digest('hex');
+  const client = await RustSessionClient.start({ executablePath, expectedSha256 });
+  const receipt = { events: [{ type: 'card-drawn' }] };
+  const step = { ability: 'genesis', cardId: 'm', instanceId: 'i', operation: 'draw', position: 0 };
+  const events = [{ code: 'game.rs:1', eventType: 'card-drawn' }];
+  const caused = (changes: unknown[], record: unknown[] = events) =>
+    ({ accepted: true, causes: { changes, events: record }, receipt });
+  const send = (method: 'step' | 'stepExplained', result: unknown) =>
+    client[method]({ actionId: JSON.stringify(result) as never, seat: 'north', stateVersion: 0 });
+  try {
+    const good = await client.stepExplained({ actionId: JSON.stringify(caused([
+      { after: 1, before: 2, path: ['mana'], step }, { order: ['b', 'a'], path: ['hand'] },
+    ])) as never, seat: 'north', stateVersion: 0 });
+    assert.deepEqual(good.causes?.changes[1]?.order, ['b', 'a']);
+    assert.equal((await send('step', { accepted: true, receipt })).accepted, true);
+    assert.equal((await send('stepExplained', { accepted: false, rejection: { code: 'stale' } })).accepted, false);
+    for (const [method, bad] of [
+      ['stepExplained', { accepted: true, receipt }],
+      ['step', { accepted: true }],
+      ['step', { accepted: false }],
+      ['step', caused([])],
+      ['stepExplained', { accepted: false, causes: { changes: [], events: [] }, rejection: {} }],
+      ['stepExplained', caused([{ path: ['mana'] }])],
+      ['stepExplained', caused([{ before: 1, order: ['a'], path: ['hand'] }])],
+      ['stepExplained', caused([{ order: [1], path: ['hand'] }])],
+      ['stepExplained', caused([{ after: 1, path: ['mana'], step: { ...step, position: -1 } }])],
+      ['stepExplained', caused([], [])],
+      ['stepExplained', caused([], [{ code: 'game.rs:1', eventType: 'card-discarded' }])],
+    ] as const) await assert.rejects(send(method, bad), /was invalid|did not match the expected contract/u, JSON.stringify(bad));
+  } finally { await client.close(); await rm(directory, { recursive: true, force: true }); }
+});

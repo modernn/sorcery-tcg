@@ -80,7 +80,8 @@ impl SessionJsonService {
         match request.method.as_str() {
             "new" => self.new_session(request.id, &request.params),
             "legalActions" => self.legal_actions(request.id, &request.params),
-            "step" => self.step(request.id, &request.params),
+            "step" => self.step(request.id, &request.params, false),
+            "stepExplained" => self.step(request.id, &request.params, true),
             "selectPolicyAction" => self.select_policy_action(request.id, &request.params),
             "probeNovelty" => self.probe_novelty(request.id, &request.params),
             "runNoveltyRollout" => self.run_novelty_rollout(request.id, &request.params),
@@ -93,6 +94,7 @@ impl SessionJsonService {
             "runCounterfactual" => self.run_counterfactual(request.id, &request.params),
             "observe" => self.observe(request.id, &request.params),
             "publicView" => self.public_view(request.id, &request.params),
+            "explain" => self.explain(request.id),
             "verifyReplay" => self.verify_replay(request.id),
             "replaySteps" => self.replay_steps(request.id),
             "exportSession" => self.export_session(request.id),
@@ -212,15 +214,26 @@ impl SessionJsonService {
         }
     }
 
-    fn step(&mut self, id: u64, params: &Value) -> RpcResponse {
+    fn step(&mut self, id: u64, params: &Value, explained: bool) -> RpcResponse {
         let Some(session) = self.session.as_mut() else {
             return error_response(id, "session-json process has no active session");
         };
         let Ok(request) = serde_json::from_value::<ActionRequest>(params.clone()) else {
             return error_response(id, "step params must be a valid ActionRequest");
         };
-        match session.step(request) {
-            Ok(result) => ok_response(id, step_result_value(result)),
+        let stepped = if explained {
+            session.step_explained(request)
+        } else {
+            session.step(request).map(|result| (result, None))
+        };
+        match stepped {
+            Ok((result, causes)) => {
+                let mut value = step_result_value(result);
+                if let Some(causes) = causes {
+                    value["causes"] = json!(causes);
+                }
+                ok_response(id, value)
+            }
             Err(error) => {
                 let effect = match &error {
                     SessionError::AttemptLimitReached => SessionEffect::Capacity,
@@ -398,6 +411,16 @@ impl SessionJsonService {
                     }),
                 )
             }
+            Err(error) => error_response(id, &error.to_string()),
+        }
+    }
+
+    fn explain(&self, id: u64) -> RpcResponse {
+        let Some(session) = &self.session else {
+            return no_session(id);
+        };
+        match session.explain() {
+            Ok(moves) => ok_response(id, json!({ "moves": moves })),
             Err(error) => error_response(id, &error.to_string()),
         }
     }
@@ -797,6 +820,38 @@ mod tests {
         assert_eq!(steps["chained"], true);
         assert_eq!(steps["steps"][0]["index"], 0);
         assert_eq!(steps["schemaVersion"], 1);
+    }
+
+    #[test]
+    fn service_should_explain_steps_without_changing_receipts() {
+        let mut plain = SessionJsonService::new();
+        let mut explained = SessionJsonService::new();
+        let manifest = synthetic_demo_manifest_json(31).expect("manifest");
+        let params = json!({ "manifestJson": manifest });
+        assert!(plain.handle(&rpc(1, "new", params.clone())).error.is_none());
+        assert!(explained.handle(&rpc(1, "new", params)).error.is_none());
+        let actions = plain.handle(&rpc(2, "legalActions", json!({ "seat": "north" })));
+        let action = &actions.result.unwrap()["actions"][0];
+        let request = json!({
+            "actionId": action["actionId"],
+            "seat": action["seat"],
+            "stateVersion": action["stateVersion"],
+        });
+        let plain = plain
+            .handle(&rpc(3, "step", request.clone()))
+            .result
+            .unwrap();
+        let step = explained
+            .handle(&rpc(3, "stepExplained", request))
+            .result
+            .unwrap();
+        assert_eq!(plain["receipt"], step["receipt"]);
+        assert!(plain.get("causes").is_none());
+        let all = explained
+            .handle(&rpc(4, "explain", json!({})))
+            .result
+            .unwrap();
+        assert_eq!(all["moves"], json!([step["causes"]]));
     }
 
     #[test]

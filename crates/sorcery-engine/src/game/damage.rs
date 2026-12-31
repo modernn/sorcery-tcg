@@ -634,8 +634,8 @@ impl Game {
         if deaths.is_empty() && banishments.is_empty() {
             return Ok(());
         }
-        let mut banished = Vec::new();
-        self.banish_units(&banishments, &mut OutcomeLog::Record(&mut banished))?;
+        let mut banished = outcomes.buffer();
+        self.banish_units(&banishments, &mut banished.log())?;
         let deaths_start = outcomes.len();
         if !deaths.is_empty() {
             self.begin_minion_deaths(

@@ -3,8 +3,8 @@
 use super::ability::{AbilityProgram, Effect, SelectionSpec, UnitSet};
 use super::{
     CardFacts, CardId, CardInstance, Cell, DeferredMagicResolved, Game, GameError, IdentityHash,
-    Location, OutcomeLog, Region, ResolutionContinuation, Seat, UnitDamageSource, UnitKind,
-    UnitQuery, UnitTarget, Value, json, seat_index,
+    Location, OutcomeLog, ProgramStep, Region, ResolutionContinuation, Seat, UnitDamageSource,
+    UnitKind, UnitQuery, UnitTarget, Value, json, seat_index,
 };
 use crate::ability::{
     ArtifactTokenPlacement, ControllerRelation, EffectDuration, SiteDestinationArea,
@@ -13,6 +13,14 @@ use crate::ability::{
 
 #[cfg(test)]
 mod tests;
+
+/// The operation's own name in card data.
+fn effect_name(effect: &Effect) -> String {
+    serde_json::to_value(effect)
+        .ok()
+        .and_then(|value| value.get("op")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "unnamed".to_owned())
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AbilityEntry {
@@ -26,6 +34,18 @@ pub(super) enum AbilityEntry {
 }
 
 impl AbilityEntry {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Magic => "magic",
+            Self::Genesis => "genesis",
+            Self::Entry => "entry",
+            Self::Activated => "activated",
+            Self::EndOfControllerTurn => "end-of-controller-turn",
+            Self::StartOfControllerTurn => "start-of-controller-turn",
+            Self::Deathrite => "deathrite",
+        }
+    }
+
     /// Keeps token identities apart when several abilities of one source create the same
     /// token at one state version: a Genesis that kills its minion and then the Deathrite,
     /// or a Genesis and the end-of-turn program that directly follows it.
@@ -712,11 +732,47 @@ impl Game {
         Ok(true)
     }
 
+    /// The operation a frame is on: the one just before its cursor, or its first when none ran.
+    pub(super) fn effect_frame_step(&self, frame: &EffectFrame) -> Option<ProgramStep> {
+        let program = self.compiled_ability(frame.card_id, frame.entry)?;
+        let position = frame
+            .cursor
+            .saturating_sub(1)
+            .min(program.effects.len().checked_sub(1)?);
+        Some(ProgramStep {
+            ability: frame.entry.as_str().to_owned(),
+            card_id: self.rules.cards[usize::from(frame.card_id.0)].id.clone(),
+            instance_id: frame.source.instance_id.clone(),
+            operation: effect_name(program.effects.get(position)?),
+            position,
+        })
+    }
+
+    pub(super) fn run_effect_frame(
+        &mut self,
+        frame: EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        // Preparing a frame belongs to its first operation, and resuming one to the operation
+        // that paused.
+        let interrupted = outcomes.enter_step(
+            || self.authoritative_state_without_cards(),
+            || self.effect_frame_step(&frame),
+        );
+        let resumed = self.effect_frame_step(&frame) == interrupted;
+        let result = self.run_effect_steps(frame, outcomes);
+        outcomes.enter_step(
+            || self.authoritative_state_without_cards(),
+            || interrupted.filter(|_| !resumed),
+        );
+        result
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one ordered operation dispatch owns suspension and settlement"
     )]
-    pub(super) fn run_effect_frame(
+    fn run_effect_steps(
         &mut self,
         mut frame: EffectFrame,
         outcomes: &mut OutcomeLog<'_>,
@@ -804,6 +860,10 @@ impl Game {
                 break;
             };
             frame.cursor += 1;
+            outcomes.enter_step(
+                || self.authoritative_state_without_cards(),
+                || self.effect_frame_step(&frame),
+            );
             match *effect {
                 Effect::SummonToken {
                     ref token,
