@@ -1098,6 +1098,7 @@ impl Game {
                 aura.card.instance_id == *instance_id && self.end_turn_aura_triggers(aura, seat)
             })
         }) else {
+            self.reject_late_end_turn_programs(seat, &[])?;
             return self.finish_end_turn_cleanup(seat, outcomes);
         };
         let aura_instance_id = aura_instance_ids[index].clone();

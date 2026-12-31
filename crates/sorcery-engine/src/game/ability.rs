@@ -19,6 +19,7 @@ pub(super) struct CompiledAbilities {
     pub(super) genesis: Option<Arc<AbilityProgram>>,
     pub(super) entry: Option<Arc<AbilityProgram>>,
     pub(super) activated: Option<Arc<AbilityProgram>>,
+    pub(super) end_of_controller_turn: Option<Arc<AbilityProgram>>,
 }
 
 impl CompiledAbilities {
@@ -31,6 +32,7 @@ impl CompiledAbilities {
                 genesis: None,
                 entry: None,
                 activated: None,
+                end_of_controller_turn: None,
             },
             CardFacts::Minion(facts) => Self {
                 magic: None,
@@ -44,6 +46,7 @@ impl CompiledAbilities {
                     }).collect(),
                 })),
                 activated: compile_minion_activation(facts),
+                end_of_controller_turn: facts.at_end_of_controller_turn_program.clone(),
             },
             CardFacts::Artifact(facts) => Self {
                 magic: None,
@@ -64,12 +67,14 @@ impl CompiledAbilities {
                     }
                     _ => None,
                 },
+                end_of_controller_turn: None,
             },
             CardFacts::Avatar(_) | CardFacts::Aura(_) | CardFacts::Site(_) => Self {
                 magic: None,
                 genesis: None,
                 entry: None,
                 activated: None,
+                end_of_controller_turn: None,
             },
         }
     }

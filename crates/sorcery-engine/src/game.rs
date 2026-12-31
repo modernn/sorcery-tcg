@@ -913,6 +913,11 @@ enum ResolutionContinuation {
     Blink(BlinkContinuation),
     DragProjectile(DragProjectileContinuation),
     EndTurn(EndTurnContinuation),
+    /// Every end-of-turn program of the ending turn has resolved.
+    EndTurnProgramsComplete {
+        seat: Seat,
+        triggered: Vec<RealmReference>,
+    },
     EndTurnStart(EndTurnStartContinuation),
     Effect(Box<EffectFrame>),
     FirstStrike(FirstStrikeContinuation),
@@ -1548,6 +1553,7 @@ fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequir
         CardFacts::Minion(minion) => minion
             .genesis_program
             .iter()
+            .chain(&minion.at_end_of_controller_turn_program)
             .flat_map(|program| program.token_references())
             .chain(minion.enters_carrying.iter().map(|id| {
                 (
@@ -1792,6 +1798,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         at_end_of_controller_turn_controller_gains_life: _,
         at_end_of_controller_turn_controller_loses_life: _,
         at_end_of_controller_turn_damage_each_other_unit_here: _,
+        at_end_of_controller_turn_program: _,
         at_start_of_controller_turn_controller_gains_life: _,
         at_start_of_controller_turn_controller_gains_mana: _,
         at_start_of_controller_turn_controller_loses_life: _,

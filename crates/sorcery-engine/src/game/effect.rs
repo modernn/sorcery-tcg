@@ -20,6 +20,7 @@ pub(super) enum AbilityEntry {
     Genesis,
     Entry,
     Activated,
+    EndOfControllerTurn,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -172,6 +173,12 @@ pub(super) struct EffectFrame {
     pending_settlement: Option<EffectSettlement>,
 }
 
+impl EffectFrame {
+    pub(super) const fn entry(&self) -> AbilityEntry {
+        self.entry
+    }
+}
+
 impl CardInstance {
     pub(super) fn enter_realm(&mut self) -> Result<(), GameError> {
         // A physical card may return, but references to its previous realm object expire.
@@ -223,6 +230,7 @@ impl Game {
             AbilityEntry::Genesis => &abilities.genesis,
             AbilityEntry::Entry => &abilities.entry,
             AbilityEntry::Activated => &abilities.activated,
+            AbilityEntry::EndOfControllerTurn => &abilities.end_of_controller_turn,
         }
         .as_ref()
     }
@@ -959,6 +967,7 @@ impl Game {
                             "artifact-damage-allocated"
                         }
                         AbilityEntry::Activated => "area-damage-allocated",
+                        AbilityEntry::EndOfControllerTurn => "end-turn-damage-allocated",
                     };
                     let casualties = self.apply_area_damage(
                         targets,
@@ -1431,7 +1440,7 @@ impl Game {
     pub(super) fn effect_frame_value(&self, frame: &EffectFrame) -> Value {
         let mut value = json!({
             "kind": "effect", "cardId": self.rules.cards[usize::from(frame.card_id.0)].id,
-            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated" },
+            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn" },
             "cursor": frame.cursor, "started": frame.started,
             "declarationPending": frame.declaration_pending,
             "source": frame.source.value(),

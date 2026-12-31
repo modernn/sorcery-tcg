@@ -1,0 +1,556 @@
+//! Authored end-of-turn programs share one controller-ordered batch, declare their targets
+//! while ordering, and finish before end-phase cleanup. Every fixture definition is synthetic.
+
+use serde_json::{Value, json};
+use sorcery_engine::canonical::{canonical_json, identity_hash};
+use sorcery_engine::checkpoint::{create_game_checkpoint, resume_game_checkpoint};
+use sorcery_engine::contract::{ActionRequest, Receipt};
+use sorcery_engine::game::Game;
+use sorcery_engine::session::{Session, StepResult};
+
+const PROGRAM: &str = "atEndOfControllerTurnProgram";
+
+fn minion(extra: &Value) -> Value {
+    let mut card = json!({"cardType":"minion", "attack":1, "defense":3, "manaCost":0,
+        "thresholds":{"air":0,"earth":0,"fire":0,"water":0}, "summonToAnySite":true});
+    for (key, value) in extra.as_object().unwrap() {
+        card[key] = value.clone();
+    }
+    card
+}
+
+fn programmed(effects: &Value) -> Value {
+    minion(&json!({ PROGRAM: { "effects": effects } }))
+}
+
+fn others_here(op: &str) -> Value {
+    json!({"op":op, "recipients":{"query":{"area":"source","excludeSource":true}}})
+}
+
+fn damage_others_here(amount: u8) -> Value {
+    let mut effect = others_here("damage");
+    effect["amount"] = json!(amount);
+    effect
+}
+
+fn draw_spell() -> Value {
+    json!({"op":"draw","zone":"spellbook","count":1})
+}
+
+/// `north` names the three opening spells; `cards` defines every nonstandard card.
+fn manifest(seed: u32, north: &[&str; 3], cards: &Value) -> String {
+    let mut all = json!({
+        "avatar":{"cardType":"avatar","attack":1,"defense":1,"life":20,"drawSpell":false},
+        "site":{"cardType":"site","elements":["earth"]},
+        "plain":minion(&json!({})),
+    });
+    for (id, card) in cards.as_object().unwrap() {
+        all[id] = card.clone();
+    }
+    let mut value = json!({
+        "schemaVersion":1, "engineVersion":"sorcery-core-v1", "firstSeat":"north", "seed":seed,
+        "authority":{"mode":"synthetic","revisionId":"synthetic-end-of-turn-program-v1",
+            "contentHash":identity_hash(&json!({"fixture":"end-of-turn-program"})).unwrap()},
+        "cards":all,
+        "decks":{
+            "north":{"avatar":"avatar","atlas":vec!["site";12],
+                "spellbook":[north[0],north[1],north[2],north[0],north[1],north[2]]},
+            "south":{"avatar":"avatar","atlas":vec!["site";12],"spellbook":vec!["plain";12]}
+        }
+    });
+    value["manifestId"] = json!(identity_hash(&value).unwrap());
+    canonical_json(&value).unwrap()
+}
+
+fn state(session: &Session) -> Value {
+    session.replay_value().unwrap()["state"].clone()
+}
+
+fn find(session: &Session, predicate: impl Fn(&Value) -> bool) -> (Value, ActionRequest) {
+    let action = session
+        .legal_actions()
+        .unwrap()
+        .into_iter()
+        .find(|action| predicate(&action.descriptor))
+        .expect("expected engine-issued action");
+    (
+        action.descriptor,
+        ActionRequest {
+            action_id: action.action_id.to_string(),
+            seat: action.seat,
+            state_version: action.state_version,
+        },
+    )
+}
+
+fn act(session: &mut Session, predicate: impl Fn(&Value) -> bool) -> (Value, Receipt) {
+    let (descriptor, request) = find(session, predicate);
+    let StepResult::Accepted(receipt) = session.step(request).unwrap() else {
+        panic!("issued action rejected");
+    };
+    (descriptor, receipt)
+}
+
+fn end_turn(session: &mut Session) -> Receipt {
+    act(session, |d| d["kind"] == "end-turn").1
+}
+
+/// Steps an action that must reach an unresolved rules question.
+fn unsupported(session: &mut Session, predicate: impl Fn(&Value) -> bool, expected: &str) {
+    let (_, request) = find(session, predicate);
+    let error = session
+        .step(request)
+        .expect_err("unresolved timing must fail closed")
+        .to_string();
+    assert!(error.contains(expected), "{error}");
+}
+
+fn checkpoint(session: &mut Session) {
+    let before = session.replay_value().unwrap();
+    *session = resume_game_checkpoint(&create_game_checkpoint(session).unwrap()).unwrap();
+    assert_eq!(before, session.replay_value().unwrap());
+    assert!(session.verify_replay().unwrap());
+}
+
+fn unit(session: &Session, id: &Value) -> Option<Value> {
+    state(session)["realm"]["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["instanceId"] == *id)
+        .cloned()
+}
+
+fn types(receipt: &Receipt) -> Vec<&str> {
+    receipt
+        .events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect()
+}
+
+fn position(receipt: &Receipt, event_type: &str) -> usize {
+    types(receipt)
+        .iter()
+        .position(|kind| *kind == event_type)
+        .unwrap_or_else(|| panic!("missing {event_type} in {:?}", types(receipt)))
+}
+
+/// Starts north's first turn with the three named spells in hand and a site at C4.
+fn opened(north: &[&str; 3], cards: &Value) -> Session {
+    let mut wanted = north.to_vec();
+    wanted.sort_unstable();
+    let mut session = (1..=256)
+        .find_map(|seed| {
+            let session = Session::new(&manifest(seed, north, cards)).unwrap();
+            let current = state(&session);
+            let mut hand: Vec<_> = current["players"]["north"]["hand"]["spellbook"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|card| card["cardId"].as_str().unwrap().to_owned())
+                .collect();
+            hand.sort_unstable();
+            (hand == wanted).then_some(session)
+        })
+        .expect("bounded seed with the named opening hand");
+    for _ in 0..2 {
+        act(&mut session, |d| {
+            d["kind"] == "mulligan"
+                && d["atlasOrder"] == json!([])
+                && d["spellbookOrder"] == json!([])
+        });
+    }
+    act(&mut session, |d| {
+        d["kind"] == "play-site" && d["cell"] == "C4"
+    });
+    session
+}
+
+fn summon(session: &mut Session, card_id: &str) -> Value {
+    act(session, |d| {
+        d["kind"] == "summon-minion" && d["cardId"] == card_id && d["cell"] == "C4"
+    })
+    .0["cardInstanceId"]
+        .clone()
+}
+
+fn order_first(session: &mut Session, id: &Value) -> Receipt {
+    act(session, |d| {
+        d["kind"] == "order-triggers" && d["sourceInstanceId"] == *id
+    })
+    .1
+}
+
+fn sources(receipt: &Receipt, event_type: &str) -> Vec<Value> {
+    let mut ids: Vec<Value> = receipt
+        .events
+        .iter()
+        .filter(|event| event.event_type == event_type)
+        .map(|event| event.payload["sourceInstanceId"].clone())
+        .collect();
+    ids.dedup();
+    ids
+}
+
+#[test]
+fn single_program_resolves_before_cleanup_on_its_controllers_turn_only() {
+    let mut session = opened(
+        &["pulse", "plain", "plain"],
+        &json!({"pulse": programmed(&json!([damage_others_here(1), draw_spell()]))}),
+    );
+    summon(&mut session, "pulse");
+    let bystander = summon(&mut session, "plain");
+    let receipt = end_turn(&mut session);
+    let damage = position(&receipt, "end-turn-damage-allocated");
+    assert!(damage < position(&receipt, "spell-drawn"));
+    assert!(position(&receipt, "spell-drawn") < position(&receipt, "turn-ended"));
+    assert!(!types(&receipt).contains(&"trigger-order-committed"));
+    assert_eq!(state(&session)["phase"], "draw");
+    assert_eq!(state(&session)["activeSeat"], "south");
+    assert_eq!(
+        unit(&session, &bystander).unwrap()["damage"],
+        0,
+        "damage leaves minions after the triggers"
+    );
+    checkpoint(&mut session);
+
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    act(&mut session, |d| {
+        d["kind"] == "play-site" && d["cell"] == "C1"
+    });
+    let receipt = end_turn(&mut session);
+    assert!(!types(&receipt).contains(&"end-turn-damage-allocated"));
+    assert!(!types(&receipt).contains(&"spell-drawn"));
+}
+
+#[test]
+fn this_turn_grants_expire_in_the_same_end_phase() {
+    let mut session = opened(
+        &["grant", "plain", "plain"],
+        &json!({"grant": programmed(&json!([{
+            "op":"grant","modifier":"power","amount":2,"duration":"this-turn",
+            "recipients":{"query":{"area":"source","excludeSource":true,"kind":"minion"}}}]))}),
+    );
+    summon(&mut session, "grant");
+    summon(&mut session, "plain");
+    let receipt = end_turn(&mut session);
+    let granted = position(&receipt, "power-granted");
+    let expired = position(&receipt, "power-expired");
+    assert!(granted < expired && expired < position(&receipt, "turn-ended"));
+}
+
+#[test]
+fn controller_orders_programs_and_the_second_waits_for_deathrites() {
+    for reversed in [false, true] {
+        let mut session = opened(
+            &["pulse", "draw", "dying"],
+            &json!({
+                "pulse": programmed(&json!([damage_others_here(1), draw_spell()])),
+                "draw": programmed(&json!([draw_spell()])),
+                "dying": minion(&json!({"defense":1, "deathriteDrawSite":true})),
+            }),
+        );
+        let pulse = summon(&mut session, "pulse");
+        let draw = summon(&mut session, "draw");
+        summon(&mut session, "dying");
+        let receipt = end_turn(&mut session);
+        assert!(!types(&receipt).contains(&"turn-ended"));
+        assert_eq!(state(&session)["phase"], "trigger-order");
+        assert_eq!(state(&session)["decisionSeat"], "north");
+        checkpoint(&mut session);
+        let first = if reversed { &draw } else { &pulse };
+        let receipt = order_first(&mut session, first);
+        let expected = if reversed {
+            vec![draw.clone(), pulse.clone()]
+        } else {
+            vec![pulse.clone(), draw.clone()]
+        };
+        assert_eq!(sources(&receipt, "spell-drawn"), expected);
+        assert!(position(&receipt, "minion-died") < position(&receipt, "turn-ended"));
+        if !reversed {
+            assert!(
+                position(&receipt, "site-drawn") < position(&receipt, "spell-drawn"),
+                "the Deathrite finishes before the interrupted program continues"
+            );
+        }
+        assert_eq!(state(&session)["phase"], "draw");
+        checkpoint(&mut session);
+    }
+}
+
+#[test]
+fn departed_source_leaves_its_waiting_program_ignored() {
+    let mut session = opened(
+        &["pulse", "draw", "plain"],
+        &json!({
+            "pulse": programmed(&json!([damage_others_here(3)])),
+            "draw": programmed(&json!([draw_spell()])),
+        }),
+    );
+    let pulse = summon(&mut session, "pulse");
+    let draw = summon(&mut session, "draw");
+    end_turn(&mut session);
+    let receipt = order_first(&mut session, &pulse);
+    assert!(unit(&session, &draw).is_none());
+    assert!(!types(&receipt).contains(&"spell-drawn"));
+    assert_eq!(state(&session)["phase"], "draw");
+    checkpoint(&mut session);
+}
+
+fn targeting(relation: &str, optional: bool) -> Value {
+    minion(&json!({ PROGRAM: {
+        "selection":{"kind":"unit","unitKind":"minion","relation":relation},
+        "optionalSelection":optional,
+        "effects":[{"op":"damage","amount":1,"recipients":"target"}, draw_spell()]
+    }}))
+}
+
+#[test]
+fn targets_are_declared_before_any_program_resolves() {
+    for decline in [false, true] {
+        let mut session = opened(
+            &["aim", "draw", "plain"],
+            &json!({
+                "aim": targeting("nearby", true),
+                "draw": programmed(&json!([draw_spell()])),
+            }),
+        );
+        let aim = summon(&mut session, "aim");
+        let draw = summon(&mut session, "draw");
+        end_turn(&mut session);
+        checkpoint(&mut session);
+        let (_, receipt) = act(&mut session, |d| {
+            d["kind"] == "choose-ability"
+                && d["sourceInstanceId"] == aim
+                && if decline {
+                    d["target"].is_null()
+                } else {
+                    d["target"]["instanceId"] == draw
+                }
+        });
+        assert_eq!(
+            types(&receipt).contains(&"end-turn-damage-allocated"),
+            !decline
+        );
+        let drawn = sources(&receipt, "spell-drawn");
+        assert_eq!(
+            drawn,
+            if decline {
+                vec![draw.clone()]
+            } else {
+                vec![aim.clone(), draw.clone()]
+            }
+        );
+        assert_eq!(state(&session)["phase"], "draw");
+        checkpoint(&mut session);
+    }
+}
+
+#[test]
+fn single_program_with_a_target_waits_for_its_declaration() {
+    let mut session = opened(
+        &["aim", "plain", "plain"],
+        &json!({"aim": targeting("adjacent", false)}),
+    );
+    let aim = summon(&mut session, "aim");
+    let receipt = end_turn(&mut session);
+    assert!(!types(&receipt).contains(&"turn-ended"));
+    assert_eq!(state(&session)["phase"], "ability-choice");
+    let (_, receipt) = act(&mut session, |d| {
+        d["kind"] == "choose-ability" && d["target"]["instanceId"] == aim
+    });
+    assert_eq!(sources(&receipt, "spell-drawn"), vec![aim]);
+    assert_eq!(state(&session)["phase"], "draw");
+}
+
+#[test]
+fn program_without_a_legal_target_never_joins_the_batch() {
+    let avatar_target = |optional: bool| {
+        minion(&json!({ PROGRAM: {
+            // Measured from the source's own region: no Avatar is ever underground.
+            "selection":{"kind":"unit","unitKind":"avatar","relation":"nearby"},
+            "optionalSelection":optional,
+            "effects":[draw_spell()]
+        }, "burrowing":true, "mustBeCastBurrowed":true}))
+    };
+    for optional in [false, true] {
+        let mut session = opened(
+            &["aim", "plain", "plain"],
+            &json!({"aim": avatar_target(optional)}),
+        );
+        summon(&mut session, "aim");
+        let receipt = end_turn(&mut session);
+        assert!(types(&receipt).contains(&"turn-ended"));
+        assert!(!types(&receipt).contains(&"spell-drawn"));
+    }
+}
+
+#[test]
+fn choices_inside_a_program_suspend_the_end_phase() {
+    let mut session = opened(
+        &["choose", "draw", "plain"],
+        &json!({
+            "choose": programmed(&json!([
+                {"op":"choose-unit","relation":"adjacent","kind":"minion","excludeSource":true},
+                {"op":"damage","amount":1,"recipients":"chosen"}])),
+            "draw": programmed(&json!([draw_spell()])),
+        }),
+    );
+    let choose = summon(&mut session, "choose");
+    let draw = summon(&mut session, "draw");
+    end_turn(&mut session);
+    let receipt = order_first(&mut session, &choose);
+    assert!(!types(&receipt).contains(&"spell-drawn"));
+    assert_eq!(state(&session)["phase"], "ability-choice");
+    checkpoint(&mut session);
+    let (_, receipt) = act(&mut session, |d| {
+        d["kind"] == "choose-ability" && d["target"]["instanceId"] == draw
+    });
+    assert!(position(&receipt, "end-turn-damage-allocated") < position(&receipt, "spell-drawn"));
+    assert_eq!(state(&session)["phase"], "draw");
+    checkpoint(&mut session);
+}
+
+#[test]
+fn deck_loss_inside_a_program_ends_the_game_without_a_turn_transition() {
+    let mut session = opened(
+        &["draw", "plain", "plain"],
+        &json!({"draw": programmed(&json!([{"op":"draw","zone":"spellbook","count":4}]))}),
+    );
+    summon(&mut session, "draw");
+    let receipt = end_turn(&mut session);
+    assert_eq!(types(&receipt).last(), Some(&"game-ended"));
+    assert!(!types(&receipt).contains(&"turn-ended"));
+    assert_eq!(state(&session)["phase"], "terminal");
+    assert!(session.verify_replay().unwrap());
+}
+
+fn disable_others_here() -> Value {
+    json!({"op":"disable","duration":"until-your-next-turn",
+        "recipients":{"query":{"area":"source","excludeSource":true,"kind":"minion"}}})
+}
+
+#[test]
+fn disabled_source_does_not_trigger() {
+    let mut disabler = minion(&json!({}));
+    disabler["genesisProgram"] = json!({"effects":[disable_others_here()]});
+    let mut session = opened(
+        &["draw", "disabler", "plain"],
+        &json!({"draw": programmed(&json!([draw_spell()])), "disabler": disabler}),
+    );
+    summon(&mut session, "draw");
+    summon(&mut session, "disabler");
+    let receipt = end_turn(&mut session);
+    assert!(types(&receipt).contains(&"turn-ended"));
+    assert!(!types(&receipt).contains(&"spell-drawn"));
+}
+
+#[test]
+fn waiting_program_whose_source_lost_its_ability_fails_closed() {
+    let mut session = opened(
+        &["disabler", "draw", "plain"],
+        &json!({
+            "disabler": programmed(&json!([disable_others_here()])),
+            "draw": programmed(&json!([draw_spell()])),
+        }),
+    );
+    let disabler = summon(&mut session, "disabler");
+    summon(&mut session, "draw");
+    end_turn(&mut session);
+    unsupported(
+        &mut session,
+        |d| d["kind"] == "order-triggers" && d["sourceInstanceId"] == disabler,
+        "lost its ability or changed controller",
+    );
+}
+
+#[test]
+fn trigger_gained_during_the_end_phase_fails_closed() {
+    for token in [
+        programmed(&json!([draw_spell()])),
+        minion(&json!({"diesAtEndOfControllerTurn":true})),
+    ] {
+        let mut token = token;
+        token["token"] = json!(true);
+        let mut session = opened(
+            &["maker", "plain", "plain"],
+            &json!({
+                "maker": programmed(&json!([
+                    {"op":"summon-token","token":"token","count":1,"destination":"source"}])),
+                "token": token,
+            }),
+        );
+        summon(&mut session, "maker");
+        unsupported(
+            &mut session,
+            |d| d["kind"] == "end-turn",
+            "gained during the end phase",
+        );
+    }
+}
+
+#[test]
+fn uncompiled_end_of_turn_trigger_beside_a_program_fails_closed() {
+    for extra in [
+        json!({"atEndOfControllerTurnControllerGainsLife":1}),
+        json!({"atEndOfControllerTurnControllerLosesLife":1}),
+        json!({"atEndOfControllerTurnDamageEachOtherUnitHere":1}),
+        json!({"diesAtEndOfControllerTurn":true}),
+        json!({"gainsStealthAtEndOfTurn":true}),
+        json!({"untapsAtEndOfControllerTurn":true}),
+    ] {
+        let mut session = opened(
+            &["draw", "legacy", "plain"],
+            &json!({"draw": programmed(&json!([draw_spell()])), "legacy": minion(&extra)}),
+        );
+        summon(&mut session, "draw");
+        summon(&mut session, "legacy");
+        unsupported(
+            &mut session,
+            |d| d["kind"] == "end-turn",
+            "uncompiled end-of-turn trigger",
+        );
+    }
+}
+
+#[test]
+fn admission_rejects_mixed_malformed_and_unsupported_programs() {
+    let rejected = |card: Value, expected: &str| {
+        let encoded = manifest(1, &["bad", "plain", "plain"], &json!({"bad": card}));
+        let error = Game::from_manifest_json(&encoded)
+            .expect_err("malformed end-of-turn program admitted")
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+    };
+    for field in [
+        json!({"atEndOfControllerTurnControllerGainsLife":1}),
+        json!({"atEndOfControllerTurnControllerLosesLife":1}),
+        json!({"atEndOfControllerTurnDamageEachOtherUnitHere":1}),
+        json!({"diesAtEndOfControllerTurn":true}),
+        json!({"gainsStealthAtEndOfTurn":true}),
+        json!({"gainsStealthAtEndOfTurnIfNoEnemiesNearby":true}),
+        json!({"untapsAtEndOfControllerTurn":true}),
+    ] {
+        let mut card = minion(&field);
+        card[PROGRAM] = json!({"effects":[draw_spell()]});
+        rejected(card, "cannot be mixed with legacy end-of-turn effects");
+    }
+    let mut unknown = programmed(&json!([draw_spell()]));
+    unknown[PROGRAM]["each"] = json!(true);
+    rejected(unknown, "unknown field");
+    rejected(
+        programmed(&json!([])),
+        "effects must contain 1-64 operations",
+    );
+    let mut location = programmed(&json!([draw_spell()]));
+    location[PROGRAM]["selection"] = json!({"kind":"location","relation":"nearby"});
+    rejected(location, "location selection is unsupported");
+    rejected(
+        programmed(&json!([
+            {"op":"summon-token","token":"plain","count":1,"destination":"source"}])),
+        "token effect must reference a token minion",
+    );
+}

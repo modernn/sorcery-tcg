@@ -418,6 +418,11 @@ impl Game {
                 }
                 value
             }
+            ResolutionContinuation::EndTurnProgramsComplete { seat, triggered } => json!({
+                "kind": "end-turn-programs-complete",
+                "seat": seat,
+                "triggered": triggered.iter().map(RealmReference::value).collect::<Vec<_>>(),
+            }),
             ResolutionContinuation::EndTurnStart(continuation) => json!({
                 "kind": "end-turn-start",
                 "seat": continuation.seat,

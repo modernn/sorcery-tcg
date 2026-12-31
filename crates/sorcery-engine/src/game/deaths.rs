@@ -635,6 +635,10 @@ impl Game {
                     }),
                 )
             }
+            ResolutionContinuation::EndTurnProgramsComplete { seat, triggered } => {
+                restore();
+                self.finish_end_turn_programs(seat, &triggered, outcomes)
+            }
             ResolutionContinuation::EndTurnStart(continuation) => {
                 restore();
                 self.finish_end_turn_start(continuation, outcomes)

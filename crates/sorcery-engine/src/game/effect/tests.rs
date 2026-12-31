@@ -3618,6 +3618,7 @@ mod site_token_proofs {
                 AbilityEntry::Genesis,
                 AbilityEntry::Entry,
                 AbilityEntry::Activated,
+                AbilityEntry::EndOfControllerTurn,
             ] {
                 let mut game = fixture(seat);
                 let id = card_id(&game, "syn:single-site");
@@ -3629,6 +3630,7 @@ mod site_token_proofs {
                     AbilityEntry::Genesis => abilities.genesis = program,
                     AbilityEntry::Entry => abilities.entry = program,
                     AbilityEntry::Activated => abilities.activated = program,
+                    AbilityEntry::EndOfControllerTurn => abilities.end_of_controller_turn = program,
                 }
                 let mut f = frame(&game, seat, "syn:single-site");
                 f.entry = entry;

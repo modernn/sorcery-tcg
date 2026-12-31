@@ -66,6 +66,19 @@ index cards; it no longer decides anything.
 change touched five files, removed the legacy resolution branch, and the existing
 tap proofs passed unchanged.
 
+## Trigger entries
+
+`atEndOfControllerTurnProgram` on a minion runs an `AbilityProgram` at the end of its
+controller's turn, before end-phase cleanup. All such programs join one batch: the
+controller orders them, declares targets while ordering, and a source that has left
+the realm drops its waiting program.
+
+The engine refuses to guess where the rules are silent or a legacy fact still resolves in
+a fixed slot. It reports an unsupported mechanic when a waiting source loses its
+ability or changes controller, when a trigger is gained during the end phase, and
+when a legacy end-of-turn trigger is due in the same end phase as an authored one.
+Lifting those legacy facts removes the last case.
+
 ## Rules update of 2026-10-12
 
 Mana availability, Silence, Stealth, Ward and Lance changed. Build or lift those
