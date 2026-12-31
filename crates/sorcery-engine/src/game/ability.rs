@@ -78,6 +78,7 @@ impl CompiledAbilities {
                             Some(SelectionSpec::Unit {
                                 kind: None,
                                 relation: SpatialRelation::Measured(2),
+                                power: None,
                             }),
                             [Effect::Damage {
                                 recipients: UnitSet::Target,
@@ -242,6 +243,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Some(SelectionSpec::Unit {
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
+                    power: None,
                 }),
                 [Effect::Destroy {
                     recipients: UnitSet::Target,
@@ -311,6 +313,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 } else {
                     SpatialRelation::Anywhere
                 },
+                power: None,
             });
             return Some(if *untap_target_minion_after_damage {
                 ability_with_selection(
@@ -331,6 +334,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Some(SelectionSpec::Unit {
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
+                    power: None,
                 }),
                 [Effect::GiveStealth {
                     recipients: UnitSet::Target,
@@ -365,6 +369,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Some(SelectionSpec::Unit {
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
+                    power: None,
                 }),
                 [Effect::Tap {
                     recipients: UnitSet::Target,
@@ -376,6 +381,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Some(SelectionSpec::Unit {
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
+                    power: None,
                 }),
                 [Effect::Untap {
                     recipients: UnitSet::Target,
@@ -387,6 +393,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Some(SelectionSpec::Unit {
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Nearby,
+                    power: None,
                 }),
                 [Effect::Disable {
                     recipients: UnitSet::Target,
@@ -575,6 +582,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             Some(SelectionSpec::Unit {
                 kind: None,
                 relation: SpatialRelation::Adjacent,
+                power: None,
             }),
             true,
             [Effect::Damage {
@@ -771,6 +779,7 @@ mod tests {
             Some(SelectionSpec::Unit {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
+                power: None,
             })
         );
     }
@@ -789,6 +798,7 @@ mod tests {
             Some(SelectionSpec::Unit {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Nearby,
+                power: None,
             })
         );
 
@@ -824,6 +834,7 @@ mod tests {
             Some(SelectionSpec::Unit {
                 kind: None,
                 relation: SpatialRelation::Measured(2),
+                power: None,
             })
         );
 
@@ -880,6 +891,7 @@ mod tests {
             Some(SelectionSpec::Unit {
                 kind: None,
                 relation: SpatialRelation::Adjacent,
+                power: None,
             })
         );
         assert_eq!(

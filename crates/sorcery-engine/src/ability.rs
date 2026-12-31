@@ -48,6 +48,15 @@ impl AbilityProgram {
         }
         if let Some(selection) = self.selection {
             validate_relation(selection.relation())?;
+            if let SelectionSpec::Unit {
+                kind,
+                power: Some(_),
+                ..
+            } = selection
+                && kind != Some(UnitKind::Minion)
+            {
+                return Err("selection.power requires unitKind minion".to_owned());
+            }
         }
 
         if self
@@ -296,31 +305,19 @@ impl AbilityProgram {
                             }
                         }
                     }
-                    let guarded = self
-                        .effects
-                        .get(index + 1..index + 1 + usize::from(*then))
-                        .filter(|guarded| !guarded.is_empty())
-                        .ok_or_else(|| {
-                            format!("{path}.then must cover 1 or more following operations")
-                        })?;
-                    if guarded.iter().any(|effect| {
-                        matches!(
-                            effect,
-                            Effect::ChooseUnit(_)
-                                | Effect::ChooseLocation { .. }
-                                | Effect::ChooseSite { .. }
-                                | Effect::ChooseDirection {}
-                                | Effect::Projectile { .. }
-                                | Effect::DamageGrid { .. }
-                                | Effect::BindUnitSet { .. }
-                                | Effect::If { .. }
-                        )
-                    }) {
-                        return Err(format!(
-                            "{path}.then cannot guard a choice, a binding or another condition"
-                        ));
+                    self.validate_guarded(index, *then, &path)?;
+                }
+                Effect::Teleport { .. } => {
+                    if !minion_only(
+                        UnitSet::Target,
+                        self.selection,
+                        previous_choice,
+                        &bound_sets,
+                    ) {
+                        return Err(format!("{path} requires a minion target"));
                     }
                 }
+                Effect::May { then } => self.validate_guarded(index, *then, &path)?,
                 Effect::Strike {
                     striker,
                     recipients,
@@ -521,6 +518,34 @@ impl AbilityProgram {
                 }
             )
         })
+    }
+
+    /// Checks the operations that a condition or a `may` can skip.
+    fn validate_guarded(&self, index: usize, then: u8, path: &str) -> Result<(), String> {
+        let guarded = self
+            .effects
+            .get(index + 1..index + 1 + usize::from(then))
+            .filter(|guarded| !guarded.is_empty())
+            .ok_or_else(|| format!("{path}.then must cover 1 or more following operations"))?;
+        if guarded.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::ChooseUnit(_)
+                    | Effect::ChooseLocation { .. }
+                    | Effect::ChooseSite { .. }
+                    | Effect::ChooseDirection {}
+                    | Effect::Projectile { .. }
+                    | Effect::DamageGrid { .. }
+                    | Effect::BindUnitSet { .. }
+                    | Effect::If { .. }
+                    | Effect::May { .. }
+            )
+        }) {
+            return Err(format!(
+                "{path}.then cannot guard a choice, a binding or another condition"
+            ));
+        }
+        Ok(())
     }
 
     /// Admits the one program built for the moment after a minion survived damage: it heals
@@ -782,8 +807,10 @@ impl AbilityProgram {
                 condition: Condition::TargetDeclared(_),
                 ..
             } => false,
+            Effect::Teleport { .. } => true,
             Effect::Draw { .. }
             | Effect::DrawCard
+            | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::Heal { .. }
             | Effect::Mill { .. } => false,
@@ -825,6 +852,8 @@ impl AbilityProgram {
             | Effect::Mill { .. }
             | Effect::DrawCard
             | Effect::If { .. }
+            | Effect::May { .. }
+            | Effect::Teleport { .. }
             | Effect::BindUnitSet { .. }
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
@@ -956,21 +985,30 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::HealUnits { .. })),
-                Need::SourceUnit => self.effects.iter().any(|effect| {
-                    matches!(
-                        effect,
-                        Effect::Strike {
-                            striker: Striker::Source,
-                            ..
-                        } | Effect::Strike {
-                            recipients: UnitSet::Source,
-                            ..
-                        } | Effect::HealUnits {
-                            recipients: UnitSet::Source,
-                            ..
-                        }
+                Need::SourceUnit => {
+                    self.effects.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            Effect::Strike {
+                                striker: Striker::Source,
+                                ..
+                            } | Effect::Strike {
+                                recipients: UnitSet::Source,
+                                ..
+                            } | Effect::HealUnits {
+                                recipients: UnitSet::Source,
+                                ..
+                            } | Effect::Teleport { .. }
+                        )
+                    }) || matches!(
+                        self.selection,
+                        Some(SelectionSpec::Unit { power: Some(_), .. })
                     )
-                }),
+                }
+                Need::May => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::May { .. })),
                 Need::SitesNearSource => self.counts_sites_near_source(),
                 Need::AdjacentToSource => self.summons_around_source(),
                 Need::SiteChoice => self
@@ -1109,6 +1147,13 @@ pub enum SelectionSpec {
         kind: Option<UnitKind>,
         /// Restricts the target's distance.
         relation: SpatialRelation,
+        /// Restricts the target by its power, read now, when present.
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        power: Option<TargetPower>,
     },
     /// A location target.
     Location {
@@ -1121,6 +1166,14 @@ pub enum SelectionSpec {
         /// Restricts the target site's distance.
         relation: SpatialRelation,
     },
+}
+
+/// How a declared target's power compares, when it is declared and again as the program starts.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum TargetPower {
+    /// Strictly less than the source's.
+    LessThanSource,
 }
 
 impl SelectionSpec {
@@ -1292,6 +1345,7 @@ impl Effect {
                 striker,
                 recipients,
             } => *striker == Striker::Target || *recipients == UnitSet::Target,
+            Self::Teleport { .. } => true,
             Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
                 *destination == TokenDestination::Target
             }
@@ -1301,6 +1355,7 @@ impl Effect {
             | Self::LoseLife { .. }
             | Self::Mill { .. }
             | Self::If { .. }
+            | Self::May { .. }
             | Self::BindUnitSet { .. }
             | Self::ChooseLocation { .. }
             | Self::ChooseDirection {}
@@ -1354,7 +1409,9 @@ impl Effect {
             Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
+            Self::Teleport { .. } => true,
             Self::FloodSite { .. }
+            | Self::May { .. }
             | Self::Heal { .. }
             | Self::Mill { .. }
             | Self::LoseLife { .. }
@@ -1383,6 +1440,14 @@ impl PlayerRef {
     fn is_controller(&self) -> bool {
         *self == Self::Controller
     }
+}
+
+/// Names the declared target where nothing else is supported yet.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum TargetWord {
+    /// The declared target.
+    Target,
 }
 
 /// The players an untargeted effect applies to.
@@ -1720,6 +1785,12 @@ strict_words!(ChoiceSiteArea {
     AdjacentToSource = "adjacent-to-source",
     NearSourceBodyOfWater = "near-source-body-of-water",
 });
+strict_words!(TargetPower {
+    LessThanSource = "less-than-source",
+});
+strict_words!(TargetWord {
+    Target = "target"
+});
 strict_words!(ChosenSite {
     Chosen = "chosen"
 });
@@ -1820,6 +1891,7 @@ enum Need {
     Bearer,
     NamedElement,
     SourceUnit,
+    May,
     HealUnits,
     SitesNearSource,
     AdjacentToSource,
@@ -1879,7 +1951,13 @@ const ADMISSION: &[Admission] = {
         Admission {
             need: Need::SourceUnit,
             allowed: &[Genesis, TurnStart, TurnEnd, Activated, SurvivedDamage],
-            refusal: "a strike or heal of the source requires a unit source",
+            refusal: "a step that uses the source itself requires a unit source",
+        },
+        // Among the dead of one wave a pause has its own order, and a site's program is a fixed list.
+        Admission {
+            need: Need::May,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated],
+            refusal: "may is unsupported for {entry} programs",
         },
         // Healing among the dead of one wave, or from a site, has not been worked out.
         Admission {
@@ -2755,6 +2833,20 @@ pub enum Effect {
         /// How many following operations the condition guards.
         then: u8,
     },
+    /// The controller says, as this executes, whether the next `then` operations happen. It is not
+    /// asked when none of them could do anything.
+    May {
+        /// How many following operations a "no" skips.
+        then: u8,
+    },
+    /// Moves the declared target minion to the source's location and region by teleport. One that
+    /// is already there, or that may not enter, does not move and the program goes on.
+    Teleport {
+        /// The unit that moves.
+        recipients: TargetWord,
+        /// Where it goes.
+        destination: SourceWord,
+    },
     /// Captures the current identities matching a query for later operations.
     BindUnitSet {
         /// Small program-local identifier referenced by `UnitSet::Bound`.
@@ -3176,6 +3268,7 @@ mod tests {
             selection: Some(SelectionSpec::Unit {
                 kind: None,
                 relation: SpatialRelation::Anywhere,
+                power: None,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -3208,6 +3301,7 @@ mod tests {
             selection: Some(SelectionSpec::Unit {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
+                power: None,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -3224,6 +3318,7 @@ mod tests {
             selection: Some(SelectionSpec::Unit {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
+                power: None,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -3443,6 +3538,7 @@ mod tests {
             selection: Some(SelectionSpec::Unit {
                 kind: Some(UnitKind::Avatar),
                 relation: SpatialRelation::Anywhere,
+                power: None,
             }),
             optional_selection: false,
             effects: vec![Effect::GiveStealth {
@@ -3482,6 +3578,7 @@ mod tests {
             selection: Some(SelectionSpec::Unit {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Nearby,
+                power: None,
             }),
             optional_selection: false,
             effects: vec![Effect::Disable {
@@ -3506,6 +3603,7 @@ mod tests {
         program.selection = Some(SelectionSpec::Unit {
             kind: Some(UnitKind::Avatar),
             relation: SpatialRelation::Nearby,
+            power: None,
         });
         program.effects[0] = Effect::Disable {
             recipients: UnitSet::Target,

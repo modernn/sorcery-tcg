@@ -484,7 +484,11 @@ impl Game {
         let mut ward_broken = false;
         if let Some(binding) = &mut frame.target {
             let selected = match selection {
-                Some(SelectionSpec::Unit { kind, relation }) => self
+                Some(SelectionSpec::Unit {
+                    kind,
+                    relation,
+                    power,
+                }) => self
                     .selected_units(
                         UnitQuery {
                             region: Some(frame.source.region),
@@ -497,7 +501,14 @@ impl Game {
                         Some(frame.source.controller),
                     )
                     .iter()
-                    .any(|target| target.instance_id() == &binding.reference.instance_id),
+                    .any(|target| {
+                        target.instance_id() == &binding.reference.instance_id
+                            && self.target_power_matches(
+                                target,
+                                power,
+                                Some(&frame.source.instance_id),
+                            )
+                    }),
                 _ => false,
             };
             if !selected {
@@ -1244,6 +1255,12 @@ impl Game {
                     let source = frame.source.realm.clone().ok_or(GameError::IllegalAction)?;
                     if self.flood_site(frame.chosen_site.as_ref(), &source, duration, outcomes) {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
+                Effect::May { .. } => return self.begin_may_choice(frame, outcomes),
+                Effect::Teleport { .. } => {
+                    if self.op_teleport(&mut frame, outcomes)? {
+                        return self.begin_teleport_choice(frame, outcomes);
                     }
                 }
                 Effect::ChooseUnit(spec) => {

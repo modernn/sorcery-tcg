@@ -50,6 +50,8 @@ export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell]
 type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | Readonly<{ measured: number }>;
 type EffectProgramUnitSelection = Readonly<{
   kind: 'unit';
+  /** Only for a minion target of a minion's own ability. */
+  power?: 'less-than-source';
   relation: EffectProgramRelation;
   unitKind?: 'avatar' | 'minion' | null;
 }>;
@@ -167,6 +169,8 @@ type EffectProgramEffect =
     op: 'if';
     then: number;
   }>
+  | Readonly<{ op: 'may'; then: number }>
+  | Readonly<{ destination: 'source'; op: 'teleport'; recipients: 'target' }>
   | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
   | Readonly<{ op: 'choose-direction' }>
   | Readonly<{
@@ -1839,6 +1843,11 @@ type GameActionDescriptor =
     sourceInstanceId: StateHash;
   }>
   | Readonly<{
+    accept: boolean;
+    kind: 'choose-ability-may';
+    sourceInstanceId: StateHash;
+  }>
+  | Readonly<{
     kind: 'choose-ability-draw';
     sourceInstanceId: StateHash;
     zone: DeckZone;
@@ -2004,12 +2013,14 @@ const EFFECT_FIELDS = {
   'heal-units': ['amount', 'recipients'],
   'if': ['condition', 'then'],
   'lose-life': ['amount', 'who'],
+  'may': ['then'],
   'mill': ['count', 'who', 'zone'],
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
   'skip-next-untap': ['recipients'],
   'strike': ['recipients', 'striker'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
+  'teleport': ['destination', 'recipients'],
   'untap': ['recipients'],
 } satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
 
@@ -2080,7 +2091,7 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
     inner(inner(effect.condition, 'exists'), 'query')].map((query) => inner(query, 'area'));
   if (areas.some((area) => area === 'source' || area === 'source-body-of-water')) return true;
   switch (effect.op) {
-    case 'choose-direction': case 'choose-site': case 'projectile': return true;
+    case 'choose-direction': case 'choose-site': case 'projectile': case 'teleport': return true;
     case 'choose-location': case 'choose-unit': return effect.relation !== 'anywhere';
     case 'damage-grid': return effect.anchor === 'shot-origin';
     case 'conjure-token': return effect.placement !== 'carried' && effect.destination === 'source';
@@ -2122,9 +2133,19 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection.kind is unsupported`);
     }
     const unknownSelectionField = Object.keys(value).find((key) =>
-      key !== 'kind' && key !== 'relation' && !(key === 'unitKind' && value.kind === 'unit'));
+      key !== 'kind' && key !== 'relation'
+      && !((key === 'unitKind' || key === 'power') && value.kind === 'unit'));
     if (unknownSelectionField) {
       throw new RangeError(`${path}.selection.${unknownSelectionField} is unsupported`);
+    }
+    if (value.power !== undefined) {
+      if (value.power !== 'less-than-source') {
+        throw new RangeError(`${path}.selection.power is unsupported`);
+      }
+      if (value.unitKind !== 'minion') {
+        throw new RangeError(`${path}.selection.power requires unitKind minion`);
+      }
+      if (entry === 'site-genesis') throw new RangeError(`${path}.selection.power requires a unit source`);
     }
     const relation = value.relation;
     if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
@@ -2227,10 +2248,31 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath}.from must be top or bottom`);
     }
     if (index < guardedUntil && ['bind-unit-set', 'choose-direction', 'choose-location', 'choose-unit',
-      'damage-grid', 'if', 'projectile'].includes(value.op)) {
+      'damage-grid', 'if', 'may', 'projectile'].includes(value.op)) {
       throw new RangeError(`${effectPath} cannot be guarded by a condition`);
     }
-    if (value.op === 'if' && typeof value.then === 'number') guardedUntil = index + 1 + value.then;
+    if ((value.op === 'if' || value.op === 'may') && typeof value.then === 'number') {
+      guardedUntil = index + 1 + value.then;
+    }
+    if (value.op === 'may') {
+      if (entry === 'site-genesis') {
+        throw new RangeError(`${effectPath} may is unsupported for site Genesis programs`);
+      }
+      if (typeof value.then !== 'number' || !Number.isInteger(value.then) || value.then < 1
+        || index + value.then >= effects.length) {
+        throw new RangeError(`${effectPath}.then must cover 1 or more following operations`);
+      }
+    }
+    if (value.op === 'teleport') {
+      const selection = record(candidate.selection);
+      if (value.recipients !== 'target' || value.destination !== 'source') {
+        throw new RangeError(`${effectPath} teleports only the target to the source`);
+      }
+      if (selection.kind !== 'unit' || selection.unitKind !== 'minion') {
+        throw new RangeError(`${effectPath} requires a minion target`);
+      }
+      if (entry === 'site-genesis') throw new RangeError(`${effectPath} requires a unit source`);
+    }
     const condition = record(value.condition);
     if (value.op === 'if' && 'target-declared' in condition) {
       if (typeof condition['target-declared'] !== 'boolean' || Object.keys(condition).length !== 1) {
@@ -3778,8 +3820,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       }
       if (card.effectProgram.effects.some((effect) =>
         (effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source'))
-        || (effect.op === 'heal-units' && effect.recipients === 'source'))) {
-        throw new RangeError(`${path}.effectProgram a strike or heal of the source requires a unit source`);
+        || (effect.op === 'heal-units' && effect.recipients === 'source') || effect.op === 'teleport')
+        || (card.effectProgram.selection?.kind === 'unit' && card.effectProgram.selection.power !== undefined)) {
+        throw new RangeError(`${path}.effectProgram a step that uses the source itself requires a unit source`);
+      }
+      if (card.effectProgram.effects.some((effect) => effect.op === 'may')) {
+        throw new RangeError(`${path}.effectProgram may is unsupported for Magic programs`);
       }
       if (effectCount !== 0) {
         throw new RangeError(`${path}.effectProgram cannot be mixed with legacy Magic effects`);
@@ -4030,6 +4076,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.deathriteProgram.effects.some((effect) => effect.op === 'heal-units'
       || (effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source')))) {
       throw new RangeError(`${path}.deathriteProgram healing units or striking with the source is unsupported`);
+    }
+    if (card.deathriteProgram.effects.some((effect) => effect.op === 'may' || effect.op === 'teleport')) {
+      throw new RangeError(`${path}.deathriteProgram may and teleport are unsupported for Deathrite programs`);
     }
     if (card.deathriteProgram.selection) {
       throw new RangeError(
