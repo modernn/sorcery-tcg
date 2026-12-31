@@ -99,8 +99,12 @@ its own minion Stealth, because the rules do not say whether the minion would ke
 the source leaves partway through, the remaining steps still happen, but the engine reports
 an unsupported mechanic for a step that needs the source's location.
 
-A site can carry `activatedProgram` too, for now only a free `once-per-turn` ability that
-chooses and floods a site. A site has nothing to tap, and it cannot use the ability while its
+A site can carry `activatedProgram` too, for now only to choose and flood a site for free, or
+to damage every unit at the sites near it (`"area": "sites-near-source"`, every region, its
+own square and Rubble included). For the damage it may pay `sacrifice-self`: the site stays
+until the ability and the deaths it caused have resolved, then becomes Rubble and its square
+settles. `"requires": {"affinity": "fire", "atLeast": 3}` only has to hold when the ability
+is used, and spends nothing. A site has nothing to tap, and it cannot use the ability while its
 abilities are lost. The turn's use belongs to that exact site: it stays used if the site moves
 or changes controller, and a site that leaves and comes back starts fresh.
 
