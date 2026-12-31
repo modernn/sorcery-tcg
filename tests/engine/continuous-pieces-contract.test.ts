@@ -65,10 +65,13 @@ test('power may count the body of water of a source on one site', () => {
   );
   const { staticProgram } = program({ bodyOfWater: 'source' });
   assert.throws(() => createGameManifest(input({ staticProgram: { ...staticProgram, '': 1 } })), /staticProgram/u);
-  assert.throws(
-    () => createGameManifest(input({ staticProgram, siteProvidesNoThreshold: true })),
-    /switches off/u,
-  );
+  createGameManifest(input({ staticProgram, siteProvidesNoThreshold: true }));
+  for (const bound of ['landbound', 'waterbound', 'disabledUnlessAdjacentAlliedSpellcaster']) {
+    assert.throws(
+      () => createGameManifest(input({ siteProvidesNoThreshold: true, [bound]: true })),
+      /siteProvidesNoThreshold needs/u,
+    );
+  }
 });
 
 test('continuous control loads only where arrival order settles it', () => {

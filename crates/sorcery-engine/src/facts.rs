@@ -3200,6 +3200,17 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             "a flood needs a source that occupies one site, cannot burrow, and does not depend on where it is",
         ));
     }
+    if site_provides_no_threshold
+        && (landbound
+            || waterbound
+            || object.contains_key("disabledUnlessAdjacentAlliedSpellcaster"))
+    {
+        // The site's affinity would decide whether the minion has the ability that removes it.
+        return Err(FactError::new(
+            format!("{path}.siteProvidesNoThreshold"),
+            "needs a minion whose abilities do not depend on where it is",
+        ));
+    }
     if landbound && waterbound {
         return Err(FactError::new(
             path,

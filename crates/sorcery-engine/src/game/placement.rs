@@ -5,22 +5,6 @@ use super::*;
 
 impl Game {
     pub(super) fn elemental_affinities(&self, seat: Seat) -> [u64; 4] {
-        let mut suppressed_sites = [false; Cell::ALL.len()];
-        for unit in self
-            .position
-            .units
-            .iter()
-            .filter(|unit| unit.region != Region::Void && !self.minion_abilities_lost(unit))
-        {
-            if matches!(
-                &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
-                CardFacts::Minion(minion) if minion.site_provides_no_threshold
-            ) {
-                for cell in Self::unit_occupied_cells(unit) {
-                    suppressed_sites[cell.index()] = true;
-                }
-            }
-        }
         let site_affinities = Cell::ALL.into_iter().filter_map(|cell| {
             let site = self.position.sites[cell.index()].as_ref()?;
             if site.controller != seat {
@@ -30,9 +14,7 @@ impl Game {
             else {
                 return None;
             };
-            if suppressed_sites[cell.index()] && !facts.cannot_be_moved_destroyed_or_modified
-                || self.site_abilities_lost(cell) && suppressed_sites[cell.index()]
-            {
+            if self.site_affinity_switched_off(cell, None) {
                 return None;
             }
             Some(self.effective_site_affinity(cell, facts.affinity))
