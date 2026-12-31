@@ -105,8 +105,9 @@ export function matches(pattern: JsonValue, value: JsonValue | undefined, found:
   return pattern === value;
 }
 
-/** Sums and differences of whole numbers and captured names, such as "=n+1" or "=-cost". */
+/** Sums and differences of whole numbers and captured names, such as "=n+1" or "=-cost". "=cost|3" is the larger. */
 export function calculate(text: string, values: Values): number {
+  if (text.includes('|')) return Math.max(...text.split('|').map((part) => calculate(part, values)));
   const terms = text.match(/[+-]?[^+-]+/gu) ?? [];
   if (terms.join('') !== text || terms.length === 0) throw new Error(`cannot read "=${text}"`);
   return terms.reduce((total, term) => {

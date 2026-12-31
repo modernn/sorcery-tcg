@@ -43,7 +43,7 @@ legal play, so each site must connect to its owner's other sites.
 - `realm`: `{"name","seat","at"}` for each card already in play. Minions stand on the surface.
 - `hand`: names in north's hand.
 - `mana`: how many sites north controls, so also north's mana. Blank sites fill the
-  number. `affinity` gives how many of them provide each element. Both are exact.
+  number. When the real card starts in play, this must be at least its cost. `affinity` gives how many of them provide each element. Both are exact.
 - `clear`: cells that must stay without a site.
 - A minion's cell needs a site. A blank site is added there if none is named.
 
@@ -90,7 +90,7 @@ number are added. Anything else that two parts both change is reported as a gap.
 
 `match` is exact: a detail in the data that the pattern leaves out means no match. In a
 pattern `"$n"` captures a value. Elsewhere `"$n"` repeats it and a string starting with
-`=` is a sum, such as `"=n+1"` or `"=-cost"`. `cost`, `attack`, `defense` and `life` come
+`=` is a sum, such as `"=n+1"` or `"=-cost"`; `"=cost|3"` is the larger of two. `cost`, `attack`, `defense` and `life` come
 from the card. `"@adjacent"` is a place from the entry.
 
 Each entry and effect has `nearMisses`: the same check with exactly one relevant fact

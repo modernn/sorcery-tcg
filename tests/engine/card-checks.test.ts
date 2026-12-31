@@ -78,6 +78,8 @@ describe('card check templates', () => {
   it('should calculate sums and refuse anything else', () => {
     assert.equal(calculate('-cost', { cost: 4 }), -4);
     assert.equal(calculate('n+1-cost', { cost: 4, n: 2 }), -1);
+    assert.equal(calculate('cost|3', { cost: 5 }), 5);
+    assert.equal(calculate('cost|3', { cost: 1 }), 3);
     assert.throws(() => calculate('missing', {}));
   });
 
@@ -174,6 +176,18 @@ describe('card checks against the engine', () => {
     }));
     assert.deepEqual(problems.filter((problem) => !problem.includes('mana')), []);
     assert.notEqual(status, 'not-checked');
+  });
+
+  it('should not treat declining an impossible attack as a choice', async () => {
+    const { problems, status } = await runScenario(client, scenarioSchema.parse({
+      version: 1, id: 'dive', pieces: ['submerge'], variant: 'works', provenance: source, subject: 'eel', mana: 3, affinity: { water: 1 },
+      cards: { spring: { cardType: 'site', elements: ['water'] } },
+      realm: [{ name: 'spring', seat: 'north', at: 'C4' }, { name: 'eel', seat: 'north', at: 'C4' }],
+      when: [{ act: 'move', card: 'eel', at: 'C4', picks: ['C4:underwater'] }],
+      then: { 'eel.region': { to: 'underwater' }, 'eel.tapped': { to: true } },
+    }), minion({ submerge: true, manaCost: 3 }));
+    assert.deepEqual(problems, []);
+    assert.equal(status, 'pass');
   });
 
   it('should never count a board it cannot reach as a pass', async () => {

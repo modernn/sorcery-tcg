@@ -23,6 +23,8 @@ const DECLINE_KIND = /^(?:decline-|resolve-chain-magic$|close-)/u;
 const MAIN_KINDS = new Set(['end-turn']);
 
 export class SetupError extends Error {}
+/** Seen before anything was played, so another shuffle costs almost nothing. */
+export class OpeningHandError extends SetupError {}
 
 function record(value: JsonValue | undefined): Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Json : {};
@@ -230,6 +232,15 @@ export class Table {
     this.learn(await this.state());
   }
 
+  /** After a move the engine asks about an attack even when there is nothing to attack. Declining is then the only action. */
+  async settle(): Promise<void> {
+    for (let step = 0; step < MAX_CHOICE_DEPTH; step += 1) {
+      const actions = await this.actions();
+      if (actions.length !== 1 || !/^decline-/u.test(String(actions[0]!.descriptor.kind))) return;
+      await this.take(actions[0]!);
+    }
+  }
+
   /** Names every pending choice, so an unscripted prompt is reported and never answered silently. */
   async pendingChoice(): Promise<string | null> {
     const actions = await this.actions();
@@ -317,12 +328,23 @@ export class Table {
     const waiting = new Map(realm.map((entry) => [entry.name, entry]));
     let turns = 0;
     let busy = true;
+    const opening = await this.state();
+    for (const [seat, home] of [['north', 'C4'], ['south', 'C1']] as const) {
+      const needed = realm.find((entry) => entry.seat === seat && entry.at === home && this.scenario.cards[entry.name]?.cardType === 'site');
+      const lands = list(record(record(record(opening.players)[seat]).hand).atlas).map((card) => record(card).cardId);
+      if (needed && !lands.includes(needed.name)) throw new OpeningHandError('a named home site was not in the opening hand');
+    }
     while (turns <= MAX_SETUP_TURNS) {
       const actions = await this.actions();
       const kinds = new Set(actions.map(({ descriptor }) => String(descriptor.kind)));
       const first = actions[0];
       if (!first) throw new SetupError('no legal action while setting up');
-      if (kinds.has('mulligan')) { await this.take(first); continue; }
+      if (kinds.has('mulligan')) {
+        const keep = actions.find(({ descriptor }) =>
+          list(descriptor.atlasOrder).length === 0 && list(descriptor.spellbookOrder).length === 0);
+        await this.take(keep ?? first);
+        continue;
+      }
       const { seat } = first;
       const state = await this.state();
       const player = record(record(state.players)[seat]);
@@ -336,7 +358,11 @@ export class Table {
         await this.take(actions.find(({ descriptor }) => descriptor.zone === zone) ?? first);
         continue;
       }
-      if (!kinds.has('end-turn') && !kinds.has('play-site')) throw new SetupError(`unexpected choice while setting up: ${[...kinds].join(', ')}`);
+      if (!kinds.has('end-turn') && !kinds.has('play-site')) {
+        // One issued action is not a choice, for example a trigger with nothing to affect.
+        if (actions.length === 1) { await this.take(first); continue; }
+        throw new SetupError(`unexpected choice while setting up: ${[...kinds].join(', ')}`);
+      }
       const held = [...names(record(player.hand).spellbook), ...names(record(player.hand).atlas)];
       const mine = Object.entries(record(record(state.realm).sites))
         .filter(([, site]) => record(site).controller === seat).map(([at]) => at);
@@ -356,10 +382,6 @@ export class Table {
       if (seat === 'north' && !ready) busy = true;
       const pass = actions.find(({ descriptor }) => descriptor.kind === 'end-turn');
       if (!pass) {
-        if ([...waiting.values()].some((entry) => entry.seat === seat && this.scenario.cards[entry.name]?.cardType === 'site'
-          && actions.some(({ descriptor }) => descriptor.cell === entry.at))) {
-          throw new SetupError('a named site for the opening cell is not in the opening hand');
-        }
         // A player's first site is compulsory.
         const land = actions.filter(({ descriptor }) => /-land-/u.test(String(descriptor.cardId)))
           .sort((a, b) => Number(this.isAffinityLand(String(b.descriptor.cardId))) - Number(this.isAffinityLand(String(a.descriptor.cardId))))[0];

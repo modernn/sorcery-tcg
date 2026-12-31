@@ -1,7 +1,7 @@
 import { canonicalJson, type JsonValue } from '../../authority/canonical-json.ts';
 import { RustSessionRpcError, type RustSessionClient } from '../../engine/rust-engine.ts';
 import type { Expectation, Scenario } from './scenario.ts';
-import { scenarioManifest, SetupError, Table, type Observation } from './table.ts';
+import { scenarioManifest, OpeningHandError, SetupError, Table, type Observation } from './table.ts';
 
 export type CheckResult = Readonly<{
   id: string;
@@ -13,7 +13,9 @@ export type CheckResult = Readonly<{
 }>;
 
 type Json = Readonly<Record<string, JsonValue>>;
-const MAX_SHUFFLES = 30;
+/** Full attempts at a board, and quick looks at an opening hand. */
+const MAX_ATTEMPTS = 30;
+const MAX_SHUFFLES = 400;
 const UNSUPPORTED = /not yet supported|unsupported/u;
 
 const show = (value: JsonValue | undefined): string => value === undefined ? 'absent' : JSON.stringify(value);
@@ -63,16 +65,25 @@ export async function runScenario(
   const table = new Table(client, scenario);
   let settingUp = true;
   try {
+    const cost = subject !== undefined && scenario.realm.some(({ name }) => name === scenario.subject) ? Number(subject.manaCost ?? 0) : 0;
+    if (cost > scenario.mana) return finish('not-checked', [`the board has ${scenario.mana} mana, but the card costs ${cost}`]);
     const named = scenario.realm.filter(({ name, seat }) => seat === 'north' && scenario.cards[name]?.cardType === 'site');
     if (named.length > scenario.mana) return finish('not-checked', ['the board names more sites than its mana allows']);
     // Another shuffle often reaches a board that the first one could not.
+    const stopped = new Map<string, number>();
+    let attempts = 0;
     for (let seed = 1; ; seed += 1) {
       try {
         await table.open(scenarioManifest(scenario, subject, tokens, seed));
         await table.setUp();
         break;
       } catch (error) {
-        if (!(error instanceof SetupError) || seed >= MAX_SHUFFLES) throw error;
+        if (!(error instanceof SetupError)) throw error;
+        stopped.set(error.message, (stopped.get(error.message) ?? 0) + 1);
+        if (!(error instanceof OpeningHandError)) attempts += 1;
+        if (attempts >= MAX_ATTEMPTS || seed >= MAX_SHUFFLES) {
+          return finish('not-checked', [...stopped].map(([reason, count]) => `${count} of ${seed} shuffles: ${reason}`));
+        }
       }
     }
     const before = await table.observe();
@@ -93,6 +104,7 @@ export async function runScenario(
           return finish('fail', [...problems, `the play is not available: ${JSON.stringify(move)}`]);
         }
         await table.perform(move);
+        await table.settle();
       }
       const pending = await table.pendingChoice();
       if (pending !== null) problems.push(`the engine asks for a choice nothing predicts: ${pending}`);
