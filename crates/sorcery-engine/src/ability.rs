@@ -18,34 +18,6 @@ pub struct AbilityProgram {
     pub effects: Box<[Effect]>,
 }
 
-impl Effect {
-    /// Whether running this operation can end with the program's source out of the realm:
-    /// by death, by banishment, or through what a summoned token's own Genesis does.
-    /// Every operation is listed so that a new one must be classified.
-    const fn can_remove_source(&self) -> bool {
-        match self {
-            // Deaths, including from a lost power bonus when a provider is disabled.
-            Self::Damage { .. } | Self::Banish { .. } | Self::Disable { .. } => true,
-            // The token's Genesis runs before this program continues.
-            Self::SummonToken { .. } => true,
-            Self::Untap { .. }
-            | Self::Tap { .. }
-            | Self::Heal { .. }
-            | Self::LoseLife { .. }
-            | Self::Mill { .. }
-            | Self::Draw { .. }
-            | Self::DrawCard
-            | Self::If { .. }
-            | Self::BindUnitSet { .. }
-            | Self::ChooseLocation { .. }
-            | Self::ChooseUnit(_)
-            | Self::ConjureToken { .. }
-            | Self::Grant { .. }
-            | Self::GiveStealth { .. } => false,
-        }
-    }
-}
-
 impl AbilityProgram {
     /// Validates structural constraints shared by all ability entries.
     ///
@@ -69,12 +41,12 @@ impl AbilityProgram {
         let mut previous_choice = None;
         let mut location_chosen = false;
         let mut bound_sets = std::collections::BTreeMap::new();
-        // Once an operation may have taken the source out of the realm, it has no footprint
-        // to count sites around.
-        let mut source_may_have_left = false;
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
-            if source_may_have_left
+            // The source is only known to be in the realm when the program starts: any
+            // earlier operation, or a pause for a choice, may end with it gone, and then it
+            // has no footprint to count sites around.
+            if index > 0
                 && let Effect::Damage {
                     amount: Quantity::Sites { sites },
                     ..
@@ -86,10 +58,9 @@ impl AbilityProgram {
                 && sites.area == SiteDestinationArea::NearSource
             {
                 return Err(format!(
-                    "{path}.amount cannot count near-source sites after an operation that can remove the source"
+                    "{path}.amount can count near-source sites only in the first operation"
                 ));
             }
-            source_may_have_left |= effect.can_remove_source();
             match effect {
                 Effect::Damage { recipients, amount } => {
                     match *amount {
@@ -1202,32 +1173,36 @@ mod tests {
             let program = serde_json::from_str::<AbilityProgram>(invalid).expect(invalid);
             assert!(program.validate().is_err(), "{invalid}");
         }
-        // Nothing that can remove the source may come before a near-source count.
+        // A near-source count is admitted only as the first operation, whatever precedes it.
         let near = r#"{"sites":{"area":"near-source","controller":"allied"}}"#;
         let here = r#"{"query":{"area":"source","kind":"minion"}}"#;
-        let removers = [
+        let earlier = [
             format!(r#"{{"op":"banish","recipients":{here}}}"#),
             format!(r#"{{"op":"damage","amount":1,"recipients":{here}}}"#),
             format!(r#"{{"op":"disable","duration":"until-your-next-turn","recipients":{here}}}"#),
             r#"{"op":"summon-token","token":"t","count":1,"destination":"source"}"#.to_owned(),
+            r#"{"op":"conjure-token","token":"t","count":1,"destination":"source"}"#.to_owned(),
+            r#"{"op":"choose-unit","relation":"adjacent"}"#.to_owned(),
+            r#"{"op":"draw-card"}"#.to_owned(),
+            r#"{"op":"heal","who":"controller","amount":1}"#.to_owned(),
         ];
         let counters = [
             format!(r#"{{"op":"lose-life","who":"each","amount":{near}}}"#),
             format!(r#"{{"op":"damage","amount":{near},"recipients":{here}}}"#),
         ];
-        for remover in &removers {
+        for first in &earlier {
             for counter in &counters {
-                let after = format!(r#"{{"effects":[{remover},{counter}]}}"#);
+                let after = format!(r#"{{"effects":[{first},{counter}]}}"#);
                 let program = serde_json::from_str::<AbilityProgram>(&after).expect(&after);
                 assert!(program.validate().is_err(), "{after}");
                 // Counting first is fine.
-                let before = format!(r#"{{"effects":[{counter},{remover}]}}"#);
+                let before = format!(r#"{{"effects":[{counter},{first}]}}"#);
                 let program = serde_json::from_str::<AbilityProgram>(&before).expect(&before);
                 program.validate().expect(&before);
             }
             // So is a later count that does not use the source's footprint.
             let realm = format!(
-                r#"{{"effects":[{remover},{{"op":"lose-life","who":"each","amount":{{"sites":{{"area":"realm","controller":"allied"}}}}}}]}}"#
+                r#"{{"effects":[{first},{{"op":"lose-life","who":"each","amount":{{"sites":{{"area":"realm","controller":"allied"}}}}}}]}}"#
             );
             let program = serde_json::from_str::<AbilityProgram>(&realm).expect(&realm);
             program.validate().expect(&realm);

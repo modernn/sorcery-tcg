@@ -67,8 +67,8 @@ type EffectProgramUnitCohort = Readonly<{
   controller?: 'any' | 'allied' | 'enemy';
   excludeSource?: boolean;
   relation?: EffectProgramRelation | null;
-  subtype?: string;
-  orSubtype?: string;
+  subtype?: string | null;
+  orSubtype?: string | null;
 }>;
 type EffectProgramSiteQuery = Readonly<{
   area: 'realm' | 'near-controller-avatar' | 'near-source';
