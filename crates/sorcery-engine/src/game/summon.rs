@@ -1188,7 +1188,7 @@ impl Game {
         &mut self,
         instance_id: &IdentityHash,
         seat: Seat,
-        attempted_amount: u8,
+        attempted: u16,
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
@@ -1198,7 +1198,6 @@ impl Game {
             .iter_mut()
             .find(|unit| unit.card.instance_id == *instance_id && unit.controller == seat)
             .ok_or(GameError::IllegalAction)?;
-        let attempted = u16::from(attempted_amount);
         let amount = unit.damage.min(attempted);
         if amount > 0 {
             unit.damage -= amount;

@@ -1,6 +1,7 @@
 //! Operation bodies of composed abilities, one file per family.
 
 mod damage_grid;
+mod heal_units;
 mod projectile;
 mod strike;
 

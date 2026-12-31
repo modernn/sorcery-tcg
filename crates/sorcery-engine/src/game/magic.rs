@@ -662,7 +662,7 @@ impl Game {
                 self.apply_heal_target_minion(
                     instance_id,
                     *target_seat,
-                    amount,
+                    u16::from(amount),
                     card_instance_id,
                     outcomes,
                 )?;
