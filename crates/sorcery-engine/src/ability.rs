@@ -2148,6 +2148,11 @@ pub enum StaticEffect {
         /// The minions affected: one subtype across the whole realm, whoever controls them.
         recipients: UnitCohort,
     },
+    /// The site or Rubble the source is on or under is a water site in addition to what it was.
+    Flood {
+        /// Always the source's own site, written `"source"`.
+        site: SourceWord,
+    },
     /// The source may not do this.
     Cannot {
         /// What is forbidden.
@@ -2179,7 +2184,7 @@ impl TryFrom<String> for SourceWord {
         if word == "source" {
             Ok(Self)
         } else {
-            Err("bodyOfWater must be \"source\"".to_owned())
+            Err("must be the word \"source\"".to_owned())
         }
     }
 }
@@ -2304,7 +2309,7 @@ impl StaticProgram {
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
-            StaticEffect::Cannot { .. } => false,
+            StaticEffect::Flood { .. } | StaticEffect::Cannot { .. } => false,
         })
     }
 
@@ -2321,6 +2326,14 @@ impl StaticProgram {
     #[must_use]
     pub fn gains_control(&self) -> bool {
         self.controlled_subtype().is_some()
+    }
+
+    /// Whether the source floods the site it is at.
+    #[must_use]
+    pub fn floods_own_site(&self) -> bool {
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect, StaticEffect::Flood { .. }))
     }
 
     /// Whether any amount counts the source's body of water.
@@ -2419,6 +2432,14 @@ impl StaticProgram {
                         .any(|earlier| matches!(earlier, StaticEffect::GainControl { .. }))
                     {
                         return Err("effects can gain control once".to_owned());
+                    }
+                }
+                StaticEffect::Flood { .. } => {
+                    // It is read while the terrain is worked out, which other effects ask about.
+                    if self.effects.len() > 1 || self.condition.is_some() {
+                        return Err(format!(
+                            "{path} must be the only effect, without a condition"
+                        ));
                     }
                 }
                 StaticEffect::Cannot { .. } => {}

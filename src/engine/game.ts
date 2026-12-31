@@ -126,6 +126,9 @@ type StaticEffect = Readonly<{
   act: 'strike-back';
   op: 'cannot';
   recipients: 'self';
+}> | Readonly<{
+  op: 'flood';
+  site: 'source';
 }>;
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward';
@@ -2575,7 +2578,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     }
     const value = effect as Record<string, unknown>;
     if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
-      && value.op !== 'cannot') {
+      && value.op !== 'cannot' && value.op !== 'flood') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
@@ -2649,6 +2652,14 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       if ((candidate.effects as readonly unknown[]).slice(0, index).some((earlier) =>
         isRecord(earlier) && earlier.op === 'gain-control')) {
         throw new RangeError(`${path}.effects can gain control once`);
+      }
+      return;
+    }
+    if (value.op === 'flood') {
+      onlyKeys(value, ['op', 'site'], effectPath);
+      if (value.site !== 'source') throw new RangeError(`${effectPath}.site must be source`);
+      if ((candidate.effects as readonly unknown[]).length > 1 || candidate.condition != null) {
+        throw new RangeError(`${effectPath} must be the only effect, without a condition`);
       }
       return;
     }
@@ -4059,6 +4070,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.occupiesSquareArea !== undefined && card.staticProgram.effects.some((effect) =>
       effect.op === 'mod-power' && effect.per != null && 'bodyOfWater' in effect.per)) {
       throw new RangeError(`${path}.staticProgram a body of water needs a source that occupies one site`);
+    }
+    if (card.staticProgram.effects.some((effect) => effect.op === 'flood')
+      && (card.occupiesSquareArea !== undefined || card.burrowing === true || card.waterbound === true
+        || card.landbound === true || card.disabledUnlessAdjacentAlliedSpellcaster === true)) {
+      throw new RangeError(`${path}.staticProgram a flood needs a source that occupies one site, `
+        + 'cannot burrow, and does not depend on where it is');
     }
     if (card.otherNearbyAlliesPowerBonus !== undefined
       || card.otherControlledMortalsPowerBonus !== undefined) {
