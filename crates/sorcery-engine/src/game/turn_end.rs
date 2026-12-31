@@ -215,6 +215,14 @@ impl Game {
         self.finish_end_turn_cleanup(seat, outcomes)
     }
 
+    /// Whether an authored end-of-turn batch is resolving.
+    pub(super) fn turn_programs_resolving(&self) -> bool {
+        self.position
+            .end_turn_programs
+            .as_ref()
+            .is_some_and(|programs| programs.batched)
+    }
+
     /// Settles between the steps of an authored end-of-turn batch, nested Genesis included.
     ///
     /// Outside such a batch, and inside a death chain that settles for itself, this does nothing.
@@ -222,12 +230,7 @@ impl Game {
         &mut self,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<bool, GameError> {
-        let resolving = self
-            .position
-            .end_turn_programs
-            .as_ref()
-            .is_some_and(|programs| programs.batched);
-        Ok(resolving
+        Ok(self.turn_programs_resolving()
             && self.position.pending_deathrites.is_none()
             && self.settle_turn_trigger_consequences(outcomes)?)
     }

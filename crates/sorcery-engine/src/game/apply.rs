@@ -446,11 +446,13 @@ impl Game {
         }
         let settlement_start = outcomes.len();
         // Entry equipment is part of arriving, so nothing settles while its place is being chosen.
-        let still_arriving = self
-            .position
-            .pending_ability_choice
-            .as_ref()
-            .is_some_and(|pending| pending.frame.entry == AbilityEntry::Entry);
+        // Only a turn batch settles in full once the equipment is there.
+        let still_arriving = self.turn_programs_resolving()
+            && self
+                .position
+                .pending_ability_choice
+                .as_ref()
+                .is_some_and(|pending| pending.frame.entry == AbilityEntry::Entry);
         if !still_arriving {
             self.settle_region_occupancy(outcomes)?;
             self.settle_nearby_enemy_stealth(outcomes)?;

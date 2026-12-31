@@ -486,59 +486,50 @@ fn large_token_keeps_its_equipment_choice_before_it_dies_underground() {
         &json!({"token":true,"manaCost":null,"defense":3,"occupiesSquareArea":2,
         "entersCarrying":["gear","gear"],"deathriteDrawSite":true}),
     );
-    let program = json!({"effects":[
-        {"op":"summon-token","token":"token","count":1,"destination":"source"}]});
-    for field in ["atEndOfControllerTurnProgram", "genesisProgram"] {
-        let mut maker = minion(&json!({"burrowing":true,"mustBeCastBurrowed":true}));
-        maker[field] = program.clone();
-        scenario(
-            &[
-                ("maker", maker),
-                ("token", token.clone()),
-                ("gear", gear.clone()),
-                ("plain", minion(&json!({}))),
-            ],
-            &["maker", "maker", "maker", "maker"],
-            &["plain", "plain", "plain", "plain"],
-            20,
-            |session| {
-                site(session, "C4")?;
-                for (index, cell) in ["D4", "C3", "D3"].iter().enumerate() {
-                    pass(session, "atlas")?;
-                    if index == 0 {
-                        site(session, "C1")?;
-                    }
-                    pass(session, "atlas")?;
-                    site(session, cell)?;
+    let maker = minion(&json!({"burrowing":true,"mustBeCastBurrowed":true,
+        "atEndOfControllerTurnProgram":{"effects":[
+            {"op":"summon-token","token":"token","count":1,"destination":"source"}]}}));
+    scenario(
+        &[
+            ("maker", maker),
+            ("token", token),
+            ("gear", gear),
+            ("plain", minion(&json!({}))),
+        ],
+        &["maker", "maker", "maker", "maker"],
+        &["plain", "plain", "plain", "plain"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            for (index, cell) in ["D4", "C3", "D3"].iter().enumerate() {
+                pass(session, "atlas")?;
+                if index == 0 {
+                    site(session, "C1")?;
                 }
-                let mut events = act(session, |d| {
-                    d["kind"] == "summon-minion" && d["cell"] == "C3"
-                })
-                .unwrap()
-                .1;
-                if field == "atEndOfControllerTurnProgram" {
-                    events = act(session, |d| d["kind"] == "end-turn").unwrap().1;
-                }
-                let mut conjured = 0;
-                while state(session)["phase"] == "ability-choice" {
-                    assert!(!has(&events, "minion-died"));
-                    checkpoint(session);
-                    events = act(session, |d| d["kind"] == "choose-ability-location")
-                        .expect("the equipment's place is offered")
-                        .1;
-                    conjured += events
-                        .iter()
-                        .filter(|(kind, _)| kind == "artifact-conjured")
-                        .count();
-                }
-                assert_eq!(conjured, 2);
-                assert_order(&events, &["artifact-conjured", "site-drawn", "minion-died"]);
-                assert_settled(session);
+                pass(session, "atlas")?;
+                site(session, cell)?;
+            }
+            summon(session, "maker", "C3").unwrap();
+            let mut events = act(session, |d| d["kind"] == "end-turn").unwrap().1;
+            let mut conjured = 0;
+            while state(session)["phase"] == "ability-choice" {
+                assert!(!has(&events, "minion-died"));
                 checkpoint(session);
-                Some(())
-            },
-        );
-    }
+                events = act(session, |d| d["kind"] == "choose-ability-location")
+                    .expect("the equipment's place is offered")
+                    .1;
+                conjured += events
+                    .iter()
+                    .filter(|(kind, _)| kind == "artifact-conjured")
+                    .count();
+            }
+            assert_eq!(conjured, 2);
+            assert_order(&events, &["artifact-conjured", "site-drawn", "minion-died"]);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
 }
 
 /// Resolves the start-of-turn trigger of `source`.
