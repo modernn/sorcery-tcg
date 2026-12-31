@@ -7,18 +7,20 @@ use super::{
     UnitKind, UnitQuery, UnitTarget, Value, json, seat_index,
 };
 use crate::ability::{
-    ArtifactTokenPlacement, ChosenSite, ControllerRelation, EffectDuration, SiteDestinationArea,
-    SiteDestinationQuery, TokenDestination,
+    ArtifactTokenPlacement, ChosenSite, ControllerRelation, EffectDuration, PullRoute,
+    SiteDestinationArea, SiteDestinationQuery, TokenDestination,
 };
 
 mod ops;
 #[cfg(test)]
 mod other_than_caster_tests;
 #[cfg(test)]
+mod pull_tests;
+#[cfg(test)]
 mod tests;
 
 pub(super) use ops::ShotDirection;
-use ops::{ProjectileFlight, ProjectileStep};
+use ops::{ProjectileFlight, ProjectileStep, PullPlan};
 
 /// The operation's own name in card data.
 fn effect_name(effect: &Effect) -> String {
@@ -231,6 +233,8 @@ pub(super) struct EffectFrame {
     flight: Option<ProjectileFlight>,
     /// Where the last projectile hit, for a grid that spreads from there.
     impact: Option<Location>,
+    /// The pull whose landing squares are being chosen.
+    pull: Option<PullPlan>,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
     /// Thresholds of the cards banished to pay for the ability, in canonical element order.
@@ -474,6 +478,7 @@ impl Game {
             shot: None,
             flight: None,
             impact: None,
+            pull: None,
             magic,
             pending_settlement: None,
             banished_thresholds: None,
@@ -1450,6 +1455,20 @@ impl Game {
                         );
                     }
                 }
+                Effect::Pull {
+                    recipients,
+                    toward,
+                    through: PullRoute::Region,
+                } => {
+                    if self.op_pull(&mut frame, recipients, toward, outcomes)? {
+                        frame.cursor -= 1;
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::PullLanding,
+                            outcomes,
+                        );
+                    }
+                }
                 Effect::DamageGrid {
                     anchor,
                     ref squares,
@@ -2173,6 +2192,9 @@ impl Game {
         }
         if let Some(impact) = frame.impact {
             value["impact"] = json!(impact);
+        }
+        if let Some(pull) = &frame.pull {
+            value["pull"] = pull.value();
         }
         if !frame.bound_sets.is_empty() {
             value["boundUnitSets"] = json!(frame.bound_sets.iter().map(|(id, references)| json!({
