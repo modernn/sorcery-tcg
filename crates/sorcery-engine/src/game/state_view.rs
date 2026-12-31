@@ -99,13 +99,14 @@ impl Game {
                     TurnBoundary::Start => "startTurnPrograms",
                     TurnBoundary::End => "endTurnPrograms",
                 };
-                object.insert(
-                    key.to_owned(),
-                    json!({
-                        "batched": programs.batched,
-                        "sources": programs.sources.iter().map(RealmReference::value).collect::<Vec<_>>(),
-                    }),
-                );
+                let mut value = json!({
+                    "batched": programs.batched,
+                    "sources": programs.sources.iter().map(RealmReference::value).collect::<Vec<_>>(),
+                });
+                if programs.fixed_slots {
+                    value["fixedSlots"] = json!(true);
+                }
+                object.insert(key.to_owned(), value);
             }
             if let Some(pending) = &self.position.pending_trigger_order {
                 object.insert(
@@ -429,18 +430,11 @@ impl Game {
                 "shooter": continuation.shooter,
                 "target": continuation.target,
             }),
-            ResolutionContinuation::EndTurn(continuation) => {
-                let mut value = json!({
-                    "kind": "end-turn",
-                    "remainingInstanceIds": continuation.remaining_instance_ids,
-                    "seat": continuation.seat,
-                });
-                if !continuation.remaining_here_damage_ids.is_empty() {
-                    value["remainingHereDamageInstanceIds"] =
-                        json!(continuation.remaining_here_damage_ids);
-                }
-                value
-            }
+            ResolutionContinuation::EndTurn(continuation) => json!({
+                "kind": "end-turn",
+                "remainingInstanceIds": continuation.remaining_instance_ids,
+                "seat": continuation.seat,
+            }),
             ResolutionContinuation::EndTurnProgramsComplete { seat } => json!({
                 "kind": "end-turn-programs-complete",
                 "seat": seat,
