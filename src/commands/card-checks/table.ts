@@ -9,7 +9,7 @@ export type Observation = Readonly<Record<string, JsonValue>>;
 
 const FREE = { air: 0, earth: 0, fire: 0, water: 0 };
 const PLAIN_AVATAR = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
-const PADDING = { attack: 1, cardType: 'minion', defense: 1, manaCost: 0, thresholds: FREE };
+const PADDING = { attack: 1, cardType: 'minion', defense: 1, elements: [], manaCost: 0, thresholds: FREE };
 /** Rubble is made as a game makes it: a site is played there and destroyed. */
 const BREAKER = { cardType: 'magic', destroyTargetSite: true, manaCost: 0, thresholds: FREE };
 const MAX_SETUP_TURNS = 40;
@@ -57,9 +57,10 @@ export function scenarioManifest(
   seed = 1,
 ): Json {
   const cards: Record<string, JsonValue> = { padding: PADDING, ...tokens };
-  // An invented site that lists no subtypes has none. The engine would take that as unknown.
+  // An invented site that lists no subtypes has none, nor an invented minion elements. The engine would take that as unknown.
+  const unlisted: Readonly<Record<string, Json>> = { minion: { elements: [] }, site: { subtypes: [] } };
   for (const [name, definition] of Object.entries(scenario.cards)) {
-    cards[name] = definition.cardType === 'site' ? { subtypes: [], ...definition as Json } : definition as Json;
+    cards[name] = { ...unlisted[String(definition.cardType)], ...definition as Json };
   }
   // A card that is nowhere on the board is in no deck, and the engine takes no unused cards.
   const absent = ![...scenario.realm.map(({ name }) => name), ...scenario.hand, ...Object.values(scenario.avatars)].includes(scenario.subject);
@@ -395,7 +396,7 @@ export class Table {
       const { amount, kind } = record(item);
       return kind === 'movement' || kind === 'power' ? `${kind} ${String(amount)}` : String(kind);
     }).sort();
-    const known = new Set(['card', 'cardId', 'cell', 'cells', 'controller', 'damage', 'deathDoorTurn', 'instanceId', 'lastActivatedTurn', 'lastInteractedTurn',
+    const known = new Set(['card', 'cardId', 'cell', 'cells', 'controller', 'damage', 'deathDoorTurn', 'floods', 'instanceId', 'lastActivatedTurn', 'lastInteractedTurn',
       'life', 'location', 'owner', 'realmEntry', 'region', 'skipsNextUntap', 'source', 'stealthed', 'summoningSickness', 'tapped', 'temporaryModifiers', 'turnCounters', 'visitedCells', 'warded']);
     const named = (value: JsonValue): JsonValue => {
       if (typeof value === 'string') return this.names.get(value) ?? value;
@@ -408,6 +409,7 @@ export class Table {
     return {
       ...Object.fromEntries(Object.entries(row).filter(([key]) => !known.has(key)).map(([key, value]) => [key, named(value)])),
       ...(granted.length > 0 ? { granted } : {}),
+      ...(list(row.floods).length > 0 ? { flooded: true } : {}),
       ...(row.skipsNextUntap === true ? { 'skips-next-untap': true } : {}),
     };
   }

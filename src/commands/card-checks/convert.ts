@@ -205,6 +205,14 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
       recipients: { query: { area: { realm: {} }, ...(kind ? { kind } : {}), ...(controller ? { controller } : {}) } },
     }];
   }
+  if (effect.control === 'may') {
+    only(effect, 'may', 'control', 'effects');
+    const inner = Array.isArray(effect.effects) && effect.effects.length > 0 ? effect.effects : no('may: nothing to do');
+    const ops = inner.flatMap((next) => operations(next, targeted, before, magic));
+    // What follows can't count on something that may not have happened.
+    delete before.it;
+    return [{ op: 'may', then: ops.length }, ...ops];
+  }
   if (effect.control !== undefined) return no(`"${label(effect)}"`);
   const { it } = before;
   delete before.it;
@@ -235,12 +243,19 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     case 'skipUntap':
       if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
       return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
+    case 'strike':
+      if (magic || targeted !== 'unit' || !is({ op: 'strike', what: [{ term: 'target' }] }, effect)) no('strike: whom');
+      return [{ op: 'strike', striker: 'source', recipients: 'target' }];
+    case 'teleport':
+      if (magic || targeted !== 'unit' || !is({ op: 'teleport', to: [{ term: 'here' }], recipients: [{ term: 'target' }] }, effect)) no('teleport: whom, or where');
+      return [{ op: 'teleport', recipients: 'target', destination: 'source' }];
     case 'submerge': {
       only(effect, 'submerge', 'op', 'recipients');
       if (is([{ term: 'target' }], effect.recipients)) {
         return targeted === 'unit' || targeted === 'minion-or-artifact' ? [{ op: 'submerge', recipients: 'target' }] : no('submerge: a target it never picks');
       }
-      const area = is([THINGS, { term: 'at', of: [{ term: 'target' }] }], effect.recipients) && targeted === 'location' ? 'location'
+      // What is already below stays there, so everything at a site and everything atop it are the same here.
+      const area = (targeted === 'location' || targeted === 'site') && is([THINGS, { term: 'at', of: [{ term: 'target' }] }], effect.recipients) ? 'location'
         : is([THINGS, { term: 'atop', of: [{ term: 'site' }, { term: 'water' }] }], effect.recipients) ? 'realm' : no('submerge: what');
       return [{ op: 'submerge', recipients: { query: { area, kind: 'minion-or-artifact' } } }];
     }
@@ -302,6 +317,12 @@ function selection(target: JsonValue): Json {
   if (wanted.length === 2 && wanted.some((term) => is({ term: 'site' }, term))) {
     const where = wanted.find((term) => !is({ term: 'site' }, term));
     if (is({ term: 'nearby' }, where) || is({ term: 'adjacent' }, where)) return { kind: 'site', relation: where!.term! };
+    if (is({ term: 'water' }, where)) return { kind: 'site', relation: 'anywhere', terrain: 'water' };
+  }
+  const weaker = { term: 'power', op: 'lt', n: { quantity: 'power' } };
+  if (wanted.some((term) => is(weaker, term))) {
+    const rest = selection([wanted.filter((term) => !is(weaker, term))]);
+    return rest.unitKind === 'minion' ? { ...rest, power: 'less-than-source' } : no('target: whose power');
   }
   const { controller, kind, other, pick, place } = units(wanted, 'target');
   if (controller || other || pick !== undefined) no('target: whose unit it is');

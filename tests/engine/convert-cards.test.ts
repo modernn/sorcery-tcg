@@ -209,6 +209,31 @@ const good: readonly (readonly [Row, Json])[] = [
     thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, ward: true,
     staticProgram: { effects: [{ op: 'cannot', act: 'strike-back', recipients: 'self' }] },
   }],
+  [row('press gang', 'minion', [{
+    ...when('startTurn', you), target: [[{ term: 'power', op: 'lt', n: { quantity: 'power' } }, { term: 'minion' }, { term: 'nearby' }]],
+    effects: [{ control: 'may', effects: [{ op: 'teleport', to: [{ term: 'here' }], recipients: [{ term: 'target' }] }] }, { op: 'draw' }],
+  }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, atStartOfControllerTurnProgram: {
+      effects: [{ op: 'may', then: 1 }, { op: 'teleport', recipients: 'target', destination: 'source' }, { op: 'draw-card' }],
+      selection: { kind: 'unit', power: 'less-than-source', relation: 'nearby', unitKind: 'minion' },
+    },
+  }],
+  [row('duel', 'minion', [{ ...when('genesis'), target: [[{ term: 'unit' }, { term: 'adjacent' }]], effects: [{ op: 'strike', what: [{ term: 'target' }] }] }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, genesisProgram: {
+      effects: [{ op: 'strike', striker: 'source', recipients: 'target' }], selection: { kind: 'unit', relation: 'adjacent' },
+    },
+  }],
+  [row('whirlpool', 'magic', [{
+    kind: 'spell', target: [[{ term: 'water' }, { term: 'site' }]],
+    effects: [{ op: 'submerge', recipients: [things, { term: 'at', of: [{ term: 'target' }] }] }, { op: 'draw' }],
+  }]), {
+    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+      effects: [{ op: 'submerge', recipients: { query: { area: 'location', kind: 'minion-or-artifact' } } }, { op: 'draw-card' }],
+      selection: { kind: 'site', relation: 'anywhere', terrain: 'water' },
+    },
+  }],
   [row('host', 'avatar', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [
       { op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] },
@@ -263,6 +288,10 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     { kind: 'spell', target: [[things]], effects: [damage(1, [{ term: 'target' }])] }]), /never picks/u],
   ['submerging where nothing was picked', row('x', 'magic', [
     { kind: 'spell', effects: [{ op: 'submerge', recipients: [things, { term: 'at', of: [{ term: 'target' }] }] }] }]), /submerge: what/u],
+  ['a strike by a spell, which has no power', row('x', 'magic', [
+    { kind: 'spell', target: [[{ term: 'minion' }]], effects: [{ op: 'strike', what: [{ term: 'target' }] }] }]), /strike: whom/u],
+  ['a unit with less power that may be an avatar', row('x', 'minion', [{
+    ...when('genesis'), target: [[{ term: 'unit' }, { term: 'power', op: 'lt', n: { quantity: 'power' } }]], effects: [damage(1, [{ term: 'target' }])] }]), /whose power/u],
   ['healing by a number', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'heal', n: 2, recipients: [{ term: 'self' }] }] }]), /how much/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
