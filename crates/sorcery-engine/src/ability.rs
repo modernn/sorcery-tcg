@@ -68,6 +68,14 @@ impl AbilityProgram {
                         ));
                     }
                 }
+                Effect::LoseLife { amount, .. } => match *amount {
+                    Quantity::Fixed(amount) => validate_amount(amount, &path, "amount")?,
+                    Quantity::Sites { .. } => {}
+                    // Units are counted from the source controller's side only.
+                    Quantity::Count { .. } => {
+                        return Err(format!("{path}.amount cannot count units for life loss"));
+                    }
+                },
                 Effect::Heal { amount, .. } => validate_amount(*amount, &path, "amount")?,
                 Effect::Mill { count, .. } => {
                     if *count == 0 || *count > 32 {
@@ -165,6 +173,12 @@ impl AbilityProgram {
                         )
                     {
                         return Err(format!("{path}.site destinations require summon-token"));
+                    }
+                    if let TokenDestination::ChooseSite(query) | TokenDestination::EachSite(query) =
+                        destination
+                        && query.area == SiteDestinationArea::NearSource
+                    {
+                        return Err(format!("{path}.destination cannot use near-source sites"));
                     }
                     if token.is_empty() || token.len() > 256 {
                         return Err(format!("{path}.token must be a card reference"));
@@ -358,6 +372,7 @@ impl AbilityProgram {
             | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
             Effect::Draw { .. }
             | Effect::Heal { .. }
+            | Effect::LoseLife { .. }
             | Effect::Mill { .. }
             | Effect::DrawCard
             | Effect::If { .. }
@@ -366,6 +381,24 @@ impl AbilityProgram {
             | Effect::ChooseUnit(_)
             | Effect::SummonToken { .. }
             | Effect::ConjureToken { .. } => false,
+        })
+    }
+
+    /// Whether any amount counts sites around the source. Only a source in the realm has
+    /// a footprint, so Magic admission must reject such a program.
+    #[must_use]
+    pub fn counts_sites_near_source(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Damage {
+                    amount: Quantity::Sites { sites },
+                    ..
+                } | Effect::LoseLife {
+                    amount: Quantity::Sites { sites },
+                    ..
+                } if sites.area == SiteDestinationArea::NearSource
+            )
         })
     }
 
@@ -610,12 +643,51 @@ pub struct UnitCohort {
 
 /// A player named relative to the source's controller, without targeting.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", try_from = "String")]
 pub enum PlayerRef {
     /// The source's controller.
     Controller,
     /// The source controller's opponent.
     Opponent,
+}
+
+// One spelling only: the derived form would also admit `{"controller": null}`.
+impl TryFrom<String> for PlayerRef {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        match name.as_str() {
+            "controller" => Ok(Self::Controller),
+            "opponent" => Ok(Self::Opponent),
+            _ => Err(format!("unknown player reference `{name}`")),
+        }
+    }
+}
+
+/// The players an untargeted effect applies to.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", try_from = "String")]
+pub enum PlayerSet {
+    /// The source's controller.
+    Controller,
+    /// The source controller's opponent.
+    Opponent,
+    /// Both players, North before South.
+    Each,
+}
+
+// One spelling only, as for `PlayerRef`.
+impl TryFrom<String> for PlayerSet {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        match name.as_str() {
+            "controller" => Ok(Self::Controller),
+            "opponent" => Ok(Self::Opponent),
+            "each" => Ok(Self::Each),
+            _ => Err(format!("unknown player set `{name}`")),
+        }
+    }
 }
 
 /// A printed subtype name carried inline so that selectors stay `Copy`.
@@ -786,6 +858,9 @@ pub enum SiteDestinationArea {
     Realm,
     /// Sites near the captured controller's Avatar, across regions.
     NearControllerAvatar,
+    /// Sites at or near any cell the source occupies, in the source's region. Only a
+    /// counted amount may use this; a token destination may not.
+    NearSource,
 }
 
 /// A non-targeting site predicate; both axes are required.
@@ -883,6 +958,14 @@ pub enum Effect {
         zone: DeckZone,
         /// The number of cards.
         count: u8,
+    },
+    /// Makes players lose life. This is not damage: nothing prevents or redirects it.
+    LoseLife {
+        /// The players losing life.
+        who: PlayerSet,
+        /// The life lost. A count of sites is read from each losing player's side, so
+        /// `allied` sites are the sites that player controls.
+        amount: Quantity,
     },
     /// Banishes a minion recipient cohort: each leaves the game without dying.
     Banish {
@@ -1081,6 +1164,32 @@ mod tests {
     }
 
     #[test]
+    fn life_loss_takes_a_fixed_or_site_counted_amount_for_a_player_set() {
+        let near = r#"{"effects":[{"op":"lose-life","who":"each","amount":{"sites":{"area":"near-source","controller":"allied"}}}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(near).expect("parse");
+        program.validate().expect("valid");
+        assert!(program.counts_sites_near_source());
+        let fixed = r#"{"effects":[{"op":"lose-life","who":"opponent","amount":2}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(fixed).expect("parse");
+        program.validate().expect("valid");
+        assert!(!program.counts_sites_near_source());
+        for invalid in [
+            r#"{"effects":[{"op":"lose-life","who":"each","amount":0}]}"#,
+            r#"{"effects":[{"op":"lose-life","who":"each","amount":{"count":{"area":{"realm":{"region":null}},"kind":"minion"}}}]}"#,
+            r#"{"effects":[{"op":"summon-token","token":"t","count":1,"destination":{"each-site":{"area":"near-source","controller":"allied"}}}]}"#,
+        ] {
+            let program = serde_json::from_str::<AbilityProgram>(invalid).expect(invalid);
+            assert!(program.validate().is_err(), "{invalid}");
+        }
+        for malformed in [
+            r#"{"effects":[{"op":"lose-life","who":"target","amount":1}]}"#,
+            r#"{"effects":[{"op":"lose-life","who":{"each":null},"amount":1}]}"#,
+        ] {
+            assert!(serde_json::from_str::<AbilityProgram>(malformed).is_err());
+        }
+    }
+
+    #[test]
     fn heal_and_mill_parse_and_bound_their_operands() {
         let program = serde_json::from_str::<AbilityProgram>(
             r#"{"effects":[{"op":"heal","who":"controller","amount":3},{"op":"mill","who":"opponent","zone":"spellbook","count":2}]}"#,
@@ -1099,6 +1208,9 @@ mod tests {
             r#"{"effects":[{"op":"heal","who":"each","amount":1}]}"#,
             r#"{"effects":[{"op":"heal","who":"controller","amount":1,"cap":false}]}"#,
             r#"{"effects":[{"op":"mill","who":"controller","zone":"hand","count":1}]}"#,
+            r#"{"effects":[{"op":"heal","who":{"controller":null},"amount":1}]}"#,
+            r#"{"effects":[{"op":"mill","who":"opponent","zone":{"atlas":null},"count":1}]}"#,
+            r#"{"effects":[{"op":"draw","zone":{"spellbook":null},"count":1}]}"#,
         ] {
             assert!(serde_json::from_str::<AbilityProgram>(malformed).is_err());
         }
