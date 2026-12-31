@@ -280,6 +280,8 @@ pub struct ArtifactFacts {
     pub bearer_spellcaster_elements: Option<ElementSet>,
     pub bearer_unit_strike: Option<BearerUnitStrike>,
     pub cannot_be_carried: bool,
+    /// How it enters when it is cast, instead of the usual surface or bearer.
+    pub cast_entry: Option<CastEntry>,
     pub elements: Option<ElementSet>,
     pub effect: ArtifactEffect,
     /// Printed cost; absence is only admitted for generated tokens.
@@ -1084,6 +1086,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
     "bearerUnitStrike",
     "cannotBeCarried",
     "cardType",
+    "castEntry",
     "elements",
     "grantsBearerLethal",
     "grantsBearerPower",
@@ -1708,6 +1711,56 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
     clippy::too_many_lines,
     reason = "the effect list intentionally mirrors the fail-closed Artifact contract"
 )]
+/// Where an Artifact enters when it is cast: loose underwater at a water site its caster
+/// controls, which the opponent picks. Every word is fixed because nothing else is settled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CastEntry {
+    region: CastEntryRegion,
+    site: CastEntrySite,
+    chosen_by: CastEntryChooser,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum CastEntryRegion {
+    Underwater,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum CastEntrySite {
+    ControlledWater,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum CastEntryChooser {
+    Opponent,
+}
+
+fn parse_cast_entry(
+    object: &Map<String, Value>,
+    token: bool,
+    path: &str,
+) -> Result<Option<CastEntry>, FactError> {
+    let Some(value) = object.get("castEntry") else {
+        return Ok(None);
+    };
+    let error = |message: String| FactError::new(format!("{path}.castEntry"), message);
+    // Serde would read an enum word from {"underwater":null} too.
+    if token
+        || !value
+            .as_object()
+            .is_some_and(|entry| entry.values().all(Value::is_string))
+    {
+        return Err(error("must be words on a card that can be cast".to_owned()));
+    }
+    serde_json::from_value(value.clone())
+        .map(Some)
+        .map_err(|cause| error(cause.to_string()))
+}
+
 fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFacts, FactError> {
     reject_unknown(object, ARTIFACT_FIELDS, path)?;
     let token = true_only(object, "token", path)?;
@@ -1810,6 +1863,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
             ArtifactEffect::TapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPathFour,
         ),
     ];
+    let cast_entry = parse_cast_entry(object, token, path)?;
     let exclusive_count = exclusive.iter().filter(|effect| effect.is_some()).count();
     if exclusive_count > 1 {
         return Err(FactError::new(
@@ -1829,6 +1883,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
         && bearer_unit_strike.is_none()
         && bearer_power_bonus.is_none()
         && bearer_spellcaster_elements.is_none()
+        && cast_entry.is_none()
     {
         return Err(FactError::new(
             path,
@@ -1849,6 +1904,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
         bearer_spellcaster_elements,
         bearer_unit_strike,
         cannot_be_carried: true_only(object, "cannotBeCarried", path)?,
+        cast_entry,
         elements,
         effect,
         mana_cost: match object.get("manaCost") {
