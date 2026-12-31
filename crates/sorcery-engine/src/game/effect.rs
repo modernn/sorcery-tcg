@@ -7,7 +7,7 @@ use super::{
     UnitKind, UnitQuery, UnitTarget, Value, json, seat_index,
 };
 use crate::ability::{
-    ArtifactTokenPlacement, ControllerRelation, EffectDuration, SiteDestinationArea,
+    ArtifactTokenPlacement, ChosenSite, ControllerRelation, EffectDuration, SiteDestinationArea,
     SiteDestinationQuery, TokenDestination,
 };
 
@@ -173,7 +173,7 @@ pub(super) struct ResolvedTokenLocation {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum SiteDestinationReference {
+pub(super) enum SiteDestinationReference {
     Card(RealmReference),
     Rubble {
         cell: Cell,
@@ -182,7 +182,14 @@ enum SiteDestinationReference {
 }
 
 impl SiteDestinationReference {
-    fn value(&self) -> Value {
+    pub(super) fn instance_id(&self) -> &IdentityHash {
+        match self {
+            Self::Card(reference) => reference.instance_id(),
+            Self::Rubble { instance_id, .. } => instance_id,
+        }
+    }
+
+    pub(super) fn value(&self) -> Value {
         match self {
             Self::Card(reference) => json!({"kind": "card", "reference": reference.value()}),
             Self::Rubble { cell, instance_id } => {
@@ -212,6 +219,8 @@ pub(super) struct EffectFrame {
     chosen: Option<RealmReference>,
     bound_sets: Vec<(u8, Vec<RealmReference>)>,
     pub(super) chosen_location: Option<Location>,
+    /// Chosen by `choose-site`; that exact site or Rubble, wherever it is now.
+    pub(super) chosen_site: Option<SiteDestinationReference>,
     pub(super) token_location: Option<ResolvedTokenLocation>,
     site_tokens: Option<SiteTokenPlacement>,
     location: Option<LocationBinding>,
@@ -442,6 +451,7 @@ impl Game {
             source,
             chosen: None,
             chosen_location: None,
+            chosen_site: None,
             token_location: None,
             site_tokens: None,
             target: target
@@ -575,6 +585,16 @@ impl Game {
                     Vec::new()
                 })
             }
+            UnitSet::Source => Ok(frame
+                .source
+                .realm
+                .as_ref()
+                .and_then(|reference| {
+                    self.referenced_unit(reference)
+                        .map(|(kind, seat)| (reference.instance_id.clone(), kind, seat))
+                })
+                .into_iter()
+                .collect()),
             UnitSet::Bearer => Ok(frame
                 .source
                 .realm
@@ -615,11 +635,23 @@ impl Game {
                 let anchor = matches!(cohort.area, super::ability::UnitArea::Source)
                     .then(|| self.effect_anchor(&frame.source))
                     .transpose()?;
+                let chosen_site_cell;
                 let (region, cells) = match cohort.area {
                     super::ability::UnitArea::Realm { region } => (region, None),
                     super::ability::UnitArea::Source => {
                         let (region, cells) = anchor.as_ref().ok_or(GameError::IllegalAction)?;
                         (Some(*region), Some(cells.as_slice()))
+                    }
+                    super::ability::UnitArea::ChosenSite => {
+                        let Some(cell) = frame
+                            .chosen_site
+                            .as_ref()
+                            .and_then(|site| self.site_destination_cell(site))
+                        else {
+                            return Ok(Vec::new());
+                        };
+                        chosen_site_cell = [cell];
+                        (None, Some(chosen_site_cell.as_slice()))
                     }
                     super::ability::UnitArea::Location => {
                         let binding = frame.location.as_ref().ok_or(GameError::IllegalAction)?;
@@ -1158,6 +1190,22 @@ impl Game {
                         outcomes,
                     );
                 }
+                Effect::ChooseSite { area } => {
+                    return self.begin_ability_location_choice(
+                        frame,
+                        super::choices::AbilityChoiceSpec::Site(area),
+                        outcomes,
+                    );
+                }
+                Effect::FloodSite {
+                    site: ChosenSite::Chosen,
+                    duration,
+                } => {
+                    let source = frame.source.realm.clone().ok_or(GameError::IllegalAction)?;
+                    if self.flood_site(frame.chosen_site.as_ref(), &source, duration, outcomes) {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
                 Effect::ChooseUnit(spec) => {
                     return self.begin_ability_unit_choice(frame, spec, outcomes);
                 }
@@ -1263,6 +1311,18 @@ impl Game {
                     }
                     ProjectileStep::Landed(_) => {}
                 },
+                Effect::Strike {
+                    striker,
+                    recipients,
+                } => {
+                    if self.op_strike(&mut frame, striker, recipients, outcomes)? {
+                        // A damage-order choice or deaths may be open; the program follows them.
+                        return self.continue_resolution(
+                            ResolutionContinuation::Effect(Box::new(frame)),
+                            outcomes,
+                        );
+                    }
+                }
                 Effect::DamageGrid {
                     anchor,
                     ref squares,
@@ -1434,10 +1494,16 @@ impl Game {
                     return Ok(());
                 }
                 Effect::If { condition, then } => {
-                    let crate::ability::Condition::Exists { query, at_least } = condition;
-                    if self.effect_recipients(&frame, UnitSet::Query(query))?.len()
-                        < usize::from(at_least)
-                    {
+                    let met = match condition {
+                        crate::ability::Condition::Exists { query, at_least } => {
+                            self.effect_recipients(&frame, UnitSet::Query(query))?.len()
+                                >= usize::from(at_least)
+                        }
+                        crate::ability::Condition::TargetDeclared(declared) => {
+                            frame.target.is_some() == declared
+                        }
+                    };
+                    if !met {
                         frame.cursor += usize::from(then);
                     }
                 }
@@ -1786,7 +1852,7 @@ impl Game {
                 })
             })
             .transpose()?;
-        if target.is_none() {
+        if target.is_none() && !ability.asks_whether_declared() {
             frame.cursor = ability.effects.len();
         }
         frame.declaration_pending = false;
@@ -1834,7 +1900,7 @@ impl Game {
             .collect()
     }
 
-    fn capture_site_destination(
+    pub(super) fn capture_site_destination(
         &self,
         cell: Cell,
     ) -> Result<Option<SiteDestinationReference>, GameError> {
@@ -1854,7 +1920,10 @@ impl Game {
         }
     }
 
-    fn site_destination_cell(&self, reference: &SiteDestinationReference) -> Option<Cell> {
+    pub(super) fn site_destination_cell(
+        &self,
+        reference: &SiteDestinationReference,
+    ) -> Option<Cell> {
         match reference {
             SiteDestinationReference::Card(reference) => Cell::ALL.into_iter().find(|cell| {
                 self.position.rubble[cell.index()].is_none()
@@ -1946,6 +2015,9 @@ impl Game {
         });
         if let Some(thresholds) = frame.banished_thresholds {
             value["banishedThresholds"] = json!(thresholds);
+        }
+        if let Some(site) = &frame.chosen_site {
+            value["chosenSite"] = site.value();
         }
         if let Some(plan) = &frame.site_tokens {
             value["siteTokens"] = json!({"sites": plan.sites.iter().map(SiteDestinationReference::value).collect::<Vec<_>>(),

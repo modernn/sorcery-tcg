@@ -48,6 +48,7 @@ mod effect_strikes;
 mod elemental_spellcaster_tests;
 #[cfg(test)]
 mod entry_equipment_tests;
+mod floods;
 mod legal_actions;
 mod magic;
 mod magic_choices;
@@ -158,6 +159,7 @@ pub struct Position {
     prng: PrngState,
     rubble: [Option<IdentityHash>; 20],
     site_entry_uses: Vec<RealmReference>,
+    site_floods: Vec<floods::SiteFlood>,
     sites: [Option<SitePosition>; 20],
     state_version: u64,
     temporary_controls: Vec<TemporaryControl>,
@@ -2118,6 +2120,7 @@ impl Game {
                 prng,
                 rubble: std::array::from_fn(|_| None),
                 site_entry_uses: Vec::new(),
+                site_floods: Vec::new(),
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,
                 temporary_controls: Vec::new(),
@@ -2836,7 +2839,7 @@ fn may_give_stealth<'a>(
                 ..
             })
         ),
-        UnitSet::Bearer => true,
+        UnitSet::Bearer | UnitSet::Source => true,
     }
     };
     program
@@ -2924,7 +2927,9 @@ fn referenced_manifest_cards<'a>(
         if finished {
             visiting.remove(card_id);
             let destroys = |effect: &crate::ability::Effect| match effect {
-                crate::ability::Effect::Destroy { .. } => true,
+                crate::ability::Effect::Destroy { .. } | crate::ability::Effect::Strike { .. } => {
+                    true
+                }
                 crate::ability::Effect::SummonToken { token, .. } => {
                     genesis_destroys.contains(token.as_str())
                 }

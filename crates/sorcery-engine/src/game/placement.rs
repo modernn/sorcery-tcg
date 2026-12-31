@@ -607,8 +607,8 @@ impl Game {
             .is_some_and(|site| {
                 site.controller == seat
                     && matches!(
-                        self.site_water_overlay(cell),
-                        SiteWaterOverlay::Flooded | SiteWaterOverlay::Drought
+                        self.newest_terrain_aura(cell),
+                        Some(SiteWaterOverlay::Flooded | SiteWaterOverlay::Drought)
                     )
             })
     }

@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { canonicalJson } from '../../src/authority/canonical-json.ts';
+import { RustSessionClient } from '../../src/engine/rust-engine.ts';
+import {
+  createGameManifest,
+  type GameCardDefinition,
+  type GameManifestInput,
+} from '../../src/engine/game.ts';
+
+const choice = { area: 'near-source-body-of-water', op: 'choose-site' };
+const flood = { duration: 'until-used-again', op: 'flood-site', site: 'chosen' };
+const bind = {
+  id: 1,
+  op: 'bind-unit-set',
+  query: { area: 'chosen-site', kind: 'minion', withoutKeyword: 'submerge' },
+};
+const ability = (effects: readonly object[]): object => ({
+  activatedProgram: { limit: 'once-per-turn', program: { effects } },
+});
+
+function input(avatar: object, spell: object = {}): GameManifestInput {
+  const deck = {
+    atlas: ['site', 'site', 'site'],
+    avatar: 'avatar',
+    spellbook: ['spell', 'spell', 'spell'],
+  };
+  return {
+    authority: {
+      contentHash: 'sha256:1111111111111111111111111111111111111111111111111111111111111111',
+      mode: 'synthetic',
+      revisionId: 'synthetic-flood-site-program-test',
+    },
+    cards: {
+      avatar: {
+        attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20, ...avatar,
+      } as GameCardDefinition,
+      site: { cardType: 'site', elements: ['water'] },
+      spell: {
+        attack: 1,
+        cardType: 'minion',
+        defense: 1,
+        manaCost: 1,
+        thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
+        ...spell,
+      } as GameCardDefinition,
+    },
+    decks: { north: deck, south: deck },
+    firstSeat: 'north',
+    seed: 1,
+  };
+}
+
+test('an avatar that chooses and floods a site loads in Rust', async () => {
+  const effects = [choice, flood, bind, { op: 'tap', recipients: { bound: 1 } }];
+  const manifest = createGameManifest(input(ability(effects)));
+  const client = await RustSessionClient.start();
+  try {
+    await client.newSession(canonicalJson(manifest));
+    assert.ok((await client.legalActions('north')).length > 0);
+    assert.equal(await client.verifyReplay(), true);
+  } finally {
+    await client.close();
+  }
+});
+
+test('site choices and floods are refused as strictly as in Rust', () => {
+  const refused: readonly (readonly [readonly object[], RegExp])[] = [
+    [[flood], /requires an earlier choose-site/],
+    [[bind, choice], /requires an earlier choose-site/],
+    [[{ ...choice, area: 'realm' }], /area is unsupported/],
+    [[{ ...choice, extra: 1 }], /extra/],
+    [[choice, { ...flood, duration: 'forever' }], /duration is unsupported/],
+    [[choice, { ...flood, site: 'source' }], /site is unsupported/],
+    [[choice, { ...flood, extra: 1 }], /extra/],
+    [[choice, { ...bind, query: { ...bind.query, relation: 'nearby' } }], /cannot use a relation/],
+  ];
+  for (const [effects, message] of refused) {
+    assert.throws(
+      () => createGameManifest(input(ability(effects))), message, JSON.stringify(effects));
+  }
+  const program = { effects: [choice, { ...flood, duration: 'this-turn' }] };
+  for (const field of ['genesisProgram', 'atEndOfControllerTurnProgram', 'atStartOfControllerTurnProgram', 'deathriteProgram']) {
+    assert.throws(() => createGameManifest(input({}, { [field]: program })), /choose-site/, field);
+  }
+  assert.throws(() => createGameManifest(input({}, ability([choice, flood]))), /avatar source/);
+});

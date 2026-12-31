@@ -240,16 +240,26 @@ impl AbilityProgram {
                 }
                 Effect::DrawCard => {}
                 Effect::If { condition, then } => {
-                    let Condition::Exists { query, at_least } = *condition;
-                    if at_least == 0 {
-                        return Err(format!("{path}.condition.atLeast must be positive"));
+                    match *condition {
+                        Condition::Exists { query, at_least } => {
+                            if at_least == 0 {
+                                return Err(format!("{path}.condition.atLeast must be positive"));
+                            }
+                            self.validate_recipients(
+                                UnitSet::Query(query),
+                                previous_choice,
+                                &bound_sets,
+                                &format!("{path}.condition"),
+                            )?;
+                        }
+                        Condition::TargetDeclared(_) => {
+                            if !self.optional_selection {
+                                return Err(format!(
+                                    "{path}.condition target-declared requires optionalSelection"
+                                ));
+                            }
+                        }
                     }
-                    self.validate_recipients(
-                        UnitSet::Query(query),
-                        previous_choice,
-                        &bound_sets,
-                        &format!("{path}.condition"),
-                    )?;
                     let guarded = self
                         .effects
                         .get(index + 1..index + 1 + usize::from(*then))
@@ -262,6 +272,7 @@ impl AbilityProgram {
                             effect,
                             Effect::ChooseUnit(_)
                                 | Effect::ChooseLocation { .. }
+                                | Effect::ChooseSite { .. }
                                 | Effect::ChooseDirection {}
                                 | Effect::Projectile { .. }
                                 | Effect::DamageGrid { .. }
@@ -272,6 +283,29 @@ impl AbilityProgram {
                         return Err(format!(
                             "{path}.then cannot guard a choice, a binding or another condition"
                         ));
+                    }
+                }
+                Effect::Strike {
+                    striker,
+                    recipients,
+                } => {
+                    match striker {
+                        Striker::Source => {}
+                        Striker::Target => self.validate_recipients(
+                            UnitSet::Target,
+                            previous_choice,
+                            &bound_sets,
+                            &format!("{path}.striker"),
+                        )?,
+                        Striker::Chosen => self.validate_recipients(
+                            UnitSet::Chosen,
+                            previous_choice,
+                            &bound_sets,
+                            &format!("{path}.striker"),
+                        )?,
+                    }
+                    if *recipients != UnitSet::Source {
+                        self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     }
                 }
                 Effect::BindUnitSet { id, query } => {
@@ -380,6 +414,7 @@ impl AbilityProgram {
                         _ => {}
                     }
                 }
+                Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
                 Effect::ChooseLocation { relation } => {
                     validate_relation(*relation)?;
                     location_chosen = true;
@@ -431,7 +466,48 @@ impl AbilityProgram {
                 }
             }
         }
-        self.check_source_location_after(|effect| matches!(effect, Effect::Destroy { .. }))
+        self.check_chosen_site()?;
+        self.check_undeclared_target()?;
+        self.check_source_location_after(|effect| {
+            matches!(effect, Effect::Destroy { .. } | Effect::Strike { .. })
+        })
+    }
+
+    /// Whether the program goes on when its controller declares no target. Otherwise declining
+    /// skips all of it.
+    pub(crate) fn asks_whether_declared(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::If {
+                    condition: Condition::TargetDeclared(_),
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Refuses a step that uses the target where none may have been declared. A program that
+    /// asks reaches every step either way, so each use of the target must be guarded.
+    fn check_undeclared_target(&self) -> Result<(), String> {
+        if !self.asks_whether_declared() {
+            return Ok(());
+        }
+        let mut guarded_until = 0;
+        for (index, effect) in self.effects.iter().enumerate() {
+            if let Effect::If {
+                condition: Condition::TargetDeclared(true),
+                then,
+            } = effect
+            {
+                guarded_until = index + 1 + usize::from(*then);
+            } else if index >= guarded_until && effect.uses_target() {
+                return Err(format!(
+                    "effects[{index}] uses a target that may not have been declared"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Refuses a step that needs the source's location after one that `destroys`. Any destroy may
@@ -449,7 +525,7 @@ impl AbilityProgram {
             .position(Effect::needs_source_location)
         {
             Some(offset) => Err(format!(
-                "effects[{}] needs the source's location after a destroy",
+                "effects[{}] needs the source's location after a destroy or strike",
                 first + 1 + offset
             )),
             None => Ok(()),
@@ -478,6 +554,9 @@ impl AbilityProgram {
                 return Err(format!(
                     "{path}.recipients bound set {id} has no preceding binding"
                 ));
+            }
+            UnitSet::Source => {
+                return Err(format!("{path}.recipients source is only for a strike"));
             }
             UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => {}
             UnitSet::Query(cohort) => {
@@ -520,6 +599,81 @@ impl AbilityProgram {
         Ok(())
     }
 
+    /// Every unit query of one operation.
+    fn queries(effect: &Effect) -> impl Iterator<Item = &UnitCohort> {
+        let recipients = match effect {
+            Effect::Damage { recipients, .. }
+            | Effect::Untap { recipients }
+            | Effect::Tap { recipients }
+            | Effect::SkipNextUntap { recipients }
+            | Effect::Banish { recipients }
+            | Effect::Destroy { recipients }
+            | Effect::GiveStealth { recipients }
+            | Effect::Disable { recipients, .. }
+            | Effect::Grant { recipients, .. } => match recipients {
+                UnitSet::Query(query) => Some(query),
+                _ => None,
+            },
+            _ => None,
+        };
+        let other = match effect {
+            Effect::Damage {
+                amount: Quantity::Count { count },
+                ..
+            }
+            | Effect::LoseLife {
+                amount: Quantity::Count { count },
+                ..
+            } => Some(count),
+            Effect::If {
+                condition: Condition::Exists { query, .. },
+                ..
+            }
+            | Effect::BindUnitSet { query, .. } => Some(query),
+            _ => None,
+        };
+        recipients.into_iter().chain(other)
+    }
+
+    /// Whatever names the chosen site must follow a `choose-site`.
+    fn check_chosen_site(&self) -> Result<(), String> {
+        let mut chosen = false;
+        for (index, effect) in self.effects.iter().enumerate() {
+            let path = format!("effects[{index}]");
+            for query in Self::queries(effect).filter(|query| query.area == UnitArea::ChosenSite) {
+                if !chosen {
+                    return Err(format!(
+                        "{path} query chosen-site requires an earlier choose-site"
+                    ));
+                }
+                if query.relation.is_some() {
+                    return Err(format!("{path} query chosen-site cannot use a relation"));
+                }
+            }
+            match effect {
+                Effect::ChooseSite { .. } => chosen = true,
+                Effect::FloodSite { .. } if !chosen => {
+                    return Err(format!("{path} flood-site requires an earlier choose-site"));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a flood lasts until its source uses the ability again.
+    pub(crate) fn floods_until_used_again(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::FloodSite {
+                    duration: FloodDuration::UntilUsedAgain,
+                    ..
+                }
+            )
+        })
+    }
+
     /// Whether any selector is measured from where the ability's source stands.
     pub(crate) fn uses_source_geometry(&self) -> bool {
         let anchored = |set: &UnitSet| matches!(set, UnitSet::Query(cohort) if cohort.area == UnitArea::Source);
@@ -532,7 +686,9 @@ impl AbilityProgram {
         self.effects.iter().any(|effect| match effect {
             Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
-            Effect::ChooseDirection {} | Effect::Projectile { .. } => true,
+            Effect::ChooseSite { .. } | Effect::ChooseDirection {} | Effect::Projectile { .. } => {
+                true
+            }
             Effect::DamageGrid { anchor, .. } => *anchor != GridAnchor::Target,
             Effect::BindUnitSet { query, .. }
             | Effect::If {
@@ -554,10 +710,17 @@ impl AbilityProgram {
             | Effect::Destroy { recipients }
             | Effect::Grant { recipients, .. }
             | Effect::GiveStealth { recipients }
+            | Effect::Strike { recipients, .. }
             | Effect::Disable { recipients, .. } => anchored(recipients),
-            Effect::Draw { .. } | Effect::DrawCard | Effect::Heal { .. } | Effect::Mill { .. } => {
-                false
-            }
+            Effect::If {
+                condition: Condition::TargetDeclared(_),
+                ..
+            } => false,
+            Effect::Draw { .. }
+            | Effect::DrawCard
+            | Effect::FloodSite { .. }
+            | Effect::Heal { .. }
+            | Effect::Mill { .. } => false,
         })
     }
 
@@ -587,6 +750,7 @@ impl AbilityProgram {
             | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. }
+            | Effect::Strike { recipients, .. }
             | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
             Effect::Draw { .. }
             | Effect::Heal { .. }
@@ -596,6 +760,8 @@ impl AbilityProgram {
             | Effect::If { .. }
             | Effect::BindUnitSet { .. }
             | Effect::ChooseLocation { .. }
+            | Effect::ChooseSite { .. }
+            | Effect::FloodSite { .. }
             | Effect::ChooseDirection {}
             | Effect::Projectile { .. }
             | Effect::DamageGrid { .. }
@@ -655,6 +821,7 @@ impl AbilityProgram {
                 | Effect::Destroy { recipients }
                 | Effect::GiveStealth { recipients }
                 | Effect::Disable { recipients, .. }
+                | Effect::Strike { recipients, .. }
                 | Effect::Grant { recipients, .. } => Some(recipients),
                 _ => None,
             };
@@ -700,8 +867,24 @@ impl AbilityProgram {
                         }
                     )
                 }),
+                Need::SourceUnit => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Strike {
+                            striker: Striker::Source,
+                            ..
+                        } | Effect::Strike {
+                            recipients: UnitSet::Source,
+                            ..
+                        }
+                    )
+                }),
                 Need::SitesNearSource => self.counts_sites_near_source(),
                 Need::AdjacentToSource => self.summons_around_source(),
+                Need::SiteChoice => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ChooseSite { .. })),
             })
     }
 
@@ -805,7 +988,7 @@ fn minion_only(
             .is_some_and(|cohort| cohort.kind == Some(UnitKind::Minion)),
         UnitSet::Query(cohort) => cohort.kind == Some(UnitKind::Minion),
         // A bearer may be an Avatar.
-        UnitSet::Bearer => false,
+        UnitSet::Bearer | UnitSet::Source => false,
     }
 }
 
@@ -920,6 +1103,8 @@ pub enum UnitArea {
     Source,
     /// The active declared location.
     Location,
+    /// Every region of the site chosen by a preceding `choose-site`.
+    ChosenSite,
     /// The whole realm, optionally restricted to one region.
     Realm {
         /// The region to include, or every region when absent.
@@ -986,6 +1171,42 @@ pub struct UnitCohort {
 }
 
 impl Effect {
+    /// Whether this operation reads the declared unit target.
+    fn uses_target(&self) -> bool {
+        match self {
+            Self::Damage { recipients, .. }
+            | Self::Untap { recipients }
+            | Self::Tap { recipients }
+            | Self::SkipNextUntap { recipients }
+            | Self::Banish { recipients }
+            | Self::Destroy { recipients }
+            | Self::Grant { recipients, .. }
+            | Self::GiveStealth { recipients }
+            | Self::Disable { recipients, .. } => *recipients == UnitSet::Target,
+            Self::Strike {
+                striker,
+                recipients,
+            } => *striker == Striker::Target || *recipients == UnitSet::Target,
+            Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
+                *destination == TokenDestination::Target
+            }
+            Self::Draw { .. }
+            | Self::DrawCard
+            | Self::Heal { .. }
+            | Self::LoseLife { .. }
+            | Self::Mill { .. }
+            | Self::If { .. }
+            | Self::BindUnitSet { .. }
+            | Self::ChooseLocation { .. }
+            | Self::ChooseDirection {}
+            | Self::Projectile { .. }
+            | Self::DamageGrid { .. }
+            | Self::ChooseSite { .. }
+            | Self::FloodSite { .. }
+            | Self::ChooseUnit(_) => false,
+        }
+    }
+
     /// Whether executing this operation asks where the source is at that moment.
     fn needs_source_location(&self) -> bool {
         let at_source = |recipients: &UnitSet| matches!(recipients, UnitSet::Query(query) if query.area == UnitArea::Source);
@@ -1001,7 +1222,12 @@ impl Effect {
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
             | Self::GiveStealth { recipients }
+            | Self::Strike { recipients, .. }
             | Self::Disable { recipients, .. } => at_source(recipients),
+            Self::If {
+                condition: Condition::TargetDeclared(_),
+                ..
+            } => false,
             Self::BindUnitSet { query, .. }
             | Self::If {
                 condition: Condition::Exists { query, .. },
@@ -1020,9 +1246,10 @@ impl Effect {
             }
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
-            Self::ChooseDirection {} | Self::Projectile { .. } => true,
+            Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
-            Self::Heal { .. }
+            Self::FloodSite { .. }
+            | Self::Heal { .. }
             | Self::Mill { .. }
             | Self::LoseLife { .. }
             | Self::Draw { .. }
@@ -1128,6 +1355,10 @@ pub enum Condition {
         /// The smallest number of matches that satisfies the condition.
         at_least: u8,
     },
+    /// Whether the controller declared the optional target. It stays declared when it is later
+    /// gone, illegal or protected. A program that asks this goes on without a target; any other
+    /// is skipped whole when none is declared.
+    TargetDeclared(bool),
 }
 
 /// An amount that is either printed or computed when its operation executes.
@@ -1175,6 +1406,33 @@ pub enum UnitSet {
     Bound(u8),
     /// The unit carrying the source artifact; empty while it lies loose or has left.
     Bearer,
+    /// The source unit itself; only for a strike.
+    Source,
+}
+
+/// The unit that strikes for an effect.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", rename_all = "kebab-case")]
+pub enum Striker {
+    /// The source unit.
+    Source,
+    /// The declared unit target.
+    Target,
+    /// The unit selected by a preceding ordinary choice.
+    Chosen,
+}
+
+impl TryFrom<String> for Striker {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        match word.as_str() {
+            "source" => Ok(Self::Source),
+            "target" => Ok(Self::Target),
+            "chosen" => Ok(Self::Chosen),
+            _ => Err("striker must be source, target or chosen".to_owned()),
+        }
+    }
 }
 
 /// Temporary keyword modifiers that an authored program may grant.
@@ -1256,6 +1514,70 @@ pub struct SiteDestinationQuery {
     /// The site's current controller; Rubble matches only Any.
     pub controller: ControllerRelation,
 }
+
+/// The sites an ability may choose as it resolves.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum ChoiceSiteArea {
+    /// The source's own site and those bordering it.
+    AdjacentToSource,
+    /// The body of water the source is in, and the sites near any part of it.
+    NearSourceBodyOfWater,
+}
+
+/// The one site an operation can name so far.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum ChosenSite {
+    /// The site chosen by a preceding `choose-site`.
+    Chosen,
+}
+
+/// How long a flood lasts.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum FloodDuration {
+    /// Ends with the turn.
+    ThisTurn,
+    /// Ends when the same source floods a site with this ability again.
+    UntilUsedAgain,
+}
+
+/// Reads a unit enum from exactly its word, so `{"word": null}` is refused.
+macro_rules! strict_words {
+    ($name:ident { $($variant:ident = $word:literal),+ $(,)? }) => {
+        impl TryFrom<String> for $name {
+            type Error = String;
+
+            fn try_from(word: String) -> Result<Self, String> {
+                match word.as_str() {
+                    $($word => Ok(Self::$variant),)+
+                    other => Err(format!("unknown word `{other}`")),
+                }
+            }
+        }
+
+        impl From<$name> for &'static str {
+            fn from(value: $name) -> Self {
+                match value {
+                    $($name::$variant => $word,)+
+                }
+            }
+        }
+    };
+}
+
+strict_words!(ChoiceSiteArea {
+    AdjacentToSource = "adjacent-to-source",
+    NearSourceBodyOfWater = "near-source-body-of-water",
+});
+strict_words!(ChosenSite {
+    Chosen = "chosen"
+});
+strict_words!(FloodDuration {
+    ThisTurn = "this-turn",
+    UntilUsedAgain = "until-used-again",
+});
 
 /// The kind and placement capability required of a referenced token definition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1341,8 +1663,10 @@ enum Need {
     ExcludeSource,
     Bearer,
     NamedElement,
+    SourceUnit,
     SitesNearSource,
     AdjacentToSource,
+    SiteChoice,
 }
 
 /// One row of the admission table.
@@ -1388,6 +1712,11 @@ const ADMISSION: &[Admission] = {
             refusal: "element belongs to a source that is not Magic",
         },
         Admission {
+            need: Need::SourceUnit,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated],
+            refusal: "a strike with the source requires a unit source",
+        },
+        Admission {
             need: Need::SitesNearSource,
             allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
             refusal: "near-source sites require a realm source",
@@ -1406,6 +1735,11 @@ const ADMISSION: &[Admission] = {
             need: Need::SiteSelection,
             allowed: &[SiteGenesis],
             refusal: "site selection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::SiteChoice,
+            allowed: &[Activated],
+            refusal: "choose-site is unsupported for {entry} programs",
         },
     ]
 };
@@ -1732,6 +2066,7 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
             return Err("across the realm cannot use a relation".to_owned());
         }
         (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
+        (UnitArea::ChosenSite, _) => return Err("cannot use a chosen site".to_owned()),
     }
     if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
         return Err("orSubtype requires subtype".to_owned());
@@ -2042,6 +2377,15 @@ pub enum Effect {
         )]
         element: Option<DamageElement>,
     },
+    /// A unit strikes every recipient at once: a separate strike at its full current power for
+    /// each, with its strike bonuses. They do not strike back. Without a recipient, or when the
+    /// striker is gone or disabled, nothing is struck and nothing is used up.
+    Strike {
+        /// The unit that strikes.
+        striker: Striker,
+        /// The units it strikes, which may include itself.
+        recipients: UnitSet,
+    },
     /// Damages every unit on the numbered squares around an anchor, all at once. A unit on
     /// several of them takes the sum. Only the anchor's region is reached; squares outside the
     /// realm are ignored and gaps between squares do not matter.
@@ -2055,6 +2399,18 @@ pub enum Effect {
     ChooseLocation {
         /// Geometry relative to the source; anywhere spans all existing regions.
         relation: SpatialRelation,
+    },
+    /// Chooses a site as the ability resolves, Rubble included, without targeting it.
+    ChooseSite {
+        /// Which sites may be chosen.
+        area: ChoiceSiteArea,
+    },
+    /// Floods the chosen site: it is a water site in addition to what it was.
+    FloodSite {
+        /// The site flooded.
+        site: ChosenSite,
+        /// When the flood ends.
+        duration: FloodDuration,
     },
     /// Performs an ordinary unit choice.
     ChooseUnit(UnitChoiceSpec),

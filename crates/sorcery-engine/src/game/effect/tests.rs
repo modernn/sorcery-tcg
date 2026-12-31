@@ -179,6 +179,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Destroy { recipients }
         | Effect::Grant { recipients, .. }
         | Effect::GiveStealth { recipients }
+        | Effect::Strike { recipients, .. }
         | Effect::Disable { recipients, .. } => match recipients {
             UnitSet::Target => Some(SelectionSpec::Unit {
                 kind: None,
@@ -190,7 +191,11 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
             }) => Some(SelectionSpec::Location {
                 relation: SpatialRelation::Anywhere,
             }),
-            UnitSet::Query(_) | UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => None,
+            UnitSet::Query(_)
+            | UnitSet::Chosen
+            | UnitSet::Bound(_)
+            | UnitSet::Bearer
+            | UnitSet::Source => None,
         },
         Effect::Draw { .. }
         | Effect::Heal { .. }
@@ -200,6 +205,8 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::If { .. }
         | Effect::BindUnitSet { .. }
         | Effect::ChooseLocation { .. }
+        | Effect::ChooseSite { .. }
+        | Effect::FloodSite { .. }
         | Effect::ChooseDirection {}
         | Effect::Projectile { .. }
         | Effect::DamageGrid { .. }

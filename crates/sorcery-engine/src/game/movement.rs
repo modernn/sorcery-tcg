@@ -991,7 +991,26 @@ impl Game {
         &self,
         cell: Cell,
     ) -> impl Iterator<Item = SiteWaterOverlay> + '_ {
-        let (initial, ordinary, protected) = match self.position.sites[cell.index()].as_ref() {
+        let (initial, ordinary, protected) = self.terrain_traits(cell);
+        // Floods put on this very site sit among the Auras by age.
+        let floods = if protected {
+            Vec::new()
+        } else {
+            self.site_flood_ages(cell)
+        };
+        let auras = self.position.auras.iter().map(Some).chain([None]);
+        let floods_and_auras = auras.enumerate().flat_map(move |(index, aura)| {
+            let flooded = floods.iter().filter(|age| **age == index).count();
+            std::iter::repeat_n(SiteWaterOverlay::Flooded, flooded).chain(
+                aura.and_then(|aura| self.aura_water_overlay(aura, cell, ordinary, protected)),
+            )
+        });
+        std::iter::once(initial).chain(floods_and_auras)
+    }
+
+    /// The printed state of a square, whether it is Ordinary, and whether nothing may change it.
+    fn terrain_traits(&self, cell: Cell) -> (SiteWaterOverlay, bool, bool) {
+        match self.position.sites[cell.index()].as_ref() {
             Some(site) => match &self.rules.cards[usize::from(site.card.card_id.0)].facts {
                 CardFacts::Site(facts) => (
                     SiteWaterOverlay::Printed,
@@ -1004,15 +1023,34 @@ impl Game {
                 (SiteWaterOverlay::Printed, true, false)
             }
             None => (SiteWaterOverlay::None, false, true),
+        }
+    }
+
+    /// The newest terrain Aura over a square, leaving out floods put on that very site.
+    pub(super) fn newest_terrain_aura(&self, cell: Cell) -> Option<SiteWaterOverlay> {
+        let (_, ordinary, protected) = self.terrain_traits(cell);
+        self.position
+            .auras
+            .iter()
+            .filter_map(|aura| self.aura_water_overlay(aura, cell, ordinary, protected))
+            .last()
+    }
+
+    fn aura_water_overlay(
+        &self,
+        aura: &AuraPosition,
+        cell: Cell,
+        ordinary: bool,
+        protected: bool,
+    ) -> Option<SiteWaterOverlay> {
+        if protected || !aura.cells.contains(&cell) {
+            return None;
+        }
+        let CardFacts::Aura(facts) = &self.rules.cards[usize::from(aura.card.card_id.0)].facts
+        else {
+            return None;
         };
-        std::iter::once(initial).chain(self.position.auras.iter().filter_map(move |aura| {
-            if protected || !aura.cells.contains(&cell) {
-                return None;
-            }
-            let CardFacts::Aura(facts) = &self.rules.cards[usize::from(aura.card.card_id.0)].facts else {
-                return None;
-            };
-            match facts.effect {
+        match facts.effect {
                 AuraEffect::AffectedSitesAreFlooded => Some(SiteWaterOverlay::Flooded),
                 AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold => Some(SiteWaterOverlay::Drought),
                 AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
@@ -1025,7 +1063,6 @@ impl Game {
                 | AuraEffect::SilenceMinionsAtAffectedSites
                 | AuraEffect::SilenceAffectedSitesAndArtifactsThere => None,
             }
-        }))
     }
 
     /// Later-timestamp terrain overlay on a Site or Rubble location, if any Aura covers it.

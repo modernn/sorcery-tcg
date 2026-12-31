@@ -66,7 +66,7 @@ type EffectProgramSelection =
   | EffectProgramUnitSelection
   | EffectProgramLocationSelection
   | EffectProgramSiteSelection;
-type EffectProgramUnitArea = 'source' | 'location' | Readonly<{
+type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
 type EffectProgramUnitCohort = Readonly<{
@@ -148,7 +148,8 @@ type EffectProgramEffect =
     who: 'controller' | 'opponent' | 'each';
   }>
   | Readonly<{
-    condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>;
+    condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>
+      | Readonly<{ 'target-declared': boolean }>;
     op: 'if';
     then: number;
   }>
@@ -163,6 +164,11 @@ type EffectProgramEffect =
     piercing?: boolean;
   }>
   | Readonly<{
+    op: 'strike';
+    recipients: EffectProgramRecipients | 'source';
+    striker: 'source' | 'target' | 'chosen';
+  }>
+  | Readonly<{
     anchor: 'target' | 'impact' | 'shot-origin';
     op: 'damage-grid';
     squares: readonly Readonly<{ amount: number; forward: number; side: number }>[];
@@ -170,6 +176,8 @@ type EffectProgramEffect =
   | SummonTokenEffect
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
+  | Readonly<{ op: 'choose-site'; area: 'adjacent-to-source' | 'near-source-body-of-water' }>
+  | Readonly<{ op: 'flood-site'; site: 'chosen'; duration: 'this-turn' | 'until-used-again' }>
   | Readonly<{
     alliedOnly?: boolean;
     excludeSource?: boolean;
@@ -1963,6 +1971,7 @@ const EFFECT_FIELDS = {
   'bind-unit-set': ['id', 'query'],
   'choose-direction': [],
   'choose-location': ['relation'],
+  'choose-site': ['area'],
   'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'recipients'],
@@ -1971,6 +1980,7 @@ const EFFECT_FIELDS = {
   'disable': ['duration', 'recipients'],
   'draw': ['count', 'from', 'zone'],
   'draw-card': [],
+  'flood-site': ['duration', 'site'],
   'give-stealth': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
   'heal': ['amount', 'who'],
@@ -1979,6 +1989,7 @@ const EFFECT_FIELDS = {
   'mill': ['count', 'who', 'zone'],
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
   'skip-next-untap': ['recipients'],
+  'strike': ['recipients', 'striker'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
   'untap': ['recipients'],
@@ -2015,7 +2026,7 @@ function validateEffectProgram(
   program: unknown,
   path: string,
   banished?: GameElement,
-  siteSource = false,
+  entry?: 'activated' | 'site-genesis',
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
@@ -2034,7 +2045,7 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection must be an object`);
     }
     const value = selection as Record<string, unknown>;
-    if (value.kind === 'site' && !siteSource) {
+    if (value.kind === 'site' && entry !== 'site-genesis') {
       throw new RangeError(`${path}.selection site is supported only for site Genesis programs`);
     }
     if (value.kind !== 'unit' && value.kind !== 'location' && value.kind !== 'site') {
@@ -2057,7 +2068,13 @@ function validateEffectProgram(
   let hasLocationChoice = false;
   let hasDirectionChoice = false;
   let hasImpact = false;
+  let hasSiteChoice = false;
   let guardedUntil = 0;
+  let declaredUntil = 0;
+  const asksWhetherDeclared = (candidate.effects as readonly unknown[]).some((effect) => {
+    const condition = (effect as Record<string, unknown> | null)?.condition;
+    return condition !== null && typeof condition === 'object' && 'target-declared' in condition;
+  });
   const validateBindingId = (id: unknown, idPath: string): void => {
     if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id > 255) {
       throw new RangeError(`${idPath} must be an integer from 0 to 255`);
@@ -2125,6 +2142,35 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath} cannot be guarded by a condition`);
     }
     if (value.op === 'if' && typeof value.then === 'number') guardedUntil = index + 1 + value.then;
+    const condition = record(value.condition);
+    if (value.op === 'if' && 'target-declared' in condition) {
+      if (typeof condition['target-declared'] !== 'boolean' || Object.keys(condition).length !== 1) {
+        throw new RangeError(`${effectPath}.condition is unsupported`);
+      }
+      if (candidate.optionalSelection !== true) {
+        throw new RangeError(`${effectPath}.condition target-declared requires optionalSelection`);
+      }
+      if (condition['target-declared']) declaredUntil = guardedUntil;
+    }
+    if (asksWhetherDeclared && index >= declaredUntil
+      && [value.recipients, value.striker, value.destination].includes('target')) {
+      throw new RangeError(`${effectPath} uses a target that may not have been declared`);
+    }
+    if (value.op === 'strike') {
+      if (value.striker !== 'source' && value.striker !== 'target' && value.striker !== 'chosen') {
+        throw new RangeError(`${effectPath}.striker must be source, target or chosen`);
+      }
+      if (value.striker === 'target'
+        && record(candidate.selection).kind !== 'unit') {
+        throw new RangeError(`${effectPath}.striker target requires unit selection`);
+      }
+      if (value.striker === 'chosen'
+        && !effects.slice(0, index).some((earlier) => record(earlier).op === 'choose-unit')) {
+        throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
+      }
+    } else if (value.recipients === 'source') {
+      throw new RangeError(`${effectPath}.recipients source is only for a strike`);
+    }
     if (value.op === 'choose-direction') hasDirectionChoice = true;
     if (value.op === 'projectile') {
       if (!hasDirectionChoice) {
@@ -2159,6 +2205,36 @@ function validateEffectProgram(
       if (!counted && (amounts.length < 1 || amounts.length > 5 || amounts.some((amount) =>
         typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255))) {
         throw new RangeError(`${effectPath}.amount must be 1-255, or 1-5 such amounts by location`);
+      }
+    }
+    for (const query of queries) {
+      if (query.area !== 'chosen-site') continue;
+      if (!hasSiteChoice) {
+        throw new RangeError(`${effectPath} query chosen-site requires an earlier choose-site`);
+      }
+      if (query.relation != null) {
+        throw new RangeError(`${effectPath} query chosen-site cannot use a relation`);
+      }
+    }
+    if (value.op === 'choose-site') {
+      if (entry !== 'activated') {
+        throw new RangeError(`${effectPath} choose-site is supported only for activated programs`);
+      }
+      if (index < guardedUntil) {
+        throw new RangeError(`${effectPath} cannot be guarded by a condition`);
+      }
+      if (value.area !== 'adjacent-to-source' && value.area !== 'near-source-body-of-water') {
+        throw new RangeError(`${effectPath}.area is unsupported`);
+      }
+      hasSiteChoice = true;
+    }
+    if (value.op === 'flood-site') {
+      if (!hasSiteChoice) {
+        throw new RangeError(`${effectPath} flood-site requires an earlier choose-site`);
+      }
+      if (value.site !== 'chosen') throw new RangeError(`${effectPath}.site is unsupported`);
+      if (value.duration !== 'this-turn' && value.duration !== 'until-used-again') {
+        throw new RangeError(`${effectPath}.duration is unsupported`);
       }
     }
     if (value.op === 'damage-grid') {
@@ -2266,7 +2342,7 @@ function validateActivatedProgram(value: unknown, path: string): asserts value i
   if (paid.size === 0 && !limited) {
     throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
   }
-  validateEffectProgram(ability.program, `${path}.program`, banished);
+  validateEffectProgram(ability.program, `${path}.program`, banished, 'activated');
   if (ability.program.optionalSelection) {
     throw new RangeError(`${path}.program optional target declaration is unsupported`);
   }
@@ -2430,7 +2506,7 @@ function validateSiteGenesisProgram(
   program: unknown,
   path: string,
 ): asserts program is EffectProgram {
-  validateEffectProgram(program, path, undefined, true);
+  validateEffectProgram(program, path, undefined, 'site-genesis');
   if (program.selection?.kind !== 'site') {
     throw new RangeError(`${path} requires site selection for site Genesis programs`);
   }
@@ -3462,6 +3538,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
         effect.op === 'projectile' && effect.element !== undefined)) {
         throw new RangeError(`${path}.effectProgram element belongs to a source that is not Magic`);
       }
+      if (card.effectProgram.effects.some((effect) =>
+        effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source'))) {
+        throw new RangeError(`${path}.effectProgram a strike with the source requires a unit source`);
+      }
       if (effectCount !== 0) {
         throw new RangeError(`${path}.effectProgram cannot be mixed with legacy Magic effects`);
       }
@@ -3750,6 +3830,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.activatedProgram !== undefined) {
     validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+    if (card.activatedProgram.program.effects.some((effect) =>
+      effect.op === 'flood-site' && effect.duration === 'until-used-again')) {
+      throw new RangeError(
+        `${path}.activatedProgram a flood until used again requires an avatar source`,
+      );
+    }
     if (card.tapToDamageEachUnitAtAdjacentLocation !== undefined) {
       throw new RangeError(
         `${path}.activatedProgram cannot be mixed with the legacy area damage activation`,

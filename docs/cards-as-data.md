@@ -143,6 +143,22 @@ query is the only operation admitted so far. A site silenced as it enters does n
 
 Site selection is refused everywhere else until each entry point settles it.
 
+## Choosing and flooding a site
+
+`choose-site` lets the controller pick a site as the ability resolves, Rubble included. It is a
+choice, not a target, so Ward does not matter. `area` is `adjacent-to-source` (the source's own
+site and those bordering it) or `near-source-body-of-water` (the body of water the source is in,
+and every site near it). With no legal site the later steps find nothing.
+
+`flood-site` makes the chosen site a water site in addition to what it was. The flood belongs to
+that exact site or Rubble, moves with it and ends when it leaves. `this-turn` ends with the turn.
+`until-used-again` ends when the same avatar floods another site, in the same event. Between a
+flood and the Flood, Drought and Atlantean Fate effects, the newer one wins. The realm settles
+before the next step.
+
+In a unit query `"area": "chosen-site"` covers every region of that site. All three are admitted
+only in activated abilities.
+
 ## Playing a site
 
 `"playProgram": {"allow": [{"at": "realm-corner"}]}` on a site lets that card also be played at

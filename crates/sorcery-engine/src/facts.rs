@@ -2620,6 +2620,14 @@ fn parse_activated_program(
         .program
         .admit(crate::ability::EntryContext::Activated)
         .map_err(error)?;
+    // The rules do not say what happens to such a flood once its source has left the realm.
+    if ability.program.floods_until_used_again()
+        && object.get("cardType").and_then(Value::as_str) != Some("avatar")
+    {
+        return Err(error(
+            "a flood until used again requires an avatar source".to_owned(),
+        ));
+    }
     Ok(Some(ability))
 }
 

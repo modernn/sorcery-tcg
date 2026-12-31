@@ -775,7 +775,7 @@ impl Game {
                 },
                 targets,
                 strike,
-                reveal_source: false,
+                reveal_source: true,
                 return_phase: self.position.phase,
                 return_seat: self.position.active_seat,
             },
