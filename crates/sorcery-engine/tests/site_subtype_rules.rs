@@ -360,6 +360,7 @@ fn suppressed_printed_tower_changes_prospective_oversized_entry_at_another_site(
             let mut gate = site();
             gate["preventsUnitsWithPowerAtLeastFromEntering"] = json!(3);
             let mut giant = minion();
+            giant["defense"] = json!(1);
             giant["occupiesSquareArea"] = json!(2);
             giant["gainsPowerRangedAndSpellcasterAtopTower"] = json!(2);
             let mut s = opening(
@@ -469,6 +470,7 @@ fn new_printed_tower_token_entry_checks_singleton_and_oversized_power_once() {
                 }
                 let mut token = minion();
                 token["token"] = json!(true);
+                token["defense"] = json!(1);
                 token["gainsPowerRangedAndSpellcasterAtopTower"] = json!(2);
                 if oversized {
                     token["occupiesSquareArea"] = json!(2);
@@ -569,6 +571,7 @@ fn suppressed_new_site_has_no_token_genesis_even_with_printed_tower() {
         gate["genesisPayOneManaToSummonToken"] = json!("token");
         let mut token = minion();
         token["token"] = json!(true);
+        token["defense"] = json!(1);
         let mut s = opening(
             seat,
             json!({"plain":site(),"gate":gate,"token":token,"fate":fate()}),
@@ -606,6 +609,7 @@ fn replacement_token_entry_uses_incoming_site_instead_of_old_tower_or_blocker() 
             }
             let mut token = minion();
             token["token"] = json!(true);
+            token["defense"] = json!(1);
             token["gainsPowerRangedAndSpellcasterAtopTower"] = json!(2);
             let mut flood = fate();
             flood
@@ -671,6 +675,7 @@ fn oversized_token_entry_retains_missing_surface_and_invalid_anchor_guards() {
         for invalid_anchor in [false, true] {
             let mut token = minion();
             token["token"] = json!(true);
+            token["defense"] = json!(1);
             token["occupiesSquareArea"] = json!(2);
             let mut gate = site();
             gate["subtypes"] = json!(["Tower"]);

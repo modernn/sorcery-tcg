@@ -147,22 +147,12 @@ impl Game {
                         region: unit.region,
                     },
                     self.minion_can_move_and_attack(unit, seat),
-                    MovementProfile {
-                        airborne: self.minion_has_airborne(unit, facts),
-                        cause: MovementCause::BasicMovement,
-                        connects_top_bottom: facts.connects_top_bottom,
-                        maximum_cost: if facts.immobile {
-                            None
-                        } else {
-                            Some(self.minion_basic_movement_steps(unit, facts)?)
-                        },
-                        moving_minion: true,
-                        occupied_cells: unit.occupied_cells,
-                        power: self.minion_entry_power(unit)?,
-                        regions: RegionAbilities::of_unit(facts, unit.planar_gate_voidwalk),
-                        restriction: facts.movement_restriction,
-                        seat,
-                    },
+                    self.minion_movement_profile(
+                        unit,
+                        facts,
+                        MovementCause::BasicMovement,
+                        self.minion_basic_movement_steps(unit, facts)?,
+                    )?,
                     facts.may_ranged_strike_once_during_basic_movement,
                 )
             }
@@ -170,7 +160,7 @@ impl Game {
         if !ready
             || current_location != from
             || !self
-                .movement_paths(current_location, profile)
+                .movement_paths(unit_instance_id, current_location, profile)
                 .iter()
                 .any(|candidate| candidate == path)
         {

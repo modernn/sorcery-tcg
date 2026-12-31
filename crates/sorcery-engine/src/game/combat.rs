@@ -751,7 +751,7 @@ impl Game {
                 };
                 (
                     self.minion_has_airborne(unit, facts),
-                    facts.connects_top_bottom,
+                    self.minion_has_keyword(unit, facts.connects_top_bottom, false),
                     true,
                     self.minion_entry_power(unit)?,
                 )
@@ -1187,7 +1187,7 @@ impl Game {
             .ok_or(GameError::IllegalAction)?;
         if start != from.cell
             || !self
-                .movement_paths(from, profile)
+                .movement_paths(unit_instance_id, from, profile)
                 .iter()
                 .any(|candidate| candidate == path)
             || profile

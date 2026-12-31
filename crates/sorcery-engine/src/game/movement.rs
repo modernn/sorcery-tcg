@@ -3,6 +3,13 @@
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
 
+/// The power a site compares when it bars strong units: split power counts as its average,
+/// rounded down. No site's limit exceeds a byte, so anything larger is simply above them all.
+fn average_entry_power(attack: u16, defense: u16) -> u8 {
+    let average = (u32::from(attack) + u32::from(defense)) / 2;
+    u8::try_from(average).unwrap_or(u8::MAX)
+}
+
 impl Game {
     pub(super) fn card_effect_step_destinations(
         &self,
@@ -18,14 +25,13 @@ impl Game {
         from: Location,
         max_cost: usize,
     ) -> Result<Vec<Location>, GameError> {
-        let (disabled, immobile, profile) = match ally {
+        let (held, profile) = match ally {
             UnitTarget::Avatar { instance_id, seat } => {
                 let avatar = &self.position.players[seat_index(*seat)].avatar;
                 if avatar.card.instance_id != *instance_id {
                     return Err(GameError::IllegalAction);
                 }
                 (
-                    false,
                     false,
                     MovementProfile {
                         airborne: false,
@@ -53,31 +59,20 @@ impl Game {
                 else {
                     return Err(GameError::IllegalAction);
                 };
-                let disabled = self.minion_is_disabled(unit);
+                // A disabled minion takes no steps, and its own Immobile holds it even so.
                 (
-                    disabled,
-                    facts.immobile,
-                    MovementProfile {
-                        airborne: self.minion_has_airborne(unit, facts),
-                        cause: MovementCause::CardEffect,
-                        connects_top_bottom: facts.connects_top_bottom,
-                        maximum_cost: Some(max_cost),
-                        moving_minion: true,
-                        occupied_cells: unit.occupied_cells,
-                        power: self.minion_entry_power(unit)?,
-                        regions: RegionAbilities::of_unit(facts, unit.planar_gate_voidwalk),
-                        restriction: facts.movement_restriction,
-                        seat: *seat,
-                    },
+                    self.minion_is_disabled(unit)
+                        || self.minion_has_keyword(unit, facts.immobile, false),
+                    self.minion_movement_profile(unit, facts, MovementCause::CardEffect, max_cost)?,
                 )
             }
         };
-        if disabled || immobile {
+        if held {
             return Ok(vec![from]);
         }
         let mut destinations = Vec::new();
         let mut seen = BTreeSet::new();
-        for path in self.movement_paths(from, profile) {
+        for path in self.movement_paths(ally.instance_id(), from, profile) {
             let Some(&destination) = path.last() else {
                 continue;
             };
@@ -123,7 +118,7 @@ impl Game {
         start: Location,
         profile: MovementProfile,
     ) -> Result<(), GameError> {
-        for path in self.movement_paths(start, profile) {
+        for path in self.movement_paths(instance_id, start, profile) {
             let from = path[0];
             let to = *path
                 .last()
@@ -142,12 +137,122 @@ impl Game {
         Ok(())
     }
 
+    /// A minion's movement as it stands now. Silence takes away the printed abilities here,
+    /// helpful or not; whatever another card gave the minion stays.
+    pub(super) fn minion_movement_profile(
+        &self,
+        unit: &UnitPosition,
+        facts: &MinionFacts,
+        cause: MovementCause,
+        maximum_cost: usize,
+    ) -> Result<MovementProfile, GameError> {
+        let lost = self.minion_abilities_lost(unit);
+        let regions = RegionAbilities::of_unit(facts, unit.planar_gate_voidwalk);
+        Ok(MovementProfile {
+            airborne: self.minion_has_airborne(unit, facts),
+            cause,
+            connects_top_bottom: facts.connects_top_bottom && !lost,
+            maximum_cost: (lost || !facts.immobile).then_some(maximum_cost),
+            moving_minion: true,
+            occupied_cells: unit.occupied_cells,
+            power: self.minion_entry_power(unit)?,
+            regions: RegionAbilities {
+                burrowing: regions.burrowing && !lost,
+                planar_gate_voidwalk: regions.planar_gate_voidwalk,
+                submerge: regions.submerge && !lost,
+                voidwalk: regions.voidwalk && !lost,
+            },
+            restriction: facts.movement_restriction.filter(|_| !lost),
+            seat: unit.controller,
+        })
+    }
+
+    /// The same minion standing somewhere else, for asking what it could do from there.
+    pub(super) fn unit_standing_at(
+        unit: &UnitPosition,
+        location: Location,
+        occupied_cells: Option<SquareArea>,
+    ) -> UnitPosition {
+        let mut moved = unit.clone();
+        moved.location = location.cell;
+        moved.region = location.region;
+        moved.occupied_cells = occupied_cells;
+        moved
+    }
+
+    /// The mover at the end of a path that brought it to `destination`.
+    pub(super) fn unit_arrived_at(
+        unit: &UnitPosition,
+        facts: &MinionFacts,
+        destination: Location,
+    ) -> UnitPosition {
+        let occupied_cells = unit.occupied_cells.and_then(|area| {
+            Self::translate_footprint(
+                area,
+                unit.location,
+                destination.cell,
+                facts.connects_top_bottom,
+            )
+        });
+        Self::unit_standing_at(unit, destination, occupied_cells)
+    }
+
+    /// What the mover may do for its next step once it stands on `current`.
+    ///
+    /// `None` means it takes no further step: it became disabled or held in place there. Extra
+    /// movement is compared with the steps already taken, so losing it can end the path.
+    fn step_profile(
+        &self,
+        mover: &UnitPosition,
+        start: Location,
+        current: Location,
+        profile: MovementProfile,
+    ) -> Option<MovementProfile> {
+        let maximum_cost = profile.maximum_cost?;
+        if current == start {
+            return Some(profile);
+        }
+        let CardFacts::Minion(facts) = &self.rules.cards[usize::from(mover.card.card_id.0)].facts
+        else {
+            return None;
+        };
+        let occupied_cells = match profile.occupied_cells {
+            None => None,
+            Some(area) => Some(Self::translate_footprint(
+                area,
+                start.cell,
+                current.cell,
+                profile.connects_top_bottom,
+            )?),
+        };
+        let moved = Self::unit_standing_at(mover, current, occupied_cells);
+        if self.minion_is_disabled(&moved) {
+            return None;
+        }
+        let maximum_cost = match profile.cause {
+            MovementCause::CardEffect => maximum_cost,
+            MovementCause::BasicMovement => {
+                let before = self.minion_basic_movement_steps(mover, facts).ok()?;
+                let here = self.minion_basic_movement_steps(&moved, facts).ok()?;
+                (maximum_cost + here).saturating_sub(before)
+            }
+        };
+        let step = self
+            .minion_movement_profile(&moved, facts, profile.cause, maximum_cost)
+            .ok()?;
+        step.maximum_cost?;
+        Some(step)
+    }
+
+    /// Every path the mover can walk. Each step is judged from where the mover then stands,
+    /// not from where the path began.
     #[expect(
         clippy::too_many_lines,
         reason = "movement path search keeps wrap footprint translation inline"
     )]
     pub(super) fn movement_paths(
         &self,
+        mover_instance_id: &IdentityHash,
         start: Location,
         profile: MovementProfile,
     ) -> Vec<Vec<Location>> {
@@ -160,9 +265,15 @@ impl Game {
             return Vec::new();
         }
         let mut paths = vec![vec![start]];
-        let Some(maximum_cost) = profile.maximum_cost else {
+        if profile.maximum_cost.is_none() {
             return paths;
-        };
+        }
+        let mover = self
+            .position
+            .units
+            .iter()
+            .find(|unit| profile.moving_minion && unit.card.instance_id == *mover_instance_id);
+        let mut step_profiles: Vec<(Location, Option<MovementProfile>)> = Vec::new();
         let mut frontier = vec![(0_usize, vec![start], profile.regions.planar_gate_voidwalk)];
         while !frontier.is_empty() {
             let mut next_frontier = Vec::new();
@@ -177,7 +288,22 @@ impl Game {
                 ) {
                     continue;
                 }
-                let can_voidwalk = profile.regions.voidwalk
+                let known = step_profiles
+                    .iter()
+                    .find_map(|(location, step)| (*location == current).then_some(*step));
+                let step = known.unwrap_or_else(|| {
+                    let step = mover.map_or(Some(profile), |mover| {
+                        self.step_profile(mover, start, current, profile)
+                    });
+                    step_profiles.push((current, step));
+                    step
+                });
+                let Some((step, maximum_cost)) =
+                    step.and_then(|step| Some((step, step.maximum_cost?)))
+                else {
+                    continue;
+                };
+                let can_voidwalk = step.regions.voidwalk
                     || borrowed_voidwalk
                     || profile.moving_minion
                         && self.cells_at_planar_gate(
@@ -195,17 +321,16 @@ impl Game {
                     current.cell,
                     profile.connects_top_bottom,
                 );
-                let tunnel_hops =
-                    self.burrowed_connection_locations(profile, current.cell, &occupied);
+                let tunnel_hops = self.burrowed_connection_locations(step, current.cell, &occupied);
                 for candidate in
-                    self.movement_step_candidates(current, profile, can_voidwalk, &occupied)
+                    self.movement_step_candidates(current, step, can_voidwalk, &occupied)
                 {
                     let tunnel_hop =
                         current.region == Region::Underground && tunnel_hops.contains(&candidate);
                     let footprint_allowed = profile.occupied_cells.map_or_else(
                         || {
                             self.location_exists_in_region(candidate.cell, candidate.region)
-                                && self.unit_entry_allowed(current, candidate, profile)
+                                && self.unit_entry_allowed(current, candidate, step)
                         },
                         |area| {
                             let Some(current_area) = Self::translate_footprint(
@@ -233,14 +358,14 @@ impl Game {
                                                 cell: entered,
                                                 region: candidate.region,
                                             },
-                                            profile,
+                                            step,
                                         ))
                             })
                         },
                     );
                     if !footprint_allowed
                         || !(tunnel_hop
-                            || Self::movement_restriction_allows(profile, current, candidate))
+                            || Self::movement_restriction_allows(step, current, candidate))
                         || path
                             .windows(2)
                             .any(|edge| edge[0] == current && edge[1] == candidate)
@@ -248,7 +373,7 @@ impl Game {
                         continue;
                     }
                     let next_cost =
-                        cost + self.movement_step_cost(current, candidate, profile, &occupied);
+                        cost + self.movement_step_cost(current, candidate, step, &occupied);
                     if next_cost > maximum_cost {
                         continue;
                     }
@@ -257,9 +382,7 @@ impl Game {
                     next_frontier.push((
                         next_cost,
                         next,
-                        !profile.regions.voidwalk
-                            && candidate.region == Region::Void
-                            && can_voidwalk,
+                        !step.regions.voidwalk && candidate.region == Region::Void && can_voidwalk,
                     ));
                 }
             }
@@ -498,7 +621,7 @@ impl Game {
 
     pub(super) fn avatar_entry_power(&self, seat: Seat) -> u8 {
         match self.avatar_current_stats(seat) {
-            Ok((attack, _)) => u8::try_from(attack).unwrap_or(u8::MAX),
+            Ok((attack, defense)) => average_entry_power(attack, defense),
             Err(_) => u8::MAX,
         }
     }
@@ -510,16 +633,12 @@ impl Game {
         cells: &[Cell],
         incoming_site: Option<(Cell, &SiteFacts)>,
     ) -> u8 {
-        u8::try_from(
-            u16::from(facts.attack).saturating_add(self.prospective_minion_entry_bonus(
-                seat,
-                facts,
-                cells,
-                Region::Surface,
-                incoming_site,
-            )),
+        let bonus =
+            self.prospective_minion_entry_bonus(seat, facts, cells, Region::Surface, incoming_site);
+        average_entry_power(
+            u16::from(facts.attack).saturating_add(bonus),
+            u16::from(facts.defense).saturating_add(bonus),
         )
-        .unwrap_or(u8::MAX)
     }
 
     pub(super) fn prospective_minion_entry_bonus(
@@ -605,7 +724,10 @@ impl Game {
                 "token entry power timing with ongoing bonuses is unresolved".to_owned(),
             ));
         }
-        Ok(facts.attack)
+        Ok(average_entry_power(
+            u16::from(facts.attack),
+            u16::from(facts.defense),
+        ))
     }
 
     pub(super) fn token_minion_facts(
@@ -766,8 +888,8 @@ impl Game {
     }
 
     pub(super) fn minion_entry_power(&self, unit: &UnitPosition) -> Result<u8, GameError> {
-        let (attack, _, _) = self.minion_current_stats(unit)?;
-        u8::try_from(attack).map_err(|_| GameError::IllegalAction)
+        let (attack, defense, _) = self.minion_current_stats(unit)?;
+        Ok(average_entry_power(attack, defense))
     }
 
     pub(super) fn unit_entry_allowed(
@@ -1397,6 +1519,6 @@ impl Game {
         else {
             return Err(GameError::IllegalAction);
         };
-        Ok(!facts.cannot_attack_sites)
+        Ok(!self.minion_has_keyword(unit, facts.cannot_attack_sites, false))
     }
 }

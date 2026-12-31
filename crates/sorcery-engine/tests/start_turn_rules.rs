@@ -76,11 +76,12 @@ fn manifest(seed: u32) -> String {
             "north-source": minion(json!({
                 "atStartOfControllerTurnTeleportToRandomSiteOrVoid": true,
                 "attack": 3,
+                "defense": 3,
                 "voidwalk": true,
             })),
             "south-avatar": avatar(),
             "south-blocked-site": site(json!({ "preventsUnitsWithPowerAtLeastFromEntering": 3 })),
-            "south-blocker": minion(json!({ "attack": 2, "defense": 5 })),
+            "south-blocker": minion(json!({ "attack": 2, "defense": 3 })),
         },
         "decks": {
             "north": {
@@ -399,6 +400,7 @@ fn oversized_source() -> Value {
     minion(json!({
         "atStartOfControllerTurnTeleportToRandomSiteOrVoid": true,
         "attack": 3,
+        "defense": 3,
         "occupiesSquareArea": 2,
         "voidwalk": true,
     }))
@@ -424,7 +426,7 @@ fn oversized_manifest(seed: u32) -> String {
             "north-source": oversized_source(),
             "south-avatar": avatar(),
             "south-blocked-site": site(json!({ "preventsUnitsWithPowerAtLeastFromEntering": 3 })),
-            "south-blocker": minion(json!({ "attack": 2, "defense": 5 })),
+            "south-blocker": minion(json!({ "attack": 2, "defense": 3 })),
             "south-open-site": site(json!({})),
         },
         "decks": {

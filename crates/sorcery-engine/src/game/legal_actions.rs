@@ -260,20 +260,9 @@ impl Game {
             cell: unit.location,
             region: Region::Surface,
         };
-        let profile = MovementProfile {
-            airborne: self.minion_has_airborne(unit, facts),
-            cause: MovementCause::BasicMovement,
-            connects_top_bottom: facts.connects_top_bottom,
-            maximum_cost: (!facts.immobile).then_some(1),
-            moving_minion: true,
-            occupied_cells: unit.occupied_cells,
-            power: self.minion_entry_power(unit)?,
-            regions: RegionAbilities::of_unit(facts, unit.planar_gate_voidwalk),
-            restriction: facts.movement_restriction,
-            seat: pending.seat,
-        };
+        let profile = self.minion_movement_profile(unit, facts, MovementCause::BasicMovement, 1)?;
         for path in self
-            .movement_paths(from, profile)
+            .movement_paths(&pending.source_instance_id, from, profile)
             .into_iter()
             .filter(|path| path.len() == 2)
         {
@@ -447,6 +436,7 @@ impl Game {
         for (_kind, instance_id, start, profile) in self.defender_candidates()? {
             for path in self
                 .movement_paths(
+                    &instance_id,
                     Location {
                         cell: start,
                         region: Region::Surface,
@@ -578,7 +568,7 @@ impl Game {
             else {
                 return Err(invalid("realm minion lacks Minion facts"));
             };
-            if facts.cannot_defend_or_intercept
+            if self.minion_has_keyword(unit, facts.cannot_defend_or_intercept, false)
                 || unit.summoning_sickness && !self.minion_has_active_charge(unit)
                 || attacker_airborne
                     && !self.minion_is_airborne(unit, facts)
@@ -690,32 +680,26 @@ impl Game {
             else {
                 return Err(invalid("realm minion lacks Minion facts"));
             };
-            if facts.cannot_defend_or_intercept {
+            if self.minion_has_keyword(unit, facts.cannot_defend_or_intercept, false) {
                 continue;
             }
             if unit.summoning_sickness && !self.minion_has_active_charge(unit) {
                 continue;
             }
+            let mut profile = self.minion_movement_profile(
+                unit,
+                facts,
+                MovementCause::BasicMovement,
+                self.minion_basic_movement_steps(unit, facts)?,
+            )?;
+            if self.minion_has_keyword(unit, facts.cannot_defend, false) {
+                profile.maximum_cost = None;
+            }
             candidates.push((
                 UnitKind::Minion,
                 unit.card.instance_id.clone(),
                 unit.location,
-                MovementProfile {
-                    airborne: self.minion_has_airborne(unit, facts),
-                    cause: MovementCause::BasicMovement,
-                    connects_top_bottom: facts.connects_top_bottom,
-                    maximum_cost: if facts.cannot_defend || facts.immobile {
-                        None
-                    } else {
-                        Some(self.minion_basic_movement_steps(unit, facts)?)
-                    },
-                    moving_minion: true,
-                    occupied_cells: unit.occupied_cells,
-                    power: self.minion_entry_power(unit)?,
-                    regions: RegionAbilities::of_unit(facts, unit.planar_gate_voidwalk),
-                    restriction: facts.movement_restriction,
-                    seat,
-                },
+                profile,
             ));
         }
         Ok(candidates)
@@ -1675,22 +1659,12 @@ impl Game {
                     cell: unit.location,
                     region: unit.region,
                 },
-                MovementProfile {
-                    airborne: self.minion_has_airborne(unit, facts),
-                    cause: MovementCause::BasicMovement,
-                    connects_top_bottom: facts.connects_top_bottom,
-                    maximum_cost: if facts.immobile {
-                        None
-                    } else {
-                        Some(self.minion_basic_movement_steps(unit, facts)?)
-                    },
-                    moving_minion: true,
-                    occupied_cells: unit.occupied_cells,
-                    power: self.minion_entry_power(unit)?,
-                    regions: RegionAbilities::of_unit(facts, unit.planar_gate_voidwalk),
-                    restriction: facts.movement_restriction,
-                    seat,
-                },
+                self.minion_movement_profile(
+                    unit,
+                    facts,
+                    MovementCause::BasicMovement,
+                    self.minion_basic_movement_steps(unit, facts)?,
+                )?,
             )?;
         }
         self.append_artifact_actions(actions, seat)?;
@@ -1963,15 +1937,13 @@ impl Game {
         else {
             return false;
         };
-        if facts.cannot_attack_sites || destination.region != Region::Surface {
+        let attacker = Self::unit_arrived_at(unit, facts, destination);
+        if self.minion_has_keyword(&attacker, facts.cannot_attack_sites, false)
+            || destination.region != Region::Surface
+        {
             return false;
         }
-        let attacker_cells = Self::translated_footprint(
-            unit.occupied_cells,
-            unit.location,
-            destination.cell,
-            facts.connects_top_bottom,
-        );
+        let attacker_cells = Self::unit_occupied_cells(&attacker);
         let opposing_seat = other_seat(unit.controller);
         attacker_cells.iter().any(|cell| {
             self.position.sites[cell.index()]
@@ -1989,14 +1961,9 @@ impl Game {
         else {
             return false;
         };
-        let attacker_airborne =
-            destination.region == Region::Surface && self.minion_has_airborne(unit, facts);
-        let attacker_cells = Self::translated_footprint(
-            unit.occupied_cells,
-            unit.location,
-            destination.cell,
-            facts.connects_top_bottom,
-        );
+        let attacker = Self::unit_arrived_at(unit, facts, destination);
+        let attacker_airborne = self.minion_is_airborne(&attacker, facts);
+        let attacker_cells = Self::unit_occupied_cells(&attacker);
         let opposing_seat = other_seat(unit.controller);
         let opposing_player = &self.position.players[seat_index(opposing_seat)];
         if destination.region == Region::Surface
@@ -2033,14 +2000,9 @@ impl Game {
         else {
             return false;
         };
-        let attacker_airborne =
-            destination.region == Region::Surface && self.minion_has_airborne(unit, facts);
-        let attacker_cells = Self::translated_footprint(
-            unit.occupied_cells,
-            unit.location,
-            destination.cell,
-            facts.connects_top_bottom,
-        );
+        let attacker = Self::unit_arrived_at(unit, facts, destination);
+        let attacker_airborne = self.minion_is_airborne(&attacker, facts);
+        let attacker_cells = Self::unit_occupied_cells(&attacker);
         let opposing_seat = other_seat(unit.controller);
         self.position.units.iter().any(|enemy| {
             if enemy.controller != opposing_seat

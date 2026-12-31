@@ -64,6 +64,10 @@ impl<'a> EffectiveView<'a> {
         else {
             return true;
         };
+        // Waterbound and Landbound survive the disability they cause, but Silence removes them.
+        if !(facts.waterbound || facts.landbound) || self.silenced(unit) {
+            return false;
+        }
         let occupied = Game::unit_occupied_cells(unit);
         (facts.waterbound && !occupied.iter().any(|cell| self.game.is_water_site(*cell)))
             || (facts.landbound && !occupied.iter().any(|cell| self.game.is_land_site(*cell)))
@@ -126,8 +130,14 @@ impl<'a> EffectiveView<'a> {
         {
             return false;
         }
+        // The unit answers for itself where it is asked about, which may be a step ahead of where
+        // it stands in the realm, or before it enters.
+        if self.supported_caster(unit).is_some() {
+            return false;
+        }
         !self.stage_three().iter().any(|(ally, capability)| {
-            ally.controller == unit.controller
+            ally.card.instance_id != unit.card.instance_id
+                && ally.controller == unit.controller
                 && ally.region == unit.region
                 && Game::footprints_here_or_bordering(occupied, Game::unit_occupied_cells(ally))
                 && capability.is_some()
