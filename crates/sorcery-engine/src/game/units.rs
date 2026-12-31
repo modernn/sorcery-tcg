@@ -1212,25 +1212,16 @@ impl Game {
         bonus = bonus
             .checked_add(self.carried_power_bonus(UnitKind::Avatar, seat, &instance_id)?)
             .ok_or(GameError::IllegalAction)?;
-        for source in &self.position.units {
-            if source.controller != seat || self.minion_abilities_lost(source) {
-                continue;
-            }
-            let CardFacts::Minion(source_facts) =
-                &self.rules.cards[usize::from(source.card.card_id.0)].facts
-            else {
-                return Err(GameError::IllegalAction);
-            };
-            if source_facts.other_nearby_allies_power_bonus
-                && source.region == Region::Surface
-                && Self::footprints_nearby(
-                    Self::unit_occupied_cells(source),
-                    std::slice::from_ref(&location),
-                )
-            {
-                bonus = bonus.checked_add(1).ok_or(GameError::IllegalAction)?;
-            }
-        }
+        bonus = bonus
+            .checked_add(self.static_power_bonus(super::statics::StaticSubject {
+                instance_id: Some(&instance_id),
+                kind: UnitKind::Avatar,
+                controller: seat,
+                region: Region::Surface,
+                cells: std::slice::from_ref(&location),
+                minion: None,
+            })?)
+            .ok_or(GameError::IllegalAction)?;
         Ok((
             u16::from(facts.attack)
                 .checked_add(bonus)
@@ -1249,36 +1240,20 @@ impl Game {
         else {
             return Err(GameError::IllegalAction);
         };
-        let nearby = |source: &UnitPosition| {
-            source.region == unit.region
-                && Self::footprints_nearby(
-                    Self::unit_occupied_cells(source),
-                    Self::unit_occupied_cells(unit),
-                )
-        };
         let mut bonus = unit
             .temporary_modifiers
             .amount(TemporaryModifierKind::Power)
             .map_err(|_| GameError::IllegalAction)?;
-        for source in &self.position.units {
-            if source.card.instance_id == unit.card.instance_id
-                || source.controller != unit.controller
-                || self.minion_abilities_lost(source)
-            {
-                continue;
-            }
-            let CardFacts::Minion(source_facts) =
-                &self.rules.cards[usize::from(source.card.card_id.0)].facts
-            else {
-                return Err(GameError::IllegalAction);
-            };
-            if source_facts.other_nearby_allies_power_bonus && nearby(source) {
-                bonus = bonus.checked_add(1).ok_or(GameError::IllegalAction)?;
-            }
-            if facts.mortal && source_facts.other_controlled_mortals_power_bonus {
-                bonus = bonus.checked_add(1).ok_or(GameError::IllegalAction)?;
-            }
-        }
+        bonus = bonus
+            .checked_add(self.static_power_bonus(super::statics::StaticSubject {
+                instance_id: Some(&unit.card.instance_id),
+                kind: UnitKind::Minion,
+                controller: unit.controller,
+                region: unit.region,
+                cells: Self::unit_occupied_cells(unit),
+                minion: Some(facts),
+            })?)
+            .ok_or(GameError::IllegalAction)?;
         if self.minion_atop_tower(unit) {
             bonus = bonus.checked_add(2).ok_or(GameError::IllegalAction)?;
         }

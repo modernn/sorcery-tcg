@@ -80,6 +80,20 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+## Continuous effects
+
+`staticProgram` on a minion lists effects that never resolve. The engine reads them each
+time it computes the value they change, from every source in the realm that still has
+its printed abilities. The first effect is `mod-power`: each unit matching `recipients`
+has `amount` more power. A continuous effect has no declared location, so `recipients`
+is either near the source (`"area": "source", "relation": "nearby"`, the source's own
+region) or across the realm (`"area": {"realm": {...}}`).
+
+The legacy facts `otherNearbyAlliesPowerBonus` and `otherControlledMortalsPowerBonus`
+are lowered into the same effects when read, so one rule decides who is affected, for a
+unit in the realm, an Avatar, and a minion about to enter. A card cannot mix them with
+`staticProgram`.
+
 ## Rules update of 2026-10-12
 
 Mana availability, Silence, Stealth, Ward and Lance changed. Build or lift those

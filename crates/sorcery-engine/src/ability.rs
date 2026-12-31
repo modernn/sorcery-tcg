@@ -942,6 +942,74 @@ impl ArtifactTokenPlacement {
     }
 }
 
+/// The continuous effects of one card, in card data. Unlike an [`AbilityProgram`] nothing
+/// here resolves: each effect is read whenever the engine computes the value it changes,
+/// for as long as its source is in the realm with its abilities.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StaticProgram {
+    /// The effects, which apply independently and in any order.
+    pub effects: Box<[StaticEffect]>,
+}
+
+/// One continuous effect.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum StaticEffect {
+    /// Each matching unit has this much more power.
+    ModPower {
+        /// The units affected, relative to the source.
+        recipients: UnitCohort,
+        /// The power added.
+        amount: u8,
+    },
+}
+
+impl StaticProgram {
+    /// Checks the bounds and the selector shapes a continuous effect can evaluate.
+    ///
+    /// # Errors
+    /// Returns the first violated rule.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.effects.is_empty() || self.effects.len() > 8 {
+            return Err("effects must contain 1-8 continuous effects".to_owned());
+        }
+        for (index, effect) in self.effects.iter().enumerate() {
+            let path = format!("effects[{index}]");
+            match effect {
+                StaticEffect::ModPower { recipients, amount } => {
+                    if *amount == 0 || *amount > 100 {
+                        return Err(format!("{path}.amount must be 1-100"));
+                    }
+                    validate_static_cohort(recipients)
+                        .map_err(|error| format!("{path}.recipients {error}"))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A continuous effect has no declared location and measures only "nearby": the source's
+/// own region and footprint, or the whole realm.
+fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
+    match (cohort.area, cohort.relation) {
+        (UnitArea::Source, Some(SpatialRelation::Nearby)) | (UnitArea::Realm { .. }, None) => {}
+        (UnitArea::Source, _) => return Err("near the source must use relation nearby".to_owned()),
+        (UnitArea::Realm { .. }, Some(_)) => {
+            return Err("across the realm cannot use a relation".to_owned());
+        }
+        (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
+    }
+    if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
+        return Err("orSubtype requires subtype".to_owned());
+    }
+    if cohort.subtype.is_some() && cohort.kind != Some(UnitKind::Minion) {
+        return Err("subtype requires kind minion".to_owned());
+    }
+    Ok(())
+}
+
 /// One executable operation in an ordered ability program.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
@@ -1240,6 +1308,44 @@ mod tests {
         ] {
             assert!(
                 serde_json::from_str::<AbilityProgram>(unparsed).is_err(),
+                "{unparsed}"
+            );
+        }
+    }
+
+    #[test]
+    fn static_programs_admit_only_selectors_a_continuous_effect_can_read() {
+        for valid in [
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source","relation":"nearby","controller":"allied","excludeSource":true}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":2,"recipients":{"area":{"realm":{"region":null}},"kind":"minion","subtype":"Beast","orSubtype":"Undead"}}]}"#,
+        ] {
+            serde_json::from_str::<StaticProgram>(valid)
+                .expect(valid)
+                .validate()
+                .expect(valid);
+        }
+        for invalid in [
+            r#"{"effects":[]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":0,"recipients":{"area":{"realm":{}}}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":101,"recipients":{"area":{"realm":{}}}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source","relation":"adjacent"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"location"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"relation":"nearby"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"subtype":"Beast"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"kind":"minion","orSubtype":"Beast"}}]}"#,
+        ] {
+            let program = serde_json::from_str::<StaticProgram>(invalid).expect(invalid);
+            assert!(program.validate().is_err(), "{invalid}");
+        }
+        for unparsed in [
+            r#"{"effects":[{"op":"draw-card"}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":"target"}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}}},"duration":"this-turn"}]}"#,
+            r#"{"effects":[],"selection":null}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<StaticProgram>(unparsed).is_err(),
                 "{unparsed}"
             );
         }

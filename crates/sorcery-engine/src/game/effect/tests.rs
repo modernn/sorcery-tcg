@@ -3486,6 +3486,172 @@ fn source_anchor_tracks_the_live_unit_and_rejects_unresolved_departure_geometry(
     ));
 }
 
+fn static_program(json: serde_json::Value) -> Option<Arc<crate::ability::StaticProgram>> {
+    let program: crate::ability::StaticProgram = serde_json::from_value(json).expect("parse");
+    program.validate().expect("valid");
+    Some(Arc::new(program))
+}
+
+/// Power of every unit in instance order, then both Avatars.
+fn all_power(game: &Game) -> Vec<u16> {
+    let mut units: Vec<_> = game.position.units.iter().collect();
+    units.sort_by(|left, right| left.card.instance_id.cmp(&right.card.instance_id));
+    units
+        .into_iter()
+        .map(|unit| game.minion_current_stats(unit).expect("stats").0)
+        .chain(
+            [Seat::North, Seat::South]
+                .map(|seat| game.avatar_current_stats(seat).expect("stats").0),
+        )
+        .collect()
+}
+
+#[test]
+fn authored_continuous_power_matches_the_legacy_facts_it_replaces() {
+    let mut game = fixture_game();
+    let place = |game: &Game, card: &str, seat: Seat, label: &str, at: &str| {
+        let mut unit = minion(game, card, seat, label, false);
+        unit.location = Cell::parse(at).unwrap();
+        unit
+    };
+    let source = place(&game, "south-spell-3", Seat::North, "aura-source", "C3");
+    game.position.units = vec![
+        source,
+        place(&game, "south-spell-1", Seat::North, "near-ally", "B2"),
+        place(&game, "south-spell-1", Seat::North, "far-ally", "A1"),
+        place(&game, "south-spell-1", Seat::South, "near-enemy", "C2"),
+    ];
+    game.position.players[seat_index(Seat::North)]
+        .avatar
+        .location = Cell::parse("D4").unwrap();
+    game.position.players[seat_index(Seat::South)]
+        .avatar
+        .location = Cell::parse("B4").unwrap();
+    let plain = all_power(&game);
+    let with = |game: &mut Game, change: &dyn Fn(&mut crate::facts::MinionFacts)| {
+        let facts = minion_facts_mut(game, "south-spell-3");
+        facts.other_nearby_allies_power_bonus = false;
+        facts.other_controlled_mortals_power_bonus = false;
+        facts.static_program = None;
+        change(facts);
+        all_power(game)
+    };
+
+    // Other nearby allies, Avatar included.
+    let legacy = with(&mut game, &|facts| {
+        facts.other_nearby_allies_power_bonus = true
+    });
+    let authored = with(&mut game, &|facts| {
+        facts.static_program = static_program(json!({"effects": [{
+            "op": "mod-power", "amount": 1,
+            "recipients": {"area": "source", "relation": "nearby",
+                "controller": "allied", "excludeSource": true},
+        }]}));
+    });
+    assert_eq!(authored, legacy);
+    let raised: Vec<_> = authored
+        .iter()
+        .zip(&plain)
+        .map(|(now, was)| now - was)
+        .collect();
+    // Exactly the near ally and the allied Avatar gain: not the source, the far ally, or enemies.
+    assert_eq!(raised.iter().sum::<u16>(), 2);
+    assert_eq!(raised[4..], [1, 0]);
+
+    // Other allied Mortals anywhere, through the legacy flag the fixture cards carry.
+    minion_facts_mut(&mut game, "south-spell-1").mortal = true;
+    let legacy = with(&mut game, &|facts| {
+        facts.other_controlled_mortals_power_bonus = true
+    });
+    let raised: Vec<_> = legacy
+        .iter()
+        .zip(&plain)
+        .map(|(now, was)| now - was)
+        .collect();
+    assert_eq!(raised.iter().sum::<u16>(), 2);
+    assert_eq!(raised[4..], [0, 0]);
+    // Card data cannot ask a card without a subtype list: the answer is refused, not guessed.
+    let facts = minion_facts_mut(&mut game, "south-spell-3");
+    facts.other_controlled_mortals_power_bonus = false;
+    facts.static_program = static_program(json!({"effects": [{
+        "op": "mod-power", "amount": 1,
+        "recipients": {"area": {"realm": {}}, "kind": "minion",
+            "controller": "allied", "excludeSource": true, "subtype": "Mortal"},
+    }]}));
+    let ally = game
+        .position
+        .units
+        .iter()
+        .find(|unit| unit.card.card_id == card_id(&game, "south-spell-1"))
+        .unwrap();
+    assert!(matches!(
+        game.minion_current_stats(ally),
+        Err(GameError::UnsupportedMechanic(_))
+    ));
+}
+
+#[test]
+fn authored_continuous_power_follows_amount_controller_and_the_sources_abilities() {
+    let mut game = fixture_game();
+    let mut source = minion(&game, "south-spell-3", Seat::North, "aura-source", false);
+    source.location = Cell::parse("C3").unwrap();
+    let mut enemy = minion(&game, "south-spell-1", Seat::South, "near-enemy", false);
+    enemy.location = Cell::parse("C2").unwrap();
+    let mut below = minion(&game, "south-spell-1", Seat::South, "enemy-below", false);
+    below.location = Cell::parse("C2").unwrap();
+    below.region = Region::Underground;
+    let ids = [
+        enemy.card.instance_id.clone(),
+        below.card.instance_id.clone(),
+    ];
+    game.position.units = vec![source, enemy, below];
+    let power = |game: &Game, id: &crate::canonical::IdentityHash| {
+        let unit = game
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *id)
+            .unwrap();
+        game.minion_current_stats(unit).unwrap().0
+    };
+    let base = power(&game, &ids[0]);
+    minion_facts_mut(&mut game, "south-spell-3").static_program =
+        static_program(json!({"effects": [
+            {"op": "mod-power", "amount": 3,
+                "recipients": {"area": "source", "relation": "nearby", "controller": "enemy"}},
+            {"op": "mod-power", "amount": 2,
+                "recipients": {"area": {"realm": {"region": "underground"}}, "kind": "minion"}},
+        ]}));
+    // Nearby means the source's own region; the realm effect reaches the other region.
+    assert_eq!(power(&game, &ids[0]), base + 3);
+    assert_eq!(power(&game, &ids[1]), base + 2);
+    // A minion about to enter is counted the same way.
+    let crate::facts::CardFacts::Minion(entering) = game.rules.cards
+        [usize::from(card_id(&game, "south-spell-1").0)]
+    .facts
+    .clone() else {
+        panic!("minion facts")
+    };
+    assert_eq!(
+        game.prospective_minion_entry_bonus(
+            Seat::South,
+            &entering,
+            &[Cell::parse("B3").unwrap()],
+            Region::Surface,
+            None,
+        ),
+        3
+    );
+    // A silenced or disabled source stops supplying its printed continuous effects.
+    game.position.units[0].temporary_modifiers.grant(
+        crate::ability::TemporaryModifierKind::Silence,
+        1,
+        ids[0].clone(),
+    );
+    assert_eq!(power(&game, &ids[0]), base);
+    assert_eq!(power(&game, &ids[1]), base);
+}
+
 // These complete synthetic fixtures prove shared rules, not actual card admission.
 mod site_token_proofs {
     use super::super::super::{CardFacts, PendingField, PendingGenesisToken, SitePosition};

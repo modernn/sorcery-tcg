@@ -81,6 +81,12 @@ type EffectProgramRecipients = 'target' | 'chosen' | 'bearer'
   | Readonly<{ query: EffectProgramUnitCohort }>
   | Readonly<{ bound: number }>;
 type EffectDuration = 'this-turn' | 'until-your-next-turn';
+type StaticEffect = Readonly<{
+  amount: number;
+  op: 'mod-power';
+  recipients: EffectProgramUnitCohort;
+}>;
+type StaticProgram = Readonly<{ effects: readonly StaticEffect[] }>;
 type SummonTokenEffect = Readonly<{
   controller?: 'controller' | 'opponent';
   count: number;
@@ -899,6 +905,7 @@ export type GameCardDefinition =
     occupiesSquareArea?: 2;
     otherControlledMortalsPowerBonus?: 1;
     otherNearbyAlliesPowerBonus?: 1;
+    staticProgram?: StaticProgram;
     preventsDamageFrom?: DamagePreventionSource;
     preventsDamageFromUnitsWithPowerAtLeast?: number;
     provides?: GameElement;
@@ -1848,7 +1855,7 @@ const SUPPORTED_CARD_FIELDS = {
     movesOnlyForward movesOnlySideways mustAttackAUnitIfAble
     mustBeCastBurrowed mustBeCastSubmerged mustBeCastToOuterColumn mustBeCastToWaterSite
     nearbyAvatarsMayDiscardCardToGainControlOfThis nearbyDamagePrevention nearbyEnemiesPermanentlyLoseStealth occupiesSquareArea ordinary otherControlledMortalsPowerBonus
-    otherNearbyAlliesPowerBonus preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
+    otherNearbyAlliesPowerBonus staticProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
     sacrificeMinionAtSummoningLocationForManaDiscount shootsDragProjectile siteProvidesNoThreshold
     spellcaster spellcasterElements stealth strikesFirstWhileAttacking strikesFirstWhileDefending submerge summonToAnySite
     tapToDamageEachUnitAtAdjacentLocation tapToShootProjectileDamage tapForMana takesLessDamage thresholds token
@@ -1972,6 +1979,50 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
     }
     if (value.op === 'disable' && value.duration !== 'until-your-next-turn') {
       throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
+    }
+  });
+}
+
+/** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
+function validateStaticProgram(program: unknown, path: string): asserts program is StaticProgram {
+  if (program === null || typeof program !== 'object' || Array.isArray(program)) {
+    throw new RangeError(`${path} must be an object`);
+  }
+  const candidate = program as Record<string, unknown>;
+  const unknownField = Object.keys(candidate).find((key) => key !== 'effects');
+  if (unknownField) throw new RangeError(`${path}.${unknownField} is unsupported`);
+  if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
+    throw new RangeError(`${path}.effects must contain 1-8 continuous effects`);
+  }
+  candidate.effects.forEach((effect: unknown, index: number) => {
+    const effectPath = `${path}.effects[${index}]`;
+    if (effect === null || typeof effect !== 'object' || Array.isArray(effect)) {
+      throw new RangeError(`${effectPath} must be an object`);
+    }
+    const value = effect as Record<string, unknown>;
+    if (value.op !== 'mod-power') throw new RangeError(`${effectPath}.op is unsupported`);
+    const unknown = Object.keys(value).find((key) => !['op', 'recipients', 'amount'].includes(key));
+    if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
+    if (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
+      || value.amount < 1 || value.amount > 100) {
+      throw new RangeError(`${effectPath}.amount must be 1-100`);
+    }
+    const cohort = value.recipients;
+    if (cohort === null || typeof cohort !== 'object' || Array.isArray(cohort)) {
+      throw new RangeError(`${effectPath}.recipients must be an object`);
+    }
+    const query = cohort as Record<string, unknown>;
+    const nearSource = query.area === 'source' && query.relation === 'nearby';
+    const acrossRealm = query.area !== null && typeof query.area === 'object'
+      && 'realm' in (query.area as object) && (query.relation === undefined || query.relation === null);
+    if (!nearSource && !acrossRealm) {
+      throw new RangeError(`${effectPath}.recipients must be nearby the source or across the realm`);
+    }
+    if (query.orSubtype != null && query.subtype == null) {
+      throw new RangeError(`${effectPath}.recipients.orSubtype requires subtype`);
+    }
+    if (query.subtype != null && query.kind !== 'minion') {
+      throw new RangeError(`${effectPath}.recipients.subtype requires kind minion`);
     }
   });
 }
@@ -3229,6 +3280,15 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       );
     }
   }
+  if (card.staticProgram !== undefined) {
+    validateStaticProgram(card.staticProgram, `${path}.staticProgram`);
+    if (card.otherNearbyAlliesPowerBonus !== undefined
+      || card.otherControlledMortalsPowerBonus !== undefined) {
+      throw new RangeError(
+        `${path}.staticProgram cannot be mixed with legacy continuous power effects`,
+      );
+    }
+  }
   if (card.genesisProgram !== undefined) {
     validateEffectProgram(card.genesisProgram, `${path}.genesisProgram`);
     if (card.genesisProgram.selection?.kind === 'location') {
@@ -4190,6 +4250,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.genesisProgram !== undefined
               ? { genesisProgram: cloneEffectProgram(card.genesisProgram) }
+              : {}),
+            ...(card.staticProgram !== undefined
+              ? { staticProgram: structuredClone(card.staticProgram) }
               : {}),
             ...(card.cannotAttackSites === true ? { cannotAttackSites: true } : {}),
             ...(card.charge === true ? { charge: true } : {}),

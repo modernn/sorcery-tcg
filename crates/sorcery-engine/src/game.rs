@@ -68,6 +68,7 @@ mod site_entry_tests;
 mod site_transition;
 mod sites;
 mod state_view;
+mod statics;
 mod summon;
 mod trigger_order;
 #[cfg(test)]
@@ -1950,6 +1951,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         ordinary: _,
         other_controlled_mortals_power_bonus: _,
         other_nearby_allies_power_bonus: _,
+        static_program: _,
         nearby_damage_prevention: _,
         provides: _,
         ranged: _,
