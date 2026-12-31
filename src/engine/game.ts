@@ -106,7 +106,7 @@ type EffectProgramEffect =
   | Readonly<{ amount: number; op: 'heal'; who: 'controller' | 'opponent' }>
   | Readonly<{ count: number; op: 'mill'; who: 'controller' | 'opponent'; zone: DeckZone }>
   | Readonly<{
-    amount: number | Readonly<{ sites: EffectProgramSiteQuery }>;
+    amount: number | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>;
     op: 'lose-life';
     who: 'controller' | 'opponent' | 'each';
   }>

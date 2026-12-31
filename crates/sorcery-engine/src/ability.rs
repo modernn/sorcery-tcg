@@ -18,6 +18,34 @@ pub struct AbilityProgram {
     pub effects: Box<[Effect]>,
 }
 
+impl Effect {
+    /// Whether running this operation can end with the program's source out of the realm:
+    /// by death, by banishment, or through what a summoned token's own Genesis does.
+    /// Every operation is listed so that a new one must be classified.
+    const fn can_remove_source(&self) -> bool {
+        match self {
+            // Deaths, including from a lost power bonus when a provider is disabled.
+            Self::Damage { .. } | Self::Banish { .. } | Self::Disable { .. } => true,
+            // The token's Genesis runs before this program continues.
+            Self::SummonToken { .. } => true,
+            Self::Untap { .. }
+            | Self::Tap { .. }
+            | Self::Heal { .. }
+            | Self::LoseLife { .. }
+            | Self::Mill { .. }
+            | Self::Draw { .. }
+            | Self::DrawCard
+            | Self::If { .. }
+            | Self::BindUnitSet { .. }
+            | Self::ChooseLocation { .. }
+            | Self::ChooseUnit(_)
+            | Self::ConjureToken { .. }
+            | Self::Grant { .. }
+            | Self::GiveStealth { .. } => false,
+        }
+    }
+}
+
 impl AbilityProgram {
     /// Validates structural constraints shared by all ability entries.
     ///
@@ -41,8 +69,8 @@ impl AbilityProgram {
         let mut previous_choice = None;
         let mut location_chosen = false;
         let mut bound_sets = std::collections::BTreeMap::new();
-        // Damage and banish can take the source out of the realm, after which it has no
-        // footprint to count sites around.
+        // Once an operation may have taken the source out of the realm, it has no footprint
+        // to count sites around.
         let mut source_may_have_left = false;
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
@@ -58,10 +86,10 @@ impl AbilityProgram {
                 && sites.area == SiteDestinationArea::NearSource
             {
                 return Err(format!(
-                    "{path}.amount cannot count near-source sites after damage or banish"
+                    "{path}.amount cannot count near-source sites after an operation that can remove the source"
                 ));
             }
-            source_may_have_left |= matches!(effect, Effect::Damage { .. } | Effect::Banish { .. });
+            source_may_have_left |= effect.can_remove_source();
             match effect {
                 Effect::Damage { recipients, amount } => {
                     match *amount {
@@ -1180,6 +1208,8 @@ mod tests {
         let removers = [
             format!(r#"{{"op":"banish","recipients":{here}}}"#),
             format!(r#"{{"op":"damage","amount":1,"recipients":{here}}}"#),
+            format!(r#"{{"op":"disable","duration":"until-your-next-turn","recipients":{here}}}"#),
+            r#"{"op":"summon-token","token":"t","count":1,"destination":"source"}"#.to_owned(),
         ];
         let counters = [
             format!(r#"{{"op":"lose-life","who":"each","amount":{near}}}"#),
