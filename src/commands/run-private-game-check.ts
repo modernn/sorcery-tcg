@@ -4548,6 +4548,18 @@ const SITES_LISTING_NO_SUBTYPES: ReadonlySet<string> = new Set([
   'Planar Gate', 'Quagmire', 'Sinkhole', 'Updraft Ridge', 'Vantage Hills',
 ]);
 
+/**
+ * Cards whose elements are written out, an empty list included, because Askelon Phoenix asks for them on every
+ * Magic, artifact and Aura in the game. Checked by Claude against the card data, not yet by Codex, for these
+ * fifteen only.
+ * Two more are entered in the private reviewed file, where adding the field has to happen instead.
+ */
+const SPELLS_LISTING_ELEMENTS: ReadonlySet<string> = new Set([
+  'Blink', 'Chain Lightning', 'Lightning Bolt', 'Raise Dead', 'Teleport', 'Lucky Charm', 'Thunderstorm',
+  'Border Militia', 'Bury', 'Cave-In', 'Craterize',
+  'Entangle Terrain', 'Payload Trebuchet', 'Rolling Boulder', 'Siege Ballista',
+]);
+
 function gameDefinition(
   card: NormalizedCard,
   drawSpell: boolean,
@@ -4750,6 +4762,7 @@ function gameDefinition(
       + Number(sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves) === 1) {
     return {
       cardType: 'artifact',
+      ...(SPELLS_LISTING_ELEMENTS.has(card.name) ? { elements: card.elements } : {}),
       ...(artifactFacts.bearerPowerBonus !== undefined
         ? { bearerPowerBonus: artifactFacts.bearerPowerBonus }
         : {}),
@@ -4863,6 +4876,7 @@ function gameDefinition(
               }
           : { immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns: true as const }),
       cardType: 'aura',
+      ...(SPELLS_LISTING_ELEMENTS.has(card.name) ? { elements: card.elements } : {}),
       manaCost: card.manaCost,
       thresholds: card.thresholds,
     };
@@ -4913,6 +4927,7 @@ function gameDefinition(
         : {}),
       ...(burrowTargetMinionOrArtifact ? { burrowTargetMinionOrArtifact: true } : {}),
       cardType: 'magic',
+      ...(SPELLS_LISTING_ELEMENTS.has(card.name) ? { elements: card.elements } : {}),
       ...(damageChainNearbyUnits ? { damageChainNearbyUnits: true as const } : {}),
       ...(damageEachAbovegroundMinion !== 0 ? { damageEachAbovegroundMinion } : {}),
       ...(fightAllyWithAdjacentEnemy ? { fightAllyWithAdjacentEnemy: true } : {}),

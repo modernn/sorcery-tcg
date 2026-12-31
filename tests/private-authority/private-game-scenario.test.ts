@@ -1458,6 +1458,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
   assert.ok(blinkId);
   assert.deepEqual(airLesson.manifest.cards[blinkId], {
     cardType: 'magic',
+    elements: ['air'],
     manaCost: 2,
     teleportNearbyAllyThenDrawCard: true,
     thresholds: { air: 1, earth: 0, fire: 0, water: 0 },
@@ -1485,6 +1486,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
   assert.ok(entangleTerrainId);
   assert.deepEqual(airLesson.manifest.cards[entangleTerrainId], {
     cardType: 'aura',
+    elements: ['earth'],
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns: true,
     manaCost: 4,
     thresholds: { air: 0, earth: 2, fire: 0, water: 0 },
