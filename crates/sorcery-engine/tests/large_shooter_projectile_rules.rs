@@ -124,3 +124,19 @@ fn a_large_shooter_hits_allies_on_its_other_squares_but_not_on_the_starting_squa
         checkpoint(&mut session);
     }
 }
+
+#[test]
+fn a_large_hook_drags_an_overlapping_ally_onto_its_own_squares() {
+    let (mut session, ally) = overlapping_allies(&json!({"shootsDragProjectile":true}));
+    act(&mut session, |d| {
+        d["kind"] == "shoot-drag-projectile"
+            && d["fightOnArrival"] == false
+            && d["direction"] == "east"
+            && d["path"][0]["cell"] == "C3"
+    });
+    assert_eq!(
+        unit(&session, &ally).unwrap()["occupiedCells"],
+        json!(["C3", "C4", "D3", "D4"])
+    );
+    checkpoint(&mut session);
+}
