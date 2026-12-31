@@ -49,6 +49,22 @@ impl Game {
         Ok((outcomes, random_draws))
     }
 
+    /// Applies an action exactly as [`Self::apply_action_recorded`] does and explains each change.
+    pub(crate) fn apply_action_traced(
+        &mut self,
+        action: &IssuedAction,
+    ) -> Result<AppliedMove<MoveCauses>, GameError> {
+        let mut trace = CauseTrace::new(self.authoritative_state_without_cards());
+        let mut random_draws = Vec::new();
+        self.apply_action_transaction(
+            action,
+            &mut OutcomeLog::Trace(&mut trace),
+            &mut random_draws,
+        )?;
+        let (outcomes, causes) = trace.finish(self.authoritative_state_without_cards());
+        Ok((outcomes, random_draws, causes))
+    }
+
     /// Costs and intermediate effects may precede an unsupported interaction. Keep the whole
     /// public transition atomic, including pending decisions and the PRNG held by Position.
     pub(super) fn apply_action_transaction(

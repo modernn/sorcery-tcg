@@ -1170,7 +1170,7 @@ impl Game {
                 {
                     continue;
                 }
-                let event = matches!(outcomes, OutcomeLog::Record(_)).then(|| {
+                let event = (!outcomes.is_ignored()).then(|| {
                     (
                         target.card.instance_id.clone(),
                         target.controller,
