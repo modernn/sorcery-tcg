@@ -1069,6 +1069,23 @@ impl Game {
                         )?;
                     }
                 }
+                Effect::Heal { who, amount } => {
+                    self.heal_avatar(
+                        Self::referenced_player(&frame, who),
+                        u64::from(amount),
+                        &frame.source.instance_id,
+                        outcomes,
+                    )?;
+                }
+                Effect::Mill { who, zone, count } => {
+                    self.apply_mill_library(
+                        Self::referenced_player(&frame, who),
+                        zone,
+                        count,
+                        &frame.source.instance_id,
+                        outcomes,
+                    );
+                }
                 Effect::Banish { recipients } => {
                     let mut victims = Vec::new();
                     for (id, kind, _) in self.effect_recipients(&frame, recipients)? {
@@ -1165,6 +1182,13 @@ impl Game {
         self.reject_late_end_turn_triggers()?;
         self.finish_effect_frame(frame, outcomes);
         Ok(())
+    }
+
+    fn referenced_player(frame: &EffectFrame, who: crate::ability::PlayerRef) -> Seat {
+        match who {
+            crate::ability::PlayerRef::Controller => frame.source.controller,
+            crate::ability::PlayerRef::Opponent => super::other_seat(frame.source.controller),
+        }
     }
 
     fn token_artifact_placement(

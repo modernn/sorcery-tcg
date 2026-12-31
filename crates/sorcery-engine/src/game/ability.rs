@@ -308,6 +308,10 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
             zone: DeckZone::Atlas,
             count: *count,
         },
+        MagicEffect::HealController(amount) => Effect::Heal {
+            who: crate::ability::PlayerRef::Controller,
+            amount: u16::from(*amount),
+        },
         MagicEffect::DrawSpells(count) => Effect::Draw {
             zone: DeckZone::Spellbook,
             count: *count,

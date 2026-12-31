@@ -68,6 +68,12 @@ impl AbilityProgram {
                         ));
                     }
                 }
+                Effect::Heal { amount, .. } => validate_amount(*amount, &path, "amount")?,
+                Effect::Mill { count, .. } => {
+                    if *count == 0 || *count > 32 {
+                        return Err(format!("{path}.count must be 1-32"));
+                    }
+                }
                 Effect::Banish { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
@@ -317,6 +323,8 @@ impl AbilityProgram {
             | Effect::Disable { recipients, .. }
             | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
             Effect::Draw { .. }
+            | Effect::Heal { .. }
+            | Effect::Mill { .. }
             | Effect::DrawCard
             | Effect::If { .. }
             | Effect::BindUnitSet { .. }
@@ -564,6 +572,16 @@ pub struct UnitCohort {
     /// absent flag means no. An authored query always requires the subtype list.
     #[serde(skip)]
     pub legacy_subtype_flags: bool,
+}
+
+/// A player named relative to the source's controller, without targeting.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlayerRef {
+    /// The source's controller.
+    Controller,
+    /// The source controller's opponent.
+    Opponent,
 }
 
 /// A printed subtype name carried inline so that selectors stay `Copy`.
@@ -815,6 +833,23 @@ pub enum Effect {
         /// The cohort receiving tap.
         recipients: UnitSet,
     },
+    /// Heals a player's Avatar, up to its printed life and never from zero.
+    Heal {
+        /// The player whose Avatar is healed.
+        who: PlayerRef,
+        /// The life restored.
+        amount: u16,
+    },
+    /// Moves cards from the top of a player's deck to that player's cemetery.
+    /// A deck with fewer cards is emptied; this is not a draw and cannot lose the game.
+    Mill {
+        /// The player whose deck is milled.
+        who: PlayerRef,
+        /// The deck milled.
+        zone: DeckZone,
+        /// The number of cards.
+        count: u8,
+    },
     /// Banishes a minion recipient cohort: each leaves the game without dying.
     Banish {
         /// The minions banished, in instance order.
@@ -1009,6 +1044,30 @@ mod tests {
         let alone = json.replace(r#""subtype":"Demon","#, "");
         let program = serde_json::from_str::<AbilityProgram>(&alone).expect("parse");
         assert!(program.validate().is_err());
+    }
+
+    #[test]
+    fn heal_and_mill_parse_and_bound_their_operands() {
+        let program = serde_json::from_str::<AbilityProgram>(
+            r#"{"effects":[{"op":"heal","who":"controller","amount":3},{"op":"mill","who":"opponent","zone":"spellbook","count":2}]}"#,
+        )
+        .expect("heal and mill parse");
+        program.validate().expect("valid");
+        for invalid in [
+            r#"{"effects":[{"op":"heal","who":"controller","amount":0}]}"#,
+            r#"{"effects":[{"op":"mill","who":"controller","zone":"atlas","count":0}]}"#,
+            r#"{"effects":[{"op":"mill","who":"controller","zone":"atlas","count":33}]}"#,
+        ] {
+            let program = serde_json::from_str::<AbilityProgram>(invalid).expect("parse");
+            assert!(program.validate().is_err());
+        }
+        for malformed in [
+            r#"{"effects":[{"op":"heal","who":"each","amount":1}]}"#,
+            r#"{"effects":[{"op":"heal","who":"controller","amount":1,"cap":false}]}"#,
+            r#"{"effects":[{"op":"mill","who":"controller","zone":"hand","count":1}]}"#,
+        ] {
+            assert!(serde_json::from_str::<AbilityProgram>(malformed).is_err());
+        }
     }
 
     #[test]
