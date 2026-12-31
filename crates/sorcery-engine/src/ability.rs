@@ -2015,6 +2015,15 @@ pub enum StaticKeyword {
     Lethal,
 }
 
+/// Something a continuous effect can forbid.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticAct {
+    /// Striking in a fight in which the unit was attacked or defended. It still strikes when
+    /// it attacks or intercepts, and in a fight an effect made.
+    StrikeBack,
+}
+
 /// What a counted continuous amount counts, afresh each time it is read.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -2080,6 +2089,13 @@ pub enum StaticEffect {
     GainControl {
         /// The minions affected: one subtype across the whole realm, whoever controls them.
         recipients: UnitCohort,
+    },
+    /// The source may not do this.
+    Cannot {
+        /// What is forbidden.
+        act: StaticAct,
+        /// Always the source itself.
+        recipients: StaticSelf,
     },
 }
 
@@ -2230,6 +2246,7 @@ impl StaticProgram {
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
+            StaticEffect::Cannot { .. } => false,
         })
     }
 
@@ -2346,6 +2363,7 @@ impl StaticProgram {
                         return Err("effects can gain control once".to_owned());
                     }
                 }
+                StaticEffect::Cannot { .. } => {}
             }
         }
         Ok(())

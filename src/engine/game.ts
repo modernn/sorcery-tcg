@@ -122,6 +122,10 @@ type StaticEffect = Readonly<{
 }> | Readonly<{
   op: 'gain-control';
   recipients: EffectProgramUnitCohort;
+}> | Readonly<{
+  act: 'strike-back';
+  op: 'cannot';
+  recipients: 'self';
 }>;
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward';
@@ -2528,7 +2532,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath} must be an object`);
     }
     const value = effect as Record<string, unknown>;
-    if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control') {
+    if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
+      && value.op !== 'cannot') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
@@ -2602,6 +2607,14 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       if ((candidate.effects as readonly unknown[]).slice(0, index).some((earlier) =>
         isRecord(earlier) && earlier.op === 'gain-control')) {
         throw new RangeError(`${path}.effects can gain control once`);
+      }
+      return;
+    }
+    if (value.op === 'cannot') {
+      onlyKeys(value, ['op', 'act', 'recipients'], effectPath);
+      if (value.act !== 'strike-back') throw new RangeError(`${effectPath}.act is unsupported`);
+      if (value.recipients !== 'self') {
+        throw new RangeError(`${effectPath}.recipients must be self`);
       }
       return;
     }

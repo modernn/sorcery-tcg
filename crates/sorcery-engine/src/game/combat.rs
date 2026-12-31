@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
+use crate::ability::StaticAct;
 
 /// A unit's part in an attack. Units in any other fight have neither.
 #[derive(Clone, Copy)]
@@ -1927,6 +1928,30 @@ impl Game {
                 .is_some_and(|unit| !self.minion_is_disabled(unit))
     }
 
+    /// Whether an opponent of the fight's first unit could strike now. In a fight an attack
+    /// made these are the attacked unit and the defenders, so "cannot strike back" stops them.
+    fn opponent_can_strike(
+        &self,
+        pending: &PendingCombat,
+        target: &UnitTarget,
+    ) -> Result<bool, GameError> {
+        let instance_id = target.instance_id();
+        if !self.combatant_can_strike(unit_target_kind(target), instance_id) {
+            return Ok(false);
+        }
+        if pending.origin != FightOrigin::Attack {
+            return Ok(true);
+        }
+        self.position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .map_or(Ok(true), |unit| {
+                self.static_forbids(unit, StaticAct::StrikeBack)
+                    .map(|forbidden| !forbidden)
+            })
+    }
+
     pub(super) fn combatant_strikes_first(
         &self,
         kind: UnitKind,
@@ -2189,7 +2214,7 @@ impl Game {
         let mut first_combatant_instance_ids = Vec::new();
         for target in &pending.combatants {
             let kind = unit_target_kind(target);
-            if self.combatant_can_strike(kind, target.instance_id())
+            if self.opponent_can_strike(pending, target)?
                 && self.combatant_strikes_first(
                     kind,
                     target.seat(),
@@ -2426,15 +2451,21 @@ impl Game {
             .iter()
             .filter(|target| striking_ids.contains(target.instance_id()))
             .filter_map(|target| {
-                let kind = match target {
-                    UnitTarget::Avatar { .. } => UnitKind::Avatar,
-                    UnitTarget::Minion { .. } => UnitKind::Minion,
-                };
-                self.combatant_can_strike(kind, target.instance_id())
-                    .then(|| {
-                        self.combatant_strike_stats(kind, target.seat(), target.instance_id())
-                            .map(|stats| (kind, target.clone(), stats))
+                let kind = unit_target_kind(target);
+                self.opponent_can_strike(pending, target)
+                    .and_then(|can_strike| {
+                        can_strike
+                            .then(|| {
+                                self.combatant_strike_stats(
+                                    kind,
+                                    target.seat(),
+                                    target.instance_id(),
+                                )
+                                .map(|stats| (kind, target.clone(), stats))
+                            })
+                            .transpose()
                     })
+                    .transpose()
             })
             .collect::<Result<Vec<_>, GameError>>()?;
         if ordered_damage.is_none() {
