@@ -14,7 +14,7 @@ export type CheckResult = Readonly<{
 
 type Json = Readonly<Record<string, JsonValue>>;
 /** Full attempts at a board, and quick looks at an opening hand. */
-const MAX_ATTEMPTS = 30;
+const MAX_ATTEMPTS = 60;
 const MAX_SHUFFLES = 400;
 const UNSUPPORTED = /not yet supported|unsupported/u;
 
@@ -65,7 +65,7 @@ export async function runScenario(
   const table = new Table(client, scenario);
   let settingUp = true;
   try {
-    const cost = subject !== undefined && scenario.realm.some(({ name }) => name === scenario.subject) ? Number(subject.manaCost ?? 0) : 0;
+    const cost = subject !== undefined && scenario.realm.some(({ name, seat }) => name === scenario.subject && seat === 'north') ? Number(subject.manaCost ?? 0) : 0;
     if (cost > scenario.mana) return finish('not-checked', [`the board has ${scenario.mana} mana, but the card costs ${cost}`]);
     const named = scenario.realm.filter(({ name, seat }) => seat === 'north'
       && (name === scenario.subject ? subject?.cardType : scenario.cards[name]?.cardType) === 'site');
