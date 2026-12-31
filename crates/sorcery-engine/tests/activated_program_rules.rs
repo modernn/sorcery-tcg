@@ -591,3 +591,87 @@ fn issued_activation_identifies_its_source() {
         json!({"kind":"activate-program","sourceInstanceId":id})
     );
 }
+
+fn avatar(extra: &Value) -> Value {
+    with(
+        json!({"cardType":"avatar","attack":1,"defense":1,"life":20,"drawSpell":false}),
+        extra,
+    )
+}
+
+fn avatar_state(session: &Session) -> Value {
+    state(session)["players"]["north"]["avatar"].clone()
+}
+
+#[test]
+fn an_avatar_taps_for_its_ability_or_for_its_ordinary_one() {
+    let cards = json!({"avatar":avatar(&ability(&json!([{"cost":"tap"}]), false,
+        &effects(&json!([draw_spell()]))))});
+    let mut session = opened(&["plain", "plain", "plain"], &cards);
+    let id = avatar_state(&session)["card"]["instanceId"].clone();
+    // It played its site this turn, which tapped it.
+    assert_eq!(uses(&session, &id), 0);
+    next_turn(&mut session);
+    assert_eq!(uses(&session, &id), 1);
+    let receipt = activate(&mut session, &id);
+    assert!(position(&receipt, "ability-activated") < position(&receipt, "spell-drawn"));
+    let after = avatar_state(&session);
+    assert_eq!(after["tapped"], true);
+    assert_eq!(after["lastActivatedTurn"], after["lastInteractedTurn"]);
+    assert_eq!(uses(&session, &id), 0);
+    assert!(
+        session
+            .legal_actions()
+            .unwrap()
+            .iter()
+            .all(|action| action.descriptor["kind"] != "play-site"),
+        "the same tap pays for a site"
+    );
+    checkpoint(&mut session);
+}
+
+#[test]
+fn an_avatar_ability_can_be_limited_choose_and_make_tokens() {
+    let program = effects(&json!([
+        make_token(),
+        {"op":"choose-unit","relation":"nearby","kind":"minion"},
+        {"op":"damage","amount":1,"recipients":"chosen"},
+        draw_spell()
+    ]));
+    let cards = json!({
+        "token":with(minion(&json!({})), &json!({"token":true,"manaCost":null})),
+        "avatar":avatar(&ability(&json!([{"cost":"mana","amount":1}]), true, &program)),
+    });
+    let mut session = opened(&["plain", "plain", "plain"], &cards);
+    let id = avatar_state(&session)["card"]["instanceId"].clone();
+    let plain = summon(&mut session, "plain");
+    // Tapped for its site, but this ability needs no tap.
+    activate(&mut session, &id);
+    checkpoint(&mut session);
+    let (_, receipt) = act(&mut session, |d| {
+        d["kind"] == "choose-ability" && d["target"]["instanceId"] == plain
+    });
+    assert!(types(&receipt).contains(&"spell-drawn"));
+    assert_eq!(unit(&session, &plain).unwrap()["damage"], 1);
+    assert_eq!((mana(&session), uses(&session, &id)), (0, 0));
+    next_turn(&mut session);
+    assert_eq!(uses(&session, &id), 1);
+}
+
+#[test]
+fn an_avatar_that_defeats_itself_ends_the_game_midway() {
+    let hit = json!({"op":"damage","amount":20,"recipients":{"query":{"area":"source"}}});
+    let program = effects(&json!([hit, hit, draw_spell()]));
+    let cards = json!({"avatar":avatar(&ability(&json!([]), true, &program))});
+    let mut session = opened(&["plain", "plain", "plain"], &cards);
+    let id = avatar_state(&session)["card"]["instanceId"].clone();
+    // The first hit reaches death's door, and nothing more hurts it this turn.
+    activate(&mut session, &id);
+    assert_eq!(avatar_state(&session)["life"], 0);
+    checkpoint(&mut session);
+    next_turn(&mut session);
+    let receipt = activate(&mut session, &id);
+    assert!(types(&receipt).contains(&"game-ended"));
+    assert!(!types(&receipt).contains(&"spell-drawn"));
+    checkpoint(&mut session);
+}

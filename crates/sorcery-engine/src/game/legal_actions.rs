@@ -2123,7 +2123,11 @@ impl Game {
                 || unit.tapped
                 || unit.summoning_sickness
                 || self.minion_abilities_lost(unit)
-                || self.printed_activated_ability(unit).is_some()
+                || !matches!(
+                    &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                    CardFacts::Minion(facts)
+                        if facts.tap_to_damage_each_unit_at_adjacent_location
+                )
             {
                 continue;
             }

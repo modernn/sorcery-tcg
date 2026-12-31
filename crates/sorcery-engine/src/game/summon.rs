@@ -1233,8 +1233,7 @@ impl Game {
             .iter_mut()
             .find(|unit| unit.card.instance_id == *instance_id && unit.controller == seat)
             .ok_or(GameError::IllegalAction)?;
-        if unit.tapped {
-            unit.tapped = false;
+        if unit.untap() {
             outcomes.push("minion-untapped", || {
                 json!({
                     "instanceId": instance_id,
@@ -1408,7 +1407,7 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let player = &mut self.position.players[seat_index(seat)];
-        let CardFacts::Avatar(avatar_facts) =
+        let CardFacts::Avatar(ref avatar_facts) =
             self.rules.cards[usize::from(player.avatar.card.card_id.0)].facts
         else {
             return Err(GameError::IllegalAction);

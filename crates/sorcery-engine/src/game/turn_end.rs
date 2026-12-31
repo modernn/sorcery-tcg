@@ -408,7 +408,9 @@ impl Game {
                 .iter_mut()
                 .find(|unit| unit.card.instance_id == *instance_id)
                 .ok_or(GameError::IllegalAction)?;
-            unit.tapped = false;
+            if !unit.untap() {
+                continue;
+            }
             outcomes.push("minion-untapped", || {
                 json!({
                     "instanceId": instance_id,
@@ -557,7 +559,7 @@ impl Game {
             .collect();
         for unit in &mut self.position.units {
             if unit.controller == next_seat && !stay_tapped.contains(&unit.card.instance_id) {
-                unit.tapped = false;
+                unit.untap();
             }
         }
         let next_mana = self

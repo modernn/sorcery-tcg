@@ -646,6 +646,7 @@ impl Game {
         }
         if let Some(avatar) = value.get_mut("avatar").and_then(Value::as_object_mut) {
             for (key, turn) in [
+                ("lastActivatedTurn", player.avatar.last_activated_turn),
                 (
                     "lastDroppedArtifactsTurn",
                     player.avatar.last_dropped_artifacts_turn,
@@ -750,6 +751,9 @@ impl Game {
         ]);
         if unit.temporary_modifiers.has(TemporaryModifierKind::Silence) {
             object.insert("silenced".to_owned(), json!(true));
+        }
+        if unit.skips_next_untap {
+            object.insert("skipsNextUntap".to_owned(), json!(true));
         }
         if let Some(turn) = unit.last_activated_turn {
             object.insert("lastActivatedTurn".to_owned(), json!(turn));
