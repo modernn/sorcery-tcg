@@ -180,8 +180,10 @@ fn pending(attacker: &UnitPosition) -> PendingCombat {
         cell: attacker.location,
         combatants: Vec::new(),
         defenders: Vec::new(),
+        origin: crate::game::FightOrigin::Attack,
         original_target: None,
         region: attacker.region,
+        struck_first: Vec::new(),
         target_removed: false,
     }
 }
