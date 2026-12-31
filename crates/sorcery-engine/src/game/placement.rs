@@ -156,8 +156,9 @@ impl Game {
         else {
             return false;
         };
-        self.site_abilities_lost(cell)
-            || (!facts.unique_or_legendary && !facts.cannot_be_moved_destroyed_or_modified)
+        // Rarity is not an ability, so a site that lost its abilities keeps it.
+        !facts.unique_or_legendary
+            && (!facts.cannot_be_moved_destroyed_or_modified || self.site_abilities_lost(cell))
     }
 
     pub(super) fn cell_is_nearby_spellcaster(

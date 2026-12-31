@@ -731,7 +731,7 @@ impl Game {
         path: &[Location],
         destination: Location,
         pusher: &UnitTarget,
-        amount_per_cell: u16,
+        amount: u16,
     ) -> Result<Vec<(UnitTarget, u16)>, GameError> {
         let path_cells: BTreeSet<Cell> = if path.len() > 1 {
             path.iter().map(|location| location.cell).collect()
@@ -747,16 +747,13 @@ impl Game {
                 if self.unit_target_region(&target)? != destination.region {
                     continue;
                 }
-                let covered = self
+                // Each unit is run over once, however many of its squares the path crosses.
+                if self
                     .unit_target_occupied_cells(&target)?
                     .iter()
-                    .filter(|cell| path_cells.contains(cell))
-                    .count();
-                if covered > 0 {
-                    targets.push((
-                        target,
-                        amount_per_cell.saturating_mul(u16::try_from(covered).unwrap_or(u16::MAX)),
-                    ));
+                    .any(|cell| path_cells.contains(cell))
+                {
+                    targets.push((target, amount));
                 }
             }
         }
@@ -795,9 +792,9 @@ impl Game {
             return Err(GameError::IllegalAction);
         }
         let destination = *path.last().ok_or(GameError::IllegalAction)?;
-        let amount_per_cell = u16::from(ARTIFACT_ROLL_DAMAGE_AMOUNT);
+        let amount = u16::from(ARTIFACT_ROLL_DAMAGE_AMOUNT);
         let damaged_targets =
-            self.rolling_boulder_damage_targets(path, destination, pusher, amount_per_cell)?;
+            self.rolling_boulder_damage_targets(path, destination, pusher, amount)?;
         outcomes.push("artifact-roll-damage-activated", || {
             json!({
                 "direction": direction,

@@ -1782,10 +1782,29 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        let cells = self.destroy_aura_without_settlement(
+            target_aura_instance_id,
+            source_instance_id,
+            outcomes,
+        )?;
+        if !cells.is_empty() {
+            self.settle_after_removed_terrain_aura(&cells, outcomes)?;
+        }
+        Ok(())
+    }
+
+    /// Returns the squares whose terrain the aura had changed, for the caller to settle.
+    pub(super) fn destroy_aura_without_settlement(
+        &mut self,
+        target_aura_instance_id: &IdentityHash,
+        source_instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<Vec<Cell>, GameError> {
         let aura = self.take_targeted_aura(target_aura_instance_id)?;
         let overlay_cells = self
             .aura_changes_site_water(&aura)
-            .then(|| aura.cells.clone());
+            .then(|| aura.cells.clone())
+            .unwrap_or_default();
         let owner = aura.card.owner;
         let card_id = self.rules.cards[usize::from(aura.card.card_id.0)]
             .id
@@ -1814,10 +1833,7 @@ impl Game {
                 })
             });
         }
-        if let Some(cells) = overlay_cells {
-            self.settle_after_removed_terrain_aura(&cells, outcomes)?;
-        }
-        Ok(())
+        Ok(overlay_cells)
     }
 
     pub(super) fn apply_return_target_aura_to_owner_hand(

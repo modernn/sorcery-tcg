@@ -72,7 +72,7 @@ are neither current card admission nor authoritative rule wording.
   Artifact is again the source, so no bearer power or Lethal rides along.
 - A Rolling Boulder is pushed by tapping any one ready unit standing with it, needs no bearer, and
   rolls as far as one cardinal direction reaches without leaving its own region. Every other unit in
-  that region takes four damage per passed cell it stands on, all at once, so no early death shields
+  that region that stands on a passed cell takes four damage once, a large unit too, all at once, so no early death shields
   a later target; the pusher is spent rather than run over. The Artifact is the source, so no pusher
   power or Lethal rides along and prevention keyed to unit power does not stop it. A roll the realm
   blocks passes no cell, so it spends the pusher and damages nobody, and a carried Boulder leaves

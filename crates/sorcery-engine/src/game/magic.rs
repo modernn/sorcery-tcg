@@ -1735,15 +1735,36 @@ impl Game {
                     .position
                     .auras
                     .iter()
-                    .filter(|aura| aura.cells.contains(&target_location.cell))
+                    .filter(|aura| {
+                        // An aura is on the surface or in the void, never below a site.
+                        matches!(target_location.region, Region::Surface | Region::Void)
+                            && aura.cells.contains(&target_location.cell)
+                    })
                     .map(|aura| aura.card.instance_id.clone())
                     .collect();
                 aura_ids.sort_unstable();
+                // Everything there goes at once; only then does anything die of it.
                 for instance_id in &artifact_ids {
-                    self.apply_destroy_target_artifact(instance_id, card_instance_id, outcomes)?;
+                    self.destroy_artifact_without_settlement(
+                        instance_id,
+                        card_instance_id,
+                        outcomes,
+                    )?;
                 }
+                let mut terrain = BTreeSet::new();
                 for instance_id in &aura_ids {
-                    self.apply_destroy_target_aura(instance_id, card_instance_id, outcomes)?;
+                    terrain.extend(self.destroy_aura_without_settlement(
+                        instance_id,
+                        card_instance_id,
+                        outcomes,
+                    )?);
+                }
+                if !terrain.is_empty() {
+                    let cells: Vec<_> = terrain.into_iter().collect();
+                    self.settle_after_removed_terrain_aura(&cells, outcomes)?;
+                }
+                if !artifact_ids.is_empty() {
+                    self.settle_static_power_deaths(outcomes)?;
                 }
             }
             MagicEffect::DestroyTargetSite => {
