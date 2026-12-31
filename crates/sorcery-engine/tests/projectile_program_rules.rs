@@ -793,3 +793,29 @@ fn a_hit_whose_damage_is_declined_still_ends_the_shooters_stealth() {
     assert_eq!(allocated(&receipt), []);
     assert_eq!(unit(&session, &archer)["stealthed"], false);
 }
+
+#[test]
+fn a_large_ally_is_passed_for_the_whole_flight_only_when_it_shares_the_starting_square() {
+    let cards = json!({
+        "giant":minion(&json!({"occupiesSquareArea":2,"defense":9})),
+        "archer":genesis(&json!([aim(), shot(2)]), &json!({})),
+        "plain":minion(&json!({})),
+    });
+    // The giant covers C2 and C3. From C3 it is beside the shooter; from C4 it is in the way.
+    for (from, hits_ally) in [("C3", false), ("C4", true)] {
+        let (mut session, _) = board(&cards, &["giant", "archer", "plain"], &[]);
+        play_site(&mut session, "B3");
+        pass_to_draw(&mut session);
+        play_site(&mut session, "B2");
+        pass_to_draw(&mut session);
+        let giant = summon_giant(&mut session, "giant", &["B2", "B3", "C2", "C3"]);
+        summon(&mut session, "archer", from);
+        let receipt = shoot(&mut session, "south");
+        let target = if hits_ally {
+            giant
+        } else {
+            avatar_id(&session, "south")
+        };
+        assert_eq!(allocated(&receipt), [(target, 2)], "{from}");
+    }
+}
