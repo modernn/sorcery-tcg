@@ -191,6 +191,7 @@ impl Game {
                 kind,
                 relation,
                 power,
+                exclude_source,
             }) => self
                 .selected_units(
                     UnitQuery {
@@ -198,7 +199,7 @@ impl Game {
                         cells: Some(anchor),
                         kind,
                         controller: None,
-                        exclude: None,
+                        exclude: source.filter(|_| exclude_source),
                     },
                     relation,
                     Some(seat),
@@ -219,6 +220,7 @@ impl Game {
                         kind: Some(UnitKind::Minion),
                         relation,
                         power: None,
+                        exclude_source: false,
                     }),
                 );
                 choices.extend(
