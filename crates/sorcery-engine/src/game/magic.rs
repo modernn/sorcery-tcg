@@ -627,8 +627,7 @@ impl Game {
         }
         let protects_location = matches!(
             &effect,
-            MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
-                | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
+            MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
                 | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
                 | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps
                 | MagicEffect::DamageRandomUnitAtLocation(_)
@@ -646,14 +645,10 @@ impl Game {
         let mut raising = false;
         match effect {
             MagicEffect::DamageRandomUnitAtLocation(_)
-            | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
             | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
             | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
             | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps
                 if protects_location => {}
-            MagicEffect::HealController(amount) => {
-                self.heal_avatar(seat, u64::from(amount), card_instance_id, outcomes)?;
-            }
             MagicEffect::HealTargetMinion(amount) => {
                 let Some(UnitTarget::Minion {
                     instance_id,
@@ -1725,29 +1720,6 @@ impl Game {
                     )?;
                 }
             }
-            MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps => {
-                let target_location = target_location.ok_or(GameError::IllegalAction)?;
-                let mut victims = Vec::new();
-                for unit in &self.position.units {
-                    if unit.region != target_location.region
-                        || !Self::unit_occupies_cell(unit, target_location.cell)
-                    {
-                        continue;
-                    }
-                    let CardFacts::Minion(facts) =
-                        &self.rules.cards[usize::from(unit.card.card_id.0)].facts
-                    else {
-                        continue;
-                    };
-                    if facts.demon || facts.undead {
-                        victims.push(unit.card.instance_id.clone());
-                    }
-                }
-                victims.sort_unstable();
-                if !victims.is_empty() {
-                    self.banish_units(&victims, outcomes)?;
-                }
-            }
             MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps => {
                 let target_location = target_location.ok_or(GameError::IllegalAction)?;
                 let mut victims = Vec::new();
@@ -2253,6 +2225,8 @@ impl Game {
             | MagicEffect::DamageTargetUnit { .. }
             | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
+            | MagicEffect::HealController(_)
+            | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
             | MagicEffect::DrawSites(_)
             | MagicEffect::DrawSpells(_)
             | MagicEffect::DamageEachAbovegroundMinionOne

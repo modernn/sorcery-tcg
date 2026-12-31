@@ -494,6 +494,17 @@ fn unsettled_shapes_fail_closed_at_load() {
             "effects[0] is unsupported",
         ),
         (
+            program(json!([{"op":"untap","recipients":"bearer"}])),
+            "bearer requires an artifact source",
+        ),
+        (
+            program(
+                json!([{"op":"damage","amount":{"count":{"area":"source","kind":"minion"}},
+                "recipients":here}]),
+            ),
+            "effects[0] computes its amount",
+        ),
+        (
             json!({"deathriteProgram":{"effects":[draw],"extra":1}}),
             "unknown field",
         ),

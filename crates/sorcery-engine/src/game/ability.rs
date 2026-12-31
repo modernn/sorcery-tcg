@@ -61,7 +61,7 @@ impl CompiledAbilities {
                             }),
                             [Effect::Damage {
                                 recipients: UnitSet::Target,
-                                amount: 3,
+                                amount: crate::ability::Quantity::Fixed(3),
                             }],
                         ))
                     }
@@ -142,6 +142,27 @@ fn ally_grant(
 fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>> {
     let effect = match &facts.effect {
         MagicEffect::Program(program) => return Some(Arc::clone(program)),
+        MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps => {
+            let subtype =
+                |name| Some(crate::ability::SubtypeName::new(name).expect("short subtype name"));
+            return Some(ability_with_selection(
+                Some(SelectionSpec::Location {
+                    relation: SpatialRelation::Measured(2),
+                }),
+                [Effect::Banish {
+                    recipients: UnitSet::Query(UnitCohort {
+                        area: UnitArea::Location,
+                        kind: Some(super::UnitKind::Minion),
+                        controller: ControllerRelation::Any,
+                        relation: None,
+                        exclude_source: false,
+                        subtype: subtype("Demon"),
+                        or_subtype: subtype("Undead"),
+                        legacy_subtype_flags: true,
+                    }),
+                }],
+            ));
+        }
         MagicEffect::SummonTokenToAlliedMinionThenDrawSpell(token) => {
             return Some(ability([
                 Effect::ChooseUnit(UnitChoiceSpec {
@@ -194,7 +215,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         } => {
             let damage = Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: u16::from(*amount),
+                amount: crate::ability::Quantity::Fixed(u16::from(*amount)),
             };
             let selection = Some(SelectionSpec::Unit {
                 kind: (*untap_target_minion_after_damage).then_some(super::UnitKind::Minion),
@@ -239,6 +260,8 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         relation: None,
                         exclude_source: false,
                         subtype: None,
+                        or_subtype: None,
+                        legacy_subtype_flags: false,
                     }),
                 },
                 Effect::Draw {
@@ -285,6 +308,10 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
             zone: DeckZone::Atlas,
             count: *count,
         },
+        MagicEffect::HealController(amount) => Effect::Heal {
+            who: crate::ability::PlayerRef::Controller,
+            amount: u16::from(*amount),
+        },
         MagicEffect::DrawSpells(count) => Effect::Draw {
             zone: DeckZone::Spellbook,
             count: *count,
@@ -299,8 +326,10 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 relation: None,
                 exclude_source: false,
                 subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
             }),
-            amount: 1,
+            amount: crate::ability::Quantity::Fixed(1),
         },
         MagicEffect::DamageEachUnitAtLocationWithinTwoSteps(amount) => Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
@@ -310,8 +339,10 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 relation: None,
                 exclude_source: false,
                 subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
             }),
-            amount: u16::from(*amount),
+            amount: crate::ability::Quantity::Fixed(u16::from(*amount)),
         },
         _ => return None,
     };
@@ -338,8 +369,10 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
                     relation: None,
                     exclude_source: false,
                     subtype: None,
+                    or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
-                amount: 2,
+                amount: crate::ability::Quantity::Fixed(2),
             }],
         )
     })
@@ -388,8 +421,10 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 relation: None,
                 exclude_source: true,
                 subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
             }),
-            amount: 1,
+            amount: crate::ability::Quantity::Fixed(1),
         }]));
     }
     if facts.genesis_may_damage_target_adjacent_unit {
@@ -401,7 +436,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             true,
             [Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: 2,
+                amount: crate::ability::Quantity::Fixed(2),
             }],
         ));
     }
@@ -445,8 +480,10 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 relation: None,
                 exclude_source: true,
                 subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
             }),
-            amount: u16::from(amount),
+            amount: crate::ability::Quantity::Fixed(u16::from(amount)),
         });
     let draw = |enabled: bool, zone| enabled.then_some(Effect::Draw { zone, count: 1 });
     let effects = [
@@ -554,7 +591,7 @@ mod tests {
             &[
                 Effect::Damage {
                     recipients: UnitSet::Target,
-                    amount: 2
+                    amount: crate::ability::Quantity::Fixed(2)
                 },
                 Effect::Untap {
                     recipients: UnitSet::Target
@@ -681,7 +718,7 @@ mod tests {
             genesis.effects.as_ref(),
             &[Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: 2,
+                amount: crate::ability::Quantity::Fixed(2),
             }]
         );
     }

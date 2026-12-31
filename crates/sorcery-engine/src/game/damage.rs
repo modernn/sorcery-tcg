@@ -281,15 +281,32 @@ impl Game {
         unit: &UnitPosition,
         required: &str,
     ) -> Result<bool, GameError> {
+        self.minion_subtype_membership(unit, required, false)
+    }
+
+    /// As [`Self::minion_has_subtype`], except that with `legacy_flags` a minion without a
+    /// subtype list answers Demon, Mortal and Undead from its legacy flags, where an absent
+    /// flag means no. Only the lowering of a legacy fact may ask this way.
+    pub(super) fn minion_subtype_membership(
+        &self,
+        unit: &UnitPosition,
+        required: &str,
+        legacy_flags: bool,
+    ) -> Result<bool, GameError> {
         let CardFacts::Minion(facts) = &self.rules.cards[usize::from(unit.card.card_id.0)].facts
         else {
             return Err(GameError::IllegalAction);
         };
-        let subtypes = facts.subtypes.as_deref().ok_or_else(|| {
-            GameError::UnsupportedMechanic(
-                "subtype predicate requires complete minion subtype metadata".to_owned(),
-            )
-        })?;
+        let Some(subtypes) = facts.subtypes.as_deref() else {
+            return match required {
+                "Demon" if legacy_flags => Ok(facts.demon),
+                "Mortal" if legacy_flags => Ok(facts.mortal),
+                "Undead" if legacy_flags => Ok(facts.undead),
+                _ => Err(GameError::UnsupportedMechanic(
+                    "subtype predicate requires complete minion subtype metadata".to_owned(),
+                )),
+            };
+        };
         Ok(subtypes
             .binary_search_by(|name| name.as_str().cmp(required))
             .is_ok())

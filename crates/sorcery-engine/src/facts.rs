@@ -1901,15 +1901,35 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 crate::ability::Effect::Damage { recipients, .. }
                 | crate::ability::Effect::Untap { recipients }
                 | crate::ability::Effect::Tap { recipients }
+                | crate::ability::Effect::Banish { recipients }
                 | crate::ability::Effect::GiveStealth { recipients }
                 | crate::ability::Effect::Disable { recipients, .. }
                 | crate::ability::Effect::Grant { recipients, .. } => Some(recipients),
                 _ => None,
             };
-            matches!(recipients, Some(crate::ability::UnitSet::Query(cohort)) if cohort.exclude_source)
+            let other_query = match effect {
+                crate::ability::Effect::Damage {
+                    amount: crate::ability::Quantity::Count { count },
+                    ..
+                } => Some(count),
+                crate::ability::Effect::If {
+                    condition: crate::ability::Condition::Exists { query, .. },
+                    ..
+                }
+                | crate::ability::Effect::BindUnitSet { query, .. } => Some(query),
+                _ => None,
+            };
+            other_query.is_some_and(|cohort| cohort.exclude_source)
+                || matches!(recipients, Some(crate::ability::UnitSet::Query(cohort)) if cohort.exclude_source)
         }) {
             return Err(FactError::new(format!("{path}.effectProgram"),
                 "excludeSource requires a realm unit source"));
+        }
+        if program.uses_bearer() {
+            return Err(FactError::new(
+                format!("{path}.effectProgram"),
+                "bearer requires an artifact source",
+            ));
         }
         Some(std::sync::Arc::new(program))
     } else {
@@ -2400,7 +2420,7 @@ fn parse_deathrite_program(
     object: &Map<String, Value>,
     path: &str,
 ) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
-    use crate::ability::{AbilityProgram, Effect};
+    use crate::ability::{AbilityProgram, Effect, Quantity};
 
     let Some(value) = object.get("deathriteProgram") else {
         return Ok(None);
@@ -2422,6 +2442,9 @@ fn parse_deathrite_program(
             "declared selection is unsupported for Deathrite programs".to_owned(),
         ));
     }
+    if program.uses_bearer() {
+        return Err(error("bearer requires an artifact source".to_owned()));
+    }
     let mut damaged = false;
     let mut drawn_after_damage = 0_u8;
     for (index, effect) in program.effects.iter().enumerate() {
@@ -2433,7 +2456,15 @@ fn parse_deathrite_program(
                     "effects[{index}] repeats damage, which is unsupported for Deathrite programs"
                 )));
             }
-            Effect::Damage { .. } => damaged = true,
+            Effect::Damage {
+                amount: Quantity::Fixed(_),
+                ..
+            } => damaged = true,
+            Effect::Damage { .. } => {
+                return Err(error(format!(
+                    "effects[{index}] computes its amount, which is unsupported for Deathrite programs"
+                )));
+            }
             Effect::Draw { count, .. } if damaged => {
                 drawn_after_damage = drawn_after_damage.saturating_add(*count);
             }
@@ -2493,6 +2524,12 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         program
             .validate()
             .map_err(|error| FactError::new(format!("{path}.genesisProgram"), error))?;
+        if program.uses_bearer() {
+            return Err(FactError::new(
+                format!("{path}.genesisProgram"),
+                "bearer requires an artifact source",
+            ));
+        }
         if matches!(
             program.selection,
             Some(crate::ability::SelectionSpec::Location { .. })
