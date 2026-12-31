@@ -2,7 +2,8 @@
 
 use super::ability::{SelectionSpec, SpatialRelation};
 use super::{
-    Cell, Game, GameError, Location, MagicChoice, Region, Seat, UnitKind, UnitQuery, UnitTarget,
+    Cell, Game, GameError, IdentityHash, Location, MagicChoice, Region, Seat, UnitKind, UnitQuery,
+    UnitTarget,
 };
 
 impl Game {
@@ -76,6 +77,30 @@ impl Game {
             .collect()
     }
 
+    /// Artifacts in the anchor's region, carried ones included, in play order. A bearer's
+    /// Stealth or Ward does not cover what it carries.
+    pub(super) fn selected_artifacts(
+        &self,
+        region: Region,
+        anchor: &[Cell],
+        relation: SpatialRelation,
+    ) -> Vec<IdentityHash> {
+        let cells = self.selection_cells(region, anchor, relation);
+        self.position
+            .artifacts
+            .iter()
+            .filter(|artifact| {
+                self.artifact_location(artifact).is_ok_and(|location| {
+                    location.region == region
+                        && cells
+                            .as_ref()
+                            .is_none_or(|cells| cells.contains(&location.cell))
+                })
+            })
+            .map(|artifact| artifact.card.instance_id.clone())
+            .collect()
+    }
+
     pub(super) fn selection_choices(
         &self,
         seat: Seat,
@@ -103,6 +128,26 @@ impl Game {
                     ..MagicChoice::default()
                 })
                 .collect(),
+            Some(SelectionSpec::MinionOrArtifact { relation }) => {
+                let mut choices = self.selection_choices(
+                    seat,
+                    region,
+                    anchor,
+                    Some(SelectionSpec::Unit {
+                        kind: Some(UnitKind::Minion),
+                        relation,
+                    }),
+                );
+                choices.extend(
+                    self.selected_artifacts(region, anchor, relation)
+                        .into_iter()
+                        .map(|instance_id| MagicChoice {
+                            target_artifact_instance_id: Some(instance_id),
+                            ..MagicChoice::default()
+                        }),
+                );
+                choices
+            }
             Some(SelectionSpec::Location { relation }) => self
                 .selected_locations(region, anchor, relation)
                 .into_iter()
@@ -125,7 +170,7 @@ impl Game {
     pub(super) fn compiled_magic_choices(
         &self,
         seat: Seat,
-        caster: &super::IdentityHash,
+        caster: &IdentityHash,
         selection: Option<SelectionSpec>,
     ) -> Result<Vec<MagicChoice>, GameError> {
         let (origin, cells) = self.spellcaster_occupied_cells(seat, caster)?;

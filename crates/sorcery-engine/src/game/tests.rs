@@ -7705,6 +7705,8 @@ fn rubble_terrain_overlay_and_site_destruction_keep_actual_region() {
                 &json!({"cardType":"magic","submergeTargetMinion":true,"manaCost":0,"thresholds":{"air":0,"earth":0,"fire":0,"water":0}}),
             )
             .unwrap();
+    let submerge = &mut Arc::get_mut(&mut flooded.rules).unwrap().cards[submerge_index];
+    submerge.abilities = ability::CompiledAbilities::from_facts(&submerge.facts);
     let site_id = flooded.position.sites[cell.index()]
         .as_ref()
         .unwrap()
