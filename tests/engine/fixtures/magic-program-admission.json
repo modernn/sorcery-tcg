@@ -1,0 +1,408 @@
+{
+ "accepted": {
+  "a named distance": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "a measured distance": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": {
+      "measured": 2
+     },
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "every optional field": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target",
+     "kind": "minion",
+     "alliedOnly": true,
+     "optional": true,
+     "excludeSource": false
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "a null kind": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target",
+     "kind": null
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "optionalSelection off": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ],
+   "optionalSelection": false
+  },
+  "two bindings": {
+   "effects": [
+    {
+     "op": "bind-unit-set",
+     "id": 1,
+     "query": {
+      "area": "source",
+      "relation": "nearby",
+      "kind": "minion"
+     }
+    },
+    {
+     "op": "bind-unit-set",
+     "id": 2,
+     "query": {
+      "area": "source",
+      "relation": "nearby",
+      "kind": "minion"
+     }
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": {
+      "bound": 2
+     }
+    }
+   ]
+  }
+ },
+ "refused": {
+  "an unknown relation": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "nonsense",
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "no relation": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "a null relation": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": null,
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "a relation spelled as an object": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": {
+      "nearby": null
+     },
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "a measured distance of zero": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": {
+      "measured": 0
+     },
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "a measured distance above 255": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": {
+      "measured": 256
+     },
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "a measured distance with another field": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": {
+      "measured": 2,
+      "steps": 1
+     },
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "an unknown kind": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target",
+     "kind": "site"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "alliedOnly as text": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target",
+     "alliedOnly": "yes"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "optional as null": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target",
+     "optional": null
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "excludeSource as a number": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target",
+     "excludeSource": 1
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ]
+  },
+  "an optional target": {
+   "selection": {
+    "kind": "site",
+    "relation": "anywhere",
+    "terrain": "water"
+   },
+   "effects": [
+    {
+     "op": "choose-unit",
+     "relation": "adjacent",
+     "from": "target"
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": "chosen"
+    }
+   ],
+   "optionalSelection": true
+  },
+  "the same binding twice": {
+   "effects": [
+    {
+     "op": "bind-unit-set",
+     "id": 1,
+     "query": {
+      "area": "source",
+      "relation": "nearby",
+      "kind": "minion"
+     }
+    },
+    {
+     "op": "bind-unit-set",
+     "id": 1,
+     "query": {
+      "area": "source",
+      "relation": "nearby",
+      "kind": "minion"
+     }
+    },
+    {
+     "op": "damage",
+     "amount": 1,
+     "recipients": {
+      "bound": 1
+     }
+    }
+   ]
+  }
+ }
+}

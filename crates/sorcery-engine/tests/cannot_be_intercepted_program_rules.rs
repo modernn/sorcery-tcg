@@ -223,3 +223,27 @@ fn it_is_only_this_turn_and_has_no_strength() {
         assert!(!loads(&extra), "{extra}");
     }
 }
+
+#[test]
+fn a_silenced_runner_still_slips_past() {
+    let hush = spell("aura", &json!({"silenceMinionsAtAffectedSites":true}));
+    for slipped in [true, false] {
+        let cards = common::with(cards("minion"), &json!({"hush":hush}));
+        let deck = ["slip", "hush", "runner", "guard", "plain"];
+        scenario(&cards, &["land"; 6], &deck, |session| {
+            guarded(session, "C3")?;
+            let runner = mover(session, "minion")?;
+            // It is silenced afterwards, so it has Charge no longer.
+            pass(session, "atlas")?;
+            pass(session, "atlas")?;
+            if slipped {
+                cast(session, "slip")?;
+            }
+            act(session, |d| {
+                d["kind"] == "cast-aura" && d["cells"].as_array().unwrap().contains(&json!("C4"))
+            })?;
+            assert_eq!(asked_about_intercepting(session, &runner, "C3")?, !slipped);
+            Some(())
+        });
+    }
+}
