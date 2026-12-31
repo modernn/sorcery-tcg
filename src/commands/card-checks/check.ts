@@ -13,6 +13,7 @@ export type CheckResult = Readonly<{
 }>;
 
 type Json = Readonly<Record<string, JsonValue>>;
+const MAX_SHUFFLES = 30;
 const UNSUPPORTED = /not yet supported|unsupported/u;
 
 const show = (value: JsonValue | undefined): string => value === undefined ? 'absent' : JSON.stringify(value);
@@ -62,8 +63,18 @@ export async function runScenario(
   const table = new Table(client, scenario);
   let settingUp = true;
   try {
-    await table.open(scenarioManifest(scenario, subject, tokens));
-    await table.setUp();
+    const named = scenario.realm.filter(({ name, seat }) => seat === 'north' && scenario.cards[name]?.cardType === 'site');
+    if (named.length > scenario.mana) return finish('not-checked', ['the board names more sites than its mana allows']);
+    // Another shuffle often reaches a board that the first one could not.
+    for (let seed = 1; ; seed += 1) {
+      try {
+        await table.open(scenarioManifest(scenario, subject, tokens, seed));
+        await table.setUp();
+        break;
+      } catch (error) {
+        if (!(error instanceof SetupError) || seed >= MAX_SHUFFLES) throw error;
+      }
+    }
     const before = await table.observe();
     const misplaced = scenario.realm.filter(({ name, at }) => before[`${name}.at`] !== at).map(({ name }) => name);
     if (misplaced.length > 0) return finish('not-checked', [`starting board is wrong for ${misplaced.join(', ')}`]);
@@ -97,4 +108,21 @@ export async function runScenario(
     if (settingUp || error instanceof SetupError) return finish('not-checked', [message]);
     return finish('fail', [message]);
   }
+}
+
+/** The numbers printed on a card, compared directly: playing it shows its cost but not its power. */
+export function checkPrintedNumbers(id: string, stats: Json, definition: Json): CheckResult {
+  const problems: string[] = [];
+  const pairs: readonly (readonly [string, JsonValue | undefined, JsonValue | undefined])[] = [
+    ['cost', stats.cost, definition.manaCost], ['attack', stats.attack, definition.attack],
+    ['defense', stats.defense, definition.defense], ['life', stats.life, definition.life],
+    ['threshold', stats.threshold, definition.thresholds],
+  ];
+  for (const [name, printed, held] of pairs) {
+    const absent = printed === undefined || printed === null;
+    // Sites have no cost or threshold of their own, so the engine leaves them out.
+    if (absent || (held === undefined && definition.cardType === 'site')) continue;
+    if (!same(printed, held)) problems.push(`${name}: the card says ${show(printed)}, the engine has ${show(held)}`);
+  }
+  return { id, pieces: ['printed numbers'], problems, status: problems.length === 0 ? 'pass' : 'fail', variant: 'numbers' };
 }

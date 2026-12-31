@@ -11,7 +11,7 @@ import { tokenDependencies } from '../engine/game.ts';
 import { RustSessionClient, type PinnedSessionJsonExecutable } from '../engine/rust-engine.ts';
 import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
-import { runScenario, type CheckResult } from './card-checks/check.ts';
+import { checkPrintedNumbers, runScenario, type CheckResult } from './card-checks/check.ts';
 import { generateChecks, templateSchema, type Template, type VerifiedCard } from './card-checks/generate.ts';
 import { loadPrivateScenarioCatalog } from './run-private-game-check.ts';
 
@@ -79,6 +79,7 @@ export async function checkCard(
       results.push({ id, pieces, variant, status: 'unsupported', problems: ['the engine has no data for this card'] });
     }
   } else {
+    results.push(checkPrintedNumbers(`${card.name}/numbers`, card.stats, definition));
     const client = await start();
     try {
       for (const scenario of scenarios) results.push(await runScenario(client, scenario, definition, tokens));

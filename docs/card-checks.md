@@ -25,6 +25,7 @@ card names, template names and counts only.
 
 - Two real cards affecting each other. Only invented supporting cards share the board.
 - Random outcomes, order of simultaneous triggers, and saving in the middle of a choice.
+- Attack and defense in a fight. They are only compared as numbers with the card data.
 - Effects that build on each other in one ability (the second counts what the first
   changed). These need a `scene`, which describes a whole board by hand.
 

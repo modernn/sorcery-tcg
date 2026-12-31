@@ -113,7 +113,7 @@ describe('card checks against the engine', () => {
   it('should pass a card whose engine data matches its card data', async () => {
     const report = await checkCard(start, spell, templates, spark(2));
     assert.deepEqual(report.results.flatMap(({ id, problems }) => problems.map((problem) => `${id}: ${problem}`)), []);
-    assert.equal(report.results.length, 4);
+    assert.equal(report.results.length, 5);
     assert.equal(report.status, 'pass');
   });
 
@@ -135,7 +135,7 @@ describe('card checks against the engine', () => {
   });
 
   it('should check a minion entering play', async () => {
-    const card: VerifiedCard = { name: 'Invented Ox', type: 'minion', stats: { cost: 3, attack: 2, defense: 2, threshold: NONE }, keywords: [], abilities: [] };
+    const card: VerifiedCard = { name: 'Invented Ox', type: 'minion', stats: { cost: 3, attack: 1, defense: 3, threshold: NONE }, keywords: [], abilities: [] };
     const report = await checkCard(start, card, templates, minion({ manaCost: 3, summonToAnySite: false }));
     assert.deepEqual(report.results.flatMap(({ problems }) => problems), []);
     assert.equal(report.status, 'pass');
@@ -153,10 +153,33 @@ describe('card checks against the engine', () => {
     assert.equal(status, 'pass');
   });
 
+  it('should catch a wrong attack or defense that playing the card would not show', async () => {
+    const card: VerifiedCard = { name: 'Invented Ox', type: 'minion', stats: { cost: 1, attack: 2, defense: 2, threshold: NONE }, keywords: [], abilities: [] };
+    const report = await checkCard(start, card, templates, minion({ attack: 2, defense: 3, manaCost: 1 }));
+    assert.equal(report.status, 'fail');
+    assert.deepEqual(report.results.filter(({ status }) => status === 'fail').map(({ variant }) => variant), ['numbers']);
+  });
+
+  it('should reach a board with named home sites and a deep enemy position', async () => {
+    const site = (element: string): Json => ({ cardType: 'site', elements: [element] });
+    const { problems, status } = await runScenario(client, scenarioSchema.parse({
+      version: 1, id: 'wide', pieces: ['none'], variant: 'works', provenance: source, mana: 3,
+      cards: { spring: site('water'), one: site('fire'), two: site('fire'), three: site('fire'), a: minion(), b: minion(), c: minion(), d: minion() },
+      realm: [
+        { name: 'spring', seat: 'north', at: 'C4' }, { name: 'one', seat: 'south', at: 'C1' }, { name: 'two', seat: 'south', at: 'C2' },
+        { name: 'three', seat: 'south', at: 'B2' }, { name: 'a', seat: 'south', at: 'C2' }, { name: 'b', seat: 'south', at: 'B2' },
+        { name: 'c', seat: 'north', at: 'C4' }, { name: 'd', seat: 'north', at: 'C3' },
+      ],
+      when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' } },
+    }));
+    assert.deepEqual(problems.filter((problem) => !problem.includes('mana')), []);
+    assert.notEqual(status, 'not-checked');
+  });
+
   it('should never count a board it cannot reach as a pass', async () => {
     const { status } = await runScenario(client, scenarioSchema.parse({
-      version: 1, id: 'crowded', pieces: ['none'], variant: 'works', provenance: source, cards: { far: { cardType: 'site', elements: [] } },
-      mana: 1, realm: [{ name: 'far', seat: 'north', at: 'A1' }], when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' } },
+      version: 1, id: 'crowded', pieces: ['none'], variant: 'works', provenance: source, cards: { far: { cardType: 'site', elements: [] }, near: { cardType: 'site', elements: [] } },
+      mana: 1, realm: [{ name: 'near', seat: 'north', at: 'C4' }, { name: 'far', seat: 'north', at: 'C3' }], when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' } },
     }));
     assert.equal(status, 'not-checked');
   });

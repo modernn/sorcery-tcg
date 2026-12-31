@@ -41,6 +41,7 @@ export function scenarioManifest(
   scenario: Scenario,
   subject: Json | undefined,
   tokens: Readonly<Record<string, Json>>,
+  seed = 1,
 ): Json {
   const cards: Record<string, JsonValue> = { padding: PADDING, ...tokens };
   for (const [name, definition] of Object.entries(scenario.cards)) cards[name] = definition as Json;
@@ -81,7 +82,7 @@ export function scenarioManifest(
     engineVersion: 'sorcery-core-v1',
     firstSeat: 'north',
     schemaVersion: 1,
-    seed: 1,
+    seed,
   } as JsonValue;
   return { ...record(body), manifestId: identityHash(body) };
 }
@@ -355,6 +356,10 @@ export class Table {
       if (seat === 'north' && !ready) busy = true;
       const pass = actions.find(({ descriptor }) => descriptor.kind === 'end-turn');
       if (!pass) {
+        if ([...waiting.values()].some((entry) => entry.seat === seat && this.scenario.cards[entry.name]?.cardType === 'site'
+          && actions.some(({ descriptor }) => descriptor.cell === entry.at))) {
+          throw new SetupError('a named site for the opening cell is not in the opening hand');
+        }
         // A player's first site is compulsory.
         const land = actions.filter(({ descriptor }) => /-land-/u.test(String(descriptor.cardId)))
           .sort((a, b) => Number(this.isAffinityLand(String(b.descriptor.cardId))) - Number(this.isAffinityLand(String(a.descriptor.cardId))))[0];
