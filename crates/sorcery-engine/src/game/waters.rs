@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::Game;
+use super::{Game, GameError};
 use crate::board::Cell;
 
 impl Game {
@@ -18,6 +18,24 @@ impl Game {
             }
         }
         body
+    }
+
+    /// The one body of water a unit on `cells` is in, or nothing. A large unit is in it once,
+    /// whatever its squares; what being in two at once means is unresolved.
+    pub(super) fn body_of_water_under(&self, cells: &[Cell]) -> Result<BTreeSet<Cell>, GameError> {
+        let mut found = BTreeSet::new();
+        for cell in cells {
+            let body = self.body_of_water(*cell);
+            if !found.is_empty() && !body.is_empty() && found != body {
+                return Err(GameError::UnsupportedMechanic(
+                    "a unit in two bodies of water is unresolved".to_owned(),
+                ));
+            }
+            if !body.is_empty() {
+                found = body;
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -118,5 +136,21 @@ mod tests {
         assert_eq!(game.body_of_water(start), cells(&["C4", "C3", "C2"]));
         cover(&mut game, "drought", &["C3"]);
         assert_eq!(game.body_of_water(start), cells(&["C4"]));
+    }
+
+    #[test]
+    fn a_large_unit_is_in_one_body_once_and_never_in_two() {
+        let square = ["B3", "B4", "C3", "C4"].map(|name| Cell::parse(name).unwrap());
+        let joined = game(&["C4", "C3", "C2"]);
+        assert_eq!(
+            joined.body_of_water_under(&square).unwrap(),
+            cells(&["C4", "C3", "C2"])
+        );
+        assert!(joined.body_of_water_under(&square[..2]).unwrap().is_empty());
+        // Diagonal neighbours do not touch.
+        assert!(matches!(
+            game(&["C4", "B3"]).body_of_water_under(&square),
+            Err(GameError::UnsupportedMechanic(_))
+        ));
     }
 }
