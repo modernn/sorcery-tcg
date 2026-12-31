@@ -454,6 +454,9 @@ impl Game {
             self.queue_ranged_step(action.seat, shooter_instance_id)?;
         }
         outcomes.move_tail_before_completion(settlement_start);
+        if self.position.terminal.is_some() {
+            self.position.end_turn_programs = None;
+        }
         if self.position.terminal.is_some()
             && self.position.pending_deathrites.is_none()
             && let Some(pending) = self.position.pending_trigger_order.take()

@@ -323,6 +323,66 @@ fn deathrite_program_with_a_choice_interrupts_the_batch() {
     checkpoint(&mut session);
 }
 
+/// North borrows the minion whose bonus keeps `dying` alive, then wounds `dying` at end of turn.
+fn wounded_beside_borrowed_bonus(dying: &Value) -> (Session, Value, Value) {
+    let mut session = opened(
+        &["pulse", "dying", "borrow"],
+        &json!({
+            "pulse": programmed(&json!([damage_others_here(1)])),
+            "dying": dying,
+            "borrow": {"cardType":"magic", "gainControlOfTargetEnemyMinionThisTurn":true,
+                "manaCost":0, "thresholds":{"air":0,"earth":0,"fire":0,"water":0}},
+            "plain": minion(&json!({"otherNearbyAlliesPowerBonus":1})),
+        }),
+    );
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    act(&mut session, |d| {
+        d["kind"] == "play-site" && d["cell"] == "C1"
+    });
+    let bonus = summon(&mut session, "plain");
+    end_turn(&mut session);
+    act(&mut session, |d| {
+        d["kind"] == "draw" && d["zone"] == "atlas"
+    });
+    summon(&mut session, "pulse");
+    act(&mut session, |d| {
+        d["kind"] == "cast-magic" && d["cardId"] == "borrow" && d["target"]["instanceId"] == bonus
+    });
+    let dying = summon(&mut session, "dying");
+    (session, bonus, dying)
+}
+
+#[test]
+fn damage_leaves_before_borrowed_control_ends() {
+    for dying in [
+        minion(&json!({"defense":1, "deathriteDrawSite":true})),
+        minion(&json!({"defense":1, "deathriteProgram":{"effects":[{"op":"draw-card"}]}})),
+    ] {
+        let (mut session, bonus, dying) = wounded_beside_borrowed_bonus(&dying);
+        let receipt = end_turn(&mut session);
+        let wounded = receipt.events.iter().any(|event| {
+            event.event_type == "end-turn-damage-allocated"
+                && canonical_json(&event.payload)
+                    .unwrap()
+                    .contains(dying.as_str().unwrap())
+        });
+        assert!(wounded, "{:?}", receipt.events);
+        assert!(
+            position(&receipt, "end-turn-damage-allocated")
+                < position(&receipt, "minion-control-changed")
+        );
+        assert!(!types(&receipt).contains(&"minion-died"));
+        assert_eq!(unit(&session, &bonus).unwrap()["controller"], "south");
+        assert_eq!(unit(&session, &dying).unwrap()["damage"], 0);
+        assert_eq!(state(&session)["phase"], "draw");
+        assert_eq!(state(&session)["activeSeat"], "south");
+        checkpoint(&mut session);
+    }
+}
+
 #[test]
 fn departed_source_leaves_its_waiting_program_ignored() {
     let mut session = opened(

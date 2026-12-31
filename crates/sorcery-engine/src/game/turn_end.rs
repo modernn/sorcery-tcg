@@ -550,9 +550,13 @@ impl Game {
             });
         }
         self.resolve_end_of_controller_turn_untap_nearby_allies(seat, outcomes)?;
+        // Damage leaves before this-turn effects end, so a lapsing bonus cannot kill a
+        // wounded minion and open its Deathrite inside this transaction.
+        for unit in &mut self.position.units {
+            unit.damage = 0;
+        }
         self.revert_temporary_controls(outcomes)?;
         for (unit, gains_stealth) in self.position.units.iter_mut().zip(end_turn_stealth_gained) {
-            unit.damage = 0;
             if unit.controller == seat {
                 if gains_stealth {
                     unit.stealthed = true;
