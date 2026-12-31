@@ -45,7 +45,15 @@ impl AbilityProgram {
             let path = format!("effects[{index}]");
             match effect {
                 Effect::Damage { recipients, amount } => {
-                    validate_amount(*amount, &path, "damage")?;
+                    match *amount {
+                        Quantity::Fixed(amount) => validate_amount(amount, &path, "damage")?,
+                        Quantity::Count { count } => self.validate_recipients(
+                            UnitSet::Query(count),
+                            previous_choice,
+                            &bound_sets,
+                            &format!("{path}.amount"),
+                        )?,
+                    }
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
                 Effect::Untap { recipients } | Effect::Tap { recipients } => {
@@ -57,6 +65,38 @@ impl AbilityProgram {
                     }
                 }
                 Effect::DrawCard => {}
+                Effect::If { condition, then } => {
+                    let Condition::Exists { query, at_least } = *condition;
+                    if at_least == 0 {
+                        return Err(format!("{path}.condition.atLeast must be positive"));
+                    }
+                    self.validate_recipients(
+                        UnitSet::Query(query),
+                        previous_choice,
+                        &bound_sets,
+                        &format!("{path}.condition"),
+                    )?;
+                    let guarded = self
+                        .effects
+                        .get(index + 1..index + 1 + usize::from(*then))
+                        .filter(|guarded| !guarded.is_empty())
+                        .ok_or_else(|| {
+                            format!("{path}.then must cover 1 or more following operations")
+                        })?;
+                    if guarded.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            Effect::ChooseUnit(_)
+                                | Effect::ChooseLocation { .. }
+                                | Effect::BindUnitSet { .. }
+                                | Effect::If { .. }
+                        )
+                    }) {
+                        return Err(format!(
+                            "{path}.then cannot guard a choice, a binding or another condition"
+                        ));
+                    }
+                }
                 Effect::BindUnitSet { id, query } => {
                     if bound_sets.insert(*id, *query).is_some() {
                         return Err(format!("{path}.id duplicates an earlier binding"));
@@ -214,7 +254,7 @@ impl AbilityProgram {
                     "{path}.recipients bound set {id} has no preceding binding"
                 ));
             }
-            UnitSet::Chosen | UnitSet::Bound(_) => {}
+            UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => {}
             UnitSet::Query(cohort) => {
                 if let Some(relation) = cohort.relation {
                     if matches!(cohort.area, UnitArea::Realm { .. }) {
@@ -321,6 +361,8 @@ fn minion_only(
             .get(&id)
             .is_some_and(|cohort| cohort.kind == Some(UnitKind::Minion)),
         UnitSet::Query(cohort) => cohort.kind == Some(UnitKind::Minion),
+        // A bearer may be an Avatar.
+        UnitSet::Bearer => false,
     }
 }
 
@@ -523,6 +565,39 @@ impl<'de> Deserialize<'de> for SubtypeName {
     }
 }
 
+/// A condition evaluated when its operation executes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Condition {
+    /// At least `at_least` distinct units match the query.
+    #[serde(rename_all = "camelCase")]
+    Exists {
+        /// The units to look for.
+        query: UnitCohort,
+        /// The smallest number of matches that satisfies the condition.
+        at_least: u8,
+    },
+}
+
+/// An amount that is either printed or computed when its operation executes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Quantity {
+    /// A printed constant.
+    Fixed(u16),
+    /// The number of distinct units matching a query when the operation executes.
+    Count {
+        /// The units to count.
+        count: UnitCohort,
+    },
+}
+
+impl From<u16> for Quantity {
+    fn from(amount: u16) -> Self {
+        Self::Fixed(amount)
+    }
+}
+
 /// A recipient cohort for an effect.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -535,6 +610,8 @@ pub enum UnitSet {
     Query(UnitCohort),
     /// The identities captured by an earlier bind-unit-set operation.
     Bound(u8),
+    /// The unit carrying the source artifact; empty while it lies loose or has left.
+    Bearer,
 }
 
 /// Temporary keyword modifiers that an authored program may grant.
@@ -668,7 +745,7 @@ pub enum Effect {
         /// The cohort receiving damage.
         recipients: UnitSet,
         /// The damage amount.
-        amount: u16,
+        amount: Quantity,
     },
     /// Untaps a recipient cohort.
     Untap {
@@ -707,6 +784,13 @@ pub enum Effect {
     },
     /// Draws one card from either deck according to runtime rules.
     DrawCard,
+    /// Runs the next `then` operations only when the condition holds as this executes.
+    If {
+        /// The condition checked when this operation executes.
+        condition: Condition,
+        /// How many following operations the condition guards.
+        then: u8,
+    },
     /// Captures the current identities matching a query for later operations.
     BindUnitSet {
         /// Small program-local identifier referenced by `UnitSet::Bound`.
@@ -756,6 +840,58 @@ mod tests {
         assert!(program.validate().is_err());
         assert!(SubtypeName::new("").is_err());
         assert!(SubtypeName::new(&"x".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn damage_amount_is_a_constant_or_a_count_of_matching_units() {
+        let fixed = r#"{"effects":[{"op":"damage","amount":2,"recipients":{"query":{"area":{"realm":{"region":null}},"kind":"minion","controller":"enemy","excludeSource":false}}}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(fixed).expect("fixed amount");
+        program.validate().expect("valid");
+        assert!(
+            serde_json::to_string(&program)
+                .expect("serialize")
+                .contains(r#""amount":2"#)
+        );
+
+        let counted = fixed.replace(
+            r#""amount":2"#,
+            r#""amount":{"count":{"area":{"realm":{"region":null}},"kind":"minion","controller":"allied","excludeSource":false}}"#,
+        );
+        let program = serde_json::from_str::<AbilityProgram>(&counted).expect("counted amount");
+        program.validate().expect("valid");
+        assert!(matches!(
+            program.effects[0],
+            Effect::Damage {
+                amount: Quantity::Count { .. },
+                ..
+            }
+        ));
+        let zero = fixed.replace(r#""amount":2"#, r#""amount":0"#);
+        let program = serde_json::from_str::<AbilityProgram>(&zero).expect("parse");
+        assert!(program.validate().is_err());
+    }
+
+    #[test]
+    fn condition_guards_following_operations_and_rejects_guarded_choices() {
+        let query = r#"{"area":{"realm":{"region":null}},"kind":"minion","controller":"enemy","excludeSource":false}"#;
+        let json = format!(
+            r#"{{"effects":[{{"op":"if","condition":{{"exists":{{"query":{query},"atLeast":2}}}},"then":1}},{{"op":"draw-card"}},{{"op":"draw-card"}}]}}"#
+        );
+        let program = serde_json::from_str::<AbilityProgram>(&json).expect("conditional program");
+        program.validate().expect("valid");
+        for invalid in [
+            json.replace(r#""then":1"#, r#""then":0"#),
+            json.replace(r#""then":1"#, r#""then":3"#),
+            json.replace(r#""atLeast":2"#, r#""atLeast":0"#),
+            json.replacen(
+                r#"{"op":"draw-card"}"#,
+                r#"{"op":"choose-unit","relation":"adjacent"}"#,
+                1,
+            ),
+        ] {
+            let program = serde_json::from_str::<AbilityProgram>(&invalid).expect("parse");
+            assert!(program.validate().is_err(), "{invalid}");
+        }
     }
 
     #[test]
@@ -832,7 +968,7 @@ mod tests {
             optional_selection: false,
             effects: vec![Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: 1,
+                amount: Quantity::Fixed(1),
             }]
             .into_boxed_slice(),
         };
@@ -982,7 +1118,7 @@ mod tests {
         };
         let damage = |id| Effect::Damage {
             recipients: UnitSet::Bound(id),
-            amount: 1,
+            amount: Quantity::Fixed(1),
         };
         let bind = || Effect::BindUnitSet { id: 7, query };
         let valid = AbilityProgram {
