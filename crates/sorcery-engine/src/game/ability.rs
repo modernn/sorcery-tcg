@@ -673,6 +673,7 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 who: PlayerSet::Each,
                 amount: Quantity::Sites {
                     sites: SiteDestinationQuery {
+                        adjacent_to: None,
                         area: SiteDestinationArea::NearSource,
                         controller: ControllerRelation::Allied,
                     },
