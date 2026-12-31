@@ -105,7 +105,7 @@ gives the `then` listed there instead).
 
 ## Converting checked data into engine data
 
-`node src/commands/convert-cards.ts --cards <verified rows> --extensions <shape file> --engine <session-json> --output-id <id>`
+`node src/commands/convert-cards.ts --cards <verified rows> --extensions <shape file> --notes <read notes> --engine <session-json> --output-id <id>`
 turns verified rows into engine data and writes `.local/authority/converted-cards/<id>.json`:
 `{schemaVersion, status: "unreviewed", sources, cards: [{cardId, name, facts}], refused: [{name, reasons}]}`.
 
@@ -115,6 +115,8 @@ turns verified rows into engine data and writes `.local/authority/converted-card
   can't say is refused with every missing part named. It is never loaded without that part.
 - Any field the converter doesn't read refuses the card, and so does a note or an open point. It can't notice
   text that was lost before the row was written.
+- `--notes` names the notes a person has read, `{"<card>": {"notesSha256", "means": "squares-at-once"}}`. Damage written
+  square by square becomes one operation only with that note.
 - Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
 - The command also names fields that differ from reviewed data and from the card snapshot.
 - `run-card-checks.ts --facts <that file>` runs the checks on converted data only: a card the converter

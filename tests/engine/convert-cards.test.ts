@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 
 import type { JsonValue } from '../../src/authority/canonical-json.ts';
 import { convertCard } from '../../src/commands/card-checks/convert.ts';
 import type { VerifiedCard } from '../../src/commands/card-checks/generate.ts';
-import { convertCards, settledExtensions } from '../../src/commands/convert-cards.ts';
+import { convertCards, readNotes, settledExtensions } from '../../src/commands/convert-cards.ts';
 import { RustSessionClient } from '../../src/engine/rust-engine.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
@@ -186,6 +187,73 @@ void describe('converting checked translations to engine data', () => {
   void it('refuses a site program the engine has not settled', async () => {
     const { refused } = await convertCards(client, [row('x', 'site', [{ ...when('genesis'), effects: [{ op: 'draw' }] }])], {});
     assert.match(refused[0]!.reasons[0]!, /engine refuses/u);
+  });
+
+  const at = (term: string): Json => ({ term: 'at', of: [{ term }] });
+  const each = (of: JsonValue, n: number): Json => ({ control: 'foreach', of, effects: [damage(n, [at('it'), { term: 'unit' }])] });
+  const beside = (term: string): Json[] => [{ ...at(term), not: true }, { term: 'adjacent', of: [{ term }] }, { term: 'location' }];
+  const corners = (term: string): Json[] => [{ term: 'adjacent', of: [{ term }], not: true }, { term: 'nearby', of: [{ term }] }, { term: 'location' }];
+  const far = [[{ term: 'within', n: 2, of: [{ term: 'caster' }] }, { term: 'location' }]];
+  const NOTE = ['invented note'];
+  const read = readNotes({ x: { means: 'squares-at-once', notesSha256: createHash('sha256').update(JSON.stringify(NOTE)).digest('hex') } });
+  const grid = async (ability: Json, extra: Partial<Row> = {}): Promise<Json> => {
+    const { cards, refused } = await convertCards(client, [row('x', 'magic', [ability], { notes: NOTE, ...extra })], {}, read);
+    assert.deepEqual(refused, []);
+    return cards[0]!.facts.effectProgram as Json;
+  };
+
+  void it('turns damage around a target or a hit into one grid', async () => {
+    assert.deepEqual(await grid({ kind: 'spell', target: far, effects: [each(corners('target'), 7)] }), {
+      effects: [{ op: 'damage-grid', anchor: 'target', squares: [
+        { amount: 7, forward: -1, side: -1 }, { amount: 7, forward: -1, side: 1 },
+        { amount: 7, forward: 1, side: -1 }, { amount: 7, forward: 1, side: 1 },
+      ] }],
+      selection: { kind: 'location', relation: { measured: 2 } },
+    });
+    assert.deepEqual(await grid({ kind: 'spell', effects: [{ op: 'projectile', hit: [each(beside('projectile'), 6)] }] }), {
+      effects: [{ op: 'choose-direction' }, { op: 'projectile' }, { op: 'damage-grid', anchor: 'impact', squares: [
+        { amount: 6, forward: -1, side: 0 }, { amount: 6, forward: 0, side: -1 },
+        { amount: 6, forward: 0, side: 1 }, { amount: 6, forward: 1, side: 0 },
+      ] }],
+    });
+  });
+
+  const ref = (label: string): Json[] => [{ term: 'ref', label }];
+  const anywhere = { anyOf: [{ term: 'site' }, { term: 'void' }] };
+  /** One square ahead, and the three squares across the one after it. */
+  const mode = (dir: string, across: string): Json[] => [
+    { op: 'select', as: 'one', recipients: [anywhere, { term: 'inDirection', dir, of: ref('start') }, { term: 'adjacent', of: ref('start') }] },
+    { op: 'select', as: 'two', recipients: [anywhere, { term: 'inDirection', dir, of: ref('one') }, { term: 'adjacent', of: ref('one') }] },
+    { op: 'select', as: 'wide', recipients: [anywhere, { term: 'same', prop: across, as: ref('two') }, { term: 'nearby', of: ref('two') }] },
+  ];
+  const loop = (label: string, n: number): Json => ({ control: 'foreach', of: ref(label), effects: [damage(n, [{ term: 'at', of: [
+    { term: 'same', prop: 'region', as: ref('start') }, { term: 'same', prop: 'column', as: it1 }, { term: 'same', prop: 'row', as: it1 }, { term: 'location' },
+  ] }, { term: 'unit' }])] });
+  const ahead = (modes: readonly JsonValue[]): Json => ({ kind: 'spell', effects: [
+    { op: 'select', as: 'start', recipients: [{ term: 'n', n: 1 }, at('caster'), { term: 'location' }] },
+    { control: 'choose', n: 1, modes }, loop('wide', 9),
+  ] });
+  const turned = [mode('east', 'column'), mode('north', 'row'), mode('south', 'row'), mode('west', 'column')];
+
+  void it('turns damage ahead of the caster into one grid', async () => {
+    assert.deepEqual(await grid(ahead(turned)), { effects: [{ op: 'choose-direction' }, { op: 'damage-grid', anchor: 'shot-origin', squares: [
+      { amount: 9, forward: 2, side: -1 }, { amount: 9, forward: 2, side: 0 }, { amount: 9, forward: 2, side: 1 },
+    ] }] });
+  });
+
+  void it('refuses a pattern that differs between directions, or that no note says lands at once', () => {
+    const refusal = (ability: Json, note?: 'squares-at-once'): string => {
+      const result = convertCard(row('x', 'magic', [ability]), {}, note);
+      assert.ok(result.status === 'refused');
+      return result.reasons.join('\n');
+    };
+    assert.match(refusal(ahead(turned)), /at once/u);
+    refusal(ahead([mode('east', 'row'), ...turned.slice(1)]), 'squares-at-once');
+    refusal(ahead(turned.slice(1)), 'squares-at-once');
+    refusal({ kind: 'spell', target: far, effects: [each(corners('target'), 7), each(corners('target'), 2)] }, 'squares-at-once');
+    for (const next of spoiled(ahead(turned))) refusal(next as Json, 'squares-at-once');
+    assert.equal(read(row('x', 'magic', [], { notes: ['another note'] })), undefined);
+    assert.match(refusal({ kind: 'spell', effects: [{ op: 'draw' }] }, 'squares-at-once'), /does not have/u);
   });
 
   void it('uses only extensions with nothing left open', () => {

@@ -1,5 +1,6 @@
 import { type JsonValue } from '../../authority/canonical-json.ts';
 import { matches, type VerifiedCard } from './generate.ts';
+import { squaresAhead, squaresAround } from './grid.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
 
@@ -335,7 +336,29 @@ function aimed(facts: Json): Json {
   return { ...facts, activatedProgram: { ...activated, program: { ...activated.program, effects } } };
 }
 
-function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions): Json {
+/**
+ * Damage written square by square. The notation lists the squares one after another, so only a note that a person
+ * read can say they are hit at once.
+ */
+function pattern(effects: readonly JsonValue[], selected: Json | undefined, atOnce: boolean): readonly Json[] | undefined {
+  const grid = (anchor: string, squares: ReturnType<typeof squaresAhead>): Json | undefined => {
+    if (squares && !atOnce) no('damage square by square, with no word on whether it lands at once');
+    return squares && { op: 'damage-grid', anchor, squares: squares.map((square) => ({ ...square })) };
+  };
+  if (selected?.kind === 'location') {
+    const around = grid('target', squaresAround(effects, 'target'));
+    return around && [around];
+  }
+  if (selected) return undefined;
+  const ahead = grid('shot-origin', squaresAhead(effects));
+  if (ahead) return [{ op: 'choose-direction' }, ahead];
+  const [shotOnly] = effects;
+  if (effects.length !== 1 || !isObject(shotOnly) || !is({ op: 'projectile', hit: '$hit' }, shotOnly)) return undefined;
+  const impact = grid('impact', squaresAround(Array.isArray(shotOnly.hit) ? shotOnly.hit : [], 'projectile'));
+  return impact && [{ op: 'choose-direction' }, { op: 'projectile' }, impact];
+}
+
+function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions, atOnce: boolean): Json {
   if (!isObject(ability)) return no('unreadable ability');
   if (ability.kind === 'extension') {
     only(ability, 'extension', 'kind', 'shape', 'file');
@@ -360,9 +383,10 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   };
   const place = attempt(() => entry(card, shell));
   const selected = target === undefined ? undefined : attempt(() => selection(target));
-  const ops = list.flatMap((effect) => attempt(() => operations(effect, selected === undefined ? undefined : String(selected.kind))) ?? []);
+  const ops = attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected === undefined ? undefined : String(selected.kind))) ?? []);
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
-  const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`);
+  const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
+    || ops.some((op) => op.op === 'damage-grid' && op.anchor === 'target');
   if (selected && !uses(selected.kind === 'unit' ? 'target' : 'location')) problems.push('a target its effects do not use');
   if (problems.length > 0) return no(problems.join('; '));
   const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
@@ -371,6 +395,9 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
 
 const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'keywords', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
 
+/** What a person found a card's note to say, when the converter can act on it. */
+export type NoteMeaning = 'squares-at-once';
+
 /** Engine data for shapes that the checked notation could not say, by shape name. */
 export type Extensions = Readonly<Record<string, Json>>;
 
@@ -378,7 +405,7 @@ export type Extensions = Readonly<Record<string, Json>>;
  * Turns one checked translation into engine data. It works part by part and knows no card names.
  * A part with no engine form refuses the whole card: it is never loaded with that part missing.
  */
-export function convertCard(card: VerifiedCard, extensions: Extensions = {}): Conversion {
+export function convertCard(card: VerifiedCard, extensions: Extensions = {}, note?: NoteMeaning): Conversion {
   const reasons: string[] = [];
   const fail = (reason: string): void => { reasons.push(reason); };
   const facts: Record<string, JsonValue> = { ...characteristics(card, fail) };
@@ -396,12 +423,13 @@ export function convertCard(card: VerifiedCard, extensions: Extensions = {}): Co
   const unread = Object.keys(card).find((key) => !ROW.has(key));
   if (unread !== undefined) fail(`its row has an unknown field, ${unread}`);
   const said = (value: JsonValue | undefined): boolean => value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
-  if (said(card.notes)) fail('it has a note that a person must read');
+  if (said(card.notes) && note === undefined) fail('it has a note that a person must read');
   // Open points are only closed by a supplied extension. Those with open points of their own are never supplied.
   const extended = card.abilities.some((ability) => isObject(ability) && ability.kind === 'extension');
   if (!extended && isObject(card.provenance)
     && ['newShapes', 'openPoints', 'unsettledClauses'].some((key) => said((card.provenance as Json)[key]))) fail('its translation has open points');
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
-  card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions)); });
+  card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
+  if (note === 'squares-at-once' && !JSON.stringify(facts).includes('"damage-grid"')) fail('its note is about damage squares it does not have');
   return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : { card: card.name, facts, status: 'converted' };
 }
