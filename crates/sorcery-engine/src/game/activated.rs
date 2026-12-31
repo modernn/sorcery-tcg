@@ -150,8 +150,8 @@ impl Game {
         };
         self.selection_choices(
             source.controller,
-            source.region,
-            source.cells,
+            Some(&source.card.instance_id),
+            (source.region, source.cells),
             ability.program.selection,
         )
         .into_iter()

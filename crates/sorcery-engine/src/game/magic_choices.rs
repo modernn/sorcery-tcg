@@ -14,8 +14,8 @@ impl Game {
         let (origin, cells) = self.spellcaster_occupied_cells(seat, caster_instance_id)?;
         Ok(self.selection_choices(
             seat,
-            origin.region,
-            cells,
+            None,
+            (origin.region, cells),
             Some(SelectionSpec::Unit {
                 kind: minion_only.then_some(UnitKind::Minion),
                 relation: if target_nearby {
@@ -23,6 +23,7 @@ impl Game {
                 } else {
                     SpatialRelation::Anywhere
                 },
+                power: None,
             }),
         ))
     }

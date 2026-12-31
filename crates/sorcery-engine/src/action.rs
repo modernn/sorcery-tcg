@@ -670,6 +670,13 @@ pub enum ActionDescriptor {
         /// Authoritative ability source identity.
         source_instance_id: IdentityHash,
     },
+    /// Say whether an optional part of a resolving ability happens.
+    ChooseAbilityMay {
+        /// Whether it happens.
+        accept: bool,
+        /// Authoritative ability source identity.
+        source_instance_id: IdentityHash,
+    },
     /// Choose the deck from which an authored ability draws one card.
     ChooseAbilityDraw {
         /// Authoritative ability source identity.
@@ -1149,6 +1156,14 @@ impl ActionDescriptor {
             } => Some(format!(
                 "Shoot {} from {origin} for ability from {}…",
                 direction_name(*shot_direction),
+                short_identity(source_instance_id)
+            )),
+            Self::ChooseAbilityMay {
+                accept,
+                source_instance_id,
+            } => Some(format!(
+                "{} the optional part of ability from {}…",
+                if *accept { "Use" } else { "Skip" },
                 short_identity(source_instance_id)
             )),
             Self::ChooseAbilityDraw {
@@ -1902,6 +1917,16 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                         .then_with(|| left_direction.cmp(right_direction))
                         .then_with(|| left.cmp(right)),
                     (
+                        ActionDescriptor::ChooseAbilityMay {
+                            accept: left_accept,
+                            source_instance_id: left,
+                        },
+                        ActionDescriptor::ChooseAbilityMay {
+                            accept: right_accept,
+                            source_instance_id: right,
+                        },
+                    ) => left_accept.cmp(right_accept).then_with(|| left.cmp(right)),
+                    (
                         ActionDescriptor::ChooseAbilityDraw {
                             source_instance_id: left,
                             zone: left_zone,
@@ -2381,6 +2406,8 @@ const fn action_kind(action: &ActionDescriptor) -> u8 {
     match action {
         ActionDescriptor::ActivateAreaDamage { .. } => 0,
         ActionDescriptor::ActivateProgram { .. } => 54,
+        // Never offered beside another kind, so its place among them decides nothing.
+        ActionDescriptor::ChooseAbilityMay { .. } => 55,
         ActionDescriptor::ActivateArtifactDamage { .. } => 1,
         ActionDescriptor::ActivateArtifactDiscardAreaDamage { .. } => 2,
         ActionDescriptor::ActivateArtifactRollDamage { .. } => 3,

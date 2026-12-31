@@ -512,8 +512,8 @@ impl Game {
                 Some(SelectionSpec::MinionOrArtifact { .. }) => self
                     .selection_choices(
                         frame.source.controller,
-                        frame.source.region,
-                        &frame.source.cells,
+                        Some(&frame.source.instance_id),
+                        (frame.source.region, &frame.source.cells),
                         selection,
                     )
                     .iter()

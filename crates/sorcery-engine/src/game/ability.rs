@@ -381,6 +381,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Some(SelectionSpec::Unit {
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
+                    power: None,
                 }),
                 [Effect::Submerge {
                     recipients: CardSet::Target(TargetWord::Target),

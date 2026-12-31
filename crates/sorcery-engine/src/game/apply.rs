@@ -396,6 +396,16 @@ impl Game {
                 outcomes,
                 random_draws,
             ),
+            ActionDescriptor::ChooseAbilityMay {
+                accept,
+                source_instance_id,
+            } => self.apply_ability_may_choice_action(
+                action.seat,
+                source_instance_id,
+                *accept,
+                outcomes,
+                random_draws,
+            ),
             ActionDescriptor::ChooseAbilityDraw {
                 source_instance_id,
                 zone,
