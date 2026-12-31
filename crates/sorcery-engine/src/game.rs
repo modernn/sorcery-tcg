@@ -53,6 +53,7 @@ mod magic;
 mod magic_choices;
 mod modifiers;
 mod movement;
+mod outcome_log;
 mod placement;
 #[cfg(test)]
 mod prevention_tests;
@@ -90,6 +91,9 @@ use damage_order::{FightDamage, PendingDamageOrder, RangedDamage};
 use effect::{AbilityEntry, EffectFrame, RealmReference};
 use effect_strikes::EffectStrikes;
 use modifiers::{TemporaryModifierKind, TemporaryModifiers};
+pub(crate) use outcome_log::AppliedMove;
+use outcome_log::{CauseTrace, OutcomeLog};
+pub use outcome_log::{EventSource, MoveCauses, ProgramStep, StateChange};
 use resolution::{SiteGenesisTail, TokenEntryContinuation};
 use site_transition::SiteTransition;
 use trigger_order::{TriggerBatch, TriggerIdentity, TriggerOrderStage, TriggerSource};
@@ -1527,79 +1531,6 @@ struct ProjectileOption {
     direction: ProjectileDirection,
     hit: Option<UnitTarget>,
     path: Vec<Location>,
-}
-
-enum OutcomeLog<'a> {
-    Ignore,
-    Record(&'a mut Vec<(String, Value)>),
-}
-
-impl OutcomeLog<'_> {
-    fn len(&self) -> usize {
-        match self {
-            Self::Ignore => 0,
-            Self::Record(outcomes) => outcomes.len(),
-        }
-    }
-
-    fn move_tail_before_completion(&mut self, tail_start: usize) {
-        let Self::Record(outcomes) = self else {
-            return;
-        };
-        let completion = outcomes[..tail_start].iter().position(|(kind, _)| {
-            matches!(
-                kind.as_str(),
-                "game-ended" | "magic-resolved" | "turn-ended"
-            )
-        });
-        let Some(completion) = completion else {
-            return;
-        };
-        let mut tail = outcomes.drain(tail_start..).collect::<Vec<_>>();
-        let terminal = tail
-            .iter()
-            .position(|(kind, _)| kind == "game-ended")
-            .map(|index| tail.split_off(index))
-            .unwrap_or_default();
-        outcomes.splice(completion..completion, tail);
-        outcomes.extend(terminal);
-    }
-
-    fn remove_first(&mut self, event_type: &str) {
-        let Self::Record(outcomes) = self else {
-            return;
-        };
-        if let Some(index) = outcomes
-            .iter()
-            .position(|(candidate, _)| candidate == event_type)
-        {
-            outcomes.remove(index);
-        }
-    }
-
-    fn push(&mut self, kind: &'static str, payload: impl FnOnce() -> Value) {
-        if let Self::Record(outcomes) = self {
-            outcomes.push((kind.to_owned(), payload()));
-        }
-    }
-
-    fn insert(&mut self, index: usize, kind: &'static str, payload: impl FnOnce() -> Value) {
-        if let Self::Record(outcomes) = self {
-            outcomes.insert(index, (kind.to_owned(), payload()));
-        }
-    }
-
-    /// Appends recorded outcomes, keeping a terminal outcome logged since `from` last.
-    fn splice_before_game_end(&mut self, from: usize, tail: Vec<(String, Value)>) {
-        let Self::Record(outcomes) = self else {
-            return;
-        };
-        let index = outcomes[from..]
-            .iter()
-            .position(|(kind, _)| kind == "game-ended")
-            .map_or(outcomes.len(), |offset| from + offset);
-        outcomes.splice(index..index, tail);
-    }
 }
 
 fn invalid(message: impl Into<String>) -> GameError {
