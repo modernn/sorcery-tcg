@@ -32,6 +32,7 @@ import {
 
 const MAX_ADDED_SOURCES = 8;
 const MAX_ADDED_SOURCE_BYTES = 256 * 1024 * 1024;
+const CARRIED_ARTIFACT_KINDS: ReadonlySet<string> = new Set(['card-snapshot', 'format', 'source-manifest']);
 const ADDED_SOURCE_KEYS = [
   'effectiveDate', 'mediaType', 'path', 'retrievedAt', 'sourceId', 'url',
 ] as const;
@@ -61,7 +62,7 @@ export type CardSnapshotChanges = Readonly<{
   changed: readonly Readonly<{
     name: string;
     fields: readonly string[];
-    /** Fields that held a value before and are now blank, or lists that lost an entry. */
+    /** Fields that held a value before and are now blank, or lists that lost an entry, at any depth. */
     lostFields: readonly string[];
   }>[];
   /** Includes cards whose rules text differs only in line endings. */
@@ -268,10 +269,16 @@ function comparable(value: JsonValue): string {
 }
 
 function lostValue(previous: JsonValue, current: JsonValue): boolean {
-  if (Array.isArray(previous) && Array.isArray(current)) {
-    return previous.some((entry) => !current.includes(entry));
+  if (previous === null || previous === '') return false;
+  if (current === null || current === '') return true;
+  if (Array.isArray(previous)) {
+    return Array.isArray(current) && previous.some((entry) => !current.includes(entry));
   }
-  return previous !== null && previous !== '' && (current === null || current === '');
+  if (typeof previous === 'object' && typeof current === 'object' && !Array.isArray(current)) {
+    const next = current as Readonly<Record<string, JsonValue>>;
+    return Object.entries(previous).some(([key, value]) => lostValue(value, next[key] ?? null));
+  }
+  return false;
 }
 
 /**
@@ -337,6 +344,10 @@ export async function refreshCardSnapshot(
     stableId: `bundle:${basename(baseRoot)}`,
     contentHash: args.expectedBaseRootHash,
   });
+  // The importer writes only these kinds, so anything else in the base would vanish without a word.
+  if (bundle.identity.payload.artifacts.some(({ identity }) => !CARRIED_ARTIFACT_KINDS.has(identity.artifactKind))) {
+    fail('/baseRevision/artifacts', 'unsupported_base_artifacts', 'base revision holds records a card refresh cannot carry forward');
+  }
   const baseSources = bundle.identity.payload.sources;
   const baseCards = bundle.identity.payload.artifacts
     .filter((artifact) => artifact.identity.artifactKind === 'card-snapshot');

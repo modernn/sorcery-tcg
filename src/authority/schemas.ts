@@ -459,10 +459,6 @@ const officialFaceFields = {
   keywords: uniqueTags,
   umbrellas: uniqueTags,
 };
-const officialDetailsSchema = z.strictObject({
-  ...officialFaceFields,
-  back: z.strictObject({ ...officialFaceFields, ...cardFaceFields }).nullable(),
-});
 
 function addPrintingSlugIssues(
   card: { printingSlugs: readonly string[] },
@@ -550,6 +546,16 @@ function addSnapshotPrintingSlugIssues(
     });
   });
 }
+
+const officialDetailsSchema = z.strictObject({
+  ...officialFaceFields,
+  back: z.strictObject({ ...officialFaceFields, ...cardFaceFields })
+    .superRefine((face, context) => {
+      addElementIssues(face, context);
+      addSubtypeIssues(face, context);
+    })
+    .nullable(),
+});
 
 export const rawCardSchema = z
   .strictObject({

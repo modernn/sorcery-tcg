@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { canonicalJson, parseJsonWithDuplicateKeyCheck, type JsonValue } from '../authority/canonical-json.ts';
 import { loadCorrectedCards } from '../authority/card-corrections.ts';
 import { identityHash } from '../authority/hash.ts';
-import { assertSingleFace } from '../authority/private-cards.ts';
+import { assertOfficialDetailsCovered } from '../authority/private-cards.ts';
 import {
   canonicalArtifactSchema,
   formatArtifactSchema,
@@ -4701,7 +4701,7 @@ function gameDefinition(
   nearbyAvatarsMayDiscardCardToGainControlOfThis = false,
   genesisEachPlayerControlledByPreviousPlayerNextTurn = false,
 ): GameCardDefinition {
-  assertSingleFace(card, 'game definition');
+  assertOfficialDetailsCovered(card, 'game definition');
   if (card.cardType === 'avatar'
     && card.attack !== null
     && card.defense !== null

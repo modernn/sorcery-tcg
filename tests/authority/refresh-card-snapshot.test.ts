@@ -7,7 +7,7 @@ import test, { type TestContext } from 'node:test';
 import { canonicalJson, type JsonValue } from '../../src/authority/canonical-json.ts';
 import { identityHash, sha256 } from '../../src/authority/hash.ts';
 import { adaptOfficialCardApiSnapshot } from '../../src/authority/official-card-api-adapter.ts';
-import { AuthorityValidationError, publicDiagnostics, type AuthorityBundle, type NormalizedCard } from '../../src/authority/schemas.ts';
+import { AuthorityValidationError, normalizedCardSchema, publicDiagnostics, type AuthorityBundle, type NormalizedCard } from '../../src/authority/schemas.ts';
 import { importAuthority } from '../../src/commands/import-authority.ts';
 import { baselineGameDefinition } from '../../src/commands/run-private-game-check.ts';
 import { assertPrintedCardFacts } from '../../src/ingestion/preset-card-pool.ts';
@@ -316,12 +316,65 @@ test('DATA-02 the current API shape keeps the card identities of the older shape
   });
   assert.deepEqual(second.changes.changed, [{ name: 'Synthetic Card 1', fields: ['officialDetails'], lostFields: [] }]);
 
+  // A loss inside the nested details is reported as a loss, on either face.
+  for (const [index, lose] of ([
+    (engine) => { engine.keywords = ['Ward']; },
+    (engine) => { engine.slot = null; },
+    (engine) => { (engine.back as { elements: string[] }).elements = ['None']; },
+    (engine) => { engine.back = null; },
+  ] as ((engine: Record<string, unknown>) => void)[]).entries()) {
+    const lossy = structuredClone(next);
+    lose(lossy[0]!.engine);
+    await writeFile(args.cardsPath, JSON.stringify(lossy));
+    const { changes: lossyChanges } = await refreshCardSnapshot({
+      ...args, baseRevisionPath: revisionPath, expectedBaseRootHash: secondBase,
+      revisionId: `lossy-${index}`, inputRoot: `${args.inputRoot}-lossy-${index}`,
+    });
+    assert.deepEqual(lossyChanges.changed,
+      [{ name: 'Synthetic Card 1', fields: ['officialDetails'], lostFields: ['officialDetails'] }]);
+  }
+
   // Going back to the older shape would drop the details, so it is refused.
   await writeFile(args.cardsPath, JSON.stringify([old, card(1, '', '008-synthetic_card_1-b-s')]));
   await rejectsWith(() => refreshCardSnapshot({
     ...args, baseRevisionPath: revisionPath, expectedBaseRootHash: secondBase,
     revisionId: 'third', inputRoot: `${args.inputRoot}-third`,
   }), 'official_details_lost');
+});
+
+test('DATA-02 a back face obeys the same uniqueness rules as a front face', () => {
+  const face = {
+    cardType: 'minion', elements: [], rarity: null, manaCost: 1, attack: 1, defense: 1, life: null,
+    thresholds: { air: 0, earth: 0, fire: 0, water: 0 }, rulesText: '', subtypes: [],
+  };
+  const card = { stableId: 'card:x', officialSourceId: null, name: 'X', printingSlugs: ['x'], ...face };
+  const tags = { category: 'Spell', slot: null, keywords: [], umbrellas: [] };
+  const withBack = (back: object) => normalizedCardSchema.safeParse({
+    ...card, officialDetails: { ...tags, back: { ...tags, ...face, ...back } },
+  }).success;
+  assert.equal(withBack({}), true);
+  assert.equal(withBack({ elements: ['fire', 'fire'] }), false);
+  assert.equal(withBack({ subtypes: ['Beast', 'Beast'] }), false);
+});
+
+test('DATA-02 a refresh refuses a base whose other records it would drop', async (t) => {
+  const { args } = await workspace(t, 1, [card(0)]);
+  const path = join(args.baseRevisionPath, 'bundle.json');
+  const bundle = JSON.parse(await readFile(path, 'utf8')) as { identity: { payload: { inputRootHash: string | null;
+    sources: { sourceId: string; byteHash: string }[]; artifacts: unknown[] } }; contentHash: string };
+  const { sourceId, byteHash } = bundle.identity.payload.sources[0]!;
+  const identity = {
+    artifactKind: 'rule', stableId: 'rule:synthetic', schemaVersion: 1, parentRefs: [],
+    sourceRefs: [{ sourceId, byteHash }], payload: { note: 'synthetic' },
+  };
+  bundle.identity.payload.artifacts.push({ identity, contentHash: identityHash(identity as unknown as JsonValue) });
+  bundle.contentHash = identityHash(bundle.identity as unknown as JsonValue);
+  await writeFile(path, canonicalJson(bundle as unknown as JsonValue));
+  await rejectsWith(
+    () => refreshCardSnapshot({ ...args, expectedBaseRootHash: bundle.contentHash as `sha256:${string}` }),
+    'unsupported_base_artifacts',
+  );
+  await assert.rejects(access(args.inputRoot), { code: 'ENOENT' });
 });
 
 test('DATA-02 the current API shape fails closed on anything unreviewed', () => {

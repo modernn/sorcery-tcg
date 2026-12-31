@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 
-import { parseJsonWithDuplicateKeyCheck, type JsonValue } from './canonical-json.ts';
+import { canonicalJson, parseJsonWithDuplicateKeyCheck, type JsonValue } from './canonical-json.ts';
 import { loadCorrectedCards, type CorrectedCards } from './card-corrections.ts';
 import { identityHash } from './hash.ts';
 import {
@@ -32,9 +32,25 @@ function revisionIdFromScenario(value: JsonValue): string {
   return value.revisionId;
 }
 
-/** The engine has no second face, so using only the front would silently drop printed rules. */
-export function assertSingleFace(card: Pick<NormalizedCard, 'officialDetails' | 'stableId'>, context: string): void {
+/** What a reviewer confirms the facts account for, repeated exactly from the official record. */
+export type ReviewedOfficialDetails = Readonly<{ keywords: readonly string[]; umbrellas: readonly string[] }>;
+
+/**
+ * Engine facts hold no keyword list, umbrella or second face, so binding a card that has them would drop
+ * them silently. Keywords and umbrellas need a review that names each one. A second face is always refused.
+ */
+export function assertOfficialDetailsCovered(
+  card: Pick<NormalizedCard, 'officialDetails' | 'stableId'>,
+  context: string,
+  reviewed?: ReviewedOfficialDetails,
+): void {
   if (card.officialDetails?.back) throw new Error(`${context} needs an unsupported second face: ${card.stableId}`);
+  for (const field of ['keywords', 'umbrellas'] as const) {
+    const printed = card.officialDetails?.[field] ?? [];
+    if (canonicalJson([...printed]) !== canonicalJson([...(reviewed?.[field] ?? [])])) {
+      throw new Error(`${context} does not cover the official ${field}: ${card.stableId}`);
+    }
+  }
 }
 
 export type PrivateCardSnapshot = Readonly<{
