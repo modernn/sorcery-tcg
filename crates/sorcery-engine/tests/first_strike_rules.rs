@@ -280,6 +280,22 @@ fn prepare_attack(
     }
 }
 
+fn declare_with_defenders(setup: &mut AttackSetup, defender_ids: &[&str]) {
+    accept_where(&mut setup.session, |descriptor| {
+        descriptor["kind"] == "declare-attack"
+            && descriptor["target"]["kind"] == "minion"
+            && descriptor["target"]["instanceId"] == setup.target_id
+    });
+    for defender_id in defender_ids {
+        accept_where(&mut setup.session, |descriptor| {
+            descriptor["kind"] == "defend" && descriptor["unitInstanceId"] == *defender_id
+        });
+    }
+    accept_where(&mut setup.session, |descriptor| {
+        descriptor["kind"] == "close-defend" && descriptor["originalTargetParticipates"] == true
+    });
+}
+
 fn resolve_single_target(mut setup: AttackSetup) -> AttackSetup {
     accept_where(&mut setup.session, |descriptor| {
         descriptor["kind"] == "declare-attack"
@@ -680,178 +696,72 @@ fn rule_catalog_0749_first_strike_deathrites_pause_order_and_resume_return_once(
     assert_exact_replay(&setup.session);
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the direct continuation proof keeps allocation, ordering, resume, and event order together"
-)]
-fn rule_catalog_0978_defending_first_strike_deathrite_pauses_order_and_resumes_once() {
-    let deathrite = minion(json!({
-        "attack": 2,
-        "deathriteDamageEachUnitHere": 1,
-        "defense": 3,
-    }));
-    let survivor = minion(json!({ "attack": 2, "defense": 10 }));
+/// The first-striking defender kills the attacker, whose Deathrite kills it and the target. Their
+/// own Deathrites pause the first window, and the attacker never deals its damage.
+fn assert_defending_first_strike_pauses_and_the_dead_attacker_never_strikes(
+    seed: u32,
+    strikes_first_while_attacking: bool,
+) {
     let mut setup = prepare_attack(
-        282,
-        &minion(json!({ "attack": 6, "defense": 4 })),
-        &deathrite,
+        seed,
+        &minion(json!({ "attack": 6, "deathriteDamageEachUnitHere": 1, "defense": 4 })),
+        &minion(json!({ "attack": 2, "deathriteDamageEachUnitHere": 1 })),
         &minion(json!({
             "attack": 6,
             "deathriteDamageEachUnitHere": 1,
-            "defense": 3,
+            "strikesFirstWhileAttacking": strikes_first_while_attacking,
             "strikesFirstWhileDefending": true,
         })),
-        &survivor,
+        &minion(json!({ "attack": 2, "defense": 10 })),
         true,
         true,
     );
-    let fs_defender_id = setup.defender_id.as_ref().expect("Deathrite defender");
-    let survivor_id = setup.survivor_id.as_ref().expect("surviving defender");
-    let mut deathrite_ids = [setup.target_id.clone(), fs_defender_id.clone()];
-    deathrite_ids.sort();
+    let first_striker_id = setup.defender_id.clone().expect("Deathrite defender");
+    let survivor_id = setup.survivor_id.clone().expect("surviving defender");
+    let deathrite_ids = [setup.target_id.clone(), first_striker_id.clone()];
+    declare_with_defenders(&mut setup, &[&first_striker_id, &survivor_id]);
 
-    accept_where(&mut setup.session, |descriptor| {
-        descriptor["kind"] == "declare-attack"
-            && descriptor["target"]["kind"] == "minion"
-            && descriptor["target"]["instanceId"] == setup.target_id
-    });
-    for join_id in [fs_defender_id.as_str(), survivor_id.as_str()] {
-        accept_where(&mut setup.session, |descriptor| {
-            descriptor["kind"] == "defend" && descriptor["unitInstanceId"] == join_id
-        });
-    }
-    accept_where(&mut setup.session, |descriptor| {
-        descriptor["kind"] == "close-defend" && descriptor["originalTargetParticipates"] == true
-    });
-    assert_eq!(state(&setup.session)["phase"], "allocate");
-    while state(&setup.session)["phase"] == "allocate" {
-        accept_where(&mut setup.session, |descriptor| {
-            descriptor["kind"] == "allocate-strike"
-                && descriptor["amount"]
-                    == if deathrite_ids
-                        .iter()
-                        .any(|id| descriptor["targetInstanceId"] == id.as_str())
-                    {
-                        3
-                    } else {
-                        0
-                    }
-        });
-    }
-
+    // The attacker has nothing to divide yet, so the first window ran at once.
     let paused = state(&setup.session);
     assert_eq!(paused["phase"], "trigger-order");
     assert_eq!(paused["decisionSeat"], "south");
+    let continuation = &paused["pendingDeathrites"]["continuation"];
+    assert_eq!(continuation["kind"], "first-strike");
+    assert_eq!(continuation["attackerStrikesFirst"], false);
     assert_eq!(
-        paused["pendingDeathrites"]["continuation"]["kind"],
-        "first-strike"
+        continuation["firstCombatantInstanceIds"],
+        json!([first_striker_id])
     );
-    assert_eq!(
-        paused["pendingDeathrites"]["continuation"]["attackerStrikesFirst"],
-        false
-    );
-    assert_eq!(
-        paused["pendingDeathrites"]["continuation"]["firstCombatantInstanceIds"],
-        json!([fs_defender_id])
-    );
-    assert_eq!(
-        unit(&paused, &setup.attacker_id).expect("marked attacker")["deathMarked"],
-        true
-    );
-    assert!(
-        deathrite_ids
-            .iter()
-            .all(|id| { unit(&paused, id).is_some_and(|value| value["deathMarked"] == true) })
-    );
-    assert!(
-        deathrite_ids
-            .iter()
-            .all(|id| !in_cemetery(&paused, "south", id))
-    );
+    assert_eq!(continuation["pending"]["allocations"], json!([]));
+    assert_checkpoint_round_trip(&setup.session);
+
+    let before_version = paused["stateVersion"].as_u64().expect("paused version");
+    let (_, receipt) = accept_where(&mut setup.session, |descriptor| {
+        descriptor["kind"] == "order-triggers"
+    });
+    assert_eq!(receipt.state_version, before_version);
+    assert_eq!(receipt.next_state_version, before_version + 1);
     assert!(
         setup
             .session
             .transcript()
-            .last()
-            .expect("paused allocation receipt")
-            .events
             .iter()
-            .all(|event| event.event_type != "minion-died")
-    );
-    assert_checkpoint_round_trip(&setup.session);
-
-    let actions = setup
-        .session
-        .legal_actions()
-        .expect("Deathrite order actions")
-        .into_iter()
-        .filter(|action| action.descriptor["kind"] == "order-triggers")
-        .collect::<Vec<_>>();
-    assert_eq!(actions.len(), 2);
-    let first_source = actions[0].descriptor["sourceInstanceId"]
-        .as_str()
-        .expect("first ordered source")
-        .to_owned();
-    let before_version = paused["stateVersion"].as_u64().expect("paused version");
-    let (_, receipt) = accept_where(&mut setup.session, |descriptor| {
-        descriptor["kind"] == "order-triggers" && descriptor["sourceInstanceId"] == first_source
-    });
-    assert_eq!(receipt.state_version, before_version);
-    assert_eq!(receipt.next_state_version, before_version + 1);
-
-    let sources = receipt
-        .events
-        .iter()
-        .filter(|event| event.event_type == "deathrite-damage-allocated")
-        .filter_map(|event| event.payload["sourceInstanceId"].as_str())
-        .fold(Vec::new(), |mut unique, source| {
-            if !unique.contains(&source) {
-                unique.push(source);
-            }
-            unique
-        });
-    assert_eq!(sources.first().copied(), Some(first_source.as_str()));
-    assert_eq!(sources.len(), 2);
-    let last_deathrite = receipt
-        .events
-        .iter()
-        .rposition(|event| event.event_type == "deathrite-damage-allocated")
-        .expect("last Deathrite allocation");
-    let first_death = receipt
-        .events
-        .iter()
-        .position(|event| event.event_type == "minion-died")
-        .expect("first early death");
-    let return_damage = receipt
-        .events
-        .iter()
-        .rposition(|event| {
-            event.event_type == "damage-dealt" && event.payload["instanceId"] == *survivor_id
-        })
-        .expect("normal return damage");
-    assert!(last_deathrite < return_damage && return_damage < first_death);
-    assert_eq!(
-        receipt
-            .events
-            .iter()
-            .filter(|event| event.event_type == "minion-died")
-            .count(),
-        3
+            .flat_map(|receipt| &receipt.events)
+            .all(|event| event.event_type != "strike-damage-allocated"
+                || event.payload["strikerInstanceId"] != setup.attacker_id)
     );
 
     let resolved = state(&setup.session);
-    assert_eq!(resolved["stateVersion"], before_version + 1);
     assert!(in_cemetery(&resolved, "north", &setup.attacker_id));
-    assert_eq!(
-        unit(&resolved, survivor_id).expect("surviving defender")["damage"],
-        2
-    );
-    assert_eq!(resolved["players"]["south"]["avatar"]["life"], 20);
     assert!(
         deathrite_ids
             .iter()
             .all(|id| in_cemetery(&resolved, "south", id))
+    );
+    // One from each of the three Deathrites and none from the attacker.
+    assert_eq!(
+        unit(&resolved, &survivor_id).expect("surviving defender")["damage"],
+        3
     );
     assert_eq!(resolved["phase"], "main");
     assert!(resolved["pendingCombat"].is_null());
@@ -860,183 +770,13 @@ fn rule_catalog_0978_defending_first_strike_deathrite_pauses_order_and_resumes_o
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the direct continuation proof keeps allocation, ordering, resume, and event order together"
-)]
+fn rule_catalog_0978_defending_first_strike_deathrite_pauses_order_and_resumes_once() {
+    assert_defending_first_strike_pauses_and_the_dead_attacker_never_strikes(282, false);
+}
+
+#[test]
 fn rule_catalog_0991_printed_first_strike_defending_deathrite_pauses_order_and_resumes_once() {
-    let deathrite = minion(json!({
-        "attack": 2,
-        "deathriteDamageEachUnitHere": 1,
-        "defense": 3,
-    }));
-    let survivor = minion(json!({ "attack": 2, "defense": 10 }));
-    let mut setup = prepare_attack(
-        283,
-        &minion(json!({ "attack": 6, "defense": 4 })),
-        &deathrite,
-        &minion(json!({
-            "attack": 6,
-            "deathriteDamageEachUnitHere": 1,
-            "defense": 3,
-            "strikesFirstWhileAttacking": true,
-            "strikesFirstWhileDefending": true,
-        })),
-        &survivor,
-        true,
-        true,
-    );
-    let fs_defender_id = setup.defender_id.as_ref().expect("Deathrite defender");
-    let survivor_id = setup.survivor_id.as_ref().expect("surviving defender");
-    let mut deathrite_ids = [setup.target_id.clone(), fs_defender_id.clone()];
-    deathrite_ids.sort();
-
-    accept_where(&mut setup.session, |descriptor| {
-        descriptor["kind"] == "declare-attack"
-            && descriptor["target"]["kind"] == "minion"
-            && descriptor["target"]["instanceId"] == setup.target_id
-    });
-    for join_id in [fs_defender_id.as_str(), survivor_id.as_str()] {
-        accept_where(&mut setup.session, |descriptor| {
-            descriptor["kind"] == "defend" && descriptor["unitInstanceId"] == join_id
-        });
-    }
-    accept_where(&mut setup.session, |descriptor| {
-        descriptor["kind"] == "close-defend" && descriptor["originalTargetParticipates"] == true
-    });
-    assert_eq!(state(&setup.session)["phase"], "allocate");
-    while state(&setup.session)["phase"] == "allocate" {
-        accept_where(&mut setup.session, |descriptor| {
-            descriptor["kind"] == "allocate-strike"
-                && descriptor["amount"]
-                    == if deathrite_ids
-                        .iter()
-                        .any(|id| descriptor["targetInstanceId"] == id.as_str())
-                    {
-                        3
-                    } else {
-                        0
-                    }
-        });
-    }
-
-    let paused = state(&setup.session);
-    assert_eq!(paused["phase"], "trigger-order");
-    assert_eq!(paused["decisionSeat"], "south");
-    assert_eq!(
-        paused["pendingDeathrites"]["continuation"]["kind"],
-        "first-strike"
-    );
-    assert_eq!(
-        paused["pendingDeathrites"]["continuation"]["attackerStrikesFirst"],
-        false
-    );
-    assert_eq!(
-        paused["pendingDeathrites"]["continuation"]["firstCombatantInstanceIds"],
-        json!([fs_defender_id])
-    );
-    assert_eq!(
-        unit(&paused, &setup.attacker_id).expect("marked attacker")["deathMarked"],
-        true
-    );
-    assert!(
-        deathrite_ids
-            .iter()
-            .all(|id| { unit(&paused, id).is_some_and(|value| value["deathMarked"] == true) })
-    );
-    assert!(
-        deathrite_ids
-            .iter()
-            .all(|id| !in_cemetery(&paused, "south", id))
-    );
-    assert!(
-        setup
-            .session
-            .transcript()
-            .last()
-            .expect("paused allocation receipt")
-            .events
-            .iter()
-            .all(|event| event.event_type != "minion-died")
-    );
-    assert_checkpoint_round_trip(&setup.session);
-
-    let actions = setup
-        .session
-        .legal_actions()
-        .expect("Deathrite order actions")
-        .into_iter()
-        .filter(|action| action.descriptor["kind"] == "order-triggers")
-        .collect::<Vec<_>>();
-    assert_eq!(actions.len(), 2);
-    let first_source = actions[0].descriptor["sourceInstanceId"]
-        .as_str()
-        .expect("first ordered source")
-        .to_owned();
-    let before_version = paused["stateVersion"].as_u64().expect("paused version");
-    let (_, receipt) = accept_where(&mut setup.session, |descriptor| {
-        descriptor["kind"] == "order-triggers" && descriptor["sourceInstanceId"] == first_source
-    });
-    assert_eq!(receipt.state_version, before_version);
-    assert_eq!(receipt.next_state_version, before_version + 1);
-
-    let sources = receipt
-        .events
-        .iter()
-        .filter(|event| event.event_type == "deathrite-damage-allocated")
-        .filter_map(|event| event.payload["sourceInstanceId"].as_str())
-        .fold(Vec::new(), |mut unique, source| {
-            if !unique.contains(&source) {
-                unique.push(source);
-            }
-            unique
-        });
-    assert_eq!(sources.first().copied(), Some(first_source.as_str()));
-    assert_eq!(sources.len(), 2);
-    let last_deathrite = receipt
-        .events
-        .iter()
-        .rposition(|event| event.event_type == "deathrite-damage-allocated")
-        .expect("last Deathrite allocation");
-    let first_death = receipt
-        .events
-        .iter()
-        .position(|event| event.event_type == "minion-died")
-        .expect("first early death");
-    let return_damage = receipt
-        .events
-        .iter()
-        .rposition(|event| {
-            event.event_type == "damage-dealt" && event.payload["instanceId"] == *survivor_id
-        })
-        .expect("normal return damage");
-    assert!(last_deathrite < return_damage && return_damage < first_death);
-    assert_eq!(
-        receipt
-            .events
-            .iter()
-            .filter(|event| event.event_type == "minion-died")
-            .count(),
-        3
-    );
-
-    let resolved = state(&setup.session);
-    assert_eq!(resolved["stateVersion"], before_version + 1);
-    assert!(in_cemetery(&resolved, "north", &setup.attacker_id));
-    assert_eq!(
-        unit(&resolved, survivor_id).expect("surviving defender")["damage"],
-        2
-    );
-    assert_eq!(resolved["players"]["south"]["avatar"]["life"], 20);
-    assert!(
-        deathrite_ids
-            .iter()
-            .all(|id| in_cemetery(&resolved, "south", id))
-    );
-    assert_eq!(resolved["phase"], "main");
-    assert!(resolved["pendingCombat"].is_null());
-    assert!(resolved["pendingDeathrites"].is_null());
-    assert_exact_replay(&setup.session);
+    assert_defending_first_strike_pauses_and_the_dead_attacker_never_strikes(283, true);
 }
 
 #[test]
@@ -1392,4 +1132,129 @@ fn rule_catalog_0744_first_strike_snapshots_targets_before_awakening_nearby_aura
         "the awakened source and surviving ally strike in the later normal window"
     );
     assert_exact_replay(&setup.session);
+}
+
+#[test]
+fn the_attacker_divides_its_damage_after_a_defending_first_strike() {
+    let mut setup = prepare_attack(
+        282,
+        &minion(json!({ "attack": 2, "defense": 9 })),
+        &minion(json!({ "defense": 9 })),
+        &minion(json!({ "attack": 3, "defense": 9, "strikesFirstWhileDefending": true })),
+        &minion(json!({})),
+        true,
+        false,
+    );
+    let defender_id = setup.defender_id.clone().expect("first-striking defender");
+    declare_with_defenders(&mut setup, &[&defender_id]);
+
+    let choosing = state(&setup.session);
+    assert_eq!(choosing["phase"], "allocate");
+    assert_eq!(choosing["decisionSeat"], "north");
+    assert_eq!(
+        choosing["pendingCombat"]["struckFirst"],
+        json!([defender_id])
+    );
+    let damage = |position: &Value, id: &str| unit(position, id).expect("unit")["damage"].clone();
+    assert_eq!(damage(&choosing, &setup.attacker_id), 3);
+    assert_eq!(damage(&choosing, &setup.target_id), 0);
+    assert_checkpoint_round_trip(&setup.session);
+
+    while state(&setup.session)["phase"] == "allocate" {
+        accept_where(&mut setup.session, |descriptor| {
+            let wanted = if descriptor["targetInstanceId"] == setup.target_id {
+                2
+            } else {
+                0
+            };
+            descriptor["kind"] == "allocate-strike" && descriptor["amount"] == wanted
+        });
+    }
+    let after = state(&setup.session);
+    assert_eq!(damage(&after, &setup.target_id), 2);
+    assert_eq!(damage(&after, &defender_id), 0);
+    // Three early and one from the other defender: the first striker does not strike again.
+    assert_eq!(damage(&after, &setup.attacker_id), 4);
+    assert_exact_replay(&setup.session);
+}
+
+#[test]
+fn abilities_for_attacking_and_defending_do_nothing_in_an_intercept_fight() {
+    let first = minion(json!({
+        "attack": 3,
+        "defense": 3,
+        "strikesFirstWhileAttacking": true,
+        "strikesFirstWhileDefending": true,
+    }));
+    let plain = minion(json!({ "attack": 3, "defense": 3 }));
+    for (seed, mover, interceptor) in [(117, &first, &plain), (118, &plain, &first)] {
+        let mut setup = prepare_attack(seed, mover, interceptor, &plain, &plain, false, false);
+        accept_where(&mut setup.session, |descriptor| {
+            descriptor["kind"] == "decline-attack"
+        });
+        accept_where(&mut setup.session, |descriptor| {
+            descriptor["kind"] == "intercept" && descriptor["unitInstanceId"] == setup.target_id
+        });
+        accept_where(&mut setup.session, |descriptor| {
+            descriptor["kind"] == "close-intercept"
+        });
+        let after = state(&setup.session);
+        assert!(in_cemetery(&after, "north", &setup.attacker_id));
+        assert!(in_cemetery(&after, "south", &setup.target_id));
+        assert_exact_replay(&setup.session);
+    }
+}
+
+#[test]
+fn a_first_striker_woken_by_a_first_strike_still_strikes() {
+    let setup = resolve_sleep_fight(
+        120,
+        &minion(json!({
+            "attack": 2,
+            "defense": 9,
+            "strikesFirstWhileAttacking": true,
+        })),
+        &minion(json!({
+            "attack": 5,
+            "defense": 5,
+            "genesisDisableSelfUntilDamaged": true,
+            "strikesFirstWhileDefending": true,
+        })),
+    );
+    let after = state(&setup.session);
+    assert_eq!(
+        unit(&after, &setup.attacker_id).expect("attacker")["damage"],
+        5
+    );
+    assert_eq!(
+        unit(&after, &setup.target_id).expect("woken defender")["damage"],
+        2
+    );
+    assert_exact_replay(&setup.session);
+}
+
+/// The hashes were recorded before a fight stored its origin and early strikers, so a checkpoint
+/// saved then, while the attacker divides its damage, still loads unchanged.
+#[test]
+fn an_ordinary_fight_keeps_its_saved_state_and_checkpoint_hashes() {
+    let plain = minion(json!({ "attack": 2, "defense": 9 }));
+    let mut setup = prepare_attack(282, &plain, &plain, &plain, &plain, true, false);
+    let defender_id = setup.defender_id.clone().expect("defender");
+    declare_with_defenders(&mut setup, &[&defender_id]);
+    let choosing = state(&setup.session);
+    assert_eq!(choosing["phase"], "allocate");
+    let checkpoint = create_game_checkpoint(&setup.session).expect("checkpoint");
+    assert_eq!(
+        [
+            identity_hash(&choosing).expect("state hash").to_string(),
+            checkpoint.expected_session_hash.to_string(),
+            checkpoint.checkpoint_id.to_string(),
+        ],
+        [
+            "sha256:01b41438faa34fb8b55af870175cda7aaa5d2e9a20fab475e040d5d5b8737859",
+            "sha256:3def27e35f348820209cf3ec0702e07c188ceec16aa5f09971c004636ae7b82c",
+            "sha256:28a7fa16ed76e6bd753dff13453663eb8b09be8be646476ea58e215b67bdff90"
+        ]
+    );
+    assert_checkpoint_round_trip(&setup.session);
 }

@@ -1844,8 +1844,10 @@ pub fn rule_catalog_0715_oversized_attack_chooses_lowest_shared_contested_cell()
         cell: Cell::parse("B2").expect("anchor"),
         combatants: Vec::new(),
         defenders: Vec::new(),
+        origin: FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     });
     let target = CombatTarget::Minion {

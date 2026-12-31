@@ -1177,8 +1177,10 @@ fn fight_healing_keeps_multiple_return_sources_attributed_independently() {
             },
         ],
         defenders: Vec::new(),
+        origin: FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     };
     let mut events = Vec::new();
@@ -1731,8 +1733,10 @@ fn close_intercept_allocate_preflight_matches_borrowed_recorded_and_owned() {
                 seat: Seat::North,
             },
         ],
+        origin: FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     });
     assert!(matches!(
