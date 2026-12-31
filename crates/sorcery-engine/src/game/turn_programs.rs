@@ -181,6 +181,7 @@ impl Game {
                         region: Region::Surface,
                         cells: aura.cells.clone(),
                         damage: UnitDamageSource {
+                            card: aura.card.card_id,
                             origin: DamageOrigin::Other,
                             current_power: 0,
                             lethal: false,
