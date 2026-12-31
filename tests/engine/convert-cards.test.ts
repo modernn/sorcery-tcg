@@ -195,6 +195,7 @@ void describe('converting checked translations to engine data', () => {
     assert.equal(convertCard(card).status, 'converted');
     const { cards, refused } = await convertCards(client, [card], {});
     assert.deepEqual(cards, []);
+    assert.equal(refused[0]!.cardId, card.cardId);
     assert.match(refused[0]!.reasons[0]!, /engine refuses/u);
   });
 

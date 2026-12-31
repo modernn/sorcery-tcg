@@ -107,7 +107,7 @@ gives the `then` listed there instead).
 
 `node src/commands/convert-cards.ts --cards <verified rows> --extensions <shape file> --notes <read notes> --engine <session-json> --output-id <id>`
 turns verified rows into engine data and writes `.local/authority/converted-cards/<id>.json`:
-`{schemaVersion, status: "unreviewed", sources, cards: [{cardId, name, facts}], refused: [{name, reasons}]}`.
+`{schemaVersion, status: "unreviewed", sources, cards: [{cardId, name, facts}], refused: [{cardId, name, reasons}]}`.
 
 - The output is always unreviewed. It never goes into `bindings/reviewed.json`, which records that a person
   compared a card with its text.
@@ -118,6 +118,8 @@ turns verified rows into engine data and writes `.local/authority/converted-card
 - `--notes` names the notes a person has read, `{"<card>": {"notesSha256", "means": "squares-at-once"}}`. Damage written
   square by square becomes one operation only with that note.
 - Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
+- Whatever loads this file must not fall back to an older entry for a card in `refused`. The command lists the
+  refused cards that have one under `refusedWithOlderEntry`. Such an entry loads only if a person names the card.
 - The command also names fields that differ from reviewed data and from the card snapshot.
 - `run-card-checks.ts --facts <that file>` runs the checks on converted data only: a card the converter
   refused is unsupported, even if older data exists. Whoever changes the converter must
