@@ -23,6 +23,7 @@ const OTHER_UNITS_HERE: UnitSet = UnitSet::Query(UnitCohort {
     controller: ControllerRelation::Any,
     relation: None,
     exclude_source: true,
+    subtype: None,
 });
 const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     area: UnitArea::Location,
@@ -30,6 +31,7 @@ const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     controller: ControllerRelation::Any,
     relation: None,
     exclude_source: false,
+    subtype: None,
 });
 
 fn fixture_game() -> Game {
@@ -54,6 +56,7 @@ fn fixture_game() -> Game {
             "cardType": "minion",
             "defense": 3,
             "manaCost": 0,
+            "subtypes": ["Beast", "Undead"],
             "thresholds": {"air": 0, "earth": 0, "fire": 0, "water": 0},
         });
         for ordinal in 1..=2 {
@@ -1099,6 +1102,7 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
                     controller: ControllerRelation::Any,
                     relation: None,
                     exclude_source: false,
+                    subtype: None,
                 },
             },
             Effect::Damage {
@@ -1326,6 +1330,7 @@ fn departed_source_cannot_anchor_a_query_but_its_new_incarnation_can_join_realm_
                 kind: Some(super::super::UnitKind::Minion),
                 controller: ControllerRelation::Any,
                 exclude_source: true,
+                subtype: None,
             }),
         )
         .unwrap();
@@ -2195,6 +2200,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
         controller: ControllerRelation::Allied,
         relation: None,
         exclude_source: false,
+        subtype: None,
     });
     let magic = install(
         &mut game,
@@ -2214,6 +2220,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 controller: ControllerRelation::Any,
                 relation: None,
                 exclude_source: true,
+                subtype: None,
             }),
             vec![avatar_id, ids[4].clone()],
         ),
@@ -2224,6 +2231,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 controller: ControllerRelation::Enemy,
                 relation: None,
                 exclude_source: false,
+                subtype: None,
             }),
             vec![ids[4].clone()],
         ),
@@ -2236,6 +2244,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 controller: ControllerRelation::Any,
                 relation: None,
                 exclude_source: false,
+                subtype: None,
             }),
             vec![ids[0].clone(), ids[3].clone(), ids[4].clone()],
         ),
@@ -2279,6 +2288,72 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
 }
 
 #[test]
+fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metadata() {
+    let mut game = fixture_game();
+    let beast = minion(&game, "north-spell-48", Seat::North, "subtype-beast", false);
+    let enemy_beast = minion(&game, "north-spell-48", Seat::South, "subtype-enemy", false);
+    let beast_ids = {
+        let mut ids = vec![
+            beast.card.instance_id.clone(),
+            enemy_beast.card.instance_id.clone(),
+        ];
+        ids.sort_unstable();
+        ids
+    };
+    let effect_source = source_for_unit(
+        &beast,
+        Seat::North,
+        0,
+        Some(RealmReference::from_card(&beast.card)),
+    );
+    game.position.units = vec![beast, enemy_beast];
+    let cohort = |subtype: &str| {
+        UnitSet::Query(UnitCohort {
+            area: UnitArea::Realm { region: None },
+            kind: Some(super::super::UnitKind::Minion),
+            controller: ControllerRelation::Any,
+            relation: None,
+            exclude_source: false,
+            subtype: Some(crate::ability::SubtypeName::new(subtype).unwrap()),
+        })
+    };
+    let magic = install(
+        &mut game,
+        vec![Effect::Tap {
+            recipients: cohort("Undead"),
+        }],
+    );
+    let frame = game
+        .effect_frame(magic, AbilityEntry::Magic, effect_source, None, None, None)
+        .unwrap();
+    let ids = |set| -> Vec<_> {
+        game.effect_recipients(&frame, set)
+            .unwrap()
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect()
+    };
+    assert_eq!(ids(cohort("Undead")), beast_ids);
+    assert_eq!(ids(cohort("Beast")), beast_ids);
+    assert!(ids(cohort("Demon")).is_empty());
+    assert!(ids(cohort("undead")).is_empty());
+
+    // A minion without complete subtype metadata is never a silent non-match.
+    let unknown = minion(
+        &game,
+        "south-spell-1",
+        Seat::South,
+        "subtype-unknown",
+        false,
+    );
+    game.position.units.push(unknown);
+    assert!(matches!(
+        game.effect_recipients(&frame, cohort("Undead")),
+        Err(GameError::UnsupportedMechanic(_))
+    ));
+}
+
+#[test]
 fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
     let mut game = fixture_game();
     let source_unit = minion(&game, "south-spell-3", Seat::North, "disable-source", false);
@@ -2307,6 +2382,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
         controller: ControllerRelation::Enemy,
         relation: None,
         exclude_source: false,
+        subtype: None,
     });
     let query_magic = install(
         &mut game,
@@ -2423,6 +2499,7 @@ fn disable_settles_before_an_ordered_draw_tail() {
                     controller: ControllerRelation::Enemy,
                     relation: None,
                     exclude_source: false,
+                    subtype: None,
                 }),
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
             },
@@ -4200,6 +4277,7 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
             controller: ControllerRelation::Any,
             relation: None,
             exclude_source: false,
+            subtype: None,
         });
         let magic = install(
             &mut game,

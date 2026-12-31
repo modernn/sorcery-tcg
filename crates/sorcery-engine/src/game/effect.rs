@@ -551,7 +551,7 @@ impl Game {
                     (Some(_), _, _) => return Err(GameError::IllegalAction),
                     (None, _, _) => None,
                 };
-                Ok(self.query_units(UnitQuery {
+                let units = self.query_units(UnitQuery {
                     region,
                     cells: if cohort.relation.is_some() {
                         expanded.as_deref()
@@ -566,7 +566,23 @@ impl Game {
                         .flatten()
                         .filter(|reference| self.realm_reference_exists(reference))
                         .map(|reference| &reference.instance_id),
-                }))
+                });
+                let Some(subtype) = cohort.subtype else {
+                    return Ok(units);
+                };
+                let mut matching = Vec::with_capacity(units.len());
+                for (id, kind, seat) in units {
+                    let unit = self
+                        .position
+                        .units
+                        .iter()
+                        .find(|unit| unit.card.instance_id == id)
+                        .ok_or(GameError::IllegalAction)?;
+                    if self.minion_has_subtype(unit, subtype.as_str())? {
+                        matching.push((id, kind, seat));
+                    }
+                }
+                Ok(matching)
             }
         }
     }
