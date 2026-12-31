@@ -268,11 +268,7 @@ impl Game {
             region: unit.region,
         };
         let profile = self.minion_movement_profile(unit, facts, MovementCause::BasicMovement, 1)?;
-        for path in self
-            .movement_paths(&pending.source_instance_id, from, profile)
-            .into_iter()
-            .filter(|path| path.len() == 2)
-        {
+        for path in self.single_steps(&pending.source_instance_id, from, profile) {
             let to = *path.last().ok_or(GameError::IllegalAction)?;
             descriptors.push(ActionDescriptor::ResolveRangedStep {
                 choice: RangedStepChoice::Step,

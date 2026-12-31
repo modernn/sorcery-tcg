@@ -329,7 +329,8 @@ impl<'g> RouteMap<'g> {
 }
 
 impl Game {
-    /// Every path the mover can walk. Only for moves whose length keeps their number small.
+    /// Every path the mover can walk. Only for card effects, where every step costs one
+    /// and the limit keeps their number small.
     pub(super) fn movement_paths(
         &self,
         mover_instance_id: &IdentityHash,
@@ -350,6 +351,20 @@ impl Game {
             frontier = longer;
         }
         paths
+    }
+
+    /// The places a single step leads to.
+    pub(super) fn single_steps(
+        &self,
+        mover_instance_id: &IdentityHash,
+        start: Location,
+        profile: MovementProfile,
+    ) -> Vec<Vec<Location>> {
+        RouteMap::new(self, mover_instance_id, start, profile).map_or_else(Vec::new, |mut map| {
+            let standing = map.standing();
+            let steps = map.extensions(&standing).into_iter();
+            steps.map(|walk| walk.path).collect()
+        })
     }
 
     pub(super) fn route_is_allowed(
@@ -572,11 +587,9 @@ impl Game {
                     .iter()
                     .find(|unit| unit.card.instance_id == route.unit_instance_id);
                 // Nothing changed since the plan began, so the same duty still applies.
+                let duty = unit.and_then(|unit| Some((unit, self.required_attack(unit)?)));
                 let ends = |end: Location| {
-                    unit.is_none_or(|unit| {
-                        self.required_attack(unit)
-                            .is_none_or(|required| self.attack_is_required(unit, required, end))
-                    })
+                    duty.is_none_or(|(unit, required)| self.attack_is_required(unit, required, end))
                 };
                 self.append_unit_move_actions(
                     actions,
