@@ -125,28 +125,48 @@ test('a refused card never falls back to its older entry unless it is asked for 
   assert.throws(() => mergeConvertedCards(file([small], [{ cardId: 'small', name: 'Synthetic small', facts: facts.small! }]), authority, pool), /twice/);
 });
 
-test('converted cards must match the printed facts unless a difference is allowed by name', () => {
-  const printed: PrivateCardSnapshot = { ...authority, cards: authority.cards.map((card) => card.stableId === 'small'
-    ? { ...card, elements: ['fire'], manaCost: 4, rarity: 'ordinary', subtypes: ['Mortal'] } : card) };
-  const right = { ...facts.small!, elements: ['fire'], manaCost: 4, ordinary: true, subtypes: ['Mortal', 'Soldier'] };
-  const merge = (data: object, allowPrintedDifference: string[] = [], source = printed) => mergeConvertedCards({
-    schemaVersion: 1, status: 'unreviewed', refused: [], cards: [{ cardId: 'small', name: 'Synthetic small', facts: data }],
+test('converted cards must match the printed facts, except numbers allowed by name', async () => {
+  const change = (fields: object, id = 'small'): PrivateCardSnapshot =>
+    ({ ...authority, cards: authority.cards.map((card) => card.stableId === id ? { ...card, ...fields } : card) });
+  const printed = change({ elements: ['fire'], manaCost: 4, rarity: 'ordinary', subtypes: ['Beast'] });
+  const right = { ...facts.small!, elements: ['fire'], manaCost: 4, ordinary: true, subtypes: ['Beast'] };
+  const merge = (data: object, allowPrintedDifference: string[] = [], source = printed, id = 'small') => mergeConvertedCards({
+    schemaVersion: 1, status: 'unreviewed', refused: [], cards: [{ cardId: id, name: `Synthetic ${id}`, facts: data }],
   }, source, pool, { allowPrintedDifference });
-  const merged = merge(right);
-  assert.deepEqual([merged.pool.get('small')!.definition, merged.printedDifferences.size], [right, 0]);
-  for (const [change, message] of [
-    [{ manaCost: 0 }, /source manaCost/], [{ attack: 9 }, /source attack/], [{ ordinary: undefined }, /source ordinary/],
-    [{ subtypes: ['Soldier'] }, /source subtypes/], [{ elements: ['water'] }, /source elements/], [{ subtypes: undefined }, /source mortal/],
+  const named = ['Synthetic small'];
+  assert.equal(merge(right).printedDifferences.size, 0);
+  assert.deepEqual(merge({ ...right, subtypes: ['Beast', 'Undead'], undead: true }).printedDifferences.get('small'), ['subtypes + Undead']);
+
+  for (const [fields, message] of [
+    [{ manaCost: 0 }, /source manaCost: Synthetic small/], [{ attack: 9 }, /source attack/], [{ defense: 9 }, /source defense/],
   ] as const) {
-    const wrong = Object.fromEntries(Object.entries({ ...right, ...change }).filter(([, value]) => value !== undefined));
-    assert.throws(() => merge(wrong), message);
-    assert.deepEqual([...merge(wrong, ['Synthetic small']).printedDifferences], ['small']);
+    assert.throws(() => merge({ ...right, ...fields }), message);
+    assert.deepEqual(merge({ ...right, ...fields }, named).printedDifferences.get('small'), Object.keys(fields));
   }
-  assert.throws(() => merge(right, ['Synthetic small']), /not a converted card that differs/);
-  assert.throws(() => merge(facts.site!, ['Synthetic small']), /source/);
-  const keyword: PrivateCardSnapshot = { ...printed, cards: printed.cards.map((card) => card.stableId === 'small'
-    ? { ...card, officialDetails: { keywords: ['Airborne'], umbrellas: [] } as unknown as NonNullable<typeof card.officialDetails> } : card) };
-  assert.throws(() => merge(right, ['Synthetic small'], keyword), /official keywords/);
+  // Nothing but those numbers has an exception.
+  for (const [fields, message] of [
+    [{ ordinary: undefined }, /source ordinary/], [{ thresholds: { ...thresholds, fire: 1 } }, /source thresholds/],
+    [{ subtypes: ['Soldier'] }, /source subtypes/], [{ subtypes: undefined }, /source subtypes/],
+    [{ elements: ['water'] }, /source elements/], [{ elements: undefined }, /source elements/],
+    [{ undead: true }, /undead/], [{ mortal: true }, /mortal/],
+  ] as const) {
+    const wrong = Object.fromEntries(Object.entries({ ...right, attack: 9, ...fields }).filter(([, value]) => value !== undefined));
+    assert.throws(() => merge(wrong, named), message);
+  }
+  assert.throws(() => merge({ ...facts.small!, undead: true }, [], authority), /source undead/);
+  assert.throws(() => merge(right, named), /whose numbers differ/);
+  assert.throws(() => merge(facts.site!, named), /source cardType/);
+  const keyword = change({ officialDetails: { keywords: ['Airborne'], umbrellas: [] } });
+  assert.throws(() => merge(facts.small!, [], keyword), /official keywords/);
+  const relic = { bearerControllerChoosesExtraRandomOutcome: true, cardType: 'artifact', manaCost: 1, thresholds, subtypes: ['Relic', 'Weapon'], elements: ['fire'] };
+  const artifact = change({ ...relic, attack: null, defense: null, subtypes: ['Relic'], elements: [] }, 'unbound');
+  assert.deepEqual(merge(relic, [], artifact, 'unbound').printedDifferences.get('unbound'), ['subtypes + Weapon', 'elements + fire']);
+
+  const blocked = await runStarterGauntlet({
+    authority: printed, ...merge({ ...right, attack: 9 }, named), seeds: [1],
+    decks: { blocked: deck({ 'Synthetic small': 35, 'Synthetic absent': 1 }) },
+  });
+  assert.deepEqual([blocked.decks[0]!.allCardsBound, blocked.decks[0]!.printedDifferences], [false, { 'Synthetic small': ['attack'] }]);
 });
 
 test('a stopped game is isolated with its cause and the other games still count', async () => {

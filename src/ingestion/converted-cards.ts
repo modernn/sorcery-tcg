@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { parseJsonWithDuplicateKeyCheck, type JsonValue } from '../authority/canonical-json.ts';
-import { assertOfficialDetailsCovered, type PrivateCardSnapshot } from '../authority/private-cards.ts';
+import type { PrivateCardSnapshot } from '../authority/private-cards.ts';
 import type { NormalizedCard } from '../authority/schemas.ts';
 import { readBoundedWithinAuthorityRoot } from '../authority/validate-bundle.ts';
 import { validateCardDefinition, type GameCardDefinition } from '../engine/game.ts';
@@ -20,7 +20,7 @@ const convertedCardsSchema = z.object({
 export type ConvertedCardChoices = Readonly<{
   /** Refused cards to play from their older reviewed entry. */
   keepReviewed?: readonly string[];
-  /** Converted cards whose printed numbers may differ from the snapshot, as after a newer printing. */
+  /** Converted cards whose attack, defense or mana cost may differ from the snapshot, as after a newer printing. */
   allowPrintedDifference?: readonly string[];
 }>;
 
@@ -30,31 +30,50 @@ export type PoolWithUnreviewed = Readonly<{
   unreviewed: ReadonlySet<string>;
   /** Refused cards that were asked for by name, and so still use their older reviewed entry. */
   kept: ReadonlySet<string>;
-  /** Converted cards that were asked for by name although their printed facts differ from the snapshot. */
-  printedDifferences: ReadonlySet<string>;
+  /** What differs from the snapshot in each converted card that differs: allowed numbers, and added subtypes or elements. */
+  printedDifferences: ReadonlyMap<string, readonly string[]>;
   /** Cards the file doesn't mention. They still use their reviewed entry. */
   notInFile: ReadonlySet<string>;
 }>;
 
-/** The snapshot can leave out a subtype or element, so a converted card may add one but never drop or change one. */
-function assertPrintedFacts(source: NormalizedCard, definition: GameCardDefinition): void {
-  assertPrintedCardFacts(source, definition, 'converted card');
-  const differs = (field: string): never => {
-    throw new Error(`converted card differs from source ${field}: ${source.stableId}`);
+/**
+ * Compares a converted card with its printed facts and returns each accepted difference.
+ * Attack, defense and mana cost may differ only when asked for by name, as after a newer printing.
+ * The snapshot can leave out a subtype or element, so a card may add one, but never drop or change one.
+ */
+function printedDifferences(source: NormalizedCard, definition: GameCardDefinition, allowNumbers: boolean): readonly string[] {
+  const facts = definition as unknown as Readonly<Record<string, JsonValue | undefined>>;
+  const refuse = (field: string): never => {
+    throw new Error(`converted card differs from source ${field}: ${source.name}`);
   };
-  const facts = definition as unknown as Readonly<Record<string, JsonValue>>;
-  if (definition.cardType === 'minion' || definition.cardType === 'site') {
-    if ((facts.ordinary === true) !== (source.rarity === 'ordinary')) differs('ordinary');
+  if (definition.cardType !== source.cardType) refuse('cardType');
+  const accepted: string[] = [];
+  const effective: Record<string, unknown> = { ...source };
+  for (const field of ['attack', 'defense', 'manaCost'] as const) {
+    if (facts[field] === undefined || facts[field] === source[field]) continue;
+    if (!allowNumbers) refuse(field);
+    accepted.push(field);
+    effective[field] = facts[field];
   }
-  if (definition.cardType !== 'minion' && definition.cardType !== 'artifact') return;
-  for (const field of ['subtypes', 'elements'] as const) {
-    const given: readonly string[] | undefined = definition[field];
-    if (given !== undefined && source[field].some((value) => !given.includes(value))) differs(field);
+  if (definition.cardType === 'minion' || definition.cardType === 'artifact') {
+    for (const field of ['subtypes', 'elements'] as const) {
+      const given: readonly string[] = definition[field] ?? [];
+      const printed: readonly string[] = source[field];
+      if (printed.some((value) => !given.includes(value))) refuse(field);
+      accepted.push(...given.filter((value) => !printed.includes(value)).map((value) => `${field} + ${value}`));
+      effective[field] = given;
+    }
   }
-  if (definition.cardType !== 'minion') return;
-  for (const [flag, name] of [['mortal', 'Mortal'], ['undead', 'Undead'], ['demon', 'Demon']] as const) {
-    if (source.subtypes.includes(name) && !(definition.subtypes?.includes(name) ?? facts[flag] === true)) differs(flag);
+  if (definition.cardType === 'minion') {
+    for (const [flag, name] of [['mortal', 'Mortal'], ['undead', 'Undead'], ['demon', 'Demon']] as const) {
+      if (facts[flag] !== undefined && facts[flag] !== (definition.subtypes ?? []).includes(name)) refuse(flag);
+    }
   }
+  if ((definition.cardType === 'minion' || definition.cardType === 'site')
+    && (facts.ordinary === true) !== (source.rarity === 'ordinary')) refuse('ordinary');
+  // Everything else, official keywords and second faces included, has no exception.
+  assertPrintedCardFacts(effective as unknown as NormalizedCard, definition, `converted card ${source.name}`);
+  return accepted;
 }
 
 /**
@@ -82,27 +101,20 @@ export function mergeConvertedCards(
   };
 
   const unreviewed = new Set<string>();
-  const printedDifferences = new Set<string>();
+  const differences = new Map<string, readonly string[]>();
   const unusedDifference = new Set(allowPrintedDifference);
   for (const row of converted.cards) {
     const source = find(row, 'converted');
     const definition = row.facts as unknown as GameCardDefinition;
     validateCardDefinition(definition, `converted.${row.cardId}`);
-    try {
-      assertPrintedFacts(source, definition);
-    } catch (error) {
-      if (!allowPrintedDifference.includes(row.name)) throw error;
-      // Only printed numbers may differ. A keyword or second face the data can't show is still an error.
-      assertOfficialDetailsCovered(source, 'converted card');
-      if (definition.cardType !== source.cardType) throw error;
-      printedDifferences.add(row.cardId);
-      unusedDifference.delete(row.name);
-    }
+    const found = printedDifferences(source, definition, allowPrintedDifference.includes(row.name));
+    if (found.length > 0) differences.set(row.cardId, found);
+    if (found.some((field) => !field.includes('+'))) unusedDifference.delete(row.name);
     pool.set(row.cardId, { definition, presetIds: ['converted-unreviewed'] });
     unreviewed.add(row.cardId);
   }
   if (unusedDifference.size > 0) {
-    throw new Error(`not a converted card that differs from the snapshot: ${[...unusedDifference].join(', ')}`);
+    throw new Error(`not a converted card whose numbers differ from the snapshot: ${[...unusedDifference].join(', ')}`);
   }
 
   const kept = new Set<string>();
@@ -117,7 +129,7 @@ export function mergeConvertedCards(
   }
   if (unusedKeep.size > 0) throw new Error(`not a refused card with a reviewed entry: ${[...unusedKeep].join(', ')}`);
   const notInFile = new Set([...pool.keys()].filter((id) => !seen.has(id)));
-  return { kept, notInFile, pool, printedDifferences, unreviewed };
+  return { kept, notInFile, pool, printedDifferences: differences, unreviewed };
 }
 
 export async function loadConvertedCards(

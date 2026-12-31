@@ -650,11 +650,18 @@ export function createGamePrototypeServer(
         ? parseGameCheckpoint(await readText(request, GAME_CHECKPOINT_MAX_BYTES)) : undefined;
       return await queue(async () => {
         let client: RustSessionClient;
-        try { client = await clientPromise; }
-        catch {
+        try {
+          client = await clientPromise.catch((error: unknown) => {
+            // The first engine never started. Replacing the match is the player's way to try again.
+            if (shutDown || request.method !== 'POST' || !['/api/reset', '/api/resume'].includes(url.pathname)) throw error;
+            clientPromise = RustSessionClient.start();
+            clientPromise.catch(() => undefined);
+            return clientPromise;
+          });
+        } catch {
           binding = 'unknown';
           return sendJson(response, 503, { error: 'Native session process is unavailable',
-            recovery: recovery('snapshot', 'Native session process is unavailable; restart is required', 'untrusted') });
+            recovery: recovery('snapshot', 'Native session process is unavailable; replace the match to try again', 'untrusted') });
         }
         if (request.method === 'POST' && url.pathname === '/api/reset' && body) {
           if (!Number.isInteger(body.seed) || (body.seed as number) < 0 || (body.seed as number) > 0xffff_ffff) {

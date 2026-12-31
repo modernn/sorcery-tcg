@@ -372,8 +372,8 @@ export async function runStarterGauntlet(input: Readonly<{
   kept?: ReadonlySet<string>;
   /** Cards the converter's file doesn't mention, played from their reviewed entry. */
   notInFile?: ReadonlySet<string>;
-  /** Converted cards played on purpose although their printed facts differ from the card snapshot. */
-  printedDifferences?: ReadonlySet<string>;
+  /** What differs from the card snapshot in each converted card that differs. */
+  printedDifferences?: ReadonlyMap<string, readonly string[]>;
 }>) {
   if (input.seeds.length === 0) throw new RangeError('a starter gauntlet needs at least one seed');
   const names = new Map(input.authority.cards.map((card) => [card.stableId, card.name]));
@@ -451,7 +451,9 @@ export async function runStarterGauntlet(input: Readonly<{
     decks: decks.map(({ distinctCards, id, label, loaded, missing }) => ({
       allCardsBound: missing.length === 0, distinctCards, id, label, missing,
       ...(input.notInFile === undefined ? {} : { notInConvertedFile: cardsIn(loaded, input.notInFile) }),
-      printedDifferences: cardsIn(loaded, input.printedDifferences), refusedButKept: cardsIn(loaded, input.kept), unreviewedCards: cardsIn(loaded, input.unreviewed),
+      printedDifferences: Object.fromEntries([...(input.printedDifferences ?? [])]
+        .filter(([cardId]) => loaded.has(cardId)).map(([cardId, fields]) => [nameOf(cardId), fields])),
+      refusedButKept: cardsIn(loaded, input.kept), unreviewedCards: cardsIn(loaded, input.unreviewed),
     })),
     missingPieces: [...byPiece].map(([piece, cards]) => ({ cards: [...cards].sort(), piece }))
       .sort((a, b) => b.cards.length - a.cards.length || (a.piece < b.piece ? -1 : 1)),
