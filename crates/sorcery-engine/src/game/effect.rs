@@ -1203,7 +1203,8 @@ impl Game {
             crate::ability::Quantity::Sites { sites }
                 if sites.area == SiteDestinationArea::NearSource =>
             {
-                let (region, cells) = self.effect_anchor(&frame.source)?;
+                // A site is counted wherever it is nearby, whatever region the source is in.
+                let (_, cells) = self.effect_anchor(&frame.source)?;
                 let mut nearby = std::collections::BTreeSet::new();
                 for cell in cells {
                     nearby.insert(cell);
@@ -1213,14 +1214,13 @@ impl Game {
                 nearby
                     .into_iter()
                     .filter(|cell| {
-                        self.location_exists_in_region(*cell, region)
-                            && self.position.sites[cell.index()]
-                                .as_ref()
-                                .is_some_and(|site| match sites.controller {
-                                    ControllerRelation::Any => true,
-                                    ControllerRelation::Allied => site.controller == side,
-                                    ControllerRelation::Enemy => site.controller != side,
-                                })
+                        self.position.sites[cell.index()]
+                            .as_ref()
+                            .is_some_and(|site| match sites.controller {
+                                ControllerRelation::Any => true,
+                                ControllerRelation::Allied => site.controller == side,
+                                ControllerRelation::Enemy => site.controller != side,
+                            })
                     })
                     .count()
             }

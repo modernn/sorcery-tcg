@@ -5065,6 +5065,13 @@ fn heal_and_mill_name_a_player_relative_to_the_controller() {
 
 #[test]
 fn each_player_loses_life_for_their_own_sites_near_the_source_north_first() {
+    // Nearby sites count whatever region the source is in.
+    for region in [Region::Surface, Region::Underground, Region::Underwater] {
+        each_player_loses_life_near_a_source_in(region);
+    }
+}
+
+fn each_player_loses_life_near_a_source_in(region: Region) {
     let mut game = fixture_game();
     for (cell, seat, label) in [
         ("C3", Seat::North, "near-own"),
@@ -5085,8 +5092,9 @@ fn each_player_loses_life_for_their_own_sites_near_the_source_north_first() {
     // Rubble near the source is not a site anyone controls.
     game.position.rubble[Cell::parse("D3").unwrap().index()] =
         Some(identity_hash(&json!({"effect-test": "near-rubble"})).unwrap());
-    let unit = minion(&game, "south-spell-3", Seat::South, "life-source", false);
+    let mut unit = minion(&game, "south-spell-3", Seat::South, "life-source", false);
     assert_eq!(unit.location, Cell::parse("C3").unwrap());
+    unit.region = region;
     let effect_source = source_for_unit(
         &unit,
         Seat::South,
