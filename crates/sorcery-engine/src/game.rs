@@ -1342,7 +1342,8 @@ impl DamagePreventionSnapshot {
         self.power_threshold
             .is_some_and(|power| source.current_power >= u16::from(power))
             || match source.origin {
-                DamageOrigin::Other => false,
+                // Only Magic of an element is ever prevented by element.
+                DamageOrigin::Other | DamageOrigin::Ability(_) => false,
                 DamageOrigin::RangedStrike => self.ranged,
                 DamageOrigin::Magic(elements) => {
                     self.magic || self.magic_elements.intersects(elements)
@@ -1362,6 +1363,8 @@ enum DamageOrigin {
     Other,
     RangedStrike,
     Magic(ElementSet),
+    /// An ability that is not Magic but names the element of its damage.
+    Ability(ElementSet),
 }
 
 impl DamageOrigin {
@@ -1378,7 +1381,8 @@ impl DamageOrigin {
         match self {
             Self::Other => json!({"kind":"other"}),
             Self::RangedStrike => json!({"kind":"ranged-strike"}),
-            Self::Magic(elements) => json!({"kind":"magic", "elements": (
+            Self::Magic(elements) | Self::Ability(elements) => json!({
+                "kind": if matches!(self, Self::Magic(_)) { "magic" } else { "ability" }, "elements": (
                 [(Element::Earth,"earth"),(Element::Fire,"fire"),(Element::Water,"water"),(Element::Air,"air")]
                 .into_iter().filter_map(|(element,name)| elements.contains(element).then_some(name)).collect::<Vec<_>>()) }),
         }

@@ -40,6 +40,7 @@ impl AbilityProgram {
 
         let mut previous_choice = None;
         let mut location_chosen = false;
+        let mut direction_chosen = false;
         let mut bound_sets = std::collections::BTreeMap::new();
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
@@ -108,6 +109,38 @@ impl AbilityProgram {
                         ));
                     }
                 }
+                Effect::ChooseDirection {} => direction_chosen = true,
+                Effect::Projectile {
+                    amount,
+                    piercing,
+                    optional_damage,
+                    element: _,
+                } => {
+                    if !direction_chosen {
+                        return Err(format!("{path} requires a preceding choose-direction"));
+                    }
+                    if *optional_damage && !piercing {
+                        return Err(format!("{path}.optionalDamage requires piercing"));
+                    }
+                    match amount {
+                        ProjectileAmount::Each(Quantity::Fixed(amount)) => {
+                            validate_amount(*amount, &path, "amount")?;
+                        }
+                        ProjectileAmount::Each(_) => {
+                            return Err(format!("{path}.amount cannot be counted"));
+                        }
+                        ProjectileAmount::ByLocation(amounts) => {
+                            if !piercing {
+                                return Err(format!("{path}.amount by location requires piercing"));
+                            }
+                            if amounts.is_empty() || amounts.len() > 5 || amounts.contains(&0) {
+                                return Err(format!(
+                                    "{path}.amount must list 1-5 amounts of 1-255"
+                                ));
+                            }
+                        }
+                    }
+                }
                 Effect::Draw { count, .. } => {
                     if *count == 0 || *count > 32 {
                         return Err(format!("{path}.count must be 1-32"));
@@ -137,6 +170,8 @@ impl AbilityProgram {
                             effect,
                             Effect::ChooseUnit(_)
                                 | Effect::ChooseLocation { .. }
+                                | Effect::ChooseDirection {}
+                                | Effect::Projectile { .. }
                                 | Effect::BindUnitSet { .. }
                                 | Effect::If { .. }
                         )
@@ -395,6 +430,7 @@ impl AbilityProgram {
         self.effects.iter().any(|effect| match effect {
             Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
+            Effect::ChooseDirection {} | Effect::Projectile { .. } => true,
             Effect::BindUnitSet { query, .. }
             | Effect::If {
                 condition: Condition::Exists { query, .. },
@@ -455,6 +491,8 @@ impl AbilityProgram {
             | Effect::If { .. }
             | Effect::BindUnitSet { .. }
             | Effect::ChooseLocation { .. }
+            | Effect::ChooseDirection {}
+            | Effect::Projectile { .. }
             | Effect::ChooseUnit(_)
             | Effect::SummonToken { .. }
             | Effect::ConjureToken { .. } => false,
@@ -543,6 +581,15 @@ impl AbilityProgram {
                 }
                 Need::ExcludeSource => self.excludes_source(),
                 Need::Bearer => self.uses_bearer(),
+                Need::NamedElement => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Projectile {
+                            element: Some(_),
+                            ..
+                        }
+                    )
+                }),
                 Need::SitesNearSource => self.counts_sites_near_source(),
                 Need::AdjacentToSource => self.summons_around_source(),
             })
@@ -841,6 +888,7 @@ impl Effect {
             }
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::Heal { .. }
             | Self::Mill { .. }
             | Self::LoseLife { .. }
@@ -1148,6 +1196,7 @@ enum Need {
     LocationSelection,
     ExcludeSource,
     Bearer,
+    NamedElement,
     SitesNearSource,
     AdjacentToSource,
 }
@@ -1187,6 +1236,12 @@ const ADMISSION: &[Admission] = {
             need: Need::Bearer,
             allowed: &[],
             refusal: "bearer requires an artifact source",
+        },
+        // Magic takes its element from the spell itself.
+        Admission {
+            need: Need::NamedElement,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            refusal: "element belongs to a source that is not Magic",
         },
         Admission {
             need: Need::SitesNearSource,
@@ -1538,6 +1593,90 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
     Ok(())
 }
 
+/// What a projectile deals to a unit it hits.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProjectileAmount {
+    /// The same amount to every unit hit, without a range limit.
+    Each(Quantity),
+    /// An amount for each location in order, the shooter's own first. A location without a hit
+    /// still uses up its amount, and the projectile ends after the last one. Unlike a single
+    /// amount, which lands as one group, each location settles before the next is reached.
+    ByLocation(Box<[u8]>),
+}
+
+/// An element named by a damaging operation.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", rename_all = "kebab-case")]
+pub enum DamageElement {
+    /// Air.
+    Air,
+    /// Earth.
+    Earth,
+    /// Fire.
+    Fire,
+    /// Water.
+    Water,
+}
+
+impl DamageElement {
+    pub(crate) const fn element(self) -> crate::facts::Element {
+        match self {
+            Self::Air => crate::facts::Element::Air,
+            Self::Earth => crate::facts::Element::Earth,
+            Self::Fire => crate::facts::Element::Fire,
+            Self::Water => crate::facts::Element::Water,
+        }
+    }
+}
+
+impl TryFrom<String> for DamageElement {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        match word.as_str() {
+            "air" => Ok(Self::Air),
+            "earth" => Ok(Self::Earth),
+            "fire" => Ok(Self::Fire),
+            "water" => Ok(Self::Water),
+            _ => Err("element must be air, earth, fire or water".to_owned()),
+        }
+    }
+}
+
+/// The end of a deck cards are drawn from.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", rename_all = "kebab-case")]
+pub enum DeckEnd {
+    /// The next cards in order.
+    #[default]
+    Top,
+    /// The last cards of the deck.
+    Bottom,
+}
+
+impl DeckEnd {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde skip predicate signature"
+    )]
+    fn is_top(&self) -> bool {
+        *self == Self::Top
+    }
+}
+
+impl TryFrom<String> for DeckEnd {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        match word.as_str() {
+            "top" => Ok(Self::Top),
+            "bottom" => Ok(Self::Bottom),
+            _ => Err("from must be \"top\" or \"bottom\"".to_owned()),
+        }
+    }
+}
+
 /// One executable operation in an ordered ability program.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
@@ -1625,6 +1764,29 @@ pub enum Effect {
         zone: DeckZone,
         /// The number of cards to draw.
         count: u8,
+        /// The end of the deck the cards come from.
+        #[serde(default, skip_serializing_if = "DeckEnd::is_top")]
+        from: DeckEnd,
+    },
+    /// The source's controller picks a direction, and which of the shooter's locations a
+    /// projectile leaves from. Every later projectile of the program uses it.
+    ChooseDirection {},
+    /// Shoots a projectile from the source unit, or from the caster of a Magic. It does not
+    /// target. Allies at the shooter's location and Stealthed minions are passed; the first
+    /// other unit is hit, or one unit at each location when piercing.
+    #[serde(rename_all = "camelCase")]
+    Projectile {
+        /// The damage dealt to each unit hit.
+        amount: ProjectileAmount,
+        /// Continues past the unit hit, to the end of the region.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        piercing: bool,
+        /// The controller may leave a unit that was hit undamaged. Requires `piercing`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional_damage: bool,
+        /// The element this damage counts as when its source has none. Magic brings its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        element: Option<DamageElement>,
     },
     /// Performs an ordinary location choice, independent of declared targets.
     ChooseLocation {
@@ -2035,6 +2197,7 @@ mod tests {
                 .map(|_| Effect::Draw {
                     zone: DeckZone::Atlas,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 })
                 .collect(),
         };

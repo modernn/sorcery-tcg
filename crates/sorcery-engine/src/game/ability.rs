@@ -149,6 +149,7 @@ fn ally_grant(
         effects.push(Effect::Draw {
             zone: DeckZone::Spellbook,
             count: 1,
+            from: crate::ability::DeckEnd::Top,
         });
     }
     Arc::new(AbilityProgram {
@@ -234,6 +235,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Effect::Draw {
                     zone: DeckZone::Spellbook,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 },
             ]));
         }
@@ -321,6 +323,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Effect::Draw {
                     zone: DeckZone::Spellbook,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 },
             ]));
         }
@@ -361,6 +364,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::DrawSites(count) => Effect::Draw {
             zone: DeckZone::Atlas,
             count: *count,
+            from: crate::ability::DeckEnd::Top,
         },
         MagicEffect::HealController(amount) => Effect::Heal {
             who: crate::ability::PlayerRef::Controller,
@@ -369,6 +373,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::DrawSpells(count) => Effect::Draw {
             zone: DeckZone::Spellbook,
             count: *count,
+            from: crate::ability::DeckEnd::Top,
         },
         MagicEffect::DamageEachAbovegroundMinionOne => Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
@@ -461,12 +466,14 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
         return Some(ability([Effect::Draw {
             zone: DeckZone::Atlas,
             count: 1,
+            from: crate::ability::DeckEnd::Top,
         }]));
     }
     if let Some(count) = facts.genesis_draw_spells {
         return Some(ability([Effect::Draw {
             zone: DeckZone::Spellbook,
             count,
+            from: crate::ability::DeckEnd::Top,
         }]));
     }
     if facts.genesis_damage_each_other_unit_here {
@@ -535,7 +542,13 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             }),
             amount: Quantity::Fixed(u16::from(amount)),
         });
-    let draw = |enabled: bool, zone| enabled.then_some(Effect::Draw { zone, count: 1 });
+    let draw = |enabled: bool, zone| {
+        enabled.then_some(Effect::Draw {
+            zone,
+            count: 1,
+            from: crate::ability::DeckEnd::Top,
+        })
+    };
     let mill = |enabled: bool, zone| {
         enabled.then_some(Effect::Mill {
             who: PlayerRef::Controller,
