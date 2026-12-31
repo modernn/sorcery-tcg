@@ -278,7 +278,9 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
       only(effect, 'draw', 'op', 'n', 'deck', 'end');
       const count = effect.n === undefined ? 1 : amount(effect.n, 'draw');
       if (effect.deck === undefined) {
-        return effect.end === undefined ? Array.from({ length: count }, () => ({ op: 'draw-card' })) : no('draw from an end of no deck');
+        // The player splits the number between the decks before seeing any card, which separate draws can't say.
+        if (count > 1) no('several cards drawn from decks the player picks');
+        return effect.end === undefined ? [{ op: 'draw-card' }] : no('draw from an end of no deck');
       }
       if (effect.deck !== 'atlas' && effect.deck !== 'spellbook') no('draw: which deck');
       if (effect.end !== undefined && effect.end !== 'bottom') no('draw: which end');

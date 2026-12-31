@@ -80,7 +80,7 @@ const good: readonly (readonly [Row, Json])[] = [
   [row('pool guard', 'minion', [
     { kind: 'static', effects: [{ op: 'modPower', n: 2, per: { quantity: 'count', of: [{ term: 'connected', via: water }, ...water] } }] },
     { ...when('endTurn', you), effects: [damage(1, [{ term: 'nearby' }, { term: 'other' }, { term: 'minion' }])] },
-    { ...when('genesis'), effects: [{ op: 'draw', n: 2 }] },
+    { ...when('genesis'), effects: [{ op: 'draw', n: 1 }] },
     { kind: 'activated', cost: [{ cost: 'tap' }], effects: [shot(1)] },
   ]), {
     attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
@@ -89,7 +89,7 @@ const good: readonly (readonly [Row, Json])[] = [
     atEndOfControllerTurnProgram: {
       effects: [{ op: 'damage', amount: 1, recipients: { query: { area: 'source', excludeSource: true, kind: 'minion', relation: 'nearby' } } }],
     },
-    genesisProgram: { effects: [{ op: 'draw-card' }, { op: 'draw-card' }] },
+    genesisProgram: { effects: [{ op: 'draw-card' }] },
     activatedProgram: { cost: [{ cost: 'tap' }], program: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 1 }] } },
   }],
   [row('pond dweller', 'minion', [], {
@@ -310,6 +310,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     ...when('genesis'), target: [[{ term: 'unit' }, { term: 'power', op: 'lt', n: { quantity: 'power' } }]], effects: [damage(1, [{ term: 'target' }])] }]), /whose power/u],
   ['a site sacrificed without any affinity', row('x', 'site', [{
     kind: 'activated', cost: [{ cost: 'sacrifice' }], effects: [damage(1, [{ term: 'unit' }, { term: 'at', of: [{ term: 'site' }, { term: 'nearby' }] }])] }]), /how a site/u],
+  ['several cards from decks the player splits', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'draw', n: 2 }] }]), /several cards/u],
   ['healing by a number', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'heal', n: 2, recipients: [{ term: 'self' }] }] }]), /how much/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
