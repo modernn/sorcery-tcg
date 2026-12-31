@@ -5,6 +5,7 @@ import type { JsonValue } from '../../src/authority/canonical-json.ts';
 import type { RustLegalAction } from '../../src/engine/rust-engine.ts';
 import { editResult, movePacket, packetText, type CardInfo, type Move } from '../../src/simulator/move-check.ts';
 import { PLANTED_MISTAKES, scoreAnswers, type KeyRow } from '../../src/simulator/move-check-grading.ts';
+import { jevAnswers, jevRequests } from '../../src/simulator/move-check-jev.ts';
 import { CHECK_RULES } from '../../src/simulator/move-check-rules.ts';
 
 const id = (digit: string) => `sha256:${digit.repeat(64)}`;
@@ -73,4 +74,27 @@ test('scoring separates catches, right rules, false alarms and silence', () => {
   assert.deepEqual([score.caught, score.rightRule, score.falseAlarms, score.unsure, score.unanswered], [1, 0, 1, 1, 1]);
   assert.deepEqual(score.missed, ['b']);
   assert.throws(() => scoreAnswers(key, [{ id: 'z', rule: null, verdict: 'ok' }]), /no graded move/u);
+});
+
+test('causes name the card step behind a change', () => {
+  const step = { ability: 'genesis', cardId: 'm', instanceId: id('4'), operation: 'damage', position: 0 };
+  const packet = movePacket('m001', { ...move, causes: { events: [], changes: [
+    { path: ['players', 'north', 'mana'], before: 2, after: 1 },
+    { path: ['realm', 'units', id('3'), 'damage'], before: 0, after: 1, step },
+    { path: ['players', 'north', 'spellbook', id('8')], before: { cardId: 'm' } },
+  ] } }, book);
+  assert.deepEqual(packet.causes, [
+    'The chosen move: north mana 2 -> 1',
+    "Test Minion's genesis ability, step 1 (damage): Test Minion (#1) damage 0 -> 1",
+  ]);
+  assert.match(packetText(packet), /What made each change:/u);
+});
+
+test('Jev gets one question per listed rule and its highest score names the rule', () => {
+  const packet = movePacket('m001', move, book);
+  const [request] = jevRequests([packet], 'How to read a move.');
+  assert.deepEqual(Object.keys(request!.body.questions), packet.rules.map((rule) => rule.id));
+  assert.deepEqual(jevAnswers([{ id: 'm001', scores: { summon: 0.2, 'cast-cost': 0.8 } }], 0.5),
+    [{ id: 'm001', rule: 'cast-cost', verdict: 'broken' }]);
+  assert.equal(jevAnswers([{ id: 'm001', scores: { summon: 0.2 } }], 0.5)[0]!.verdict, 'ok');
 });

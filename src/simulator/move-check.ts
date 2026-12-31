@@ -1,6 +1,6 @@
 import { canonicalJson, type JsonValue } from '../authority/canonical-json.ts';
 import type { GameManifest } from '../engine/game.ts';
-import type { RustLegalAction, RustSessionClient } from '../engine/rust-engine.ts';
+import type { RustLegalAction, RustMoveCauses, RustSessionClient } from '../engine/rust-engine.ts';
 import { actionCard, chooseCoverageAction, type CoverageTally } from './card-coverage.ts';
 import { rulesForMove, type CheckRule } from './move-check-rules.ts';
 
@@ -15,6 +15,8 @@ export type Move = Readonly<{
   action: RustLegalAction;
   after: Json;
   before: Json;
+  /** What caused each change, when the engine was asked for it. */
+  causes?: RustMoveCauses;
   events: readonly Json[];
   /** One-based position in the game, so a finding can be replayed. */
   index: number;
@@ -26,6 +28,8 @@ export type MovePacket = Readonly<{
   cards: readonly string[];
   changes: readonly string[];
   before: readonly string[];
+  /** Who made each change. Absent when the engine was not asked. */
+  causes?: readonly string[];
   id: string;
   log: readonly string[];
   move: string;
@@ -63,13 +67,18 @@ async function fullView(client: RustSessionClient): Promise<Json> {
 /** Takes one engine-issued action and keeps the board on both sides of it. */
 export async function takeMove(
   client: RustSessionClient, action: RustLegalAction, index: number,
-  offered: readonly RustLegalAction[], before?: Json,
+  offered: readonly RustLegalAction[], before?: Json, explained = false,
 ): Promise<Move> {
   const start = before ?? await fullView(client);
-  const step = await client.step({ actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion });
+  const request = { actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion };
+  const step = explained ? await client.stepExplained(request) : { ...await client.step(request), causes: undefined };
   if (!step.accepted) throw new Error('the engine rejected an action it had issued');
   const events = list(record(step.receipt).events).map(({ payload, type }) => ({ payload: payload!, type: type! }));
-  return { action, after: await fullView(client), before: start, events, index, offered: new Set(offered.map(({ actionId }) => actionId)) };
+  return {
+    action, after: await fullView(client), before: start, events, index,
+    offered: new Set(offered.map(({ actionId }) => actionId)),
+    ...(step.causes === undefined ? {} : { causes: step.causes }),
+  };
 }
 
 export async function issuedActions(client: RustSessionClient): Promise<readonly RustLegalAction[]> {
@@ -96,7 +105,7 @@ function instanceCards(view: Json, cards: Map<string, string>): void {
 /** Plays a whole game on the trusted engine. Coverage play seeks rare cards; policy play looks like a normal game. */
 export async function recordGame(
   client: RustSessionClient, manifest: GameManifest,
-  options: Readonly<{ maxActions: number; random: () => number; tally?: CoverageTally }>,
+  options: Readonly<{ explained?: boolean; maxActions: number; random: () => number; tally?: CoverageTally }>,
 ): Promise<readonly Move[]> {
   await client.newSession(canonicalJson(manifest as unknown as JsonValue));
   const cards = new Map<string, string>();
@@ -114,7 +123,7 @@ export async function recordGame(
       const kind = String(action.descriptor.kind);
       options.tally.set(cardId, kinds.set(kind, (kinds.get(kind) ?? 0) + 1));
     }
-    const move = await takeMove(client, action, moves.length + 1, offered, view);
+    const move = await takeMove(client, action, moves.length + 1, offered, view, options.explained);
     moves.push(move);
     view = move.after;
   }
@@ -132,7 +141,7 @@ export type Planted = Readonly<{
  * Both engines hold the same board before that move, so the move itself carries the only error. */
 export async function findPlantedMistake(
   faulty: RustSessionClient, manifest: GameManifest, game: readonly Move[],
-  options: Readonly<{ random: () => number; takeChance: number }>,
+  options: Readonly<{ explained?: boolean; random: () => number; takeChance: number }>,
 ): Promise<Planted | null> {
   await faulty.newSession(canonicalJson(manifest as unknown as JsonValue));
   for (const real of game) {
@@ -140,11 +149,11 @@ export async function findPlantedMistake(
     const illegal = offered.filter(({ actionId }) => !real.offered.has(actionId));
     if (illegal.length > 0 && options.random() < options.takeChance) {
       const action = illegal[Math.floor(options.random() * illegal.length)]!;
-      return { how: 'illegal-move', move: await takeMove(faulty, action, real.index, offered, real.before), twin: null };
+      return { how: 'illegal-move', move: await takeMove(faulty, action, real.index, offered, real.before, options.explained), twin: null };
     }
     const action = offered.find(({ actionId }) => actionId === real.action.actionId);
     if (action === undefined) return null;
-    const move = await takeMove(faulty, action, real.index, offered, real.before);
+    const move = await takeMove(faulty, action, real.index, offered, real.before, options.explained);
     if (!same(move.after, real.after)) return { how: 'wrong-result', move, twin: real };
   }
   return null;
@@ -308,6 +317,26 @@ function changesBetween(before: ReadonlyMap<string, Row>, after: ReadonlyMap<str
   return lines;
 }
 
+/** One line for each card operation or turn step behind the move, with the values it changed. */
+function causeLines(causes: RustMoveCauses, names: Names): readonly string[] {
+  const groups = new Map<string, string[]>();
+  for (const { after, before, path, rule, step } of causes.changes) {
+    // Which decision comes next is the engine's bookkeeping, and the packet shows piles as counts.
+    if (/^(?:pending|decision|phase)/u.test(path[0]!) || path.some((key) => key === 'atlas' || key === 'spellbook')) continue;
+    const owner = step !== undefined
+      ? `${names.card(step.cardId)}'s ${step.ability.replaceAll('-', ' ')} ability, step ${step.position + 1} (${step.operation})`
+      : rule === undefined ? 'The chosen move' : `The ${rule.replaceAll('-', ' ')} step`;
+    const where = path.filter((key) => !['players', 'realm', 'units'].includes(key))
+      .map((key) => names.describe({ key }).slice('key: '.length)).join(' ');
+    const show = (value: JsonValue | undefined) => value === undefined ? 'absent'
+      : names.describe({ value }).slice('value: '.length) || 'none';
+    const line = before === undefined ? `${where} appeared`
+      : after === undefined ? `${where} is gone` : `${where} ${show(before)} -> ${show(after)}`;
+    groups.set(owner, [...groups.get(owner) ?? [], line]);
+  }
+  return [...groups].map(([owner, lines]) => `${owner}: ${lines.join('; ')}`);
+}
+
 /** Everything a checker sees about one move. It never says where the move came from. */
 export function movePacket(id: string, move: Move, book: CardBook): MovePacket {
   const names = new Names(move, book);
@@ -344,6 +373,7 @@ export function movePacket(id: string, move: Move, book: CardBook): MovePacket {
       return `${String(type)}${text === '' ? '' : `: ${text}`}`;
     }),
     changes: changesBetween(before, after),
+    ...(move.causes === undefined ? {} : { causes: causeLines(move.causes, names) }),
     cards: infos.map((info) => `${info.name} [${info.line}]: ${info.text || '(no rules text)'}${
       (info.rulings ?? []).map((ruling) => ` Ruling: ${ruling}`).join('')}`),
     rules: rulesForMove({
@@ -364,6 +394,7 @@ export function packetText(packet: MovePacket): string {
     packet.move,
     block('Board before:', packet.before),
     block('What changed (complete list):', packet.changes),
+    ...(packet.causes === undefined ? [] : [block('What made each change:', packet.causes)]),
     block('Engine log:', packet.log),
     block('Cards:', packet.cards),
     `Rules to check: ${packet.rules.map(({ id }) => id).join(', ')}`,

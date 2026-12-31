@@ -15,6 +15,7 @@ import {
   editResult, findPlantedMistake, LOG_EDITS, movePacket, packetText, recordGame,
   type CardInfo, type Move, type MovePacket,
 } from '../simulator/move-check.ts';
+import { jevAnswers, jevRequests, type JevScores } from '../simulator/move-check-jev.ts';
 import {
   PLANTED_MISTAKES, scoreAnswers, type Answer, type KeyRow,
 } from '../simulator/move-check-grading.ts';
@@ -123,6 +124,7 @@ function real(game: string, move: Move, source: 'random' | 'twin'): Entry {
 export async function buildGradedSet(input: Readonly<{
   bookFor: (game: GameInput) => ReadonlyMap<string, CardInfo>;
   engine: string;
+  explained?: boolean;
   faultyEngine: string;
   games: readonly GameInput[];
   perMistake: number;
@@ -137,7 +139,7 @@ export async function buildGradedSet(input: Readonly<{
   try {
     for (const [index, game] of input.games.entries()) {
       const moves = await recordGame(trusted, game.manifest, {
-        maxActions: ACTION_LIMIT, random, ...(index % 4 === 3 ? {} : { tally }),
+        explained: input.explained ?? false, maxActions: ACTION_LIMIT, random, ...(index % 4 === 3 ? {} : { tally }),
       });
       recorded.push({ game: game.game, input: game, moves });
     }
@@ -156,7 +158,9 @@ export async function buildGradedSet(input: Readonly<{
       const shuffledGames = recorded.map((game) => ({ game, order: pick() })).sort((a, b) => a.order - b.order);
       for (const { game: { game, input: source, moves } } of shuffledGames) {
         if (count >= input.perMistake) break;
-        const planted = await findPlantedMistake(faulty, source.manifest, moves, { random: pick, takeChance: 0.3 });
+        const planted = await findPlantedMistake(faulty, source.manifest, moves, {
+          explained: input.explained ?? false, random: pick, takeChance: 0.3,
+        });
         if (planted === null) continue;
         const kind = String(planted.move.action.descriptor.kind);
         // A mistake that can show in several kinds of move should not be graded on only one of them.
@@ -207,16 +211,19 @@ export async function buildGradedSet(input: Readonly<{
   return { key, packets, unseen, moves: recorded.reduce((total, { moves }) => total + moves.length, 0) };
 }
 
-export const INSTRUCTIONS = `You check moves from a simulated game of Sorcery: Contested Realm for rule mistakes.
-Each move below was made by a computer program that may contain bugs. Some moves are correct and some are not. Don't assume either.
-
-How to read a move:
+const READING = `How to read a move:
 - The realm has columns A to E and rows 1 to 4. A1 is next to A2 and B1. B2 is diagonal from A1.
 - One player decision is one move. An attack therefore takes several moves: move-and-attack, then declare-attack or decline-attack, then the other player's defend, close-defend, intercept or close-intercept, and sometimes allocate-strike. A fight resolves only when that window closes, so nothing is wrong if an earlier move leaves an attack open.
 - "What changed" is the complete difference between the board before and after. Anything it doesn't list stayed the same.
+- "What made each change", when given, is the program's own record of the card or turn step behind each change. Use it to find the place, not as proof that the change was right.
 - "Engine log" is what the program says it did. It can be wrong too.
 - An automatic change of step or of the player who decides next is normal.
-- Power is written attack/defence.
+- Power is written attack/defence.`;
+
+export const INSTRUCTIONS = `You check moves from a simulated game of Sorcery: Contested Realm for rule mistakes.
+Each move below was made by a computer program that may contain bugs. Some moves are correct and some are not. Don't assume either.
+
+${READING}
 
 For each move, decide whether the choice was legal and whether every change was right and complete, using the cards and the rules listed for that move.
 Answer "broken" only if you can name the rule and the exact fact that breaks it. If the information isn't enough to decide, answer "unsure".
@@ -251,6 +258,7 @@ export async function main(argv: readonly string[]): Promise<string> {
     args: [...argv], allowPositionals: true, strict: true,
     options: {
       answers: { type: 'string' },
+      causes: { type: 'boolean', default: false },
       batch: { type: 'string', default: '10' },
       decks: { type: 'string', default: 'beta-air,beta-earth' },
       engine: { type: 'string' },
@@ -282,7 +290,7 @@ export async function main(argv: readonly string[]): Promise<string> {
       bookFor = ({ manifest }) => publicBook(manifest);
     }
     const set = await buildGradedSet({
-      bookFor, engine: resolve(values.engine), faultyEngine: resolve(values['faulty-engine']), games,
+      bookFor, engine: resolve(values.engine), explained: values.causes, faultyEngine: resolve(values['faulty-engine']), games,
       perMistake: Number(values['per-mistake']), realMoves: Number(values.real), seed: 20261231, workers: Number(values.workers),
     });
     await mkdir(resolve(out, 'prompts'), { recursive: true });
@@ -307,7 +315,22 @@ export async function main(argv: readonly string[]): Promise<string> {
     return JSON.stringify(scoreAnswers(await readLines<KeyRow>(resolve(out, 'key.jsonl')),
       await readLines<Answer>(values.answers)), null, 1);
   }
-  throw new Error('use: run-move-check.ts build|score --out <folder>');
+  if (command === 'jev-requests') {
+    const requests = jevRequests(await readLines<MovePacket>(resolve(out, 'packets.jsonl')), READING);
+    const text = lines(requests);
+    await writeFile(resolve(out, 'jev-requests.jsonl'), text, { mode: 0o600 });
+    return JSON.stringify({ nothingSent: true, requests: requests.length, characters: text.length,
+      questions: requests.reduce((total, { body }) => total + Object.keys(body.questions).length, 0),
+      largestRequest: Math.max(...requests.map(({ body }) => JSON.stringify(body).length)) }, null, 1);
+  }
+  if (command === 'jev-score') {
+    if (values.answers === undefined) throw new Error('jev-score needs --answers, one line of rule scores per move');
+    const key = await readLines<KeyRow>(resolve(out, 'key.jsonl'));
+    const rows = await readLines<JevScores>(values.answers);
+    return JSON.stringify(Object.fromEntries([0.3, 0.5, 0.7, 0.9].map((threshold) =>
+      [threshold, scoreAnswers(key, jevAnswers(rows, threshold))])), null, 1);
+  }
+  throw new Error('use: run-move-check.ts build|score|jev-requests|jev-score --out <folder>');
 }
 
 if (process.argv[1] !== undefined && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
