@@ -199,8 +199,29 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         self.reject_late_end_turn_triggers()?;
+        if self.settle_turn_trigger_consequences(outcomes)? {
+            return self.continue_resolution(
+                ResolutionContinuation::EndTurnProgramsComplete { seat },
+                outcomes,
+            );
+        }
+        self.reject_late_end_turn_triggers()?;
         self.position.end_turn_programs = None;
         self.finish_end_turn_cleanup(seat, outcomes)
+    }
+
+    /// Settles what the last turn trigger changed before the turn moves past it.
+    ///
+    /// Cleanup removes damage, so a death that a trigger caused has to happen first. Returns
+    /// whether that opened work the caller must wait behind.
+    pub(super) fn settle_turn_trigger_consequences(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        self.settle_region_occupancy(outcomes)?;
+        self.settle_nearby_enemy_stealth(outcomes)?;
+        self.settle_static_power_deaths(outcomes)?;
+        Ok(self.position.terminal.is_some() || self.position.pending_deathrites.is_some())
     }
 
     /// The rules do not say whether a source that arrives or regains its ability during the end

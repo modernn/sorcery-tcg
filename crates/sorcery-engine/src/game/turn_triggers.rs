@@ -559,7 +559,7 @@ impl Game {
                 },
             );
         }
-        self.finish_start_turn_trigger(source_instance_id, outcomes)?;
+        self.complete_start_turn_trigger(source_instance_id, outcomes)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -913,7 +913,7 @@ impl Game {
         self.settle_region_occupancy(outcomes)?;
         self.settle_nearby_enemy_stealth(outcomes)?;
         self.settle_static_power_deaths(outcomes)?;
-        self.finish_start_turn_trigger(source_instance_id, outcomes)?;
+        self.complete_start_turn_trigger(source_instance_id, outcomes)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -962,6 +962,23 @@ impl Game {
         }
         let site = self.position.sites[location.cell.index()].as_ref()?;
         (site.controller == seat).then(|| (amount, site.card.instance_id.clone()))
+    }
+
+    /// Finishes a trigger once any death it caused has fully resolved.
+    fn complete_start_turn_trigger(
+        &mut self,
+        source_instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if self.position.pending_deathrites.is_some() {
+            return self.continue_resolution(
+                ResolutionContinuation::StartTurnTriggerComplete {
+                    source_instance_id: source_instance_id.clone(),
+                },
+                outcomes,
+            );
+        }
+        self.finish_start_turn_trigger(source_instance_id, outcomes)
     }
 
     pub(super) fn finish_start_turn_trigger(

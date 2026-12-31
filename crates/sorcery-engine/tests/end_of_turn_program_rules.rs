@@ -377,6 +377,8 @@ fn damage_leaves_before_borrowed_control_ends() {
         assert!(!types(&receipt).contains(&"minion-died"));
         assert_eq!(unit(&session, &bonus).unwrap()["controller"], "south");
         assert_eq!(unit(&session, &dying).unwrap()["damage"], 0);
+        assert!(unit(&session, &dying).unwrap().get("deathMarked").is_none());
+        assert!(state(&session).get("pendingDeathrites").is_none());
         assert_eq!(state(&session)["phase"], "draw");
         assert_eq!(state(&session)["activeSeat"], "south");
         checkpoint(&mut session);

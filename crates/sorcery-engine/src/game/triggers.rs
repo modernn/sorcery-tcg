@@ -189,10 +189,16 @@ impl Game {
     ) -> Result<(), GameError> {
         match trigger {
             GenesisTrigger::Compiled(frame) => {
-                if frame.entry == AbilityEntry::EndOfControllerTurn
-                    && (frame.declined() || !self.waiting_turn_trigger_resolves(&frame.source)?)
-                {
-                    return Ok(());
+                if frame.entry == AbilityEntry::EndOfControllerTurn {
+                    if self.settle_turn_trigger_consequences(outcomes)? {
+                        return self.continue_resolution(
+                            ResolutionContinuation::Genesis(GenesisTrigger::Compiled(frame)),
+                            outcomes,
+                        );
+                    }
+                    if frame.declined() || !self.waiting_turn_trigger_resolves(&frame.source)? {
+                        return Ok(());
+                    }
                 }
                 self.run_effect_frame(frame, outcomes)
             }

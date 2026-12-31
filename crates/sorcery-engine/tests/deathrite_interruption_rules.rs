@@ -389,6 +389,177 @@ fn magic_completes_after_the_choice_its_late_deaths_opened() {
     }
 }
 
+/// The token's arrival ends the stolen control, so the wounded minion dies before the next
+/// trigger resolves and before cleanup can remove its damage.
+#[test]
+fn end_of_turn_token_settles_the_death_it_causes_before_anything_else() {
+    let hound = minion(&json!({"token":true,"defense":5,"manaCost":null,
+        "nearbyEnemiesPermanentlyLoseStealth":true}));
+    let maker = minion(
+        &json!({"defense":5,"atEndOfControllerTurnProgram":{"effects":[
+        {"op":"summon-token","token":"hound","count":1,"destination":"source"}]}}),
+    );
+    let drawer = minion(
+        &json!({"defense":5,"atEndOfControllerTurnProgram":{"effects":[
+        {"op":"draw","zone":"spellbook","count":1}]}}),
+    );
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        for batched in [false, true] {
+            scenario(
+                &[
+                    ("dying", dying.clone()),
+                    ("provider", provider()),
+                    ("steal", steal()),
+                    ("hound", hound.clone()),
+                    ("maker", maker.clone()),
+                    ("drawer", drawer.clone()),
+                    ("area", area()),
+                ],
+                &["dying", "steal", "dying", "steal"],
+                &["provider", "maker", "area", "drawer", "maker", "drawer"],
+                20,
+                |session| {
+                    stolen_provider(session, "C4")?;
+                    let maker = summon(session, "maker", "C4")?;
+                    if batched {
+                        summon(session, "drawer", "C4")?;
+                    }
+                    let (_, mut events) = act(session, |d| d["kind"] == "end-turn")?;
+                    if batched {
+                        (_, events) = act(session, |d| {
+                            d["kind"] == "order-triggers" && d["sourceInstanceId"] == maker
+                        })
+                        .unwrap();
+                    }
+                    assert!(has(&events, "stealth-lost"));
+                    if asks {
+                        assert_eq!(state(session)["phase"], "ability-choice");
+                        assert_eq!(state(session)["decisionSeat"], "north");
+                        assert!(!has(&events, "spell-drawn") && !has(&events, "turn-ended"));
+                        checkpoint(session);
+                        events = choose_site_draw(session);
+                    }
+                    assert_order(&events, &["site-drawn", "minion-died", "turn-ended"]);
+                    if batched {
+                        assert_order(&events, &["minion-died", "spell-drawn", "turn-ended"]);
+                    }
+                    assert_eq!(state(session)["phase"], "draw");
+                    assert_eq!(state(session)["activeSeat"], "north");
+                    assert_settled(session);
+                    checkpoint(session);
+                    Some(())
+                },
+            );
+        }
+    }
+}
+
+/// Resolves the start-of-turn trigger of `source`.
+fn start_trigger(session: &mut Session, source: &Value) -> Option<Events> {
+    act(session, |d| {
+        d["kind"] == "resolve-start-turn-trigger" && d["sourceInstanceId"] == *source
+    })
+    .map(|(_, events)| events)
+}
+
+/// Checks that the Deathrite resolves in full before the ordinary draw of the turn.
+fn assert_start_turn_death(session: &mut Session, mut events: Events, asks: bool, chooser: &str) {
+    if asks {
+        assert_eq!(state(session)["phase"], "ability-choice");
+        assert_eq!(state(session)["decisionSeat"], chooser);
+        checkpoint(session);
+        events = choose_site_draw(session);
+    }
+    assert_order(&events, &["site-drawn", "minion-died"]);
+    assert_eq!(state(session)["phase"], "draw");
+    assert_eq!(state(session)["decisionSeat"], "north");
+    assert_settled(session);
+    assert!(state(session).get("pendingStartTurn").is_none());
+    checkpoint(session);
+}
+
+#[test]
+fn start_turn_lure_waits_for_the_deathrite_choice() {
+    let pulse = minion(&json!({"defense":5,"atStartOfControllerTurnDamageEachOtherUnitHere":1}));
+    let lure = minion(&json!({"defense":5,"atStartOfControllerTurnLureNearbyEnemyMinion":true}));
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        scenario(
+            &[
+                ("dying", dying),
+                ("provider", provider()),
+                ("pulse", pulse.clone()),
+                ("lure", lure.clone()),
+            ],
+            &["pulse", "lure", "pulse", "lure"],
+            &["dying", "provider", "dying", "provider"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                pass(session, "atlas")?;
+                site(session, "C1")?;
+                pass(session, "atlas")?;
+                site(session, "C3")?;
+                pass(session, "atlas")?;
+                site(session, "C2")?;
+                pass(session, "spellbook")?;
+                let pulse = summon(session, "pulse", "C4")?;
+                let lure = summon(session, "lure", "C2")?;
+                pass(session, "spellbook")?;
+                summon(session, "provider", "C3")?;
+                summon(session, "dying", "C4")?;
+                act(session, |d| d["kind"] == "end-turn")?;
+                start_trigger(session, &pulse).unwrap();
+                let (_, events) = act(session, |d| {
+                    d["kind"] == "resolve-start-turn-trigger"
+                        && d["sourceInstanceId"] == lure
+                        && d["lureDestination"]["cell"] == "C2"
+                })
+                .unwrap();
+                assert!(has(&events, "unit-lured"));
+                assert_start_turn_death(session, events, asks, "south");
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn start_turn_teleport_waits_for_the_deathrite_choice() {
+    let pulse = minion(&json!({"defense":5,"atStartOfControllerTurnDamageEachOtherUnitHere":1}));
+    let mut leaver = provider();
+    leaver["voidwalk"] = json!(true);
+    leaver["atStartOfControllerTurnTeleportToRandomSiteOrVoid"] = json!(true);
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        scenario(
+            &[
+                ("dying", dying),
+                ("leaver", leaver.clone()),
+                ("pulse", pulse.clone()),
+                ("plain", minion(&json!({}))),
+            ],
+            &["pulse", "leaver", "dying", "pulse", "leaver", "dying"],
+            &["plain", "plain", "plain", "plain"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                let pulse = summon(session, "pulse", "C4")?;
+                let leaver = summon(session, "leaver", "C4")?;
+                summon(session, "dying", "C4")?;
+                pass(session, "atlas")?;
+                site(session, "C1")?;
+                act(session, |d| d["kind"] == "end-turn")?;
+                start_trigger(session, &pulse).unwrap();
+                let events = start_trigger(session, &leaver).unwrap();
+                events.iter().find(|(kind, payload)| {
+                    kind == "unit-teleported" && payload["to"]["cell"] == "C1"
+                })?;
+                assert_start_turn_death(session, events, asks, "north");
+                Some(())
+            },
+        );
+    }
+}
+
 #[test]
 fn end_turn_aura_move_waits_for_the_deathrite_choice() {
     let aura = spell(
