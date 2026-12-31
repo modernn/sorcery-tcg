@@ -417,6 +417,7 @@ impl Game {
         // A finished game or a trigger that still waits must not hide one gained by this action.
         self.reject_late_turn_triggers()?;
         if self.position.terminal.is_some() {
+            self.position.unresolved_casters.clear();
             self.position.turn_programs = None;
         }
         if self.position.terminal.is_some() && self.position.pending_deathrites.is_some() {
