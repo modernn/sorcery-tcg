@@ -80,6 +80,13 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+Whatever a cost sets off, such as a death when banished cards made a minion stronger, resolves
+before the ability starts, and a source that is gone by then does nothing. `banish-dead` loads
+only if every minion in the game lists its `elements`. While an untapped Avatar stands over the
+void and could play a site under itself, only that is offered, beside any attack a minion must
+make. Two assumptions the rules do not settle: two skipped untaps on one minion are the same
+one, and a flood `until-used-again` stays when a new use finds nothing to flood.
+
 The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
 each compiles into a program and joins the batch. A card cannot combine them, because
 they would not say whether they are one ability or several: write one combined ability as

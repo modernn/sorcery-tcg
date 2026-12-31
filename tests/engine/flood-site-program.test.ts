@@ -159,3 +159,20 @@ test('a site may sacrifice itself to damage the units at nearby sites', async ()
   assert.throws(() => createGameManifest(input({}, { activatedProgram: {
     cost: [{ cost: 'tap' }], program: eruption.program } })), /sites-near-source/);
 });
+
+test('a skipped untap names a group of minions, as strictly as in Rust', () => {
+  const skip = (step: object = {}) => ({
+    op: 'skip-next-untap', recipients: { query: { area: 'chosen-site', kind: 'minion' } }, ...step,
+  });
+  createGameManifest(input(ability([choice, flood, skip()])));
+  createGameManifest(input(ability([choice, flood, bind, skip({ recipients: { bound: 1 } })])));
+  for (const step of [
+    { recipients: undefined }, { recipients: 'chosen' }, { recipients: { bound: 2 } },
+    { recipients: { query: { area: 'chosen-site' } } },
+    { recipients: { query: { area: 'chosen-site', kind: 'avatar' } } },
+    { recipients: { query: { area: 'everywhere', kind: 'minion' } } },
+  ]) {
+    assert.throws(() => createGameManifest(input(ability([choice, flood, bind, skip(step)]))),
+      /recipients/, JSON.stringify(step));
+  }
+});
