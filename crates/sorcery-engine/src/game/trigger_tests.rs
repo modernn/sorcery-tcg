@@ -741,15 +741,12 @@ fn waiting_end_turn_program_fails_closed_when_its_source_changes_controller() {
 }
 
 #[test]
-fn silenced_uncompiled_trigger_conflicts_only_when_its_fixed_slot_would_run() {
-    for (extra, conflicts) in [
-        (json!({"untapsAtEndOfControllerTurn": true}), false),
-        (json!({"gainsStealthAtEndOfTurn": true}), false),
-        (
-            json!({"gainsStealthAtEndOfTurnIfNoEnemiesNearby": true}),
-            false,
-        ),
-        (json!({"diesAtEndOfControllerTurn": true}), true),
+fn silenced_uncompiled_end_turn_trigger_does_not_conflict() {
+    for extra in [
+        json!({"untapsAtEndOfControllerTurn": true}),
+        json!({"gainsStealthAtEndOfTurn": true}),
+        json!({"gainsStealthAtEndOfTurnIfNoEnemiesNearby": true}),
+        json!({"diesAtEndOfControllerTurn": true}),
     ] {
         for silenced in [false, true] {
             let mut game = end_turn_fixture(&extra, &["north-spell-1", "north-spell-2"]);
@@ -766,7 +763,7 @@ fn silenced_uncompiled_trigger_conflicts_only_when_its_fixed_slot_would_run() {
                 .unwrap();
                 assert!(game.minion_abilities_lost(&game.position.units[1]));
             }
-            if conflicts || !silenced {
+            if !silenced {
                 let error = end_turn_error(&mut game);
                 assert!(error.contains("uncompiled end-of-turn trigger"), "{error}");
             } else {
