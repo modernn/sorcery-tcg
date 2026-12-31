@@ -1918,31 +1918,37 @@ impl Game {
                             payload
                         },
                     );
-                    for (instance_id, _, _, amount) in &targets {
+                    for (instance_id, _, _, amounts) in &targets {
                         outcomes.push("magic-damage-allocated", || {
-                            json!({
-                                "amount": amount,
+                            let mut payload = json!({
+                                "amount": amounts.iter().sum::<u16>(),
                                 "sourceInstanceId": card_instance_id,
                                 "targetInstanceId": instance_id,
-                            })
+                            });
+                            if amounts.len() > 1 {
+                                payload["amounts"] = json!(amounts);
+                            }
+                            payload
                         });
                     }
                     let mut dead_minions = Vec::new();
                     let mut defeated_avatars = Vec::new();
-                    for ((instance_id, kind, target_seat, amount), status) in
+                    for ((instance_id, kind, target_seat, amounts), status) in
                         targets.into_iter().zip(statuses)
                     {
-                        let damage = self.apply_simple_damage_with_status(
+                        let source = UnitDamageSource {
+                            card: compact_card_id,
+                            origin: magic_origin,
+                            current_power: 0,
+                            lethal: false,
+                        };
+                        let sources: Vec<_> =
+                            amounts.into_iter().map(|amount| (amount, source)).collect();
+                        let damage = self.apply_unit_damage_transaction(
                             kind,
                             target_seat,
                             &instance_id,
-                            amount,
-                            UnitDamageSource {
-                                card: compact_card_id,
-                                origin: magic_origin,
-                                current_power: 0,
-                                lethal: false,
-                            },
+                            &sources,
                             status,
                             outcomes,
                         )?;
