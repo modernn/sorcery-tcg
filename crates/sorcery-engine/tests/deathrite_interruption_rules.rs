@@ -304,6 +304,177 @@ fn deathrite_resolves_while_an_outer_genesis_choice_stays_open() {
     }
 }
 
+/// The same outside a turn window: a Genesis summons the large token underground.
+#[test]
+fn large_token_from_a_genesis_takes_its_equipment_before_it_dies_underground() {
+    let mut gear = spell("artifact", &json!({"token":true,"grantsBearerPower":2}));
+    gear["manaCost"] = Value::Null;
+    let token = minion(
+        &json!({"token":true,"manaCost":null,"defense":3,"occupiesSquareArea":2,
+        "entersCarrying":["gear","gear"],"deathriteDrawSite":true}),
+    );
+    let maker = minion(&json!({"burrowing":true,"mustBeCastBurrowed":true,
+        "genesisProgram":{"effects":[
+            {"op":"summon-token","token":"token","count":1,"destination":"source"}]}}));
+    scenario(
+        &[
+            ("maker", maker),
+            ("token", token),
+            ("gear", gear),
+            ("plain", minion(&json!({}))),
+        ],
+        &["maker", "maker", "maker", "maker"],
+        &["plain", "plain", "plain", "plain"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            for (index, cell) in ["D4", "C3", "D3"].iter().enumerate() {
+                pass(session, "atlas")?;
+                if index == 0 {
+                    site(session, "C1")?;
+                }
+                pass(session, "atlas")?;
+                site(session, cell)?;
+            }
+            let mut events = act(session, |d| {
+                d["kind"] == "summon-minion" && d["cardId"] == "maker" && d["cell"] == "C3"
+            })?
+            .1;
+            let mut conjured = 0;
+            while state(session)["phase"] == "ability-choice" {
+                assert!(!has(&events, "minion-died"));
+                checkpoint(session);
+                events = act(session, |d| d["kind"] == "choose-ability-location")
+                    .expect("the equipment's place is offered")
+                    .1;
+                conjured += events
+                    .iter()
+                    .filter(|(kind, _)| kind == "artifact-conjured")
+                    .count();
+            }
+            assert_eq!(conjured, 2);
+            assert_order(&events, &["artifact-conjured", "site-drawn", "minion-died"]);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+/// Losing Stealth sends the stolen spellcaster home, which switches on a second hound. That one
+/// has to reveal its own neighbour within the same action.
+#[test]
+fn stealth_removal_switched_on_by_a_returning_minion_applies_at_once() {
+    let hound = minion(&json!({"defense":5,"nearbyEnemiesPermanentlyLoseStealth":true}));
+    let dormant = with(
+        hound.clone(),
+        &json!({"disabledUnlessAdjacentAlliedSpellcaster":true}),
+    );
+    scenario(
+        &[
+            ("caster", minion(&json!({"spellcaster":true}))),
+            ("dormant", dormant),
+            ("hound", hound),
+            ("steal", steal()),
+            ("hidden", minion(&json!({"stealth":true}))),
+        ],
+        &["caster", "dormant", "hound"],
+        &["steal", "hidden", "hidden"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            pass(session, "atlas")?;
+            site(session, "C3")?;
+            let caster = summon(session, "caster", "C3")?;
+            pass(session, "atlas")?;
+            cast_at(session, "steal", &caster)?;
+            pass(session, "atlas")?;
+            site(session, "C2")?;
+            summon(session, "dormant", "C2")?;
+            pass(session, "atlas")?;
+            // Casting it with the stolen spellcaster would reveal that one.
+            act(session, |d| {
+                d["kind"] == "summon-minion"
+                    && d["cardId"] == "hidden"
+                    && d["cell"] == "C1"
+                    && d["casterInstanceId"] != caster
+            })?;
+            pass(session, "atlas")?;
+            assert_eq!(units(session, "caster")[0]["controller"], "south");
+            assert_eq!(units(session, "hidden")[0]["stealthed"], true);
+            summon(session, "hound", "C4")?;
+            assert_eq!(units(session, "caster")[0]["controller"], "north");
+            assert_eq!(units(session, "hidden")[0]["stealthed"], false);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+/// The token that replaces the dead spellcaster leaves as many minions as before, but the guard
+/// has lost its Ward, which the next spellcaster must not bring back.
+#[test]
+fn program_settles_again_when_a_token_replaces_the_dead() {
+    let named =
+        |subtype: &str| json!({"query":{"area":"source","kind":"minion","subtype":subtype}});
+    let driver = minion(
+        &json!({"defense":3,"subtypes":["Beast"],"genesisProgram":{"effects":[
+        {"op":"damage","amount":1,"recipients":named("Spirit")},
+        {"op":"disable","duration":"until-your-next-turn","recipients":named("Demon")},
+        {"op":"summon-token","token":"caster","count":1,"destination":"source"}]}}),
+    );
+    scenario(
+        &[
+            ("driver", driver),
+            (
+                "guard",
+                minion(&json!({"ward":true,"subtypes":["Beast"],
+                    "disabledUnlessAdjacentAlliedSpellcaster":true})),
+            ),
+            ("provider", with(provider(), &json!({"subtypes":["Demon"]}))),
+            (
+                "maker",
+                token_maker(&json!({"spellcaster":true,"subtypes":["Spirit"]})),
+            ),
+            ("token", token(&json!({"subtypes":["Beast"]}))),
+            (
+                "caster",
+                token(&json!({"spellcaster":true,"subtypes":["Beast"]})),
+            ),
+            ("plain", minion(&json!({"subtypes":["Beast"]}))),
+        ],
+        &["driver", "guard", "provider", "maker"],
+        &["plain", "plain", "plain", "plain"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            pass(session, "atlas")?;
+            site(session, "C3")?;
+            pass(session, "atlas")?;
+            pass(session, "spellbook")?;
+            // Away from the avatar, which is a spellcaster too.
+            site(session, "C2")?;
+            for card in ["maker", "guard", "provider"] {
+                summon(session, card, "C2")?;
+            }
+            assert_eq!(units(session, "guard")[0]["warded"], true);
+            summon(session, "driver", "C2")?;
+            assert_eq!(units(session, "maker").len(), 0);
+            assert_eq!(units(session, "token").len(), 1);
+            assert_eq!(units(session, "caster").len(), 1);
+            assert_eq!(units(session, "guard")[0]["warded"], false);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
 #[test]
 fn deathrite_is_not_lost_behind_an_open_genesis_order() {
     let token = minion(&json!({"token":true,"defense":5,"manaCost":null,

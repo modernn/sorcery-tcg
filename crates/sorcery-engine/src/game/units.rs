@@ -1059,6 +1059,14 @@ impl Game {
             .retain(|used| used != &reference);
     }
 
+    /// Which units are in the realm. A count alone misses a token that replaces a dead minion.
+    pub(super) fn realm_units(&self) -> Vec<RealmReference> {
+        let units = self.position.units.iter();
+        units
+            .map(|unit| RealmReference::from_card(&unit.card))
+            .collect()
+    }
+
     pub(super) fn settle_nearby_enemy_stealth(
         &mut self,
         outcomes: &mut OutcomeLog<'_>,
@@ -1066,7 +1074,13 @@ impl Game {
         if self.position.terminal.is_some() {
             return Ok(());
         }
-        if self.settle_nearby_enemy_stealth_without_settlement(outcomes)? {
+        let mut moved_control = false;
+        while self.settle_nearby_enemy_stealth_without_settlement(outcomes)? {
+            // A unit that goes back to its owner can switch on another source.
+            moved_control = true;
+            self.settle_lost_ability_marks_without_settlement(outcomes)?;
+        }
+        if moved_control {
             self.settle_static_power_deaths(outcomes)?;
         }
         Ok(())
