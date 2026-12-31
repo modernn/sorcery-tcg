@@ -401,7 +401,7 @@ fn an_end_of_turn_program_can_destroy_its_own_source() {
 
 #[test]
 fn a_destroy_that_could_reach_an_avatar_or_a_death_chain_does_not_load() {
-    let load = |facts: &Value| {
+    let load_with = |facts: &Value, tokens: &[(&str, &Value)]| {
         let mut value = json!({
             "schemaVersion":1,"engineVersion":"sorcery-core-v1","firstSeat":"north","seed":1,
             "authority":{"mode":"synthetic","revisionId":"synthetic-destroy-program-v1",
@@ -411,11 +411,15 @@ fn a_destroy_that_could_reach_an_avatar_or_a_death_chain_does_not_load() {
             "decks":{
                 "north":{"avatar":"avatar","atlas":vec!["site";10],"spellbook":["card","card","card"]},
                 "south":{"avatar":"avatar","atlas":vec!["site";10],"spellbook":["card","card","card"]}}});
+        for (id, token) in tokens {
+            value["cards"][*id] = (*token).clone();
+        }
         value["manifestId"] = json!(identity_hash(&value).unwrap());
         Session::new(&canonical_json(&value).unwrap())
             .map(|_| ())
             .map_err(|error| error.to_string())
     };
+    let load = |facts: &Value| load_with(facts, &[]);
     let here = minions(&json!("source"), &json!({}));
     let program =
         |recipients: &Value| json!({"effects":[{"op":"destroy","recipients":recipients}]});
@@ -466,4 +470,38 @@ fn a_destroy_that_could_reach_an_avatar_or_a_death_chain_does_not_load() {
         }
     }
     load(&steps(&here, &json!({"op":"draw-card"}))).unwrap();
+    // The same holds when the destroy comes from the Genesis of a token, however deep.
+    let summon =
+        |token: &str| json!({"op":"summon-token","token":token,"count":1,"destination":"source"});
+    let token = |effect: &Value| {
+        minion(&json!({"token":true,"manaCost":null,"genesisProgram":{"effects":[effect]}}))
+    };
+    let killer = token(&json!({"op":"destroy","recipients":here}));
+    let harmless = token(&json!({"op":"draw-card"}));
+    let nested = token(&summon("inner"));
+    let untap = json!({"op":"untap","recipients":here});
+    for (kind, field) in [
+        ("minion", "genesisProgram"),
+        ("minion", "atStartOfControllerTurnProgram"),
+        ("minion", "atEndOfControllerTurnProgram"),
+        ("magic", "effectProgram"),
+    ] {
+        let card = |next: &Value| {
+            let facts = json!({field:{"effects":[summon("outer"), next]}});
+            if kind == "minion" {
+                minion(&facts)
+            } else {
+                spell(kind, &facts)
+            }
+        };
+        for tokens in [
+            vec![("outer", &killer)],
+            vec![("outer", &nested), ("inner", &killer)],
+        ] {
+            let error = load_with(&card(&untap), &tokens).unwrap_err();
+            assert!(error.contains("needs the source's location"), "{error}");
+            load_with(&card(&json!({"op":"draw-card"})), &tokens).unwrap();
+        }
+        load_with(&card(&untap), &[("outer", &harmless)]).unwrap();
+    }
 }
