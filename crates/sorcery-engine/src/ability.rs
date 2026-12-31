@@ -296,6 +296,29 @@ impl AbilityProgram {
         Ok(())
     }
 
+    /// Whether any operation acts on the unit carrying the source. Only an artifact source
+    /// has a bearer, so every other admission path must reject such a program.
+    #[must_use]
+    pub fn uses_bearer(&self) -> bool {
+        self.effects.iter().any(|effect| match effect {
+            Effect::Damage { recipients, .. }
+            | Effect::Untap { recipients }
+            | Effect::Tap { recipients }
+            | Effect::Banish { recipients }
+            | Effect::GiveStealth { recipients }
+            | Effect::Disable { recipients, .. }
+            | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
+            Effect::Draw { .. }
+            | Effect::DrawCard
+            | Effect::If { .. }
+            | Effect::BindUnitSet { .. }
+            | Effect::ChooseLocation { .. }
+            | Effect::ChooseUnit(_)
+            | Effect::SummonToken { .. }
+            | Effect::ConjureToken { .. } => false,
+        })
+    }
+
     /// Card definitions required by this program, including multiple token kinds.
     pub fn token_references(&self) -> impl Iterator<Item = (&str, TokenRequirement)> {
         self.effects.iter().filter_map(|effect| match effect {

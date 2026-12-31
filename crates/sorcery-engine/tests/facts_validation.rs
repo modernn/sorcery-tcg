@@ -2682,3 +2682,14 @@ fn magic_programs_reject_source_relative_queries_in_every_position() {
         .expect_err("Magic is not carried");
     assert!(format!("{error:?}").contains("bearer"), "{error:?}");
 }
+
+#[test]
+fn genesis_programs_reject_bearer_recipients() {
+    let mut carried = minion();
+    carried["genesisProgram"] = json!({"effects": [{"op": "untap", "recipients": "bearer"}]});
+    let error = parse_card_definition("minion", &carried).expect_err("a minion is not carried");
+    assert!(format!("{error:?}").contains("bearer"), "{error:?}");
+    let mut plain = minion();
+    plain["genesisProgram"] = json!({"effects": [{"op": "draw-card"}]});
+    parse_card_definition("minion", &plain).expect("an ordinary Genesis program loads");
+}

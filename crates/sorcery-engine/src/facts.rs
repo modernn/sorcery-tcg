@@ -1923,19 +1923,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
             return Err(FactError::new(format!("{path}.effectProgram"),
                 "excludeSource requires a realm unit source"));
         }
-        if program.effects.iter().any(|effect| {
-            matches!(
-                effect,
-                crate::ability::Effect::Damage { recipients, .. }
-                | crate::ability::Effect::Untap { recipients }
-                | crate::ability::Effect::Tap { recipients }
-                | crate::ability::Effect::Banish { recipients }
-                | crate::ability::Effect::GiveStealth { recipients }
-                | crate::ability::Effect::Disable { recipients, .. }
-                | crate::ability::Effect::Grant { recipients, .. }
-                    if *recipients == crate::ability::UnitSet::Bearer
-            )
-        }) {
+        if program.uses_bearer() {
             return Err(FactError::new(
                 format!("{path}.effectProgram"),
                 "bearer requires an artifact source",
@@ -2452,6 +2440,12 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         program
             .validate()
             .map_err(|error| FactError::new(format!("{path}.genesisProgram"), error))?;
+        if program.uses_bearer() {
+            return Err(FactError::new(
+                format!("{path}.genesisProgram"),
+                "bearer requires an artifact source",
+            ));
+        }
         if matches!(
             program.selection,
             Some(crate::ability::SelectionSpec::Location { .. })
