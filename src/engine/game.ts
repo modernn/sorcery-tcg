@@ -2002,7 +2002,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   const unknownField = Object.keys(candidate)
     .find((key) => key !== 'effects' && key !== 'condition');
   if (unknownField) throw new RangeError(`${path}.${unknownField} is unsupported`);
-  if (candidate.condition !== undefined && candidate.condition !== 'source-has-ward') {
+  if (candidate.condition != null && candidate.condition !== 'source-has-ward') {
     throw new RangeError(`${path}.condition is unsupported`);
   }
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
@@ -2017,18 +2017,51 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     if (value.op !== 'mod-power' && value.op !== 'grant-keyword') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
-    const validateCohort = (cohort: unknown, cohortPath: string): void => {
-      if (cohort === null || typeof cohort !== 'object' || Array.isArray(cohort)) {
-        throw new RangeError(`${cohortPath} must be an object`);
+    const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
+      candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate);
+    const onlyKeys = (record: Record<string, unknown>, keys: readonly string[], at: string): void => {
+      const extra = Object.keys(record).find((key) => !keys.includes(key));
+      if (extra) throw new RangeError(`${at}.${extra} is unsupported`);
+    };
+    const subtypeName = (name: unknown, at: string): void => {
+      if (name == null) return;
+      if (typeof name !== 'string' || name.length < 1 || new TextEncoder().encode(name).length > 32) {
+        throw new RangeError(`${at} must be 1-32 bytes`);
       }
-      const query = cohort as Record<string, unknown>;
+    };
+    const controllers = ['any', 'allied', 'enemy'];
+    const validateCohort = (cohort: unknown, cohortPath: string): void => {
+      if (!isRecord(cohort)) throw new RangeError(`${cohortPath} must be an object`);
+      const query = cohort;
+      onlyKeys(query, ['area', 'relation', 'kind', 'controller', 'excludeSource', 'subtype',
+        'orSubtype'], cohortPath);
       const nearSource = query.area === 'source' && query.relation === 'nearby';
-      const acrossRealm = query.area !== null && typeof query.area === 'object'
-        && 'realm' in (query.area as object)
-        && (query.relation === undefined || query.relation === null);
+      let acrossRealm = false;
+      if (isRecord(query.area)) {
+        onlyKeys(query.area, ['realm'], `${cohortPath}.area`);
+        const realm = query.area.realm;
+        if (!isRecord(realm)) throw new RangeError(`${cohortPath}.area.realm must be an object`);
+        onlyKeys(realm, ['region'], `${cohortPath}.area.realm`);
+        if (realm.region != null
+          && !['surface', 'underground', 'underwater', 'void'].includes(realm.region as string)) {
+          throw new RangeError(`${cohortPath}.area.realm.region is unsupported`);
+        }
+        acrossRealm = query.relation == null;
+      }
       if (!nearSource && !acrossRealm) {
         throw new RangeError(`${cohortPath} must be nearby the source or across the realm`);
       }
+      if (query.kind != null && query.kind !== 'minion' && query.kind !== 'avatar') {
+        throw new RangeError(`${cohortPath}.kind is unsupported`);
+      }
+      if (query.controller !== undefined && !controllers.includes(query.controller as string)) {
+        throw new RangeError(`${cohortPath}.controller is unsupported`);
+      }
+      if (query.excludeSource !== undefined && typeof query.excludeSource !== 'boolean') {
+        throw new RangeError(`${cohortPath}.excludeSource must be a boolean`);
+      }
+      subtypeName(query.subtype, `${cohortPath}.subtype`);
+      subtypeName(query.orSubtype, `${cohortPath}.orSubtype`);
       if (query.orSubtype != null && query.subtype == null) {
         throw new RangeError(`${cohortPath}.orSubtype requires subtype`);
       }
@@ -2058,17 +2091,35 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath}.amount must be 1-100`);
     }
     if (value.recipients !== 'self') validateCohort(value.recipients, `${effectPath}.recipients`);
-    if (value.per !== undefined) {
+    if (value.per != null) {
       const per = value.per;
-      if (per === null || typeof per !== 'object' || Array.isArray(per)) {
-        throw new RangeError(`${effectPath}.per must count units or sites`);
-      }
-      const keys = Object.keys(per as object);
-      if (keys.length !== 1 || !['count', 'sites', 'cemetery'].includes(keys[0] ?? '')) {
+      const keys = isRecord(per) ? Object.keys(per) : [];
+      if (!isRecord(per) || keys.length !== 1) {
         throw new RangeError(`${effectPath}.per must count units, sites or cemetery cards`);
       }
       if (keys[0] === 'count') {
-        validateCohort((per as Record<string, unknown>).count, `${effectPath}.per.count`);
+        validateCohort(per.count, `${effectPath}.per.count`);
+      } else if (keys[0] === 'sites') {
+        const sites = per.sites;
+        if (!isRecord(sites)) throw new RangeError(`${effectPath}.per.sites must be an object`);
+        onlyKeys(sites, ['area', 'controller'], `${effectPath}.per.sites`);
+        if (!['realm', 'near-controller-avatar', 'near-source'].includes(sites.area as string)
+          || !controllers.includes(sites.controller as string)) {
+          throw new RangeError(`${effectPath}.per.sites is unsupported`);
+        }
+      } else if (keys[0] === 'cemetery') {
+        const cemetery = per.cemetery;
+        if (!isRecord(cemetery)) {
+          throw new RangeError(`${effectPath}.per.cemetery must be an object`);
+        }
+        onlyKeys(cemetery, ['subtype', 'cardId'], `${effectPath}.per.cemetery`);
+        subtypeName(cemetery.subtype, `${effectPath}.per.cemetery.subtype`);
+        if (cemetery.cardId != null
+          && (typeof cemetery.cardId !== 'string' || cemetery.cardId.length === 0)) {
+          throw new RangeError(`${effectPath}.per.cemetery.cardId must be a card id`);
+        }
+      } else {
+        throw new RangeError(`${effectPath}.per must count units, sites or cemetery cards`);
       }
     }
   });

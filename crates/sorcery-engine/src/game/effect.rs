@@ -434,6 +434,7 @@ impl Game {
         let selection = self
             .compiled_ability(frame.card_id, frame.entry)
             .and_then(|ability| ability.selection);
+        let mut ward_broken = false;
         if let Some(binding) = &mut frame.target {
             let selected = match selection {
                 Some(SelectionSpec::Unit { kind, relation }) => self
@@ -467,6 +468,8 @@ impl Game {
                         .expect("resolved target");
                     if unit.warded {
                         unit.warded = false;
+                        // Power that depended on the Ward is gone before the first operation.
+                        ward_broken = true;
                         binding.state = BindingState::Protected;
                         outcomes.push(
                             "ward-broken",
@@ -476,6 +479,9 @@ impl Game {
                 }
                 Some(_) => {}
             }
+        }
+        if ward_broken {
+            frame.pending_settlement = Some(EffectSettlement::StaticPower);
         }
         if let Some(binding) = &mut frame.location {
             let selected = match selection {

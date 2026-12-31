@@ -8,8 +8,7 @@
 use super::{Game, GameError, IdentityHash, Seat, UnitKind, UnitPosition};
 use crate::ability::{
     ControllerRelation, SiteDestinationArea, SpatialRelation, StaticCondition, StaticCount,
-    StaticEffect, StaticKeyword, StaticProgram, StaticRecipients, SubtypeName, UnitArea,
-    UnitCohort,
+    StaticEffect, StaticKeyword, StaticRecipients, SubtypeName, UnitArea, UnitCohort,
 };
 use crate::board::{Cell, Region};
 use crate::facts::{CardFacts, MinionFacts};
@@ -25,6 +24,42 @@ pub(super) struct StaticSubject<'a> {
     pub(super) cells: &'a [Cell],
     /// Printed minion facts, absent for an Avatar.
     pub(super) minion: Option<&'a MinionFacts>,
+}
+
+/// A source of continuous effects: a minion in the realm, or the minion about to enter.
+#[derive(Clone, Copy)]
+struct StaticSource<'a> {
+    instance_id: Option<&'a IdentityHash>,
+    controller: Seat,
+    region: Region,
+    cells: &'a [Cell],
+    facts: &'a MinionFacts,
+    warded: bool,
+    abilities_lost: bool,
+}
+
+impl<'a> StaticSource<'a> {
+    /// The authored effects whose program condition holds, then the lowered legacy ones.
+    fn effects(self) -> impl Iterator<Item = StaticEffect> + 'a {
+        let authored = self
+            .facts
+            .static_program
+            .as_deref()
+            .filter(|program| match program.condition {
+                None => true,
+                Some(StaticCondition::SourceHasWard) => self.warded,
+            })
+            .map_or(&[][..], |program| &program.effects);
+        authored
+            .iter()
+            .cloned()
+            .chain(lowered_effects(self.facts).into_iter().flatten())
+            .filter(move |_| !self.abilities_lost)
+    }
+
+    fn is(self, subject: StaticSubject<'_>) -> bool {
+        self.instance_id == subject.instance_id
+    }
 }
 
 /// The effects lowered from legacy facts, which no card data can author with these
@@ -60,45 +95,60 @@ fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
 }
 
 impl Game {
-    /// The power continuous effects add to `subject`.
-    pub(super) fn static_power_bonus(&self, subject: StaticSubject<'_>) -> Result<u16, GameError> {
-        let mut bonus = 0_u16;
-        // A minion that is not in the realm yet cannot be asked what its own effects count
-        // from where it will stand, so its power there is unanswerable.
-        if subject.instance_id.is_none()
-            && subject
-                .minion
-                .and_then(|facts| facts.static_program.as_deref())
-                .is_some_and(|program| {
-                    program.effects.iter().any(|effect| {
-                        matches!(
-                            effect,
-                            StaticEffect::ModPower {
-                                recipients: StaticRecipients::Source(_),
-                                ..
-                            }
-                        )
-                    })
-                })
-        {
-            return Err(GameError::IllegalAction);
-        }
-        for source in &self.position.units {
+    /// Every source of continuous effects as `subject` sees the realm: the minions in it
+    /// and, when `subject` is a minion about to enter, that minion where it will stand.
+    fn static_sources<'a>(
+        &'a self,
+        subject: StaticSubject<'a>,
+    ) -> Result<Vec<StaticSource<'a>>, GameError> {
+        let mut sources = Vec::with_capacity(self.position.units.len() + 1);
+        for unit in &self.position.units {
             let CardFacts::Minion(facts) =
-                &self.rules.cards[usize::from(source.card.card_id.0)].facts
+                &self.rules.cards[usize::from(unit.card.card_id.0)].facts
             else {
                 return Err(GameError::IllegalAction);
             };
-            let lowered = lowered_effects(facts);
-            let authored = self.active_static_program(source, facts);
-            if authored.is_none() && lowered.iter().all(Option::is_none) {
+            if facts.static_program.is_none()
+                && !facts.other_nearby_allies_power_bonus
+                && !facts.other_controlled_mortals_power_bonus
+            {
                 continue;
             }
-            if self.minion_abilities_lost(source) {
-                continue;
-            }
-            let authored = authored.map_or(&[][..], |program| &program.effects);
-            for effect in authored.iter().chain(lowered.iter().flatten()) {
+            sources.push(StaticSource {
+                instance_id: Some(&unit.card.instance_id),
+                controller: unit.controller,
+                region: unit.region,
+                cells: Self::unit_occupied_cells(unit),
+                facts,
+                warded: unit.warded,
+                abilities_lost: self.minion_abilities_lost(unit),
+            });
+        }
+        if let (None, Some(facts)) = (subject.instance_id, subject.minion) {
+            // It enters with the Ward it prints unless Silence already covers where it
+            // lands, and Silence there also removes its printed continuous effects.
+            let silenced =
+                super::continuous::EffectiveView::new(self).silenced_cells(subject.cells, None);
+            sources.push(StaticSource {
+                instance_id: None,
+                controller: subject.controller,
+                region: subject.region,
+                cells: subject.cells,
+                facts,
+                warded: facts.damage_prevention == Some(crate::facts::DamagePrevention::Ward)
+                    && !silenced,
+                abilities_lost: silenced,
+            });
+        }
+        Ok(sources)
+    }
+
+    /// The power continuous effects add to `subject`. A minion about to enter is asked as
+    /// if it already stood there: it is its own source and is counted by every count.
+    pub(super) fn static_power_bonus(&self, subject: StaticSubject<'_>) -> Result<u16, GameError> {
+        let mut bonus = 0_u16;
+        for source in self.static_sources(subject)? {
+            for effect in source.effects() {
                 let StaticEffect::ModPower {
                     recipients,
                     amount,
@@ -107,11 +157,11 @@ impl Game {
                 else {
                     continue;
                 };
-                if self.static_recipient(source, recipients, subject)? {
+                if Self::static_recipient(source, &recipients, subject)? {
                     let times = per
                         .as_ref()
-                        .map_or(Ok(1), |per| self.static_count(source, per))?;
-                    bonus = u16::from(*amount)
+                        .map_or(Ok(1), |per| self.static_count(source, per, subject))?;
+                    bonus = u16::from(amount)
                         .checked_mul(times)
                         .and_then(|added| bonus.checked_add(added))
                         .ok_or(GameError::IllegalAction)?;
@@ -121,45 +171,34 @@ impl Game {
         Ok(bonus)
     }
 
-    /// The source's authored program, when its condition holds. The caller still asks
-    /// whether the source has its printed abilities.
-    fn active_static_program<'a>(
-        &self,
-        source: &UnitPosition,
-        facts: &'a MinionFacts,
-    ) -> Option<&'a StaticProgram> {
-        let program = facts.static_program.as_deref()?;
-        match program.condition {
-            None => Some(program),
-            Some(StaticCondition::SourceHasWard) => source.warded.then_some(program),
-        }
-    }
-
     fn static_recipient(
-        &self,
-        source: &UnitPosition,
+        source: StaticSource<'_>,
         recipients: &StaticRecipients,
         subject: StaticSubject<'_>,
     ) -> Result<bool, GameError> {
         match recipients {
-            StaticRecipients::Source(_) => {
-                Ok(subject.instance_id == Some(&source.card.instance_id))
+            StaticRecipients::Source(_) => Ok(source.is(subject)),
+            StaticRecipients::Query(cohort) => {
+                Self::static_cohort_contains(source, cohort, subject)
             }
-            StaticRecipients::Query(cohort) => self.static_cohort_contains(source, cohort, subject),
         }
     }
 
     /// Whether a continuous effect currently grants `keyword` to the minion `unit`. The
     /// grant is not printed on the recipient, so the recipient's Silence leaves it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a recipient query cannot be answered, which manifest validation rules out.
     pub(super) fn static_grants_keyword(
         &self,
         unit: &UnitPosition,
         keyword: StaticKeyword,
-    ) -> bool {
+    ) -> Result<bool, GameError> {
         let CardFacts::Minion(unit_facts) =
             &self.rules.cards[usize::from(unit.card.card_id.0)].facts
         else {
-            return false;
+            return Err(GameError::IllegalAction);
         };
         let subject = StaticSubject {
             instance_id: Some(&unit.card.instance_id),
@@ -169,39 +208,32 @@ impl Game {
             cells: Self::unit_occupied_cells(unit),
             minion: Some(unit_facts),
         };
-        self.position.units.iter().any(|source| {
-            let CardFacts::Minion(facts) =
-                &self.rules.cards[usize::from(source.card.card_id.0)].facts
-            else {
-                return false;
-            };
-            let Some(program) = self.active_static_program(source, facts) else {
-                return false;
-            };
-            let grants = |effect: &StaticEffect| match effect {
-                StaticEffect::GrantKeyword {
+        for source in self.static_sources(subject)? {
+            for effect in source.effects() {
+                if let StaticEffect::GrantKeyword {
                     recipients,
                     keyword: granted,
-                } if *granted == keyword => {
-                    // An unanswerable membership grants nothing.
-                    self.static_recipient(source, recipients, subject)
-                        .unwrap_or(false)
+                } = effect
+                    && granted == keyword
+                    && Self::static_recipient(source, &recipients, subject)?
+                {
+                    return Ok(true);
                 }
-                _ => false,
-            };
-            program.effects.iter().any(grants) && !self.minion_abilities_lost(source)
-        })
+            }
+        }
+        Ok(false)
     }
 
-    /// What a counted continuous amount counts right now, relative to its source.
-    fn static_count(&self, source: &UnitPosition, per: &StaticCount) -> Result<u16, GameError> {
+    /// What a counted continuous amount counts right now, relative to its source. A minion
+    /// about to enter (`entering`) is counted where it will stand.
+    fn static_count(
+        &self,
+        source: StaticSource<'_>,
+        per: &StaticCount,
+        entering: StaticSubject<'_>,
+    ) -> Result<u16, GameError> {
         let count = match per {
             StaticCount::Cemetery { cemetery } => {
-                if let Some(card_id) = cemetery.card_id.as_deref()
-                    && !self.rules.cards.iter().any(|card| *card.id == *card_id)
-                {
-                    return Err(GameError::IllegalAction);
-                }
                 let mut matching = 0_usize;
                 for card in &self.position.players[super::seat_index(source.controller)].cemetery {
                     let definition = &self.rules.cards[usize::from(card.card_id.0)];
@@ -232,7 +264,7 @@ impl Game {
                     else {
                         return Err(GameError::IllegalAction);
                     };
-                    matching += usize::from(self.static_cohort_contains(
+                    matching += usize::from(Self::static_cohort_contains(
                         source,
                         count,
                         StaticSubject {
@@ -249,7 +281,7 @@ impl Game {
                     .into_iter()
                     .zip(&self.position.players)
                 {
-                    matching += usize::from(self.static_cohort_contains(
+                    matching += usize::from(Self::static_cohort_contains(
                         source,
                         count,
                         StaticSubject {
@@ -262,14 +294,14 @@ impl Game {
                         },
                     )?);
                 }
+                if entering.instance_id.is_none() {
+                    matching += usize::from(Self::static_cohort_contains(source, count, entering)?);
+                }
                 matching
             }
-            StaticCount::Sites { sites } if sites.area == SiteDestinationArea::NearSource => self
-                .sites_near_cells(
-                    Self::unit_occupied_cells(source),
-                    sites.controller,
-                    source.controller,
-                ),
+            StaticCount::Sites { sites } if sites.area == SiteDestinationArea::NearSource => {
+                self.sites_near_cells(source.cells, sites.controller, source.controller)
+            }
             StaticCount::Sites { sites } => self
                 .site_destination_cells(*sites, source.controller)
                 .into_iter()
@@ -280,12 +312,11 @@ impl Game {
     }
 
     fn static_cohort_contains(
-        &self,
-        source: &UnitPosition,
+        source: StaticSource<'_>,
         cohort: &UnitCohort,
         subject: StaticSubject<'_>,
     ) -> Result<bool, GameError> {
-        if cohort.exclude_source && subject.instance_id == Some(&source.card.instance_id) {
+        if cohort.exclude_source && source.is(subject) {
             return Ok(false);
         }
         if cohort.kind.is_some_and(|kind| kind != subject.kind) {
@@ -301,7 +332,7 @@ impl Game {
         let in_area = match (cohort.area, cohort.relation) {
             (UnitArea::Source, Some(SpatialRelation::Nearby)) => {
                 source.region == subject.region
-                    && Self::footprints_nearby(Self::unit_occupied_cells(source), subject.cells)
+                    && Self::footprints_nearby(source.cells, subject.cells)
             }
             (UnitArea::Realm { region }, None) => {
                 region.is_none_or(|region| region == subject.region)

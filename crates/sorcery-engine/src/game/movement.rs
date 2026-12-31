@@ -1346,7 +1346,10 @@ impl Game {
             unit,
             facts.charge,
             unit.temporary_modifiers.has(TemporaryModifierKind::Charge)
-                || self.static_grants_keyword(unit, crate::ability::StaticKeyword::Charge),
+                // Manifest validation rules out an unanswerable recipient query.
+                || self
+                    .static_grants_keyword(unit, crate::ability::StaticKeyword::Charge)
+                    .unwrap_or(false),
         )
     }
 

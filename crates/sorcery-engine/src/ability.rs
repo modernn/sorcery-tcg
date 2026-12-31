@@ -1041,15 +1041,60 @@ pub enum StaticRecipients {
     Query(UnitCohort),
 }
 
-/// The spelling of [`StaticRecipients::Source`].
+/// The spelling of [`StaticRecipients::Source`]: exactly the string `"self"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum StaticSelf {
-    /// The source itself.
-    #[serde(rename = "self")]
-    Source,
+#[serde(try_from = "String", into = "String")]
+pub struct StaticSelf;
+
+impl TryFrom<String> for StaticSelf {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "self" {
+            Ok(Self)
+        } else {
+            Err("recipients must be \"self\" or a unit query".to_owned())
+        }
+    }
+}
+
+impl From<StaticSelf> for String {
+    fn from(_: StaticSelf) -> Self {
+        "self".to_owned()
+    }
 }
 
 impl StaticProgram {
+    /// Whether any query in the program filters by subtype.
+    #[must_use]
+    pub fn reads_subtypes(&self) -> bool {
+        let cohort = |recipients: &StaticRecipients| matches!(recipients, StaticRecipients::Query(cohort) if cohort.subtype.is_some());
+        self.effects.iter().any(|effect| match effect {
+            StaticEffect::ModPower {
+                recipients, per, ..
+            } => {
+                cohort(recipients)
+                    || match per {
+                        Some(StaticCount::Count { count }) => count.subtype.is_some(),
+                        Some(StaticCount::Cemetery { cemetery }) => cemetery.subtype.is_some(),
+                        Some(StaticCount::Sites { .. }) | None => false,
+                    }
+            }
+            StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
+        })
+    }
+
+    /// The card ids whose cemetery copies the program counts.
+    pub fn cemetery_card_ids(&self) -> impl Iterator<Item = &str> {
+        self.effects.iter().filter_map(|effect| match effect {
+            StaticEffect::ModPower {
+                per: Some(StaticCount::Cemetery { cemetery }),
+                ..
+            } => cemetery.card_id.as_deref(),
+            _ => None,
+        })
+    }
+
     /// Checks the bounds and the selector shapes a continuous effect can evaluate.
     ///
     /// # Errors
@@ -1074,16 +1119,15 @@ impl StaticProgram {
                             .map_err(|error| format!("{path}.recipients {error}"))?;
                     }
                     match per {
-                        None => {}
                         Some(StaticCount::Count { count }) => validate_static_cohort(count)
                             .map_err(|error| format!("{path}.per.count {error}"))?,
-                        // Every site area can be read at any time from a realm source.
-                        Some(StaticCount::Sites { .. }) => {}
-                        Some(StaticCount::Cemetery { cemetery }) => {
-                            if cemetery.card_id.as_deref().is_some_and(str::is_empty) {
-                                return Err(format!("{path}.per.cemetery.cardId is empty"));
-                            }
+                        Some(StaticCount::Cemetery { cemetery })
+                            if cemetery.card_id.as_deref().is_some_and(str::is_empty) =>
+                        {
+                            return Err(format!("{path}.per.cemetery.cardId is empty"));
                         }
+                        // Every site area can be read at any time from a realm source.
+                        None | Some(StaticCount::Sites { .. } | StaticCount::Cemetery { .. }) => {}
                     }
                 }
                 StaticEffect::GrantKeyword { recipients, .. } => {
