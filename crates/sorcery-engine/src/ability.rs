@@ -304,6 +304,16 @@ impl AbilityProgram {
                                 ));
                             }
                         }
+                        Condition::SourceSurfaced(_) => {
+                            if !self.effects[..index]
+                                .iter()
+                                .any(|effect| matches!(effect, Effect::Surface { .. }))
+                            {
+                                return Err(format!(
+                                    "{path}.condition source-surfaced requires an earlier surface"
+                                ));
+                            }
+                        }
                     }
                     self.validate_guarded(index, *then, &path)?;
                 }
@@ -449,6 +459,7 @@ impl AbilityProgram {
                 }
                 Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
                 Effect::Submerge { recipients } => self.validate_cards(*recipients, &path)?,
+                Effect::Surface { .. } => {}
                 Effect::ChooseLocation { relation } => {
                     validate_relation(*relation)?;
                     location_chosen = true;
@@ -848,7 +859,7 @@ impl AbilityProgram {
             | Effect::Strike { recipients, .. }
             | Effect::Disable { recipients, .. } => anchored(recipients),
             Effect::If {
-                condition: Condition::TargetDeclared(_),
+                condition: Condition::TargetDeclared(_) | Condition::SourceSurfaced(_),
                 ..
             } => false,
             Effect::Teleport { .. } => true,
@@ -857,6 +868,7 @@ impl AbilityProgram {
             | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
+            | Effect::Surface { .. }
             | Effect::Heal { .. }
             | Effect::Mill { .. } => false,
         })
@@ -904,6 +916,7 @@ impl AbilityProgram {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
+            | Effect::Surface { .. }
             | Effect::ChooseDirection {}
             | Effect::Projectile { .. }
             | Effect::DamageGrid { .. }
@@ -1022,6 +1035,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::Submerge { .. })),
+                Need::Surface => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Surface { .. })),
                 Need::SiteTerrain => matches!(
                     self.selection,
                     Some(SelectionSpec::Site {
@@ -1450,6 +1467,7 @@ impl Effect {
             | Self::DamageGrid { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
+            | Self::Surface { .. }
             | Self::ChooseUnit(_) => false,
         }
     }
@@ -1473,7 +1491,7 @@ impl Effect {
             | Self::Strike { recipients, .. }
             | Self::Disable { recipients, .. } => at_source(recipients),
             Self::If {
-                condition: Condition::TargetDeclared(_),
+                condition: Condition::TargetDeclared(_) | Condition::SourceSurfaced(_),
                 ..
             } => false,
             Self::BindUnitSet { query, .. }
@@ -1499,6 +1517,7 @@ impl Effect {
             Self::Teleport { .. } => true,
             Self::FloodSite { .. }
             | Self::Submerge { .. }
+            | Self::Surface { .. }
             | Self::May { .. }
             | Self::Heal { .. }
             | Self::Mill { .. }
@@ -1610,6 +1629,9 @@ pub enum Condition {
     /// gone, illegal or protected. A program that asks this goes on without a target; any other
     /// is skipped whole when none is declared.
     TargetDeclared(bool),
+    /// Whether the last `surface` step of this program moved its source. What happens to the
+    /// source afterwards does not change the answer.
+    SourceSurfaced(bool),
 }
 
 /// An amount that is either printed or computed when its operation executes.
@@ -2037,6 +2059,7 @@ enum Need {
     AdjacentToSource,
     SiteChoice,
     Submerge,
+    Surface,
     UnitsAtNearbySites,
 }
 
@@ -2156,6 +2179,12 @@ const ADMISSION: &[Admission] = {
             need: Need::Submerge,
             allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
             refusal: "submerge is unsupported for {entry} programs",
+        },
+        // Only an ability has been checked: the others need their own answer on a source that moves.
+        Admission {
+            need: Need::Surface,
+            allowed: &[Activated],
+            refusal: "surface is unsupported for {entry} programs",
         },
         Admission {
             need: Need::UnitsAtNearbySites,
@@ -3025,6 +3054,12 @@ pub enum Effect {
     Submerge {
         /// The cards moved.
         recipients: CardSet,
+    },
+    /// Moves the source from underwater to the surface of the sites it is under. Nothing happens
+    /// when it is anywhere else. It does not enter those sites again.
+    Surface {
+        /// Always the source itself.
+        recipients: SourceWord,
     },
     /// Performs an ordinary unit choice.
     ChooseUnit(UnitChoiceSpec),

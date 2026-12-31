@@ -231,6 +231,8 @@ pub(super) struct EffectFrame {
     flight: Option<ProjectileFlight>,
     /// Where the last projectile hit, for a grid that spreads from there.
     impact: Option<Location>,
+    /// Whether the last `surface` moved the source.
+    surfaced: bool,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
     /// Thresholds of the cards banished to pay for the ability, in canonical element order.
@@ -474,6 +476,7 @@ impl Game {
             shot: None,
             flight: None,
             impact: None,
+            surfaced: false,
             magic,
             pending_settlement: None,
             banished_thresholds: None,
@@ -1317,6 +1320,12 @@ impl Game {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }
+                Effect::Surface { .. } => {
+                    frame.surfaced = self.op_surface(&frame, outcomes)?;
+                    if frame.surfaced {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
                 Effect::May { .. } => return self.begin_may_choice(frame, outcomes),
                 Effect::Teleport { .. } => {
                     if self.op_teleport(&mut frame, outcomes)? {
@@ -1620,6 +1629,9 @@ impl Game {
                         }
                         crate::ability::Condition::TargetDeclared(declared) => {
                             frame.target.is_some() == declared
+                        }
+                        crate::ability::Condition::SourceSurfaced(surfaced) => {
+                            frame.surfaced == surfaced
                         }
                     };
                     if !met {
@@ -2173,6 +2185,9 @@ impl Game {
         }
         if let Some(impact) = frame.impact {
             value["impact"] = json!(impact);
+        }
+        if frame.surfaced {
+            value["surfaced"] = json!(true);
         }
         if !frame.bound_sets.is_empty() {
             value["boundUnitSets"] = json!(frame.bound_sets.iter().map(|(id, references)| json!({
