@@ -53,12 +53,14 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
     };
     case 'site': {
       // A site gives one of each of its elements unless its threshold says more.
+      // The engine takes a missing list as unknown, so an empty one is written, and a missing one is no empty one.
+      if (stats.subtypes === undefined) fail('its subtypes are not listed');
       const given = Object.entries(threshold).filter(([, count]) => count > 0);
       if (given.length > 0 && (given.length !== inOrder.length || given.some(([element]) => !inOrder.includes(element)))) {
         fail('its elements and its threshold do not agree');
       }
       return {
-        cardType: type, elements: inOrder, ...ordinary, ...(subtypes.length > 0 ? { subtypes } : {}),
+        cardType: type, elements: inOrder, ...ordinary, subtypes,
         ...(given.some(([, count]) => count > 1) ? { siteAffinity: threshold } : {}),
       };
     }

@@ -25,7 +25,7 @@ function row(name: string, type: string, abilities: readonly JsonValue[], extra:
   const stats: Json = {
     minion: { attack: 1, cost: 2, defense: 3, elements: ['Fire'], rarity: 'Ordinary', subtypes: ['Mortal', 'Beast'], threshold: { fire: 1 } },
     magic: { cost: 2, elements: ['Fire'], threshold: { fire: 1 } },
-    site: { elements: ['Water'], rarity: 'Elite', threshold: { water: 1 } },
+    site: { elements: ['Water'], rarity: 'Elite', subtypes: [], threshold: { water: 1 } },
     aura: { cost: 2, elements: ['Water'], threshold: { water: 1 } },
     avatar: { attack: 1, defense: 1, elements: [], life: 20 },
   }[type]!;
@@ -95,14 +95,14 @@ const good: readonly (readonly [Row, Json])[] = [
     attack: 1, cardType: 'minion', defense: 3, elements: ['water'], manaCost: 2, subtypes: ['Beast'],
     thresholds: { air: 0, earth: 0, fire: 0, water: 0 }, waterbound: true,
   }],
-  [row('rich lake', 'site', [], { stats: { elements: ['Water'], rarity: 'Elite', threshold: { water: 2 } } }), {
-    cardType: 'site', elements: ['water'], siteAffinity: { air: 0, earth: 0, fire: 0, water: 2 },
+  [row('rich lake', 'site', [], { stats: { elements: ['Water'], rarity: 'Elite', subtypes: ['Pond', 'Marsh'], threshold: { water: 2 } } }), {
+    cardType: 'site', subtypes: ['Marsh', 'Pond'], elements: ['water'], siteAffinity: { air: 0, earth: 0, fire: 0, water: 2 },
   }],
   [row('quake', 'site', [{
     ...when('genesis'), target: [[{ term: 'site' }, { term: 'adjacent' }]],
     effects: [damage(3, [{ term: 'enemy' }, { term: 'minion' }, { term: 'atop', of: [{ term: 'target' }] }])],
   }]), {
-    cardType: 'site', elements: ['water'], genesisProgram: {
+    cardType: 'site', elements: ['water'], subtypes: [], genesisProgram: {
       effects: [{ op: 'damage', amount: 3, recipients: { query: { area: 'location', controller: 'enemy', kind: 'minion' } } }],
       selection: { kind: 'site', relation: 'adjacent' },
     },
@@ -124,7 +124,7 @@ const good: readonly (readonly [Row, Json])[] = [
     kind: 'activated', condition: { cond: 'turnOf', who: you }, limit: { limit: 'oncePerTurn' }, effects: [
       { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'nearby', of: [...water.slice(0, 1), { term: 'connected', via: water }] }, { term: 'n', n: 1 }] }],
   }]), {
-    cardType: 'site', elements: ['water'], activatedProgram: { limit: 'once-per-turn', program: { effects: [
+    cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
       { op: 'choose-site', area: 'near-source-body-of-water' }, { op: 'flood-site', site: 'chosen', duration: 'this-turn' }] } },
   }],
   [row('tide', 'aura', [{ kind: 'static', effects: [{ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'site' }, { term: 'affected' }] }] }]), {
@@ -196,6 +196,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     ...when('genesis'), effects: [damage(1, [{ term: 'nearby' }, { term: 'unit' }, { term: 'other', than: [{ term: 'caster' }] }])] }]), /selector other/u],
   ['a flood around nothing in particular', row('x', 'minion', [{ kind: 'activated', cost: [{ cost: 'tap' }], effects: [
     { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'n', n: 1 }] }] }]), /which site/u],
+  ['a site with no list of subtypes', row('x', 'site', [], { stats: { elements: ['Water'], threshold: { water: 1 } } }), /not listed/u],
   ['a site ability with no limit', row('x', 'site', [{ kind: 'activated', effects: [{ op: 'draw' }] }]), /how a site/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
