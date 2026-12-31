@@ -649,9 +649,6 @@ impl Game {
             | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
             | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps
                 if protects_location => {}
-            MagicEffect::HealController(amount) => {
-                self.heal_avatar(seat, u64::from(amount), card_instance_id, outcomes)?;
-            }
             MagicEffect::HealTargetMinion(amount) => {
                 let Some(UnitTarget::Minion {
                     instance_id,
@@ -2228,6 +2225,7 @@ impl Game {
             | MagicEffect::DamageTargetUnit { .. }
             | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
+            | MagicEffect::HealController(_)
             | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
             | MagicEffect::DrawSites(_)
             | MagicEffect::DrawSpells(_)
