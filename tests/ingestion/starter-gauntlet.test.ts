@@ -15,9 +15,10 @@ import {
 } from '../../src/commands/run-starter-gauntlet.ts';
 import { STARTER_DECK_LISTS } from '../../src/commands/starter-deck-presets.ts';
 import { createGameManifest, type GameCardDefinition } from '../../src/engine/game.ts';
-import type { RustLegalAction } from '../../src/engine/rust-engine.ts';
+import { RustSessionClient, type RustLegalAction } from '../../src/engine/rust-engine.ts';
 import {
   actionCard,
+  attributeAction,
   chooseCoverageAction,
   recordPlays,
   timesPlayed,
@@ -120,6 +121,7 @@ test('playable pairings run natively from both seats while a blocked deck is onl
   assert.deepEqual(played.stops, []);
   const wins = Object.values(played.wins).reduce((sum, { first, second }) => sum + first + second, 0);
   assert.equal(wins + played.draws, 4);
+  assert.equal(result.passed, false, 'a blocked pairing is not a pass');
   assert.deepEqual(result.missingPieces, [{ cards: ['Synthetic unbound'], piece: 'effect/example' }]);
 });
 
@@ -148,6 +150,8 @@ test('coverage play is repeatable and names any card it never played', async () 
   assert.ok(played?.status === 'attempted');
   assert.equal(played.finished + played.stops.length, 2);
   assert.deepEqual(result.coverage?.map(({ deck: id }) => id), ['small', 'large']);
+  assert.equal(result.passed, played.stops.length === 0
+    && result.coverage!.every(({ neverPlayed }) => neverPlayed.length === 0));
   for (const { neverPlayed, uses } of result.coverage!) {
     for (const [name, kinds] of Object.entries(uses)) {
       if (name === 'Synthetic avatar') continue;
@@ -171,6 +175,51 @@ test('a broken session costs one coverage game, not the campaign', async () => {
     [job({ ...good, manifestId: `sha256:${'1'.repeat(64)}` }, 1), job(good, 2)], new Map(), new Map(), (id) => id);
   assert.deepEqual(played.stops.map(({ kind, seed }) => [kind, seed]), [['engine-error', 1]]);
   assert.deepEqual(played.finished.map(({ job: { seed } }) => seed), [2]);
+
+  let starts = 0;
+  const restarted = await playForCoverage([job(good, 1), job(good, 2)], new Map(), new Map(), (id) => id, async () => {
+    starts += 1;
+    if (starts === 1) throw new Error('no session');
+    return await RustSessionClient.start();
+  });
+  assert.deepEqual(restarted.stops.map(({ reason, seed }) => [reason, seed]), [['no session', 1]]);
+  assert.deepEqual(restarted.finished.map(({ job: { seed } }) => seed), [2]);
+});
+
+test('a batch larger than the stored-record limit still reaches the engine', async () => {
+  // Real card ids are long, so pad these until one batch holds more than 2 MB of manifests.
+  const long = (id: string) => `${id}-${'x'.repeat(200)}`;
+  const cards = [...authority.cards.map((card) => ({ ...card, stableId: long(card.stableId) }))];
+  const longPool = new Map([...pool].filter(([id]) => id !== 'caller').map(([id, binding]) => [long(id), binding]));
+  const seeds = Array.from({ length: 100 }, (_, index) => index + 1);
+  let bytes = 0;
+  const run = rustBatchRunner(2, 2);
+  const result = await runStarterGauntlet({
+    authority: { ...authority, cards },
+    decks: { small: deck({ 'Synthetic small': 36 }), large: deck({ 'Synthetic large': 36 }) },
+    pool: longPool,
+    runBatch: async (jobs) => {
+      bytes = Math.max(bytes, jobs.reduce((sum, { manifest }) => sum + JSON.stringify(manifest).length, 0));
+      return await run(jobs);
+    },
+    seeds,
+  });
+  assert.ok(bytes > 2_000_000);
+  const [played] = result.pairings;
+  assert.ok(played?.status === 'attempted');
+  assert.deepEqual([played.finished, played.stops, result.passed], [200, [], true]);
+});
+
+test('combat choices name the attacker, and controlled turns credit the deck being played', () => {
+  const cards = new Map([['a', 'attacker'], ['d', 'defender']]);
+  const act = (descriptor: Record<string, string>, seat: 'north' | 'south' = 'north') => ({ descriptor, seat });
+  const combat = { decisionSeat: 'north', pendingCombat: { attacker: { instanceId: 'a' } } };
+  assert.equal(attributeAction(act({ kind: 'resolve-strike' }), combat, cards, 'defender').cardId, 'attacker');
+  assert.equal(attributeAction(act({ kind: 'choose' }), { pendingCombat: null }, cards, 'spell').cardId, 'spell');
+  assert.equal(attributeAction(act({ kind: 'end-turn' }), { pendingCombat: null }, cards, 'spell').cardId, null);
+  assert.deepEqual(
+    attributeAction(act({ kind: 'cast-magic', cardId: 'spell' }, 'south'), { decisionSeat: 'north' }, cards, null),
+    { cardId: 'spell', deckSeat: 'north', named: 'spell' });
 });
 
 test('only a card that left its owner\'s hand counts as played, and only for that deck', () => {

@@ -135,6 +135,16 @@ movement-progress player, `--player coverage` plays to use every card and lists 
 played (the default player casts almost no spells), `--pieces` names a private JSON map of card to missing engine
 pieces, and `--output-id` saves the report under `.local/authority/reports/`.
 
+The report's `passed` is true only when all of these hold:
+
+- no pairing is blocked, so every card in every selected deck has a binding;
+- every scheduled game finished with a win or draw, with no stop of any kind;
+- every finished game replayed identically (a replay mismatch is a stop or an error);
+- with `--player coverage`, every spell and site in each deck was played at least once.
+
+Passing means the decks can be played to the end. It does not prove that each card's effect is
+right, and win counts are not deck strength.
+
 ### CPU worker budget
 
 Batch and experiment interfaces accept 1–64 native Rust workers, bounded by the

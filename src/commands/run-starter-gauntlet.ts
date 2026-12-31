@@ -203,6 +203,7 @@ export async function playForCoverage(
   chosen: CoverageTally,
   byDeck: Map<string, CoverageTally>,
   nameOf: (cardId: string) => string,
+  startSession: () => Promise<RustSessionClient> = () => RustSessionClient.start(),
 ): Promise<Played> {
   const finished: Finished[] = [];
   const stops: GameStop[] = [];
@@ -215,15 +216,15 @@ export async function playForCoverage(
   try {
     for (const job of jobs) {
       const { north, seed, south } = job;
-      client ??= await RustSessionClient.start();
       let game: CoverageGame;
       try {
+        client ??= await startSession();
         game = await playCoverageGame(client, job.manifest, {
           chosen, north: evidence(north), south: evidence(south),
         }, COVERAGE_ACTION_LIMIT);
       } catch (error) {
         // The session is no longer trustworthy. Report this game, then give the next one a fresh session.
-        await client.close();
+        await client?.close();
         client = undefined;
         stops.push({
           ...classifyStop(error instanceof Error ? error.message : String(error)), north, seed, south,
@@ -325,9 +326,8 @@ export async function runStarterGauntlet(input: Readonly<{
       for (const piece of pieces) byPiece.set(piece, (byPiece.get(piece) ?? new Set()).add(name));
     }
   }
-  return {
-    classification: 'unranked_partial_rules_unverified_authority' as const,
-    ...(input.runBatch === undefined ? { coverage: decks.filter(({ spec }) => spec !== null).map(({ id, spec }) => {
+  const coverage = input.runBatch !== undefined ? undefined
+    : decks.filter(({ spec }) => spec !== null).map(({ id, spec }) => {
       const cardIds = [...new Set([...spec!.atlas, ...spec!.spellbook])];
       const tally: CoverageTally = byDeck.get(id) ?? new Map();
       return {
@@ -336,12 +336,19 @@ export async function runStarterGauntlet(input: Readonly<{
         uses: Object.fromEntries([spec!.avatar, ...cardIds].map((cardId) =>
           [nameOf(cardId), Object.fromEntries(tally.get(cardId) ?? [])])),
       };
-    }) } : {}),
+    });
+  return {
+    classification: 'unranked_partial_rules_unverified_authority' as const,
+    ...(coverage === undefined ? {} : { coverage }),
     decks: decks.map(({ distinctCards, id, label, missing }) =>
       ({ distinctCards, id, label, missing, playable: missing.length === 0 })),
     missingPieces: [...byPiece].map(([piece, cards]) => ({ cards: [...cards].sort(), piece }))
       .sort((a, b) => b.cards.length - a.cards.length || (a.piece < b.piece ? -1 : 1)),
     pairings,
+    /** Every pairing ran, every scheduled game finished and replayed, and coverage play used every card. */
+    passed: pairings.length > 0
+      && pairings.every((row) => row.status === 'attempted' && row.finished === row.scheduled)
+      && (coverage ?? []).every(({ neverPlayed }) => neverPlayed.length === 0),
     schemaVersion: 1 as const,
     seedCount: input.seeds.length,
   };
@@ -401,7 +408,8 @@ export function rustBatchRunner(workers: number, behaviorVersion: number) {
       if (code !== 0) throw new Error(`engine build failed: ${stderr.trim()}`);
     });
     await built;
-    const request = canonicalJson({
+    // Each manifest is canonical on its own. The envelope can exceed the limits meant for stored records.
+    const request = JSON.stringify({
       jobs: jobs.map(({ manifest }) => {
         const northDeckId = deckIdentity(manifest.decks.north);
         const southDeckId = deckIdentity(manifest.decks.south);
@@ -415,7 +423,7 @@ export function rustBatchRunner(workers: number, behaviorVersion: number) {
       }),
       schemaVersion: 1,
       workers,
-    } as JsonValue);
+    });
     const result = await runProcess('cargo', ['run', ...cargo, '--', 'batch-json'], request + '\n');
     if (result.code !== 0) return { error: result.stderr, ok: false };
     const rows = JSON.parse(result.stdout) as readonly { jobIndex: number; manifestId: string; report: GameReport }[];
@@ -490,7 +498,7 @@ export async function main(argv: readonly string[]): Promise<string> {
     ...(values.player === 'baseline' ? { runBatch } : {}),
     seeds: Array.from({ length: seedCount }, (_, index) => index + 1),
   });
-  const text = canonicalJson(report as unknown as JsonValue);
+  const text = JSON.stringify(report);
   if (outputId === undefined) return text;
   await mkdir(resolve(authorityRoot, 'reports', 'starter-gauntlet'), { recursive: true });
   const directory = await resolveWithinAuthorityRoot(authorityRoot, 'reports/starter-gauntlet');

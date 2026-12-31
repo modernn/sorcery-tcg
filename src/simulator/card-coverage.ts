@@ -120,6 +120,25 @@ export function recordPlays(receipt: unknown, tallies: Omit<CoverageTallies, 'ch
   }
 }
 
+/** Whose card an accepted action uses, and which deck gets the credit. */
+export function attributeAction(
+  action: Pick<RustLegalAction, 'descriptor' | 'seat'>,
+  view: Json,
+  cardByInstance: ReadonlyMap<string, string>,
+  lastCard: string | null,
+): Readonly<{ cardId: string | null; deckSeat: 'north' | 'south'; named: string | null }> {
+  const named = actionCard(action.descriptor, cardByInstance);
+  // An unnamed choice belongs to the attacker during combat, otherwise to the card used just before it.
+  const attacker = record(record(view.pendingCombat).attacker).instanceId;
+  const continued = typeof attacker === 'string' ? cardByInstance.get(attacker) ?? null : lastCard;
+  return {
+    cardId: named ?? (TURN_KINDS.has(String(action.descriptor.kind)) ? null : continued),
+    // On a controlled turn the controller acts, but the cards belong to the seat being played.
+    deckSeat: view.decisionSeat === 'north' || view.decisionSeat === 'south' ? view.decisionSeat : action.seat,
+    named,
+  };
+}
+
 /** Plays one game through engine-issued actions only. The tallies carry over to the next game. */
 export async function playCoverageGame(
   client: RustSessionClient,
@@ -147,9 +166,7 @@ export async function playCoverageGame(
     const actions = north.length > 0 ? north : await client.legalActions('south');
     const action = chooseCoverageAction(actions, tallies.chosen, cardByInstance, random);
     const actionKind = String(action.descriptor.kind);
-    // A follow-up choice names no card: it continues the card used just before it.
-    const named = actionCard(action.descriptor, cardByInstance);
-    const cardId: string | null = named ?? (TURN_KINDS.has(actionKind) ? null : lastCard);
+    const { cardId, deckSeat, named } = attributeAction(action, view, cardByInstance, lastCard);
     try {
       const step = await client.step({
         actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion,
@@ -163,7 +180,7 @@ export async function playCoverageGame(
       };
     }
     add(tallies.chosen, named ?? '', actionKind);
-    if (named !== null) add(tallies[action.seat], named, actionKind);
+    if (named !== null) add(tallies[deckSeat], named, actionKind);
     lastCard = cardId;
   }
 }

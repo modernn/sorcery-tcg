@@ -108,6 +108,21 @@ test('DATA-03 canonical JSON rejects duplicate-key JSON before canonicalization'
   );
 });
 
+test('raised limits admit larger data and keep every other check', () => {
+  const wide = `[${Array(MAX_CANONICAL_NODES).fill('0').join(',')}]`;
+  const long = JSON.stringify('x'.repeat(MAX_CANONICAL_STRING_BYTES + 1));
+  const raised = { maxNodes: MAX_CANONICAL_NODES * 2, maxStringBytes: MAX_CANONICAL_STRING_BYTES * 2 };
+  const code = (expected: CanonicalJsonError['code']) =>
+    (error: unknown) => error instanceof CanonicalJsonError && error.code === expected;
+  assert.throws(() => parseJsonWithDuplicateKeyCheck(wide), code('max_nodes'));
+  assert.throws(() => parseJsonWithDuplicateKeyCheck(long), code('max_string_bytes'));
+  assert.equal((parseJsonWithDuplicateKeyCheck(wide, raised) as unknown[]).length, MAX_CANONICAL_NODES);
+  assert.equal(parseJsonWithDuplicateKeyCheck(long, raised), 'x'.repeat(MAX_CANONICAL_STRING_BYTES + 1));
+  assert.throws(() => parseJsonWithDuplicateKeyCheck('[1e400]', raised), code('non_finite_number'));
+  assert.throws(() => parseJsonWithDuplicateKeyCheck('[9007199254740993]', raised), code('unsafe_number'));
+  assert.throws(() => parseJsonWithDuplicateKeyCheck('["\\ud800"]', raised), code('invalid_unicode'));
+});
+
 test('DATA-03 formatting and property insertion order do not change canonical identity', () => {
   const first = { alpha: 1, nested: { left: true, right: null } };
   const second = JSON.parse('{\n  "nested": { "right": null, "left": true },\n  "alpha": 1\n}') as JsonValue;
