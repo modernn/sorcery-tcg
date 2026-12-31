@@ -100,7 +100,7 @@ impl AbilityProgram {
                         return Err(format!("{path}.count must be 1-32"));
                     }
                 }
-                Effect::Banish { recipients } => {
+                Effect::Banish { recipients } | Effect::Destroy { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
                         return Err(format!(
@@ -303,7 +303,29 @@ impl AbilityProgram {
                 }
             }
         }
-        Ok(())
+        self.check_source_location_after(|effect| matches!(effect, Effect::Destroy { .. }))
+    }
+
+    /// Refuses a step that needs the source's location after one that `destroys`. Any destroy may
+    /// take the source with it, directly or by ending a power bonus that kept it alive, and where
+    /// a departed source counts as being is unresolved.
+    pub(crate) fn check_source_location_after(
+        &self,
+        destroys: impl Fn(&Effect) -> bool,
+    ) -> Result<(), String> {
+        let Some(first) = self.effects.iter().position(destroys) else {
+            return Ok(());
+        };
+        match self.effects[first + 1..]
+            .iter()
+            .position(Effect::needs_source_location)
+        {
+            Some(offset) => Err(format!(
+                "effects[{}] needs the source's location after a destroy",
+                first + 1 + offset
+            )),
+            None => Ok(()),
+        }
     }
 
     fn validate_recipients(
@@ -389,12 +411,26 @@ impl AbilityProgram {
             Effect::Untap { recipients }
             | Effect::Tap { recipients }
             | Effect::Banish { recipients }
+            | Effect::Destroy { recipients }
             | Effect::Grant { recipients, .. }
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. } => anchored(recipients),
             Effect::Draw { .. } | Effect::DrawCard | Effect::Heal { .. } | Effect::Mill { .. } => {
                 false
             }
+        })
+    }
+
+    /// Whether any operation destroys the declared target.
+    #[must_use]
+    pub fn destroys_target(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Destroy {
+                    recipients: UnitSet::Target
+                }
+            )
         })
     }
 
@@ -407,6 +443,7 @@ impl AbilityProgram {
             | Effect::Untap { recipients }
             | Effect::Tap { recipients }
             | Effect::Banish { recipients }
+            | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. }
             | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
@@ -694,6 +731,49 @@ pub struct UnitCohort {
     /// absent flag means no. An authored query always requires the subtype list.
     #[serde(skip)]
     pub legacy_subtype_flags: bool,
+}
+
+impl Effect {
+    /// Whether executing this operation asks where the source is at that moment.
+    fn needs_source_location(&self) -> bool {
+        let at_source = |recipients: &UnitSet| matches!(recipients, UnitSet::Query(query) if query.area == UnitArea::Source);
+        match self {
+            Self::Damage { recipients, amount } => {
+                at_source(recipients)
+                    || matches!(amount, Quantity::Count { count } if count.area == UnitArea::Source)
+            }
+            Self::Untap { recipients }
+            | Self::Tap { recipients }
+            | Self::Banish { recipients }
+            | Self::Destroy { recipients }
+            | Self::Grant { recipients, .. }
+            | Self::GiveStealth { recipients }
+            | Self::Disable { recipients, .. } => at_source(recipients),
+            Self::BindUnitSet { query, .. }
+            | Self::If {
+                condition: Condition::Exists { query, .. },
+                ..
+            } => query.area == UnitArea::Source,
+            // A token carried by a departed source is simply not made.
+            Self::ConjureToken {
+                placement: ArtifactTokenPlacement::Carried,
+                ..
+            } => false,
+            Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
+                matches!(
+                    destination,
+                    TokenDestination::Source | TokenDestination::EachAdjacentToSource
+                )
+            }
+            Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
+            Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Self::Heal { .. }
+            | Self::Mill { .. }
+            | Self::LoseLife { .. }
+            | Self::Draw { .. }
+            | Self::DrawCard => false,
+        }
+    }
 }
 
 /// A player named relative to the source's controller, without targeting.
@@ -1238,6 +1318,12 @@ pub enum Effect {
     /// Banishes a minion recipient cohort: each leaves the game without dying.
     Banish {
         /// The minions banished, in instance order.
+        recipients: UnitSet,
+    },
+    /// Destroys a minion recipient cohort as one event. A Ward breaks instead, whoever
+    /// controls the source; the rest die together and trigger their Deathrites.
+    Destroy {
+        /// The minions destroyed, in instance order.
         recipients: UnitSet,
     },
     /// Draws cards from a specific deck.

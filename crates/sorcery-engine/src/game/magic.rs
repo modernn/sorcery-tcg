@@ -629,7 +629,6 @@ impl Game {
             &effect,
             MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
                 | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
-                | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps
                 | MagicEffect::DamageRandomUnitAtLocation(_)
         ) && self.protect_warded_location(
             target_location.ok_or(GameError::IllegalAction)?,
@@ -647,7 +646,6 @@ impl Game {
             MagicEffect::DamageRandomUnitAtLocation(_)
             | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
             | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
-            | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps
                 if protects_location => {}
             MagicEffect::HealTargetMinion(amount) => {
                 let Some(UnitTarget::Minion {
@@ -1668,113 +1666,9 @@ impl Game {
                     else {
                         return Err(GameError::IllegalAction);
                     };
-                    victims.push((
-                        unit.card.instance_id.clone(),
-                        unit.controller,
-                        unit.card.owner,
-                        self.rules.cards[usize::from(unit.card.card_id.0)]
-                            .id
-                            .clone(),
-                    ));
+                    victims.push(unit.card.instance_id.clone());
                 }
-                victims.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-                let mut dead_minions = Vec::new();
-                for (instance_id, target_seat, owner, card_id) in victims {
-                    let unit = self
-                        .position
-                        .units
-                        .iter_mut()
-                        .find(|unit| {
-                            unit.card.instance_id == instance_id && unit.controller == target_seat
-                        })
-                        .ok_or(GameError::IllegalAction)?;
-                    if unit.death_marked {
-                        continue;
-                    }
-                    if unit.warded {
-                        unit.warded = false;
-                        outcomes.push(
-                            "ward-broken",
-                            || json!({ "instanceId": instance_id, "seat": target_seat }),
-                        );
-                    } else {
-                        outcomes.push("minion-killed", || {
-                            json!({
-                                "cardId": card_id,
-                                "instanceId": instance_id,
-                                "owner": owner,
-                                "seat": target_seat,
-                                "sourceInstanceId": card_instance_id,
-                            })
-                        });
-                        dead_minions.push(instance_id);
-                    }
-                }
-                if !dead_minions.is_empty() {
-                    self.begin_minion_deaths(
-                        &dead_minions,
-                        &[],
-                        Phase::Main,
-                        self.position.active_seat,
-                        outcomes,
-                    )?;
-                }
-            }
-            MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps => {
-                let target_location = target_location.ok_or(GameError::IllegalAction)?;
-                let mut victims = Vec::new();
-                for unit in &self.position.units {
-                    if unit.region != target_location.region
-                        || !Self::unit_occupies_cell(unit, target_location.cell)
-                    {
-                        continue;
-                    }
-                    let CardFacts::Minion(facts) =
-                        &self.rules.cards[usize::from(unit.card.card_id.0)].facts
-                    else {
-                        return Err(GameError::IllegalAction);
-                    };
-                    if facts.mortal {
-                        victims.push((
-                            unit.card.instance_id.clone(),
-                            unit.controller,
-                            unit.card.owner,
-                            self.rules.cards[usize::from(unit.card.card_id.0)]
-                                .id
-                                .clone(),
-                        ));
-                    }
-                }
-                victims.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-                let mut dead_minions = Vec::new();
-                for (instance_id, target_seat, owner, card_id) in victims {
-                    let unit = self
-                        .position
-                        .units
-                        .iter_mut()
-                        .find(|unit| {
-                            unit.card.instance_id == instance_id && unit.controller == target_seat
-                        })
-                        .ok_or(GameError::IllegalAction)?;
-                    if unit.warded {
-                        unit.warded = false;
-                        outcomes.push(
-                            "ward-broken",
-                            || json!({ "instanceId": instance_id, "seat": target_seat }),
-                        );
-                    } else {
-                        outcomes.push("minion-killed", || {
-                            json!({
-                                "cardId": card_id,
-                                "instanceId": instance_id,
-                                "owner": owner,
-                                "seat": target_seat,
-                                "sourceInstanceId": card_instance_id,
-                            })
-                        });
-                        dead_minions.push(instance_id);
-                    }
-                }
+                let dead_minions = self.destroy_minions(victims, card_instance_id, outcomes)?;
                 if !dead_minions.is_empty() {
                     self.begin_minion_deaths(
                         &dead_minions,
@@ -1800,17 +1694,9 @@ impl Game {
                         return Err(GameError::IllegalAction);
                     };
                     if facts.undead {
-                        victims.push((
-                            unit.card.instance_id.clone(),
-                            unit.controller,
-                            unit.card.owner,
-                            self.rules.cards[usize::from(unit.card.card_id.0)]
-                                .id
-                                .clone(),
-                        ));
+                        victims.push(unit.card.instance_id.clone());
                     }
                 }
-                victims.sort_unstable_by(|left, right| left.0.cmp(&right.0));
                 let mut artifact_ids: Vec<IdentityHash> = self
                     .position
                     .artifacts
@@ -1821,38 +1707,7 @@ impl Game {
                     })
                     .collect();
                 artifact_ids.sort_unstable();
-                let mut dead_minions = Vec::new();
-                for (instance_id, target_seat, owner, card_id) in victims {
-                    let unit = self
-                        .position
-                        .units
-                        .iter_mut()
-                        .find(|unit| {
-                            unit.card.instance_id == instance_id && unit.controller == target_seat
-                        })
-                        .ok_or(GameError::IllegalAction)?;
-                    if unit.death_marked {
-                        continue;
-                    }
-                    if unit.warded {
-                        unit.warded = false;
-                        outcomes.push(
-                            "ward-broken",
-                            || json!({ "instanceId": instance_id, "seat": target_seat }),
-                        );
-                    } else {
-                        outcomes.push("minion-killed", || {
-                            json!({
-                                "cardId": card_id,
-                                "instanceId": instance_id,
-                                "owner": owner,
-                                "seat": target_seat,
-                                "sourceInstanceId": card_instance_id,
-                            })
-                        });
-                        dead_minions.push(instance_id);
-                    }
-                }
+                let mut dead_minions = self.destroy_minions(victims, card_instance_id, outcomes)?;
                 for instance_id in &artifact_ids {
                     self.destroy_artifact_without_settlement(
                         instance_id,
@@ -1873,53 +1728,20 @@ impl Game {
                     )?;
                 }
             }
-            MagicEffect::KillTargetMinion | MagicEffect::KillTargetWoundedMinion => {
-                let Some(UnitTarget::Minion {
-                    instance_id,
-                    seat: target_seat,
-                }) = target
-                else {
+            MagicEffect::KillTargetWoundedMinion => {
+                let Some(UnitTarget::Minion { instance_id, .. }) = target else {
                     return Err(GameError::IllegalAction);
                 };
-                let unit = self
-                    .position
-                    .units
-                    .iter_mut()
-                    .find(|unit| {
-                        unit.card.instance_id == *instance_id && unit.controller == *target_seat
-                    })
-                    .ok_or(GameError::IllegalAction)?;
-                // Marked occurrences already have their single destruction wave.
-                if !unit.death_marked {
-                    if unit.warded {
-                        // Ward replaces the kill even when its own controller casts the Magic.
-                        unit.warded = false;
-                        outcomes.push(
-                            "ward-broken",
-                            || json!({ "instanceId": instance_id, "seat": target_seat }),
-                        );
-                    } else {
-                        let card_id = self.rules.cards[usize::from(unit.card.card_id.0)]
-                            .id
-                            .clone();
-                        let owner = unit.card.owner;
-                        outcomes.push("minion-killed", || {
-                            json!({
-                                "cardId": card_id,
-                                "instanceId": instance_id,
-                                "owner": owner,
-                                "seat": target_seat,
-                                "sourceInstanceId": card_instance_id,
-                            })
-                        });
-                        self.begin_minion_deaths(
-                            std::slice::from_ref(instance_id),
-                            &[],
-                            Phase::Main,
-                            self.position.active_seat,
-                            outcomes,
-                        )?;
-                    }
+                let dead_minions =
+                    self.destroy_minions(vec![instance_id.clone()], card_instance_id, outcomes)?;
+                if !dead_minions.is_empty() {
+                    self.begin_minion_deaths(
+                        &dead_minions,
+                        &[],
+                        Phase::Main,
+                        self.position.active_seat,
+                        outcomes,
+                    )?;
                 }
             }
             MagicEffect::DisableTargetMinionWithinTwoStepsUntilDamaged => {
@@ -2227,6 +2049,8 @@ impl Game {
             | MagicEffect::UntapTargetMinion
             | MagicEffect::HealController(_)
             | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
+            | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps
+            | MagicEffect::KillTargetMinion
             | MagicEffect::DrawSites(_)
             | MagicEffect::DrawSpells(_)
             | MagicEffect::DamageEachAbovegroundMinionOne

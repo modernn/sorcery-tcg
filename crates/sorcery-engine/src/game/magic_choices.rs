@@ -638,7 +638,19 @@ impl Game {
             return Err(GameError::IllegalAction);
         };
         if let Some(ability) = &definition.abilities.magic {
-            return self.compiled_magic_choices(seat, caster_instance_id, ability.selection);
+            let mut choices =
+                self.compiled_magic_choices(seat, caster_instance_id, ability.selection)?;
+            if ability.destroys_target() {
+                // A minion already dying cannot be destroyed again.
+                choices.retain(|choice| {
+                    choice.target.as_ref().is_none_or(|target| {
+                        !self.position.units.iter().any(|unit| {
+                            unit.death_marked && unit.card.instance_id == *target.instance_id()
+                        })
+                    })
+                });
+            }
+            return Ok(choices);
         }
         let effect = &facts.effect;
         Ok(match effect {
@@ -847,8 +859,7 @@ impl Game {
                 self.own_artifact_at_location_choices(seat)?
             }
             MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
-            | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
-            | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps => {
+            | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps => {
                 let (origin, cells) = self.spellcaster_occupied_cells(seat, caster_instance_id)?;
                 self.locations_within_measured_steps_from_cells(cells, origin.region, 2)
                     .into_iter()
@@ -905,22 +916,6 @@ impl Game {
             | MagicEffect::HealTargetMinion(_) => {
                 self.targeted_magic_choices(seat, caster_instance_id, false, true)?
             }
-            MagicEffect::KillTargetMinion => self
-                .targeted_magic_choices(seat, caster_instance_id, false, true)?
-                .into_iter()
-                .filter(|choice| {
-                    choice
-                        .target
-                        .as_ref()
-                        .and_then(|target| {
-                            self.position
-                                .units
-                                .iter()
-                                .find(|unit| unit.card.instance_id == *target.instance_id())
-                        })
-                        .is_some_and(|unit| !unit.death_marked)
-                })
-                .collect(),
             MagicEffect::BurrowTargetAdjacentMinion => {
                 self.burrow_target_adjacent_minion_choices(seat, caster_instance_id)?
             }
@@ -1095,6 +1090,8 @@ impl Game {
             | MagicEffect::UntapTargetMinion
             | MagicEffect::HealController(_)
             | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
+            | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps
+            | MagicEffect::KillTargetMinion
             | MagicEffect::DrawSites(_)
             | MagicEffect::DrawSpells(_)
             | MagicEffect::DamageEachAbovegroundMinionOne
