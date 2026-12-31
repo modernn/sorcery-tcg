@@ -285,11 +285,17 @@ impl Game {
         else {
             return Err(GameError::IllegalAction);
         };
-        let subtypes = facts.subtypes.as_deref().ok_or_else(|| {
-            GameError::UnsupportedMechanic(
-                "subtype predicate requires complete minion subtype metadata".to_owned(),
-            )
-        })?;
+        let Some(subtypes) = facts.subtypes.as_deref() else {
+            // Legacy facts state these three subtypes as flags, and an absent flag means no.
+            return match required {
+                "Demon" => Ok(facts.demon),
+                "Mortal" => Ok(facts.mortal),
+                "Undead" => Ok(facts.undead),
+                _ => Err(GameError::UnsupportedMechanic(
+                    "subtype predicate requires complete minion subtype metadata".to_owned(),
+                )),
+            };
+        };
         Ok(subtypes
             .binary_search_by(|name| name.as_str().cmp(required))
             .is_ok())

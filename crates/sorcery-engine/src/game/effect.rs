@@ -1045,6 +1045,20 @@ impl Game {
                         )?;
                     }
                 }
+                Effect::Banish { recipients } => {
+                    let mut victims = Vec::new();
+                    for (id, kind, _) in self.effect_recipients(&frame, recipients)? {
+                        if kind != UnitKind::Minion {
+                            return Err(GameError::IllegalAction);
+                        }
+                        victims.push(id);
+                    }
+                    victims.sort_unstable();
+                    if !victims.is_empty() {
+                        self.banish_units(&victims, outcomes)?;
+                        frame.pending_settlement = Some(EffectSettlement::Region);
+                    }
+                }
                 Effect::GiveStealth { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
                         if kind != UnitKind::Minion {

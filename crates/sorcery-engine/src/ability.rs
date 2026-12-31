@@ -60,6 +60,14 @@ impl AbilityProgram {
                 Effect::Untap { recipients } | Effect::Tap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
+                Effect::Banish { recipients } => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
+                        return Err(format!(
+                            "{path}.recipients requires a minion-only recipient"
+                        ));
+                    }
+                }
                 Effect::Draw { count, .. } => {
                     if *count == 0 || *count > 32 {
                         return Err(format!("{path}.count must be 1-32"));
@@ -763,6 +771,11 @@ pub enum Effect {
         /// The cohort receiving tap.
         recipients: UnitSet,
     },
+    /// Banishes a minion recipient cohort: each leaves the game without dying.
+    Banish {
+        /// The minions banished, in instance order.
+        recipients: UnitSet,
+    },
     /// Draws cards from a specific deck.
     Draw {
         /// The deck to draw from.
@@ -932,6 +945,26 @@ mod tests {
                 recipients: UnitSet::Target
             }
         ));
+    }
+
+    #[test]
+    fn banish_takes_only_minion_recipients() {
+        let program = serde_json::from_str::<AbilityProgram>(
+            r#"{"selection":{"kind":"unit","unitKind":"minion","relation":"anywhere"},"effects":[{"op":"banish","recipients":"target"}]}"#,
+        )
+        .expect("banish parses");
+        program.validate().expect("minion target");
+        let any_unit = serde_json::from_str::<AbilityProgram>(
+            r#"{"selection":{"kind":"unit","relation":"anywhere"},"effects":[{"op":"banish","recipients":"target"}]}"#,
+        )
+        .expect("parse");
+        assert!(any_unit.validate().is_err());
+        assert!(
+            serde_json::from_str::<AbilityProgram>(
+                r#"{"effects":[{"op":"banish","recipients":"bearer","zone":"hand"}]}"#,
+            )
+            .is_err()
+        );
     }
 
     #[test]

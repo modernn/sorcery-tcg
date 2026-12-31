@@ -168,6 +168,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         Effect::Damage { recipients, .. }
         | Effect::Untap { recipients }
         | Effect::Tap { recipients }
+        | Effect::Banish { recipients }
         | Effect::Grant { recipients, .. }
         | Effect::GiveStealth { recipients }
         | Effect::Disable { recipients, .. } => match recipients {
@@ -2724,9 +2725,95 @@ fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metad
     );
     game.position.units.push(unknown);
     assert!(matches!(
-        game.effect_recipients(&frame, cohort("Undead")),
+        game.effect_recipients(&frame, cohort("Beast")),
         Err(GameError::UnsupportedMechanic(_))
     ));
+    // Demon, Mortal and Undead have legacy flags, where an absent flag means no.
+    assert_eq!(
+        game.effect_recipients(&frame, cohort("Undead"))
+            .unwrap()
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect::<Vec<_>>(),
+        beast_ids
+    );
+}
+
+#[test]
+fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
+    let mut game = fixture_game();
+    let undead = minion(&game, "north-spell-48", Seat::North, "banish-own", false);
+    let enemy = minion(&game, "north-spell-48", Seat::South, "banish-enemy", false);
+    let bystander = minion(&game, "south-spell-1", Seat::South, "banish-other", false);
+    let bystander_id = bystander.card.instance_id.clone();
+    let effect_source = source("banish-spell", Seat::North, 0, None);
+    game.position.units = vec![undead, enemy, bystander];
+    let mut site = card(&game, "south-site-1", Seat::North, "banish-site");
+    site.enter_realm().unwrap();
+    game.position.sites[Cell::parse("C3").unwrap().index()] = Some(super::super::SitePosition {
+        card: site,
+        controller: Seat::North,
+        last_flight_turn: None,
+        warded: false,
+    });
+    let cemeteries = |game: &Game| {
+        game.position
+            .players
+            .iter()
+            .map(|player| player.cemetery.len())
+            .sum::<usize>()
+    };
+    let before = cemeteries(&game);
+    let magic = install(
+        &mut game,
+        vec![
+            Effect::Banish {
+                recipients: UnitSet::Query(UnitCohort {
+                    area: UnitArea::Realm { region: None },
+                    kind: Some(super::super::UnitKind::Minion),
+                    controller: ControllerRelation::Any,
+                    relation: None,
+                    exclude_source: false,
+                    subtype: Some(crate::ability::SubtypeName::new("Undead").unwrap()),
+                }),
+            },
+            Effect::Banish {
+                recipients: UnitSet::Query(UnitCohort {
+                    area: UnitArea::Realm { region: None },
+                    kind: Some(super::super::UnitKind::Minion),
+                    controller: ControllerRelation::Any,
+                    relation: None,
+                    exclude_source: false,
+                    subtype: Some(crate::ability::SubtypeName::new("Undead").unwrap()),
+                }),
+            },
+        ],
+    );
+    let frame = game
+        .effect_frame(magic, AbilityEntry::Magic, effect_source, None, None, None)
+        .unwrap();
+    let mut events = Vec::new();
+    game.run_effect_frame(frame, &mut OutcomeLog::Record(&mut events))
+        .unwrap();
+    assert_eq!(
+        game.position
+            .units
+            .iter()
+            .map(|unit| unit.card.instance_id.clone())
+            .collect::<Vec<_>>(),
+        vec![bystander_id]
+    );
+    assert_eq!(cemeteries(&game), before);
+    assert!(game.position.pending_deathrites.is_none());
+    // The second, now empty, banish adds nothing.
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.0 == "minion-banished")
+            .count(),
+        2
+    );
+    assert!(!events.iter().any(|event| event.0 == "minion-died"));
 }
 
 #[test]

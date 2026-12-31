@@ -137,6 +137,26 @@ fn ally_grant(
 fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>> {
     let effect = match &facts.effect {
         MagicEffect::Program(program) => return Some(Arc::clone(program)),
+        MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps => {
+            let banish = |subtype: &str| Effect::Banish {
+                recipients: UnitSet::Query(UnitCohort {
+                    area: UnitArea::Location,
+                    kind: Some(super::UnitKind::Minion),
+                    controller: ControllerRelation::Any,
+                    relation: None,
+                    exclude_source: false,
+                    subtype: Some(
+                        crate::ability::SubtypeName::new(subtype).expect("short subtype name"),
+                    ),
+                }),
+            };
+            return Some(ability_with_selection(
+                Some(SelectionSpec::Location {
+                    relation: SpatialRelation::Measured(2),
+                }),
+                [banish("Demon"), banish("Undead")],
+            ));
+        }
         MagicEffect::SummonTokenToAlliedMinionThenDrawSpell(token) => {
             return Some(ability([
                 Effect::ChooseUnit(UnitChoiceSpec {
