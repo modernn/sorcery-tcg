@@ -11,8 +11,12 @@ use crate::ability::{
     SiteDestinationQuery, TokenDestination,
 };
 
+mod ops;
 #[cfg(test)]
 mod tests;
+
+pub(super) use ops::ShotDirection;
+use ops::{ProjectileFlight, ProjectileStep};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AbilityEntry {
@@ -188,6 +192,9 @@ pub(super) struct EffectFrame {
     pub(super) token_location: Option<ResolvedTokenLocation>,
     site_tokens: Option<SiteTokenPlacement>,
     location: Option<LocationBinding>,
+    /// Chosen by `choose-direction` and reused by every later projectile.
+    shot: Option<ShotDirection>,
+    flight: Option<ProjectileFlight>,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
 }
@@ -423,6 +430,8 @@ impl Game {
                     .map(|site| RealmReference::from_card(&site.card)),
                 state: BindingState::Active,
             }),
+            shot: None,
+            flight: None,
             magic,
             pending_settlement: None,
         })
@@ -1136,6 +1145,26 @@ impl Game {
                         );
                     }
                 }
+                Effect::ChooseDirection {} => {
+                    return self.begin_projectile_choice(
+                        frame,
+                        super::choices::AbilityChoiceSpec::Direction,
+                    );
+                }
+                Effect::Projectile { .. } => match self.op_projectile(&mut frame, outcomes)? {
+                    ProjectileStep::ChooseHit => {
+                        return self.begin_projectile_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::ProjectileHit,
+                        );
+                    }
+                    ProjectileStep::Landed(casualties)
+                        if !casualties.minions.is_empty() || !casualties.avatars.is_empty() =>
+                    {
+                        return self.settle_projectile_deaths(frame, &casualties, outcomes);
+                    }
+                    ProjectileStep::Landed(_) => {}
+                },
                 Effect::Untap { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
                         match kind {
@@ -1287,11 +1316,11 @@ impl Game {
                         )?;
                     }
                 }
-                Effect::Draw { zone, count } => {
-                    self.apply_genesis_draws(
+                Effect::Draw { zone, count, from } => {
+                    self.apply_draws_from(
                         frame.source.controller,
                         &frame.source.instance_id,
-                        zone,
+                        (zone, from),
                         count,
                         outcomes,
                     );
@@ -1741,6 +1770,12 @@ impl Game {
         if let Some(plan) = &frame.site_tokens {
             value["siteTokens"] = json!({"sites": plan.sites.iter().map(SiteDestinationReference::value).collect::<Vec<_>>(),
                 "locations": plan.locations, "next": plan.next, "originStateVersion": plan.origin_state_version});
+        }
+        if let Some(shot) = frame.shot {
+            value["shot"] = shot.value();
+        }
+        if let Some(flight) = &frame.flight {
+            value["flight"] = flight.value();
         }
         if !frame.bound_sets.is_empty() {
             value["boundUnitSets"] = json!(frame.bound_sets.iter().map(|(id, references)| json!({

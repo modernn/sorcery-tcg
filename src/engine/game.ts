@@ -133,7 +133,15 @@ type EffectProgramEffect =
     op: 'if';
     then: number;
   }>
-  | Readonly<{ count: number; op: 'draw'; zone: DeckZone }>
+  | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
+  | Readonly<{ op: 'choose-direction' }>
+  | Readonly<{
+    amount: number | readonly number[];
+    element?: GameElement;
+    op: 'projectile';
+    optionalDamage?: boolean;
+    piercing?: boolean;
+  }>
   | SummonTokenEffect
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
@@ -1750,6 +1758,12 @@ type GameActionDescriptor =
     location: GameLocation;
   }>
   | Readonly<{
+    kind: 'choose-ability-direction';
+    origin: RealmCell;
+    shotDirection: 'east' | 'north' | 'south' | 'west';
+    sourceInstanceId: StateHash;
+  }>
+  | Readonly<{
     kind: 'choose-ability-draw';
     sourceInstanceId: StateHash;
     zone: DeckZone;
@@ -1921,6 +1935,8 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
     }
   }
   let hasLocationChoice = false;
+  let hasDirectionChoice = false;
+  let guardedUntil = 0;
   const validateBindingId = (id: unknown, idPath: string): void => {
     if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id > 255) {
       throw new RangeError(`${idPath} must be an integer from 0 to 255`);
@@ -1948,6 +1964,47 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
         throw new RangeError(`${effectPath}.recipients bound set has unsupported fields`);
       }
       validateBindingId(recipients.bound, `${effectPath}.recipients.bound`);
+    }
+    if (value.op === 'draw' && value.from !== undefined
+      && value.from !== 'top' && value.from !== 'bottom') {
+      throw new RangeError(`${effectPath}.from must be top or bottom`);
+    }
+    if (value.op === 'choose-direction' || value.op === 'projectile') {
+      if (index < guardedUntil) {
+        throw new RangeError(`${effectPath} cannot be guarded by a condition`);
+      }
+      const fields = value.op === 'projectile'
+        ? ['op', 'amount', 'piercing', 'optionalDamage', 'element'] : ['op'];
+      const unknown = Object.keys(value).find((key) => !fields.includes(key));
+      if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
+    }
+    if (value.op === 'if' && typeof value.then === 'number') guardedUntil = index + 1 + value.then;
+    if (value.op === 'choose-direction') hasDirectionChoice = true;
+    if (value.op === 'projectile') {
+      if (!hasDirectionChoice) {
+        throw new RangeError(`${effectPath} requires a preceding choose-direction`);
+      }
+      for (const flag of ['piercing', 'optionalDamage'] as const) {
+        if (value[flag] !== undefined && typeof value[flag] !== 'boolean') {
+          throw new RangeError(`${effectPath}.${flag} must be boolean`);
+        }
+      }
+      if (value.optionalDamage === true && value.piercing !== true) {
+        throw new RangeError(`${effectPath}.optionalDamage requires piercing`);
+      }
+      if (value.element !== undefined
+        && !['air', 'earth', 'fire', 'water'].includes(value.element as string)) {
+        throw new RangeError(`${effectPath}.element is unsupported`);
+      }
+      const listed = Array.isArray(value.amount);
+      if (listed && value.piercing !== true) {
+        throw new RangeError(`${effectPath}.amount by location requires piercing`);
+      }
+      const amounts: readonly unknown[] = Array.isArray(value.amount) ? value.amount : [value.amount];
+      if (amounts.length < 1 || amounts.length > 5 || amounts.some((amount) =>
+        typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255)) {
+        throw new RangeError(`${effectPath}.amount must be 1-255, or 1-5 such amounts by location`);
+      }
     }
     if (value.op === 'choose-location') {
       const relation = value.relation;
@@ -3120,6 +3177,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.untapTargetMinion === true);
     if (card.effectProgram !== undefined) {
       validateEffectProgram(card.effectProgram, `${path}.effectProgram`);
+      if (card.effectProgram.effects.some((effect) =>
+        effect.op === 'projectile' && effect.element !== undefined)) {
+        throw new RangeError(`${path}.effectProgram element belongs to a source that is not Magic`);
+      }
       if (effectCount !== 0) {
         throw new RangeError(`${path}.effectProgram cannot be mixed with legacy Magic effects`);
       }
