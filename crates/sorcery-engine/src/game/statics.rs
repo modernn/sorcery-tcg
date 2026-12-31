@@ -438,7 +438,7 @@ impl Game {
                 _ => return Err(GameError::IllegalAction),
             },
             StaticCount::Sites { sites } if sites.area == SiteDestinationArea::NearSource => {
-                self.sites_near_cells(source.cells, sites.controller, source.controller)
+                self.sites_near_cells(source.cells, *sites, source.controller)
             }
             StaticCount::Sites { sites } => self
                 .site_destination_cells(*sites, source.controller)
