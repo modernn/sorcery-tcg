@@ -4391,6 +4391,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       throw new RangeError(`${path}.staticProgram a flood needs a source that occupies one site, `
         + 'cannot burrow, and does not depend on where it is');
     }
+    if (card.disabledUnlessAdjacentAlliedSpellcaster === true && card.spellcaster !== true
+      && card.staticProgram.effects.some((effect) => effect.op === 'mod-power')
+      && (card.burrowing === true || card.submerge === true || card.entersCarrying !== undefined
+        || card.gainsPowerRangedAndSpellcasterAtopTower !== undefined)) {
+      throw new RangeError(`${path}.staticProgram a minion that needs a Spellcaster and changes power `
+        + 'must have one way to enter');
+    }
     if (card.otherNearbyAlliesPowerBonus !== undefined
       || card.otherControlledMortalsPowerBonus !== undefined) {
       throw new RangeError(

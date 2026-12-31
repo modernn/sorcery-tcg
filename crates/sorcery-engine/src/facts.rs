@@ -1493,10 +1493,6 @@ fn parse_site_affinity(
     Ok(affinity)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the site effect list intentionally mirrors the fail-closed Site contract"
-)]
 /// Extra places a site may be played, read from the card while it is in hand. The only one
 /// is `{"allow":[{"at":"realm-corner"}]}`.
 fn parse_play_program(card: &Map<String, Value>, path: &str) -> Result<bool, FactError> {
@@ -1577,6 +1573,10 @@ fn parse_site_genesis_program(
     Ok(Some(std::sync::Arc::new(program)))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the site effect list intentionally mirrors the fail-closed Site contract"
+)]
 fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, FactError> {
     reject_unknown(object, SITE_FIELDS, path)?;
     let elements = parse_elements(object, path)?;
@@ -3159,6 +3159,24 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     .map(compact_u8);
     let token = true_only(object, "token", path)?;
     let enters_carrying = parse_reference_list(object, "entersCarrying", path, 32)?;
+    if static_program
+        .as_ref()
+        .is_some_and(|program| program.modifies_power())
+        && object.contains_key("disabledUnlessAdjacentAlliedSpellcaster")
+        && !spellcaster
+        && (burrowing
+            || submerge
+            || !enters_carrying.is_empty()
+            || gains_power_ranged_and_spellcaster_atop_tower)
+    {
+        // The region it enters, the Tower it lands on and what it carries each decide whether it
+        // enters disabled, and the forecast of its entry power knows none of them. Every power
+        // effect is refused, also one that could not reach the minion itself.
+        return Err(FactError::new(
+            format!("{path}.staticProgram"),
+            "a minion that needs a Spellcaster and changes power must have one way to enter",
+        ));
+    }
     let voidwalk = optional_bool(object, "voidwalk", path)?;
     let landbound = optional_bool(object, "landbound", path)?;
     let waterbound = optional_bool(object, "waterbound", path)?;
