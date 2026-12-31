@@ -92,6 +92,22 @@ describe('card check templates', () => {
     assert.equal(cardStatus([], gaps), 'incomplete');
   });
 
+  it('should pick keyword boards by the other keywords of the card', () => {
+    const board = (name: string, extra: Readonly<Record<string, readonly string[]>>) => templateSchema.parse({
+      name, kind: 'scene', author: 'test', rules: ['invented'], match: { keyword: { keyword: 'charge' }, ...extra },
+      scenes: [{
+        variant: 'waits', cards: {}, mana: 1, realm: [{ name: 'subject', seat: 'north', at: 'C4' }],
+        when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' } },
+      }],
+    });
+    const boards = [board('hidden', { with: ['stealth'] }), board('seen', { without: ['stealth'] })];
+    const used = (keywords: readonly string[]) => generateChecks(
+      { ...spell, abilities: [], keywords: keywords.map((keyword) => ({ keyword })) }, boards);
+    assert.deepEqual(used(['charge']).templates, ['seen'], JSON.stringify(used(['charge']).gaps));
+    assert.deepEqual(used(['charge', 'stealth']).templates, ['hidden'], JSON.stringify(used(['charge', 'stealth']).gaps));
+    assert.deepEqual(used(['charge', 'airborne']).templates, ['seen'], JSON.stringify(used(['charge', 'airborne']).gaps));
+  });
+
   it('should refuse to guess when two effects change the same card', () => {
     const effects = [{ op: 'damage', n: 1, recipients: [{ term: 'it' }] }, { op: 'damage', n: 2, recipients: [{ term: 'it' }] }];
     const { gaps, scenarios } = generateChecks({ ...spell, abilities: [{ kind: 'spell', target, effects }] }, templates);
@@ -415,6 +431,27 @@ describe('card checks against the engine', () => {
       then: { 'subject.zone': { to: 'realm' }, 'subject.at': { to: 'C4' }, 'subject.region': { to: 'underwater' }, 'north.hand-spells': { by: -1 } },
     }), minion({ submerge: true }));
     assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
+  it('should let south pay for a dear card under test, whatever mana north has', async () => {
+    const result = await runScenario(client, scene({
+      mana: 2, cards: { yard: { cardType: 'site', elements: [] }, foe: minion() },
+      realm: [{ name: 'yard', seat: 'south', at: 'C1' }, { name: 'subject', seat: 'south', at: 'C1' }, { name: 'foe', seat: 'north', at: 'C3' }],
+      when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' }, 'north.mana': { to: 0 }, 'south.mana': { to: 7 } },
+    }), minion({ manaCost: 6, summonToAnySite: false }));
+    // How many sites south has by then depends on the shuffle.
+    assert.deepEqual(result.problems.filter((problem) => !problem.startsWith('south.mana')), []);
+    assert.notEqual(result.status, 'not-checked');
+  });
+
+  it('should answer an ability that finds nobody', async () => {
+    const card = minion({ atStartOfControllerTurnLureNearbyEnemyMinion: true });
+    const result = await runScenario(client, scene({
+      realm: [{ name: 'subject', seat: 'north', at: 'C4' }], when: [{ act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] }, { act: 'end-turn' }],
+      then: { 'south.atlas': { by: -1 }, 'south.hand-sites': { by: 1 } },
+    }), card);
+    assert.deepEqual(result.problems.filter((problem) => /asks|available/u.test(problem)), []);
+    assert.notEqual(result.status, 'not-checked');
   });
 
   it('should split a draw between the decks in one answer', async () => {

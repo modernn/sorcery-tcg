@@ -547,6 +547,14 @@
      }
     }
    ]
+  },
+  "an optional target that is never declared": {
+   "optionalSelection": true,
+   "effects": [
+    {
+     "op": "draw-card"
+    }
+   ]
   }
  }
 }

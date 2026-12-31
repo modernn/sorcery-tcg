@@ -621,7 +621,8 @@ impl Game {
                         .bordering(false)
                         .chain(cell.diagonals(false))
                         .any(|nearby| nearby == avatar_cell);
-                if nearby {
+                // An Avatar in the void is at no site.
+                if nearby && self.surface_location_exists(avatar_cell) {
                     self.heal_avatar(healed_seat, 3, &card_instance_id, outcomes)?;
                 }
             }
@@ -1271,6 +1272,24 @@ impl Game {
                 carried_artifact_instance_ids.push(artifact.card.instance_id.clone());
             }
         }
+        // An Aura on this square alone goes along; a larger one covers the squares it was cast on.
+        let mut carried_aura_instance_ids = Vec::new();
+        for aura in &mut self.position.auras {
+            if aura.cells.as_slice() != [source_cell] {
+                continue;
+            }
+            aura.cells = vec![target_cell];
+            if aura.visited_cells.remove(&source_cell) {
+                aura.visited_cells.insert(target_cell);
+            }
+            let instance_id = &aura.card.instance_id;
+            for area in &mut self.position.immobile_areas {
+                if area.source_instance_id == *instance_id {
+                    area.cells = BTreeSet::from([target_cell]);
+                }
+            }
+            carried_aura_instance_ids.push(instance_id.clone());
+        }
         self.position.sites[source_cell.index()] = None;
         self.position.sites[target_cell.index()] = Some(SitePosition {
             last_flight_turn: Some(self.position.turn_number),
@@ -1280,7 +1299,7 @@ impl Game {
         // Arrival fills the void the same way playing a site or creating rubble does.
         self.settle_covered_layers(target_cell, self.is_water_site(target_cell));
         outcomes.push("site-flown", || {
-            json!({
+            let mut payload = json!({
                 "carriedArtifactInstanceIds": carried_artifact_instance_ids,
                 "carriedAvatarInstanceIds": carried_avatar_instance_ids,
                 "carriedMinionInstanceIds": carried_minion_instance_ids,
@@ -1288,7 +1307,11 @@ impl Game {
                 "instanceId": source_site_instance_id,
                 "seat": seat,
                 "to": target_cell,
-            })
+            });
+            if !carried_aura_instance_ids.is_empty() {
+                payload["carriedAuraInstanceIds"] = json!(carried_aura_instance_ids);
+            }
+            payload
         });
         self.settle_overlay_layers(std::slice::from_ref(&target_cell));
         self.settle_region_occupancy(outcomes)?;
@@ -1413,7 +1436,12 @@ impl Game {
             .as_mut()
             .filter(|site| site.card.instance_id == *target_site_instance_id)
             .ok_or(GameError::IllegalAction)?;
-        if !site.warded {
+        // A Ward would modify the site.
+        let protected = matches!(
+            &self.rules.cards[usize::from(site.card.card_id.0)].facts,
+            CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
+        );
+        if !site.warded && !protected {
             site.warded = true;
             outcomes.push("site-warded", || {
                 json!({

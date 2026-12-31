@@ -29,8 +29,9 @@ function row(name: string, type: string, abilities: readonly JsonValue[], extra:
   const stats: Json = {
     minion: { attack: 1, cost: 2, defense: 3, elements: ['Fire'], rarity: 'Ordinary', subtypes: ['Mortal', 'Beast'], threshold: { fire: 1 } },
     magic: { cost: 2, elements: ['Fire'], threshold: { fire: 1 } },
-    site: { elements: ['Water'], rarity: 'Elite', subtypes: [], threshold: { water: 1 } },
+    site: { elements: ['Water'], rarity: 'Exceptional', subtypes: [], threshold: { water: 1 } },
     aura: { cost: 2, elements: ['Water'], threshold: { water: 1 } },
+    artifact: { cost: 2, elements: [], rarity: 'Elite', subtypes: [], threshold: {} },
     avatar: { attack: 1, defense: 1, elements: [], life: 20 },
   }[type]!;
   return { abilities, cardId: `invented-${name}`, keywords: [], name, notes: [], stats, type, ...extra };
@@ -272,6 +273,24 @@ const good: readonly (readonly [Row, Json])[] = [
       effects: [{ op: 'step', layer: 'same', recipients: 'target', within: 'body-of-water' }], selection: { kind: 'unit', relation: 'source-body-of-water' },
     },
   }],
+  [row('pack mother', 'minion', [
+    { kind: 'static', effects: [{ op: 'modPower', n: 2, recipients: [{ term: 'sub', type: 'beast' }, { term: 'other' }] }] },
+    { kind: 'static', effects: [{ op: 'gainControl', recipients: [{ term: 'sub', type: 'beast' }] }] },
+  ]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, staticProgram: { effects: [
+      { op: 'mod-power', amount: 2, recipients: { area: { realm: {} }, excludeSource: true, kind: 'minion', subtype: 'Beast' } },
+      { op: 'gain-control', recipients: { area: { realm: {} }, kind: 'minion', subtype: 'Beast' } },
+    ] },
+  }],
+  [row('drill troll', 'minion', [{
+    kind: 'static', effects: [{ op: 'modPower', n: 1, recipients: [{ term: 'unit' }, { term: 'nearby' }, { term: 'sub', type: 'troll' }, { term: 'ally' }, { term: 'other' }] }],
+  }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, staticProgram: { effects: [
+      { op: 'mod-power', amount: 1, recipients: { area: 'source', controller: 'allied', excludeSource: true, kind: 'minion', relation: 'nearby', subtype: 'Troll' } },
+    ] },
+  }],
   [row('study', 'magic', [{ kind: 'spell', effects: [{ op: 'draw', n: 3 }] }]), {
     cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: { effects: [{ op: 'draw-card', count: 3 }] },
   }],
@@ -315,6 +334,86 @@ const good: readonly (readonly [Row, Json])[] = [
   }]), { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 }],
 ];
 
+const fire = { air: 0, earth: 0, fire: 1, water: 0 };
+const spell = (name: string, body: Json, facts: Json): readonly [Row, Json] => [
+  row(name, 'magic', [{ kind: 'spell', ...body }]), { cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: fire, ...facts },
+];
+const minion = (name: string, ability: Json, facts: Json): readonly [Row, Json] => [
+  row(name, 'minion', [ability]),
+  { attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'], thresholds: fire, ...facts },
+];
+const caster = [{ term: 'caster' }];
+const atTarget = { term: 'at', of: [{ term: 'target' }] };
+const disabledUntil = (event: string): Json => ({
+  ...when('genesis'), effects: [{ op: 'disable', duration: { until: 'untilEvent', ability: { ...when(event, [{ term: 'self' }]), effects: [] } } }],
+});
+const doomed = (rarity: string): Json[] => [
+  { kind: 'static', effects: [{ op: 'restrictPlacement', to: [{ term: 'site' }, { anyOf: [{ term: 'rarity', r: 'ordinary' }, { term: 'rarity', r: rarity }] }] }] },
+  { ...when('startTurn', you), effects: [
+    { op: 'destroy', recipients: [{ term: 'minion' }, { term: 'atop', of: [{ term: 'site' }, { term: 'here' }] }] },
+    { op: 'destroy', recipients: [{ term: 'site' }, { term: 'here' }] }, { op: 'destroy' },
+  ] },
+];
+const r1 = [{ term: 'ref', label: 'r1' }];
+const rolls = (n: number): Json[] => [
+  { kind: 'static', effects: [{ op: 'select', as: 'r1' }] },
+  { kind: 'static', effects: [{ op: 'grantAbility', recipients: [{ term: 'unit' }, { term: 'here' }], ability: {
+    kind: 'activated', cost: [{ cost: 'tap' }], effects: [
+      { op: 'push', n: 99, dir: 'cardinal', recipients: r1 },
+      { op: 'damage', n, by: r1, recipients: [{ term: 'unit' }, { term: 'other' }, { term: 'path', of: r1 }] },
+    ],
+  } }] },
+];
+
+/** Older engine facts: one ability, or one whole card, each. */
+const older: readonly (readonly [Row, Json])[] = [
+  spell('close hit', { target: [[{ term: 'unit' }, { term: 'nearby', of: caster }]], effects: [damage(6, [{ term: 'target' }])] },
+    { effectProgram: { effects: [{ op: 'damage', amount: 6, recipients: 'target' }], selection: { kind: 'unit', relation: 'nearby' } } }),
+  spell('emptied pool', {
+    target: [[{ term: 'water' }, { term: 'site' }, { term: 'within', n: 2, of: caster }]], effects: [{ op: 'destroy', recipients: [{ term: 'minion' }, atTarget] }],
+  }, { destroyMinionsAtWaterSiteWithinTwoSteps: true }),
+  spell('dug in', { target: [[things]], effects: [{ op: 'burrow', recipients: [{ term: 'target' }] }] }, { burrowTargetMinionOrArtifact: true }),
+  spell('cleared away', {
+    target: [[{ term: 'location' }, { term: 'within', n: 2, of: caster }]],
+    effects: [{ op: 'destroy', recipients: [atTarget, { anyOf: [{ term: 'aura' }, { term: 'artifact' }] }] }],
+  }, { destroyArtifactsAndAurasAtLocationWithinTwoSteps: true }),
+  spell('stray spark', {
+    target: [[{ term: 'location' }]], effects: [damage(7, [{ term: 'unit' }, { term: 'random' }, atTarget, { term: 'n', n: 1 }])],
+  }, { damageRandomUnitAtLocation: 7 }),
+  spell('new ground', { effects: [{ op: 'draw', deck: 'atlas' }, { control: 'may', effects: [{
+    op: 'playSite', recipients: [{ term: 'site' }, { term: 'land' }, { term: 'mine' }, { term: 'n', n: 1 }, { term: 'zone', z: 'hand' }],
+  }] }] }, { drawSiteThenMayPlayLandSite: true }),
+  spell('sharp haste', { effects: [
+    { op: 'grantKw', kw: 'charge', recipients: [{ term: 'ally' }, { term: 'minion' }, { term: 'n', n: 1 }], duration: { until: 'thisTurn' } },
+    { op: 'draw', deck: 'atlas' },
+  ] }, { effectProgram: { effects: [
+    { op: 'choose-unit', relation: 'anywhere', alliedOnly: true, kind: 'minion' },
+    { op: 'grant', recipients: 'chosen', modifier: 'charge', duration: 'this-turn', amount: 1 }, { op: 'draw', count: 1, zone: 'atlas' },
+  ] } }),
+  minion('sleeper', disabledUntil('damaged'), { genesisDisableSelfUntilDamaged: true }),
+  minion('free shot', { kind: 'activated', limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: you }, effects: [shot(2)] },
+    { activatedProgram: { limit: 'once-per-turn', program: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 2 }] } } }),
+  [row('two schools', 'minion', [], { keywords: [{ keyword: 'spellcaster', e: 'air/fire' }] }), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, spellcaster: true,
+    spellcasterElements: ['fire', 'air'], subtypes: ['Beast', 'Mortal'], thresholds: fire,
+  }],
+  [row('gatehouse', 'site', [{
+    kind: 'static', condition: { cond: 'exists', of: [{ term: 'minion' }, { term: 'atop' }] },
+    effects: [{ op: 'cant', act: 'enter', at: [{ term: 'here' }], recipients: [{ term: 'minion' }, { term: 'grounded' }] }],
+  }, { kind: 'activated', cost: [{ cost: 'sacrifice' }], effects: [{ op: 'destroy', recipients: [{ term: 'site' }, { term: 'nearby' }, { term: 'n', n: 1 }] }] }],
+  { stats: { elements: ['Water'], rarity: 'Elite', subtypes: [], threshold: { water: 1 } } }), {
+    blocksGroundMinionEntryWhileMinionAtop: true, cardType: 'site', elements: ['water'], sacrificeToDestroyNearbySite: true, subtypes: [], uniqueOrLegendary: true,
+  }],
+  [row('doom', 'aura', doomed('exceptional')), {
+    atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf: true, cardType: 'aura', elements: ['water'], manaCost: 2,
+    thresholds: { air: 0, earth: 0, fire: 0, water: 1 },
+  }],
+  [row('log', 'artifact', rolls(4)), {
+    cardType: 'artifact', elements: [], manaCost: 2, rarity: 'elite', subtypes: [], thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
+    tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath: 4,
+  }],
+];
+
 /** The engine has this as one fact with a fixed number, so there is nothing to vary. */
 const wanders = (n: number): Json[] => [
   { kind: 'static', effects: [{ op: 'restrictCast', to: [{ term: 'site' }, { term: 'n', n: 1 }, { term: 'nearby', of: [{ term: 'caster' }] }] }] },
@@ -354,6 +453,16 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     { op: 'setTerrain', t: 'flooded', duration: { until: 'thisTurn' }, recipients: [{ term: 'site' }, { term: 'n', n: 1 }] }] }]), /which site/u],
   ['a site with no list of subtypes', row('x', 'site', [], { stats: { elements: ['Water'], threshold: { water: 1 } } }), /not listed/u],
   ['a site ability with no limit', row('x', 'site', [{ kind: 'activated', effects: [{ op: 'draw' }] }]), /how a site/u],
+  ['an artifact that rolls for another amount', row('x', 'artifact', rolls(3)), /"select"|"grantAbility"|static/u],
+  ['a doom on other sites', row('x', 'aura', doomed('elite')), /how an aura/u],
+  ['a sleep that ends some other way', row('x', 'minion', [disabledUntil('healed')]), /"disable"/u],
+  ['a spell that reaches three steps', row('x', 'magic', [{
+    kind: 'spell', target: [[{ term: 'site' }, { term: 'water' }, { term: 'within', n: 3, of: caster }]],
+    effects: [{ op: 'destroy', recipients: [{ term: 'minion' }, atTarget] }] }]), /"destroy"/u],
+  ['a spell measured from a card that is nowhere', row('x', 'minion', [{
+    ...when('genesis'), target: [[{ term: 'unit' }, { term: 'nearby', of: caster }]], effects: [damage(1, [{ term: 'target' }])] }]), /selector nearby/u],
+  ['a caster of one element twice', row('x', 'minion', [], { keywords: [{ keyword: 'spellcaster', e: 'fire/fire' }] }), /keyword spellcaster/u],
+  ['an artifact with no rarity', row('x', 'artifact', rolls(4), { stats: { cost: 1, elements: [], subtypes: [], threshold: {} } }), /rarity/u],
   ['a wandering aura with another number', row('x', 'aura', wanders(2)), /how an aura/u],
   ['the second hit prevented', row('x', 'minion', [firstHit(2)]), /replacement/u],
   ['damage prevented from a kind that minions have', row('x', 'minion', [
@@ -374,6 +483,10 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
       recipients: [{ term: 'unit' }, { term: 'region', r: 'surface' }, { term: 'adjacent', of: [{ term: 'target' }] }, { term: 'n', n: 2 }] }] }]), /drag: whom/u],
   ['damage to everyone in its body of water', row('x', 'minion', [{
     ...when('genesis'), effects: [damage(1, [{ term: 'unit' }, { term: 'at', of: [{ term: 'site' }, { term: 'connected', via: water }] }])] }]), /no place/u],
+  ['control of all minions with little power', row('x', 'minion', [{
+    kind: 'static', effects: [{ op: 'gainControl', recipients: [{ term: 'minion' }, { term: 'power', op: 'le', n: 2 }] }] }]), /of which subtype/u],
+  ['power for a kind of artifact', row('x', 'minion', [{
+    kind: 'static', effects: [{ op: 'modPower', n: 1, recipients: [{ term: 'sub', type: 'weapon' }] }] }]), /every weapon/u],
   ['healing by a number', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'heal', n: 2, recipients: [{ term: 'self' }] }] }]), /how much/u],
   ['a follow-up to something other than surfacing', row('x', 'magic', [
     { kind: 'spell', effects: [{ op: 'draw' }, { control: 'ifdo', effects: [{ op: 'draw' }] }] }]), /after anything but/u],
@@ -384,7 +497,6 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a minion with no list of subtypes', row('x', 'minion', [], { stats: { attack: 1, cost: 1, defense: 1, elements: ['Fire'] } }), /subtypes are not listed/u],
   ['a card with no list of elements', row('x', 'magic', [], { stats: { cost: 1 } }), /elements are not listed/u],
   ['an avatar with a subtype', row('x', 'avatar', [], { stats: { attack: 1, defense: 1, elements: ['None'], life: 20, subtypes: ['Dragon'] } }), /avatar with a subtype/u],
-  ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
 
 /** Every copy of a value with one unknown field added to one of its objects. */
@@ -403,7 +515,7 @@ void describe('converting checked translations to engine data', () => {
   before(async () => { client = await RustSessionClient.start(); });
   after(async () => { await client.close(); });
 
-  for (const [card, facts] of good) {
+  for (const [card, facts] of [...good, ...older]) {
     void it(`converts ${card.name}, and the engine takes it`, async () => {
       assert.deepEqual(convertCard(card), { card: card.name, facts, status: 'converted' });
       assert.deepEqual(await convertCards(client, [card], {}), { cards: [{ cardId: card.cardId, facts, name: card.name }], refused: [] });

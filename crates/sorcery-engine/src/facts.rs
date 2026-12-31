@@ -378,7 +378,6 @@ pub enum MagicEffect {
     KillTargetWoundedMinion,
     LeapAttackAlly,
     LureEnemyMinionOneStepCloser,
-    PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell,
     MillSites(u8),
     MillSpells(u8),
     ReturnMinionFromOwnCemetery,
@@ -1188,7 +1187,6 @@ const MAGIC_FIELDS: &[&str] = &[
     "millSites",
     "millSpells",
     "payLifeAsAdditionalCost",
-    "pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell",
     "returnMinionFromOwnCemetery",
     "returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell",
     "returnTargetArtifactFromOwnCemetery",
@@ -2276,12 +2274,6 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
             true_only(object, "leapAttackAlly", path)?.then_some(MagicEffect::LeapAttackAlly),
             true_only(object, "lureEnemyMinionOneStepCloser", path)?
                 .then_some(MagicEffect::LureEnemyMinionOneStepCloser),
-            true_only(
-                object,
-                "pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell",
-                path,
-            )?
-            .then_some(MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell),
             optional_bounded_integer(object, "millSites", 1, MAX_DECK_CARDS, path)?
                 .map(|count| MagicEffect::MillSites(compact_u8(count))),
             optional_bounded_integer(object, "millSpells", 1, MAX_DECK_CARDS, path)?
@@ -2814,6 +2806,16 @@ fn parse_activated_program(
     if ability.program.heals_source_by_damage() && card_type != Some("minion") {
         return Err(error(
             "healing the source by its damage requires a minion source".to_owned(),
+        ));
+    }
+    if card_type != Some("minion")
+        && matches!(
+            ability.program.selection,
+            Some(crate::ability::SelectionSpec::Unit { power: Some(_), .. })
+        )
+    {
+        return Err(error(
+            "a target with less power than the source requires a minion source".to_owned(),
         ));
     }
     // The rules do not say what happens to such a flood once its source has left the realm.

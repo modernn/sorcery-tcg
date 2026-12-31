@@ -450,3 +450,88 @@ fn a_strike_for_nothing_is_still_the_controllers_to_make() {
     assert!(has(&receipt, "stealth-lost"));
     assert_eq!(unit(&session, &foes[0])["damage"], 0);
 }
+
+#[test]
+fn two_arrivals_with_the_same_first_square_stop_instead_of_hiding_one() {
+    let cards = json!({"harpy":harpy(&json!({"attack":6,"defense":6})),
+        "whale":minion(&json!({"occupiesSquareArea":2,"connectsTopBottom":true}))});
+    let sites: (&[&str], &[&str]) = (&["C4", "C3", "B4", "B3"], &["C1", "C2", "B1", "B2"]);
+    let (mut session, foes) = board(&cards, &["harpy"; 3], sites, &[("whale", "B1")]);
+    act(&mut session, |d| {
+        d["kind"] == "summon-minion" && d["cardId"] == "harpy" && d["cell"] == "B1"
+    });
+    assert_eq!(unit(&session, &foes[0])["location"], "B1");
+    let action = session.legal_actions().unwrap().remove(0);
+    assert_eq!(action.descriptor["target"]["instanceId"], foes[0]);
+    let error = session
+        .step(ActionRequest {
+            action_id: action.action_id.to_string(),
+            seat: action.seat,
+            state_version: action.state_version,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("same first square"), "{error}");
+}
+
+#[test]
+fn nothing_is_asked_about_a_teleport_or_damage_that_cannot_happen() {
+    let guarded = |step: Value| {
+        let mut card = harpy(&json!({}));
+        card["genesisProgram"]["effects"] = json!([{"op":"may","then":1}, step,
+            {"op":"heal","who":"controller","amount":1}]);
+        card
+    };
+    let teleport = json!({"op":"teleport","recipients":"target","destination":"source"});
+    let hit = json!({"op":"damage","amount":1,"recipients":"target"});
+    // A Ward protects the target; one that already stands there is not moved but can be hurt.
+    for (step, foe, cell, asked) in [
+        (&teleport, "saint", "C2", false),
+        (&teleport, "plain", "C3", false),
+        (&teleport, "plain", "C2", true),
+        (&hit, "saint", "C2", false),
+        (&hit, "plain", "C3", true),
+    ] {
+        let cards = json!({"harpy":guarded(step.clone()),
+            "saint":minion(&json!({"ward":true,"defense":4}))});
+        let (mut session, foes) = board(&cards, &["harpy"; 3], SHORT, &[(foe, cell)]);
+        arrive(&mut session);
+        pick(&mut session, &foes[0]);
+        assert_eq!(
+            state(&session)["phase"] == "ability-choice",
+            asked,
+            "{step} {foe} {cell}"
+        );
+        if asked {
+            answer(&mut session, false);
+        }
+        assert_eq!(state(&session)["phase"], "main");
+    }
+}
+
+#[test]
+fn an_avatar_cannot_ask_for_a_target_weaker_than_itself() {
+    let program = json!({"selection":{"kind":"unit","unitKind":"minion","relation":"nearby",
+            "power":"less-than-source"},
+        "effects":[{"op":"damage","amount":1,"recipients":"target"}]});
+    let ability = json!({"activatedProgram":{"cost":[{"cost":"tap"}],"program":program}});
+    let avatar = with(
+        json!({"cardType":"avatar","attack":5,"defense":5,"life":20,"drawSpell":false}),
+        &ability,
+    );
+    let load = |card: &str, extra: &Value| {
+        let mut value: Value = serde_json::from_str(&manifest(
+            &json!({"plain":minion(&json!({}))}),
+            &["plain"; 3],
+            &["plain"; 3],
+        ))
+        .unwrap();
+        value["cards"][card] = extra.clone();
+        value.as_object_mut().unwrap().remove("manifestId");
+        value["manifestId"] = json!(identity_hash(&value).unwrap());
+        Session::new(&canonical_json(&value).unwrap())
+    };
+    assert!(load("plain", &minion(&ability)).is_ok());
+    let error = load("avatar", &avatar).expect_err("admitted").to_string();
+    assert!(error.contains("requires a minion source"), "{error}");
+}

@@ -472,6 +472,7 @@ impl Game {
         if self.position.terminal.is_some() {
             self.position.turn_programs = None;
             self.position.pending_end_turn_aura = None;
+            self.position.unresolved_casters.clear();
         }
         if self.position.terminal.is_some() && self.position.pending_deathrites.is_some() {
             let continuing_cast = self.action_owes_ability_choice()

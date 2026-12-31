@@ -56,8 +56,19 @@ function richSites(scenario: Pick<Scenario, 'affinity' | 'mana' | 'realm'>, card
   return Math.max(0, Math.min(scenario.mana - named, Math.max(0, ...Object.values(blankAffinity(scenario, cards)))));
 }
 
+/** The draws that a check names, which its decks must still have cards for once the board stands. */
+function plannedDraws(when: Scenario['when']): Record<Seat, Record<'zone:atlas' | 'zone:spellbook', number>> {
+  const draws = { north: { 'zone:atlas': 0, 'zone:spellbook': 0 }, south: { 'zone:atlas': 0, 'zone:spellbook': 0 } };
+  let turn: Seat = 'north';
+  for (const { act, picks } of when) {
+    if (act === 'end-turn') turn = turn === 'north' ? 'south' : 'north';
+    if (act === 'draw') for (const pick of picks) if (pick === 'zone:atlas' || pick === 'zone:spellbook') draws[turn][pick] += 1;
+  }
+  return draws;
+}
+
 export function scenarioManifest(
-  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject'>,
+  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject' | 'when'>,
   subject: Json | undefined,
   tokens: Readonly<Record<string, Json>>,
   seed = 1,
@@ -79,6 +90,9 @@ export function scenarioManifest(
   // Small decks: everything named is drawn within a few turns, whatever the shuffle.
   const lands = scenario.mana + scenario.rubble.length + 8;
   const isSite = (name: string): boolean => record(cards[name]).cardType === 'site';
+  const draws = plannedDraws(scenario.when);
+  const planned = Object.values(draws).map((one) => one['zone:atlas'] + one['zone:spellbook']);
+  const size = 26 + Math.max(...planned);
   const deck = (seat: Seat): JsonValue => {
     const avatar = scenario.avatars[seat] ?? `${seat}-avatar`;
     if (cards[avatar] === undefined) cards[avatar] = PLAIN_AVATAR;
@@ -93,14 +107,16 @@ export function scenarioManifest(
     const home = scenario.realm.some((entry) => entry.seat === seat && entry.at === (seat === 'north' ? 'C4' : 'C1') && isSite(entry.name));
     // That side then needs blank sites only where no named one goes, and a few to draw.
     const built = scenario.realm.filter((entry) => entry.seat === seat && isSite(entry.name)).length;
-    const blanks = home ? Math.max(0, (seat === 'north' ? scenario.mana + scenario.rubble.length : 3) - built) + 3 : lands + (mine.some(isSite) ? 0 : 8);
+    const dearest = Math.max(3, ...spells.map((name) => Number(record(cards[name]).manaCost ?? 0)));
+    const wanted = seat === 'north' ? scenario.mana + scenario.rubble.length : dearest;
+    const blanks = home ? Math.max(0, wanted - built) + 6 + draws[seat]['zone:atlas'] : lands + (mine.some(isSite) ? 0 : 8);
     for (let index = 0; index < blanks; index += 1) {
       const name = `${seat}-land-${index}`;
       atlas.push(name);
       cards[name] = { cardType: 'site', elements: [], subtypes: [] };
     }
     // A side with a small atlas would run out of cards before the other one is ready.
-    while (spells.length < 8 || spells.length + atlas.length < 24) spells.push('padding');
+    while (spells.length < 8 || spells.length + atlas.length < size) spells.push('padding');
     return { atlas: atlas.sort(), avatar, spellbook: spells.sort() };
   };
   // Give the first lands exactly the affinity asked for.
@@ -379,11 +395,20 @@ export class Table {
     this.learn(await this.state());
   }
 
-  /** After a move the engine asks about an attack even when there is nothing to attack. Declining is then the only action. */
-  async settle(): Promise<void> {
+  /**
+   * After a move the engine asks about an attack even when there is nothing to attack. Declining is then the only action.
+   * An ability that finds nobody is also announced, as one action that names nobody. Neither is a choice.
+   */
+  async settle(next?: Move): Promise<void> {
     for (let step = 0; step < MAX_CHOICE_DEPTH; step += 1) {
       const actions = await this.actions();
-      if (actions.length !== 1 || !/^decline-/u.test(String(actions[0]!.descriptor.kind))) return;
+      if (actions.length !== 1) return;
+      const kind = String(actions[0]!.descriptor.kind);
+      if (!/^decline-/u.test(kind)) {
+        if (!/^resolve-.*-trigger$/u.test(kind) || this.picks(actions[0]!).size > 0) return;
+        // The check may answer it in words of its own.
+        if (next && await this.route(next) !== null) return;
+      }
       await this.takeWatched(actions[0]!);
     }
   }
@@ -556,18 +581,13 @@ export class Table {
       const ready = waiting.size === 0 && placed && (rested || last !== undefined);
       if (seat === 'north' && ready && (!busy || last !== undefined)) {
         // Someone who can't draw loses, which would end the check for a reason of its own.
-        const left: Record<string, number> = {};
-        for (const one of ['north', 'south']) {
+        const draws = plannedDraws(when);
+        const left = (['north', 'south'] as const).flatMap((one) => {
           const { atlas, spellbook } = record(record(state.players)[one]);
-          Object.assign(left, { [`${one}/zone:atlas`]: list(atlas).length, [`${one}/zone:spellbook`]: list(spellbook).length });
-        }
-        let turn: Seat = 'north';
-        for (const { act, picks } of when) {
-          if (act === 'end-turn') turn = turn === 'north' ? 'south' : 'north';
-          if (act === 'draw') for (const pick of picks) { const deck = `${turn}/${pick}`; if (left[deck] !== undefined) left[deck] -= 1; }
-        }
+          return [list(atlas).length - draws[one]['zone:atlas'], list(spellbook).length - draws[one]['zone:spellbook']];
+        });
         // Cards draw too, often without a pick, so some are left on top of the draws the check names.
-        if (Object.values(left).some((count) => count < SPARE_CARDS)) throw new SetupError('too few cards were left to draw');
+        if (left.some((count) => count < SPARE_CARDS)) throw new SetupError('too few cards were left to draw');
         return;
       }
       if (seat === 'north') busy = false;

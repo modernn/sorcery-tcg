@@ -14,7 +14,7 @@ export type CheckResult = Readonly<{
 
 type Json = Readonly<Record<string, JsonValue>>;
 /** Full attempts at a board, and quick looks at an opening hand. */
-const MAX_ATTEMPTS = 30;
+const MAX_ATTEMPTS = 60;
 const MAX_SHUFFLES = 400;
 const UNSUPPORTED = /not yet supported|unsupported/u;
 
@@ -65,7 +65,7 @@ export async function runScenario(
   const table = new Table(client, scenario);
   let settingUp = true;
   try {
-    const cost = subject !== undefined && scenario.realm.some(({ name }) => name === scenario.subject) ? Number(subject.manaCost ?? 0) : 0;
+    const cost = subject !== undefined && scenario.realm.some(({ name, seat }) => name === scenario.subject && seat === 'north') ? Number(subject.manaCost ?? 0) : 0;
     if (cost > scenario.mana) return finish('not-checked', [`the board has ${scenario.mana} mana, but the card costs ${cost}`]);
     const named = scenario.realm.filter(({ name, seat }) => seat === 'north'
       && (name === scenario.subject ? subject?.cardType : scenario.cards[name]?.cardType) === 'site');
@@ -103,7 +103,7 @@ export async function runScenario(
       if (await table.route(move) !== null) problems.push(`should be refused but is offered: ${JSON.stringify(move)}`);
     }
     if (scenario.when.length > 0) {
-      for (const { refuses, ...move } of scenario.when) {
+      for (const [index, { refuses, ...move }] of scenario.when.entries()) {
         for (const other of refuses ?? []) {
           if (await table.route(other) !== null) problems.push(`should be refused before ${JSON.stringify(move)} but is offered: ${JSON.stringify(other)}`);
         }
@@ -111,7 +111,7 @@ export async function runScenario(
           return finish('fail', [...problems, `the play is not available: ${JSON.stringify(move)}`]);
         }
         await table.perform(move);
-        await table.settle();
+        await table.settle(scenario.when[index + 1]);
       }
       const pending = await table.pendingChoice();
       if (pending !== null) problems.push(`the engine asks for a choice nothing predicts: ${pending}`);

@@ -957,7 +957,6 @@ export type GameCardDefinition =
     killTargetWoundedMinion?: true;
     leapAttackAlly?: true;
     lureEnemyMinionOneStepCloser?: true;
-    pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell?: true;
     manaCost: number;
     millSites?: number;
     millSpells?: number;
@@ -2066,7 +2065,7 @@ const SUPPORTED_CARD_FIELDS = {
     grantAirborneToAllyThisTurnThenDrawSpell grantChargeToAllyThisTurn grantDoubleDamageToAllyNextStrikeThisTurn grantFirstStrikeToAllyThisTurn grantLethalToAllyThisTurn
     grantLethalToAllyThisTurnThenDrawSpell grantMovementOneToAllyThisTurnThenDrawSpell grantRangedToAllyThisTurn
     grantPowerToAllyThisTurn grantPowerTwoToAllyThisTurnThenDrawSpell grantStealthToAlliedMinionsThenDrawSpell grantStealthToAlliedMinionOccupyingEnemySiteThenDrawSpell grantStealthToTargetMinion grantWardToTargetMinion wardEachAlliedMinionAtTargetWaterSite wardNearbyMinionOrSite healController healTargetMinion banishDemonAndUndeadMinionsAtLocationWithinTwoSteps killMortalMinionsAtLocationWithinTwoSteps killTargetMinion killTargetWoundedMinion leapAttackAlly drawSites drawSiteThenMayPlayLandSite drawSiteThenMayPlayWaterSite drawSpells
-    lureEnemyMinionOneStepCloser manaCost millSites millSpells payLifeAsAdditionalCost pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell returnMinionFromOwnCemetery returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
+    lureEnemyMinionOneStepCloser manaCost millSites millSpells payLifeAsAdditionalCost returnMinionFromOwnCemetery returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
     returnTargetArtifactFromOwnCemetery returnTargetAuraFromOwnCemetery returnTargetMagicFromOwnCemetery
     returnTargetArtifactToOwnerHand
     returnTargetAuraToOwnerHand
@@ -2349,6 +2348,9 @@ function validateEffectProgram(
   validateCasterExclusion(candidate.selection, `${path}.selection`, false, []);
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
+  }
+  if (candidate.optionalSelection === true && candidate.selection == null) {
+    throw new RangeError(`${path}.optionalSelection requires a selection`);
   }
   if (candidate.optionalSelection === true && entry === 'magic') {
     throw new RangeError(`${path}.optionalSelection is unsupported for Magic programs`);
@@ -3533,6 +3535,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.activatedProgram !== undefined) {
       validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
       rejectSourceDamageHeal(card.activatedProgram, `${path}.activatedProgram`);
+      const { selection } = card.activatedProgram.program;
+      if (selection?.kind === 'unit' && selection.power !== undefined) {
+        throw new RangeError(`${path}.activatedProgram selection power requires a minion source`);
+      }
     }
     if (card.replaceAdjacentRubbleWithTopAtlasSite !== undefined
       && card.replaceAdjacentRubbleWithTopAtlasSite !== true) {
@@ -4166,10 +4172,6 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       && card.lureEnemyMinionOneStepCloser !== true) {
       throw new RangeError(`${path}.lureEnemyMinionOneStepCloser must be true when defined`);
     }
-    if (card.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell !== undefined
-      && card.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell !== true) {
-      throw new RangeError(`${path}.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell must be true when defined`);
-    }
     if (card.grantStealthToTargetMinion !== undefined
       && card.grantStealthToTargetMinion !== true) {
       throw new RangeError(`${path}.grantStealthToTargetMinion must be true when defined`);
@@ -4328,7 +4330,6 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.killTargetWoundedMinion === true)
       + Number(card.leapAttackAlly === true)
       + Number(card.lureEnemyMinionOneStepCloser === true)
-      + Number(card.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell === true)
       + Number(card.millSites !== undefined)
       + Number(card.millSpells !== undefined)
       + Number(card.targetPlayerDrawsSites !== undefined)
@@ -5615,8 +5616,6 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                           ? { wardNearbyMinionOrSite: true as const }
                         : card.silenceAndTapNearbyMinionThenMayDrawSpell === true
                           ? { silenceAndTapNearbyMinionThenMayDrawSpell: true as const }
-                        : card.pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell === true
-                          ? { pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell: true as const }
                         : card.tapTargetMinion === true
                           ? { tapTargetMinion: true as const }
                         : card.untapTargetMinion === true

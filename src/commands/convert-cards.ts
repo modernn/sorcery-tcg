@@ -58,7 +58,7 @@ export function readNotes(value: JsonValue): (row: VerifiedCard) => NoteMeaning 
 export async function engineRefusal(client: RustSessionClient, facts: Json): Promise<string | undefined> {
   const avatar = facts.cardType === 'avatar';
   const manifest = scenarioManifest({
-    affinity: {}, avatars: avatar ? { north: 'card' } : {}, cards: {}, hand: avatar ? [] : ['card'], mana: 0, realm: [], rubble: [], subject: 'card',
+    affinity: {}, avatars: avatar ? { north: 'card' } : {}, cards: {}, hand: avatar ? [] : ['card'], mana: 0, realm: [], rubble: [], subject: 'card', when: [],
   }, facts, {});
   try {
     // The TypeScript side has its own field table, and the game commands read cards through it.
