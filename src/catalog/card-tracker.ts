@@ -6,12 +6,16 @@ import { parseJsonWithDuplicateKeyCheck, type JsonValue } from '../authority/can
 import { loadPrivateCardSnapshot } from '../authority/private-cards.ts';
 import { identityHash, sha256 } from '../authority/hash.ts';
 import type { NormalizedCard } from '../authority/schemas.ts';
+import {
+  BINDINGS_CATALOG as CATALOG,
+  MAX_TRACKER_INPUT as MAX_INPUT,
+  TRACKER_FEED as FEED,
+  checkBindingsCatalog,
+  type PresetLoader,
+} from './bindings-catalog.ts';
 
-const MAX_INPUT = 16 * 1024 * 1024;
 const DB_NAME = 'card-tracker.sqlite3';
-const FEED = 'binding-cycles/direct-maps-20260929/spreadsheet-feed.json';
 const CODEX = 'codex/official-codex.snapshot.json';
-const CATALOG = 'catalog/current-bindings.catalog.json';
 const REVIEWED = 'bindings/reviewed.json';
 
 export const CARD_TRACKER_SCHEMA = `
@@ -540,7 +544,10 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
   }
 }
 
-export async function syncPrivateCardTracker(repositoryRoot = process.cwd()): Promise<TrackerSyncResult> {
+export async function syncPrivateCardTracker(
+  repositoryRoot = process.cwd(),
+  presets?: PresetLoader,
+): Promise<TrackerSyncResult> {
   const root = resolve(repositoryRoot);
   const authorityRoot = join(root, '.local', 'authority');
   const rootReal = await realpath(root);
@@ -593,6 +600,9 @@ export async function syncPrivateCardTracker(repositoryRoot = process.cwd()): Pr
   if (array(catalog.cards!, 'Current catalog cards').length !== authority.cards.length
     || array(feed.cards!, 'Tracker feed cards').length !== authority.cards.length) {
     throw new Error('private tracker card snapshot is not the exact 1,100-card partition');
+  }
+  if ((await checkBindingsCatalog(root, presets)).catalogHash !== catalogHash) {
+    throw new Error('the binding catalog is out of date with the reviewed data; run pnpm cards:bindings-catalog');
   }
   const codexRows = entryRows(codex, codexSnapshotHash);
   if (codexRows.length !== 281) throw new Error('private Codex snapshot is not the pinned 281-entry partition');

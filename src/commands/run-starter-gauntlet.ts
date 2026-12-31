@@ -15,8 +15,8 @@ import {
   type GameManifest,
 } from '../engine/game.ts';
 import { createCardNameIndex } from '../ingestion/card-name-index.ts';
-import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
-import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
+import { loadBoundCardPool } from '../catalog/bindings-catalog.ts';
+import type { PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
 import {
   finishedWinner,
@@ -26,7 +26,6 @@ import {
   type CoverageTally,
   type DeckEvidence,
 } from '../simulator/card-coverage.ts';
-import { loadPrivateScenarioCatalog } from './run-private-game-check.ts';
 import {
   BETA_STARTER_IDS,
   STARTER_DECK_LISTS,
@@ -628,8 +627,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   }
   const authority = await loadPrivateCardSnapshot(
     resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), REPOSITORY_ROOT);
-  const pool = await loadReviewedCardBindings(authorityRoot, authority,
-    buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
+  const pool = await loadBoundCardPool(authorityRoot, authority);
   const report = await runStarterGauntlet({
     authority,
     decks: Object.fromEntries(ids.map((id) => [id, STARTER_DECK_LISTS[id as StarterDeckId]])),
