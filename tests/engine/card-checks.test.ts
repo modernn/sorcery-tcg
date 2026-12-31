@@ -254,6 +254,20 @@ describe('card checks against the engine', () => {
     assert.match(full.problems.join(), /room for 0/u);
   });
 
+  it('should leave cards to draw for a check over several turns', async () => {
+    const result = await runScenario(client, scene({
+      mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],
+      realm: [{ name: 'near', seat: 'north', at: 'A4' }, { name: 'far', seat: 'south', at: 'E3' }],
+      when: [
+        { act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] }, { act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] },
+        { act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] }, { act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] },
+      ],
+      then: { 'north.atlas': { by: -2 }, 'north.hand-sites': { by: 2 }, 'south.atlas': { by: -2 }, 'south.hand-sites': { by: 2 } },
+    }), minion());
+    // South's mana may differ between turns. All that matters here is that nobody ran out.
+    assert.deepEqual(result.problems.filter((problem) => !problem.startsWith('south.mana')), []);
+  });
+
   it('should call missing or refused engine data unsupported', async () => {
     assert.equal((await checkCard(start, spell, templates, undefined)).status, 'unsupported');
     assert.equal((await checkCard(start, spell, templates, { ...spark(2), inventedRule: true })).status, 'unsupported');

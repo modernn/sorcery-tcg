@@ -76,7 +76,9 @@ export function scenarioManifest(
     if (seat === 'north') {
       for (const at of scenario.rubble) { spells.push(`breaker-${at.toLowerCase()}`); cards[`breaker-${at.toLowerCase()}`] = BREAKER; }
     }
-    for (let index = 0; index < lands; index += 1) {
+    // A named home site has to be in the opening hand, so that atlas stays small.
+    const home = scenario.realm.some((entry) => entry.seat === seat && entry.at === (seat === 'north' ? 'C4' : 'C1') && isSite(entry.name));
+    for (let index = 0; index < lands + (home ? 0 : 8); index += 1) {
       const name = `${seat}-land-${index}`;
       atlas.push(name);
       cards[name] = { cardType: 'site', elements: [] };
@@ -441,7 +443,8 @@ export class Table {
         const needsSpell = names(player.spellbook).some((name) => wanted.has(name));
         const owned = Object.values(record(record(state.realm).sites)).filter((site) => record(site).controller === seat).length;
         const shortOfLand = names(record(player.hand).atlas).length === 0 && owned < (seat === 'north' ? mana + unbroken.length : 2);
-        const zone = shortOfLand ? 'atlas' : needsSpell ? 'spellbook' : 'atlas';
+        const spare = list(player.spellbook).length > list(player.atlas).length ? 'spellbook' : 'atlas';
+        const zone = shortOfLand ? 'atlas' : needsSpell ? 'spellbook' : spare;
         await this.take(actions.find(({ descriptor }) => descriptor.zone === zone) ?? first);
         continue;
       }
@@ -457,11 +460,30 @@ export class Table {
         .filter(([at, site]) => record(site).controller === seat && !rubble.has(at)).map(([at]) => at);
       const richPlaced = Object.values(record(record(state.realm).sites))
         .filter((site) => seat === 'north' && this.isAffinityLand(String(record(site).cardId))).length;
+      // Every card is untapped when a check starts, on both sides.
+      const rested = [...(['north', 'south'] as const).map((one) => record(record(state.players)[one]).avatar), ...Object.entries(record(state.realm))
+        .flatMap(([zone, cards]) => zone === 'sites' ? [] : list(cards))].every((card) => record(card).tapped !== true);
       const placed = mine.length === mana && richPlaced === Math.min(richTotal, mana) && hand.every((name) => held.includes(name)) && unbroken.length === 0;
-      const ready = waiting.size === 0 && placed;
-      if (seat === 'north' && ready && (!busy || last !== undefined)) return;
+      const ready = waiting.size === 0 && placed && (rested || last !== undefined);
+      if (seat === 'north' && ready && (!busy || last !== undefined)) {
+        // Someone who can't draw loses, which would end the check for a reason of its own.
+        const left: Record<string, number> = {};
+        for (const one of ['north', 'south']) {
+          const { atlas, spellbook } = record(record(state.players)[one]);
+          Object.assign(left, { [`${one}/zone:atlas`]: list(atlas).length, [`${one}/zone:spellbook`]: list(spellbook).length });
+        }
+        let turn: Seat = 'north';
+        for (const { act, picks } of when) {
+          if (act === 'end-turn') turn = turn === 'north' ? 'south' : 'north';
+          if (act !== 'draw') continue;
+          const deck = `${turn}/${picks[0] ?? ''}`;
+          if (left[deck] === 0) throw new SetupError('too few cards were left to draw');
+          if (left[deck] !== undefined) left[deck] -= 1;
+        }
+        return;
+      }
       if (seat === 'north') busy = false;
-      const early = last === undefined || (placed && waiting.size === 1) ? waiting : new Map([...waiting].filter(([name]) => name !== last));
+      const early = last === undefined || (placed && rested && waiting.size === 1) ? waiting : new Map([...waiting].filter(([name]) => name !== last));
       const next = this.breaking(actions, unbroken, new Set([...waiting.values()].map(({ at }) => at))) ?? this.setupAction(actions, seat, early, mine, richPlaced, unbroken);
       if (next) {
         const name = String(next.descriptor.cardId);
