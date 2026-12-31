@@ -477,7 +477,6 @@ export class RustSessionClient {
   private fatal: Error | undefined;
   private readonly pending = new Map<number, PendingRpc>();
   private readonly reader: Interface;
-  private killed = false;
   private nextId = 1;
   private stdoutBytes = 0;
 
@@ -493,7 +492,7 @@ export class RustSessionClient {
       }
     });
     child.once('exit', (code, signal) => {
-      const expected = this.closed && (code === 0 || this.killed);
+      const expected = this.closed && code === 0;
       this.closed = true;
       if (!expected) this.failAll(new Error(`Rust session-json exited with code ${code ?? signal ?? 'null'}`));
     });
@@ -534,7 +533,9 @@ export class RustSessionClient {
     // Output is read to its end, so a failure behind the last reply is still noticed.
     await new Promise<void>((resolve) => {
       const force = setTimeout(() => {
-        this.killed = true;
+        // Whatever it had left to say is lost, so its earlier replies can't be fully trusted either.
+        this.failAll(new Error(`Rust session-json had to be stopped: it did not close within ${CLOSE_TIMEOUT_MS / 1000} seconds`));
+        if (this.child.exitCode !== null || this.child.signalCode !== null) return resolve();
         this.child.once('exit', () => resolve());
         this.child.kill('SIGKILL');
       }, CLOSE_TIMEOUT_MS);
@@ -545,6 +546,8 @@ export class RustSessionClient {
       this.child.stdin.end();
     });
     this.reader.close();
+    // The caller closed the session itself, so an unanswered request fails without marking the session as failed.
+    this.rejectPending(new Error('Rust session-json closed before it answered'));
   }
 
   async newSession(manifestJson: string): Promise<Readonly<{
@@ -815,6 +818,10 @@ export class RustSessionClient {
 
   private failAll(error: Error): void {
     this.fatal ??= error;
+    this.rejectPending(error);
+  }
+
+  private rejectPending(error: Error): void {
     for (const waiter of this.pending.values()) waiter.reject(error);
     this.pending.clear();
   }

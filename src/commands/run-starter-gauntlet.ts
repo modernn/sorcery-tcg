@@ -517,7 +517,10 @@ export async function runProcess(
   }).finally(() => clearTimeout(deadline));
   if (expired) throw new Error(`${command} did not finish within ${milliseconds / 60_000} minutes`);
   if (bytes > maxOutputBytes) throw new Error(`${command} wrote more than ${maxOutputBytes} bytes`);
-  if (signal !== null) throw new Error(`${command} was ended by ${signal}`);
+  if (signal !== null) {
+    const said = Buffer.concat(stderr).toString('utf8').trim();
+    throw new Error(`${command} was ended by ${signal}${said ? `: ${said}` : ''}`);
+  }
   return { code, stderr: Buffer.concat(stderr).toString('utf8'), stdout: Buffer.concat(stdout).toString('utf8') };
 }
 

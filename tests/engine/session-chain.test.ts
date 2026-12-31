@@ -115,3 +115,29 @@ createInterface({input:process.stdin}).on('line',line=>{
     }
   } finally { await rm(directory, { force: true, recursive: true }); }
 });
+
+test('a session that has to be stopped counts as failed, and closing answers every open request', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sorcery-forced-close-'));
+  const executablePath = join(directory, 'session-json');
+  try {
+    for (const [atEnd, expected] of [["process.stdout.write('{broken')", /had to be stopped/], ['process.exit(0)', undefined]] as const) {
+      await writeFile(executablePath, `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+setInterval(()=>{},1000);
+createInterface({input:process.stdin}).on('line',line=>{
+ const {id}=JSON.parse(line);
+ if(id===1)process.stdout.write(JSON.stringify({id,schemaVersion:1,result:{verified:true}})+'\\n');
+}).on('close',()=>{${atEnd}});
+`);
+      await chmod(executablePath, 0o755);
+      const expectedSha256 = createHash('sha256').update(await readFile(executablePath)).digest('hex');
+      const client = await RustSessionClient.start({ executablePath, expectedSha256 });
+      assert.equal(await client.verifyReplay(), true);
+      const open = assert.rejects(client.verifyReplay(), expected ?? /closed before it answered/);
+      await client.close();
+      await open;
+      if (expected) assert.match(client.failure?.message ?? '', expected);
+      else assert.equal(client.failure, undefined);
+    }
+  } finally { await rm(directory, { force: true, recursive: true }); }
+});
