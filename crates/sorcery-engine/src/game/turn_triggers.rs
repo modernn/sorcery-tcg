@@ -780,7 +780,7 @@ impl Game {
             .units
             .iter()
             .find(|unit| unit.card.instance_id == *source_instance_id)?;
-        if unit.controller != seat || self.minion_is_disabled(unit) {
+        if unit.controller != seat || self.minion_abilities_lost(unit) {
             return None;
         }
         let CardFacts::Minion(facts) = &self.rules.cards[usize::from(unit.card.card_id.0)].facts

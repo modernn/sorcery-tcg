@@ -27,7 +27,7 @@ impl Game {
             .units
             .iter()
             .filter_map(|unit| {
-                if unit.controller != seat || self.minion_is_disabled(unit) {
+                if unit.controller != seat || self.minion_abilities_lost(unit) {
                     return None;
                 }
                 matches!(
@@ -43,7 +43,7 @@ impl Game {
             .units
             .iter()
             .filter_map(|unit| {
-                if unit.controller != seat || self.minion_is_disabled(unit) {
+                if unit.controller != seat || self.minion_abilities_lost(unit) {
                     return None;
                 }
                 matches!(
@@ -93,13 +93,10 @@ impl Game {
                                     .at_end_of_controller_turn_damage_each_other_unit_here
                                     .is_some()
                                 || facts.dies_at_end_of_controller_turn
-                                // Mirrors the fixed slots: cleanup skips these two for a
-                                // silenced source, while the slots above still run.
-                                || ((facts.end_turn_stealth.is_some()
-                                    || facts.untaps_at_end_of_controller_turn)
-                                    && !self.minion_abilities_lost(unit))
+                                || facts.end_turn_stealth.is_some()
+                                || facts.untaps_at_end_of_controller_turn
                     )
-                    && !self.minion_is_disabled(unit)
+                    && !self.minion_abilities_lost(unit)
             }))
     }
 
@@ -131,7 +128,7 @@ impl Game {
             .units
             .iter()
             .filter_map(|unit| {
-                if unit.controller != seat || self.minion_is_disabled(unit) {
+                if unit.controller != seat || self.minion_abilities_lost(unit) {
                     return None;
                 }
                 let CardFacts::Minion(facts) =
@@ -285,7 +282,7 @@ impl Game {
             .units
             .iter()
             .find(|unit| unit.card.instance_id == *instance_id)?;
-        if unit.controller != seat || self.minion_is_disabled(unit) {
+        if unit.controller != seat || self.minion_abilities_lost(unit) {
             return None;
         }
         match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
