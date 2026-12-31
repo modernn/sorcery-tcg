@@ -2542,12 +2542,35 @@ fn parse_deathrite_program(
                 | Effect::Damage { .. }
                 | Effect::Draw { .. }
                 | Effect::DrawCard
+                | Effect::Heal { .. }
+                | Effect::LoseLife { .. }
+                | Effect::Mill { .. }
                 | Effect::Untap { .. }
         ) {
             return Err(error(format!(
                 "effects[{index}] is unsupported for Deathrite programs"
             )));
         }
+    }
+    // A draw or damage can end the game partway, and what then happens to the other clauses
+    // is not settled.
+    let can_end_game = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard
+        )
+    };
+    if program.effects.iter().any(can_end_game)
+        && let Some(index) = program.effects.iter().position(|effect| {
+            matches!(
+                effect,
+                Effect::Heal { .. } | Effect::LoseLife { .. } | Effect::Mill { .. }
+            )
+        })
+    {
+        return Err(error(format!(
+            "effects[{index}] shares a Deathrite program with a draw or damage, which is unsupported"
+        )));
     }
     Ok(Some(std::sync::Arc::new(program)))
 }

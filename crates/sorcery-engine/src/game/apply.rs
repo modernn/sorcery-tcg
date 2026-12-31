@@ -445,9 +445,17 @@ impl Game {
             return Ok(());
         }
         let settlement_start = outcomes.len();
-        self.settle_region_occupancy(outcomes)?;
-        self.settle_nearby_enemy_stealth(outcomes)?;
-        self.settle_static_power_deaths(outcomes)?;
+        // Entry equipment is part of arriving, so nothing settles while its place is being chosen.
+        let still_arriving = self
+            .position
+            .pending_ability_choice
+            .as_ref()
+            .is_some_and(|pending| pending.frame.entry == AbilityEntry::Entry);
+        if !still_arriving {
+            self.settle_region_occupancy(outcomes)?;
+            self.settle_nearby_enemy_stealth(outcomes)?;
+            self.settle_static_power_deaths(outcomes)?;
+        }
         self.resume_empty_ability_choice(outcomes)?;
         self.reconcile_attack_window();
         if let Some(shooter_instance_id) = post_ranged_step {

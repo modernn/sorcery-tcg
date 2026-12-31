@@ -7,7 +7,8 @@ pub(super) use crate::ability::{
     UnitChoiceSpec, UnitCohort, UnitSet,
 };
 use crate::ability::{
-    ArtifactTokenPlacement, EffectDuration, TemporaryModifierKind, TokenDestination,
+    ArtifactTokenPlacement, EffectDuration, PlayerRef, PlayerSet, Quantity, SiteDestinationArea,
+    SiteDestinationQuery, TemporaryModifierKind, TokenDestination,
 };
 use crate::action::DeckZone;
 use crate::facts::{ArtifactEffect, CardFacts, MagicEffect, MinionFacts};
@@ -64,7 +65,7 @@ impl CompiledAbilities {
                             }),
                             [Effect::Damage {
                                 recipients: UnitSet::Target,
-                                amount: crate::ability::Quantity::Fixed(3),
+                                amount: Quantity::Fixed(3),
                             }],
                         ))
                     }
@@ -220,7 +221,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         } => {
             let damage = Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: crate::ability::Quantity::Fixed(u16::from(*amount)),
+                amount: Quantity::Fixed(u16::from(*amount)),
             };
             let selection = Some(SelectionSpec::Unit {
                 kind: (*untap_target_minion_after_damage).then_some(super::UnitKind::Minion),
@@ -334,7 +335,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 or_subtype: None,
                 legacy_subtype_flags: false,
             }),
-            amount: crate::ability::Quantity::Fixed(1),
+            amount: Quantity::Fixed(1),
         },
         MagicEffect::DamageEachUnitAtLocationWithinTwoSteps(amount) => Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
@@ -347,7 +348,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 or_subtype: None,
                 legacy_subtype_flags: false,
             }),
-            amount: crate::ability::Quantity::Fixed(u16::from(*amount)),
+            amount: Quantity::Fixed(u16::from(*amount)),
         },
         _ => return None,
     };
@@ -377,7 +378,7 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
                     or_subtype: None,
                     legacy_subtype_flags: false,
                 }),
-                amount: crate::ability::Quantity::Fixed(2),
+                amount: Quantity::Fixed(2),
             }],
         )
     })
@@ -429,7 +430,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 or_subtype: None,
                 legacy_subtype_flags: false,
             }),
-            amount: crate::ability::Quantity::Fixed(1),
+            amount: Quantity::Fixed(1),
         }]));
     }
     if facts.genesis_may_damage_target_adjacent_unit {
@@ -441,7 +442,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             true,
             [Effect::Damage {
                 recipients: UnitSet::Target,
-                amount: crate::ability::Quantity::Fixed(2),
+                amount: Quantity::Fixed(2),
             }],
         ));
     }
@@ -468,13 +469,6 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
     if let Some(program) = &facts.deathrite_program {
         return Some(Arc::clone(program));
     }
-    if facts.deathrite_heal.is_some()
-        || facts.deathrite_lose_life_per_nearby_site_controlled
-        || facts.deathrite_mill_sites
-        || facts.deathrite_mill_spells
-    {
-        return None;
-    }
     let damage = facts
         .deathrite_damage_each_unit_here
         .map(|amount| Effect::Damage {
@@ -488,13 +482,37 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 or_subtype: None,
                 legacy_subtype_flags: false,
             }),
-            amount: crate::ability::Quantity::Fixed(u16::from(amount)),
+            amount: Quantity::Fixed(u16::from(amount)),
         });
     let draw = |enabled: bool, zone| enabled.then_some(Effect::Draw { zone, count: 1 });
+    let mill = |enabled: bool, zone| {
+        enabled.then_some(Effect::Mill {
+            who: PlayerRef::Controller,
+            zone,
+            count: 1,
+        })
+    };
     let effects = [
         damage,
+        facts.deathrite_heal.map(|amount| Effect::Heal {
+            who: PlayerRef::Controller,
+            amount: u16::from(amount),
+        }),
+        facts
+            .deathrite_lose_life_per_nearby_site_controlled
+            .then_some(Effect::LoseLife {
+                who: PlayerSet::Each,
+                amount: Quantity::Sites {
+                    sites: SiteDestinationQuery {
+                        area: SiteDestinationArea::NearSource,
+                        controller: ControllerRelation::Allied,
+                    },
+                },
+            }),
         draw(facts.deathrite_draw_site, DeckZone::Atlas),
         draw(facts.deathrite_draw_spells, DeckZone::Spellbook),
+        mill(facts.deathrite_mill_sites, DeckZone::Atlas),
+        mill(facts.deathrite_mill_spells, DeckZone::Spellbook),
     ]
     .into_iter()
     .flatten()

@@ -415,12 +415,21 @@ fn authored_body_matches_the_legacy_fact_it_replaces() {
         json!({"deathriteDamageEachUnitHere":2}),
         json!({"deathriteDrawSite":true}),
         json!({"deathriteDrawSpells":true}),
+        json!({"deathriteHeal":2}),
+        json!({"deathriteMillSites":true}),
+        json!({"deathriteMillSpells":true}),
+        json!({"deathriteLoseLifePerNearbySiteControlled":1}),
     ];
     let authored = [
         json!([{"op":"damage","amount":2,"recipients":{"query":{
             "area":"source","excludeSource":true}}}]),
         json!([{"op":"draw","zone":"atlas","count":1}]),
         json!([{"op":"draw","zone":"spellbook","count":1}]),
+        json!([{"op":"heal","who":"controller","amount":2}]),
+        json!([{"op":"mill","who":"controller","zone":"atlas","count":1}]),
+        json!([{"op":"mill","who":"controller","zone":"spellbook","count":1}]),
+        json!([{"op":"lose-life","who":"each","amount":{"sites":{
+            "area":"near-source","controller":"allied"}}}]),
     ];
     for (legacy, effects) in legacy.iter().zip(&authored) {
         let run = |facts: &Value| {
@@ -505,11 +514,52 @@ fn unsettled_shapes_fail_closed_at_load() {
             "effects[0] computes its amount",
         ),
         (
+            program(json!([{"op":"lose-life","who":"each","amount":{"count":{
+                "area":"source","kind":"minion"}}}])),
+            "cannot count units for life loss",
+        ),
+        (
             json!({"deathriteProgram":{"effects":[draw],"extra":1}}),
             "unknown field",
         ),
     ] {
         let error = load(&facts).unwrap_err();
         assert!(error.contains(reason), "{reason}: {error}");
+    }
+}
+
+#[test]
+fn heal_mill_and_life_loss_load_only_without_a_step_that_can_end_the_game() {
+    let load = |effects: &[&Value]| {
+        Session::new(&manifest(
+            &[(
+                "body",
+                minion(&json!({"deathriteProgram":{"effects":effects}})),
+            )],
+            &["body", "body", "area"],
+            &["body", "body", "body"],
+            8,
+        ))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    };
+    let quiet = [
+        json!({"op":"heal","who":"controller","amount":1}),
+        json!({"op":"mill","who":"controller","zone":"atlas","count":1}),
+        json!({"op":"lose-life","who":"each","amount":1}),
+    ];
+    load(&quiet.iter().collect::<Vec<_>>()).unwrap();
+    let ending = [
+        json!({"op":"damage","amount":1,"recipients":{"query":{"area":"source","excludeSource":true}}}),
+        json!({"op":"draw","zone":"spellbook","count":1}),
+        json!({"op":"draw-card"}),
+    ];
+    for quiet in &quiet {
+        for ending in &ending {
+            for pair in [[quiet, ending], [ending, quiet]] {
+                let error = load(&pair).unwrap_err();
+                assert!(error.contains("with a draw or damage"), "{error}");
+            }
+        }
     }
 }

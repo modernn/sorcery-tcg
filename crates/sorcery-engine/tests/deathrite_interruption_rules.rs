@@ -476,6 +476,71 @@ fn end_of_turn_token_settles_the_death_it_causes_before_anything_else() {
     }
 }
 
+/// A large token chooses where its equipment appears. It cannot survive underground, but nothing
+/// settles until it has finished arriving.
+#[test]
+fn large_token_keeps_its_equipment_choice_before_it_dies_underground() {
+    let mut gear = spell("artifact", &json!({"token":true,"grantsBearerPower":2}));
+    gear["manaCost"] = Value::Null;
+    let token = minion(
+        &json!({"token":true,"manaCost":null,"defense":3,"occupiesSquareArea":2,
+        "entersCarrying":["gear","gear"],"deathriteDrawSite":true}),
+    );
+    let program = json!({"effects":[
+        {"op":"summon-token","token":"token","count":1,"destination":"source"}]});
+    for field in ["atEndOfControllerTurnProgram", "genesisProgram"] {
+        let mut maker = minion(&json!({"burrowing":true,"mustBeCastBurrowed":true}));
+        maker[field] = program.clone();
+        scenario(
+            &[
+                ("maker", maker),
+                ("token", token.clone()),
+                ("gear", gear.clone()),
+                ("plain", minion(&json!({}))),
+            ],
+            &["maker", "maker", "maker", "maker"],
+            &["plain", "plain", "plain", "plain"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                for (index, cell) in ["D4", "C3", "D3"].iter().enumerate() {
+                    pass(session, "atlas")?;
+                    if index == 0 {
+                        site(session, "C1")?;
+                    }
+                    pass(session, "atlas")?;
+                    site(session, cell)?;
+                }
+                let mut events = act(session, |d| {
+                    d["kind"] == "summon-minion" && d["cell"] == "C3"
+                })
+                .unwrap()
+                .1;
+                if field == "atEndOfControllerTurnProgram" {
+                    events = act(session, |d| d["kind"] == "end-turn").unwrap().1;
+                }
+                let mut conjured = 0;
+                while state(session)["phase"] == "ability-choice" {
+                    assert!(!has(&events, "minion-died"));
+                    checkpoint(session);
+                    events = act(session, |d| d["kind"] == "choose-ability-location")
+                        .expect("the equipment's place is offered")
+                        .1;
+                    conjured += events
+                        .iter()
+                        .filter(|(kind, _)| kind == "artifact-conjured")
+                        .count();
+                }
+                assert_eq!(conjured, 2);
+                assert_order(&events, &["artifact-conjured", "site-drawn", "minion-died"]);
+                assert_settled(session);
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
 /// Resolves the start-of-turn trigger of `source`.
 fn start_trigger(session: &mut Session, source: &Value) -> Option<Events> {
     act(session, |d| {
@@ -927,4 +992,39 @@ fn end_turn_deaths_keep_the_random_draw_of_the_aura_behind_them() {
             },
         );
     }
+}
+
+/// Declining one Aura's move leads straight into the next Aura's random target.
+#[test]
+fn aura_move_receipt_keeps_the_next_auras_random_draw() {
+    let aura = spell(
+        "aura",
+        &json!({"atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep":3}),
+    );
+    scenario(
+        &[("body", minion(&json!({"defense":9}))), ("aura", aura)],
+        &["body", "aura", "aura", "aura"],
+        &["body", "body", "body"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            summon(session, "body", "C4")?;
+            for _ in 0..2 {
+                act(session, |d| {
+                    d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+                })?;
+            }
+            act(session, |d| d["kind"] == "end-turn")?;
+            let (_, events, draws) = act_with_draws(session, |d| {
+                d["kind"] == "resolve-end-turn-aura-move" && d["cells"].is_null()
+            })?;
+            assert_order(
+                &events,
+                &["aura-move-declined", "aura-end-turn-damage-allocated"],
+            );
+            assert_eq!(draws, ["aura_end_turn_random_unit_at_affected_sites"]);
+            checkpoint(session);
+            Some(())
+        },
+    );
 }
