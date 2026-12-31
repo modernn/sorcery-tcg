@@ -1,6 +1,10 @@
 //! Shared spatial selection for ability declarations and resolution checks.
 
+use crate::ability::SiteTerrain;
+
 use super::ability::{SelectionSpec, SpatialRelation};
+use crate::ability::TargetPower;
+
 use super::{
     Cell, Game, GameError, IdentityHash, Location, MagicChoice, Region, Seat, UnitKind, UnitQuery,
     UnitTarget,
@@ -53,6 +57,29 @@ impl Game {
             .collect()
     }
 
+    /// The sites and Rubble a source in `region` can target, each as its surface. A source below
+    /// the surface reaches only sites with its own layer, and one in the void reaches none.
+    pub(super) fn selected_sites(
+        &self,
+        region: Region,
+        anchor: &[Cell],
+        relation: SpatialRelation,
+        terrain: Option<SiteTerrain>,
+    ) -> Vec<Location> {
+        if region == Region::Void {
+            return Vec::new();
+        }
+        let mut sites = self.selected_locations(Region::Surface, anchor, relation);
+        sites.retain(|site| {
+            self.location_exists_in_region(site.cell, region)
+                && match terrain {
+                    None => true,
+                    Some(SiteTerrain::Water) => self.is_water_site(site.cell),
+                }
+        });
+        sites
+    }
+
     pub(super) fn selected_units(
         &self,
         query: UnitQuery<'_>,
@@ -101,16 +128,46 @@ impl Game {
             .collect()
     }
 
+    /// Whether a target's power allows it now. Attack and defense count by their average, and a
+    /// source that is no unit has no power to be under.
+    pub(super) fn target_power_matches(
+        &self,
+        target: &UnitTarget,
+        power: Option<TargetPower>,
+        source: Option<&IdentityHash>,
+    ) -> bool {
+        let Some(TargetPower::LessThanSource) = power else {
+            return true;
+        };
+        let current = |instance_id: &IdentityHash| {
+            let unit = self
+                .position
+                .units
+                .iter()
+                .find(|unit| unit.card.instance_id == *instance_id)?;
+            Some(self.minion_damage_stats(unit).ok()?.1.current_power)
+        };
+        source
+            .and_then(current)
+            .zip(current(target.instance_id()))
+            .is_some_and(|(source, target)| target < source)
+    }
+
+    /// Every way to declare the selection for an ability whose source stands on `anchor`.
     pub(super) fn selection_choices(
         &self,
         seat: Seat,
-        region: Region,
-        anchor: &[Cell],
+        source: Option<&IdentityHash>,
+        (region, anchor): (Region, &[Cell]),
         selection: Option<SelectionSpec>,
     ) -> Vec<MagicChoice> {
         match selection {
             None => vec![MagicChoice::default()],
-            Some(SelectionSpec::Unit { kind, relation }) => self
+            Some(SelectionSpec::Unit {
+                kind,
+                relation,
+                power,
+            }) => self
                 .selected_units(
                     UnitQuery {
                         region: Some(region),
@@ -123,6 +180,7 @@ impl Game {
                     Some(seat),
                 )
                 .into_iter()
+                .filter(|target| self.target_power_matches(target, power, source))
                 .map(|target| MagicChoice {
                     target: Some(target),
                     ..MagicChoice::default()
@@ -131,11 +189,12 @@ impl Game {
             Some(SelectionSpec::MinionOrArtifact { relation }) => {
                 let mut choices = self.selection_choices(
                     seat,
-                    region,
-                    anchor,
+                    source,
+                    (region, anchor),
                     Some(SelectionSpec::Unit {
                         kind: Some(UnitKind::Minion),
                         relation,
+                        power: None,
                     }),
                 );
                 choices.extend(
@@ -156,8 +215,8 @@ impl Game {
                     ..MagicChoice::default()
                 })
                 .collect(),
-            Some(SelectionSpec::Site { relation }) => self
-                .selected_locations(Region::Surface, anchor, relation)
+            Some(SelectionSpec::Site { relation, terrain }) => self
+                .selected_sites(region, anchor, relation, terrain)
                 .into_iter()
                 .map(|target_location| MagicChoice {
                     target_location: Some(target_location),
@@ -174,6 +233,6 @@ impl Game {
         selection: Option<SelectionSpec>,
     ) -> Result<Vec<MagicChoice>, GameError> {
         let (origin, cells) = self.spellcaster_occupied_cells(seat, caster)?;
-        Ok(self.selection_choices(seat, origin.region, cells, selection))
+        Ok(self.selection_choices(seat, None, (origin.region, cells), selection))
     }
 }

@@ -185,6 +185,12 @@ choice, not a target, so Ward does not matter. `area` is `adjacent-to-source` (t
 site and those bordering it) or `near-source-body-of-water` (the body of water the source is in,
 and every site near it). With no legal site the later steps find nothing.
 
+Magic can target a site instead: `"selection": {"kind": "site", "relation": "anywhere"}`, with
+`"terrain": "water"` for water sites only, flooded sites and flooded Rubble included. The caster
+must share a layer with the site: a caster underwater reaches water sites, one underground reaches
+land, one in the void reaches none. An enemy site's Ward breaks and stops what the spell does
+there; later steps such as a draw still happen. A `location` query is the site's surface.
+
 `flood-site` makes the chosen site a water site in addition to what it was. The flood belongs to
 that exact site or Rubble, moves with it and ends when it leaves. `this-turn` ends with the turn.
 `until-used-again` ends when the same avatar floods another site, in the same event. Between a

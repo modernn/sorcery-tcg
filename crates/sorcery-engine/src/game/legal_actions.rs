@@ -2878,7 +2878,7 @@ impl Game {
             else {
                 continue;
             };
-            let Some(SelectionSpec::Unit { kind, relation }) = self.rules.cards
+            let Some(SelectionSpec::Unit { kind, relation, .. }) = self.rules.cards
                 [usize::from(artifact.card.card_id.0)]
             .abilities
             .activated

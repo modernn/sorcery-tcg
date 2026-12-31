@@ -150,7 +150,12 @@ impl Game {
                 .ok_or(GameError::IllegalAction)?;
             if !program.asks_whether_declared()
                 && self
-                    .selection_choices(seat, source.region, &source.cells, program.selection)
+                    .selection_choices(
+                        seat,
+                        Some(&source.instance_id),
+                        (source.region, &source.cells),
+                        program.selection,
+                    )
                     .is_empty()
             {
                 continue;

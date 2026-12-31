@@ -31,6 +31,8 @@ pub(super) enum AbilityChoiceSpec {
     DrawCard,
     Direction,
     ProjectileHit,
+    May,
+    TeleportPlace,
 }
 
 impl Game {
@@ -115,6 +117,7 @@ impl Game {
                 self.selected_locations(frame.source.region, &frame.source.cells, *relation)
             }
             AbilityChoiceSpec::SiteTokenLocation => self.site_token_location_choices(frame)?,
+            AbilityChoiceSpec::TeleportPlace => self.teleport_choices(frame)?,
             AbilityChoiceSpec::Site(area) => self
                 .choice_sites(&frame.source, *area)?
                 .into_iter()
@@ -156,7 +159,7 @@ impl Game {
                 frame.token_location = Some(ResolvedTokenLocation { location: None });
             }
             AbilityChoiceSpec::Site(_) => frame.chosen_site = None,
-            AbilityChoiceSpec::SiteTokenLocation => {}
+            AbilityChoiceSpec::SiteTokenLocation | AbilityChoiceSpec::TeleportPlace => {}
             _ => return Err(GameError::IllegalAction),
         }
         if self.ability_location_choices(&frame, &spec)?.is_empty() {
@@ -217,6 +220,9 @@ impl Game {
             }
             AbilityChoiceSpec::SiteTokenLocation => {
                 self.resume_site_token_placement(&mut pending.frame, Some(location))?;
+            }
+            AbilityChoiceSpec::TeleportPlace => {
+                self.answer_teleport_choice(&mut pending.frame, location, outcomes)?;
             }
             AbilityChoiceSpec::TokenLocation(_) => {
                 pending.frame.token_location = Some(ResolvedTokenLocation {
@@ -286,6 +292,7 @@ impl Game {
             AbilityChoiceSpec::Location(_)
             | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)
+            | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::SiteTokenLocation => {
                 for location in self.ability_location_choices(&pending.frame, &pending.spec)? {
                     self.push_ability_location_choice(
@@ -295,6 +302,7 @@ impl Game {
                     );
                 }
             }
+            AbilityChoiceSpec::May => self.append_may_actions(actions, &pending.frame),
             AbilityChoiceSpec::DrawCard => {
                 for zone in [DeckZone::Atlas, DeckZone::Spellbook] {
                     self.push_ability_draw_choice(actions, &pending.frame.source.instance_id, zone);
@@ -482,12 +490,14 @@ impl Game {
             AbilityChoiceSpec::Location(_)
             | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)
+            | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::SiteTokenLocation => self
                 .ability_location_choices(&pending.frame, &pending.spec)?
                 .is_empty(),
             AbilityChoiceSpec::ProjectileHit => {
                 self.projectile_hit_choices(&pending.frame)?.is_empty()
             }
+            AbilityChoiceSpec::May => !self.may_has_effect(&pending.frame)?,
             AbilityChoiceSpec::DrawCard | AbilityChoiceSpec::Direction => false,
         };
         if empty {
@@ -507,7 +517,10 @@ impl Game {
                     pending.frame.token_location = Some(ResolvedTokenLocation { location: None });
                 }
                 AbilityChoiceSpec::ProjectileHit => Self::reopen_projectile(&mut pending.frame),
-                AbilityChoiceSpec::DrawCard | AbilityChoiceSpec::Direction => {}
+                AbilityChoiceSpec::May => self.decline_may(&mut pending.frame)?,
+                AbilityChoiceSpec::DrawCard
+                | AbilityChoiceSpec::Direction
+                | AbilityChoiceSpec::TeleportPlace => {}
             }
             self.resume_ability_choice(*pending, outcomes, None)?;
         }
@@ -538,6 +551,8 @@ impl Game {
                 AbilityChoiceSpec::Site(_) => "site",
                 AbilityChoiceSpec::TokenLocation(_) => "token-location",
                 AbilityChoiceSpec::SiteTokenLocation => "site-token-location",
+                AbilityChoiceSpec::May => "may",
+                AbilityChoiceSpec::TeleportPlace => "teleport-place",
             },
             "locationReference": match &pending.spec { AbilityChoiceSpec::TokenLocation(reference) => Some(reference.value()), _ => None },
             "returnPhase": pending.return_phase.as_str(),
