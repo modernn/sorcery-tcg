@@ -15,6 +15,7 @@ import {
   type GameManifest,
 } from '../engine/game.ts';
 import { createCardNameIndex } from '../ingestion/card-name-index.ts';
+import { loadConvertedCards } from '../ingestion/converted-cards.ts';
 import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
@@ -362,6 +363,12 @@ export async function runStarterGauntlet(input: Readonly<{
   /** Absent for coverage play, which picks its own actions in a session. */
   runBatch?: (jobs: readonly GameJob[]) => Promise<BatchOutcome>;
   seeds: readonly number[];
+  /** Cards whose engine data nobody has compared with their text. Every result using one says so. */
+  unreviewed?: ReadonlySet<string>;
+  /** Cards the converter refused, played on purpose from their older reviewed entry. */
+  kept?: ReadonlySet<string>;
+  /** Cards the converter's file doesn't mention, played from their reviewed entry. */
+  notInFile?: ReadonlySet<string>;
 }>) {
   if (input.seeds.length === 0) throw new RangeError('a starter gauntlet needs at least one seed');
   const names = new Map(input.authority.cards.map((card) => [card.stableId, card.name]));
@@ -429,11 +436,19 @@ export async function runStarterGauntlet(input: Readonly<{
           [nameOf(cardId), Object.fromEntries(uses.get(cardId) ?? [])])),
       };
     });
+  const cardsIn = (spec: GameDeckSpec | null, marked: ReadonlySet<string> | undefined): readonly string[] => spec === null ? []
+    : [...tokenClosure([spec.avatar, ...spec.atlas, ...spec.spellbook], input.pool).bound]
+      .filter((cardId) => marked?.has(cardId)).map(nameOf).sort();
   return {
+    cardData: decks.some(({ spec }) => cardsIn(spec, input.unreviewed).length > 0 || cardsIn(spec, input.kept).length > 0)
+      ? 'includes-unreviewed-cards' as const : 'reviewed-cards-only' as const,
     classification: 'unranked_partial_rules_unverified_authority' as const,
     ...(coverage === undefined ? {} : { coverage }),
-    decks: decks.map(({ distinctCards, id, label, missing }) =>
-      ({ allCardsBound: missing.length === 0, distinctCards, id, label, missing })),
+    decks: decks.map(({ distinctCards, id, label, missing, spec }) => ({
+      allCardsBound: missing.length === 0, distinctCards, id, label, missing,
+      ...(input.notInFile === undefined ? {} : { notInConvertedFile: cardsIn(spec, input.notInFile) }),
+      refusedButKept: cardsIn(spec, input.kept), unreviewedCards: cardsIn(spec, input.unreviewed),
+    })),
     missingPieces: [...byPiece].map(([piece, cards]) => ({ cards: [...cards].sort(), piece }))
       .sort((a, b) => b.cards.length - a.cards.length || (a.piece < b.piece ? -1 : 1)),
     pairings,
@@ -595,6 +610,8 @@ export async function main(argv: readonly string[]): Promise<string> {
     strict: true,
     options: {
       'batch-minutes': { type: 'string', default: String(DEFAULT_BATCH_MINUTES) },
+      converted: { type: 'string' },
+      'keep-reviewed': { type: 'string', multiple: true },
       decks: { type: 'string', default: BETA_STARTER_IDS.join(',') },
       'output-id': { type: 'string' },
       pieces: { type: 'string' },
@@ -628,13 +645,17 @@ export async function main(argv: readonly string[]): Promise<string> {
   }
   const authority = await loadPrivateCardSnapshot(
     resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), REPOSITORY_ROOT);
-  const pool = await loadReviewedCardBindings(authorityRoot, authority,
+  const reviewed = await loadReviewedCardBindings(authorityRoot, authority,
     buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
+  const keep = values['keep-reviewed'] ?? [];
+  if (values.converted === undefined && keep.length > 0) throw new TypeError('--keep-reviewed only applies with --converted');
+  const cards = values.converted === undefined ? { pool: reviewed }
+    : await loadConvertedCards(authorityRoot, values.converted, authority, reviewed, keep);
   const report = await runStarterGauntlet({
+    ...cards,
     authority,
     decks: Object.fromEntries(ids.map((id) => [id, STARTER_DECK_LISTS[id as StarterDeckId]])),
     missingPieces,
-    pool,
     ...(values.player === 'baseline' ? { runBatch } : {}),
     seeds: Array.from({ length: seedCount }, (_, index) => index + 1),
   });

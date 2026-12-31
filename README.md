@@ -136,6 +136,13 @@ played (the default player casts almost no spells), `--pieces` names a private J
 pieces, `--batch-minutes` limits how long one batch may take (60 by default), and `--output-id` saves
 the report under `.local/authority/reports/`.
 
+`--converted` names a private file from the card converter and plays its cards on top of the
+reviewed ones. Nobody has compared those cards with their text yet, so the report then says
+`cardData: includes-unreviewed-cards` and lists them for each deck. A card the converter refused doesn't load, even if it has an older
+reviewed entry. `--keep-reviewed "Card Name"` (repeatable) plays that older entry on purpose, and
+the report lists it under `refusedButKept`. A card the file doesn't mention keeps its reviewed
+entry and is listed under `notInConvertedFile`, which should be empty for a deck the file covers.
+
 The report's `passed` is true only when all of these hold:
 
 - no pairing is blocked, so every card in every selected deck has a binding and the cards fit together;

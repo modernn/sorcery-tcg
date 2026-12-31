@@ -16,6 +16,7 @@ import {
   type GameReport,
 } from '../../src/commands/run-starter-gauntlet.ts';
 import { STARTER_DECK_LISTS } from '../../src/commands/starter-deck-presets.ts';
+import { mergeConvertedCards } from '../../src/ingestion/converted-cards.ts';
 import { createGameManifest, type GameCardDefinition } from '../../src/engine/game.ts';
 import { RustSessionClient, type RustLegalAction } from '../../src/engine/rust-engine.ts';
 import {
@@ -76,6 +77,43 @@ test('a deck with any unbound card or token is named and never playable', () => 
   assert.equal(caller.spec, null);
   assert.deepEqual(caller.missing.map(({ name, reason }) => [name, reason]),
     [['Synthetic token', 'token-without-binding']]);
+});
+
+test('converted cards make a deck playable and are named as unreviewed', async () => {
+  const converted = (facts: object, name = 'Synthetic unbound') =>
+    ({ schemaVersion: 1, status: 'unreviewed', sources: {}, refused: [], cards: [{ cardId: 'unbound', name, facts }] });
+  const merged = mergeConvertedCards(converted(facts.small!), authority, pool);
+  const result = await runStarterGauntlet({
+    authority, ...merged, runBatch: async (jobs) => ({ ok: true, reports: jobs.map(() => report) }), seeds: [1],
+    decks: { small: deck({ 'Synthetic small': 36 }), drafted: deck({ 'Synthetic unbound': 36 }) },
+  });
+  assert.equal(result.cardData, 'includes-unreviewed-cards');
+  assert.deepEqual(result.decks.map(({ unreviewedCards }) => unreviewedCards), [[], ['Synthetic unbound']]);
+  assert.ok(result.decks[0]!.notInConvertedFile!.includes('Synthetic small'));
+  assert.ok(!result.decks[1]!.notInConvertedFile!.includes('Synthetic unbound'));
+  assert.throws(() => mergeConvertedCards(converted({ ...facts.small!, invented: true }), authority, pool));
+  assert.throws(() => mergeConvertedCards(converted(facts.small!, 'Synthetic other'), authority, pool), /under that name/);
+  assert.throws(() => mergeConvertedCards({ ...converted(facts.small!), status: 'reviewed' }, authority, pool));
+});
+
+test('a refused card never falls back to its older entry unless it is asked for by name', async () => {
+  const file = (refused: object[], cards: object[] = []) => ({ schemaVersion: 1, status: 'unreviewed', sources: {}, cards, refused });
+  const small = { name: 'Synthetic small', reasons: ['an open point'] };
+  const play = async (merged: ReturnType<typeof mergeConvertedCards>) => await runStarterGauntlet({
+    authority, ...merged, runBatch: async (jobs) => ({ ok: true, reports: jobs.map(() => report) }), seeds: [1],
+    decks: { small: deck({ 'Synthetic small': 36 }) },
+  });
+  for (const refused of [small, { ...small, cardId: 'small' }]) {
+    const [blocked] = (await play(mergeConvertedCards(file([refused]), authority, pool))).decks;
+    assert.equal(blocked!.allCardsBound, false);
+    const result = await play(mergeConvertedCards(file([refused]), authority, pool, ['Synthetic small']));
+    assert.equal(result.cardData, 'includes-unreviewed-cards');
+    assert.deepEqual([result.decks[0]!.allCardsBound, result.decks[0]!.refusedButKept], [true, ['Synthetic small']]);
+  }
+  assert.ok(pool.has('small'));
+  assert.throws(() => mergeConvertedCards(file([small]), authority, pool, ['Synthetic smal']), /not a refused card/);
+  assert.throws(() => mergeConvertedCards(file([{ ...small, cardId: 'unbound' }]), authority, pool), /under that name/);
+  assert.throws(() => mergeConvertedCards(file([small], [{ cardId: 'small', name: 'Synthetic small', facts: facts.small! }]), authority, pool), /both/);
 });
 
 test('a stopped game is isolated with its cause and the other games still count', async () => {
