@@ -21,7 +21,8 @@ import {
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const MAX_OUTPUT_BYTES = 16 * 1_048_576;
 /** One position can offer thousands of multi-step moves, each listing its whole path. */
-const MAX_SESSION_REPLY_NODES = 1_000_000;
+const MAX_SESSION_REPLY_NODES = 5_000_000;
+const MAX_SESSION_REPLY_STRING_BYTES = 64 * 1_048_576;
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -758,7 +759,7 @@ export class RustSessionClient {
     try {
       parsed = parseJsonWithDuplicateKeyCheck(line, {
         maxNodes: MAX_SESSION_REPLY_NODES,
-        maxStringBytes: MAX_OUTPUT_BYTES,
+        maxStringBytes: MAX_SESSION_REPLY_STRING_BYTES,
       });
     } catch (error) {
       this.failAll(error instanceof Error ? error : new Error('invalid session-json response'));
