@@ -53,6 +53,7 @@ impl AbilityProgram {
                             &bound_sets,
                             &format!("{path}.amount"),
                         )?,
+                        Quantity::Sites { .. } => {}
                     }
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
@@ -581,7 +582,7 @@ pub enum Condition {
 
 /// An amount that is either printed or computed when its operation executes.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Quantity {
     /// A printed constant.
     Fixed(u16),
@@ -589,6 +590,11 @@ pub enum Quantity {
     Count {
         /// The units to count.
         count: UnitCohort,
+    },
+    /// The number of site cards matching a query when the operation executes; Rubble is not a site.
+    Sites {
+        /// The sites to count.
+        sites: SiteDestinationQuery,
     },
 }
 
@@ -866,6 +872,25 @@ mod tests {
                 ..
             }
         ));
+        let sites = fixed.replace(
+            r#""amount":2"#,
+            r#""amount":{"sites":{"area":"realm","controller":"allied"}}"#,
+        );
+        let program = serde_json::from_str::<AbilityProgram>(&sites).expect("site count");
+        program.validate().expect("valid");
+        assert!(matches!(
+            program.effects[0],
+            Effect::Damage {
+                amount: Quantity::Sites { .. },
+                ..
+            }
+        ));
+        let extra = counted.replacen(r#"{"count":"#, r#"{"multiply":2,"count":"#, 1);
+        assert_ne!(extra, counted);
+        assert!(
+            serde_json::from_str::<AbilityProgram>(&extra).is_err(),
+            "an unknown operand must be rejected at load"
+        );
         let zero = fixed.replace(r#""amount":2"#, r#""amount":0"#);
         let program = serde_json::from_str::<AbilityProgram>(&zero).expect("parse");
         assert!(program.validate().is_err());

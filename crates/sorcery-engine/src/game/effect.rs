@@ -972,6 +972,13 @@ impl Game {
                             self.effect_recipients(&frame, UnitSet::Query(count))?.len(),
                         )
                         .map_err(|_| GameError::IllegalAction)?,
+                        crate::ability::Quantity::Sites { sites } => u16::try_from(
+                            self.site_destination_cells(sites, frame.source.controller)
+                                .into_iter()
+                                .filter(|cell| self.position.sites[cell.index()].is_some())
+                                .count(),
+                        )
+                        .map_err(|_| GameError::IllegalAction)?,
                     };
                     if amount == 0 {
                         continue;

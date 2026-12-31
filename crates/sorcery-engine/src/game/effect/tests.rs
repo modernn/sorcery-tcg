@@ -1464,6 +1464,73 @@ fn counted_damage_uses_the_number_of_matching_units_at_execution_and_skips_zero(
 }
 
 #[test]
+fn site_counted_damage_counts_site_cards_by_controller_and_ignores_rubble() {
+    let run = |controller: ControllerRelation, rubble: bool| {
+        let mut game = fixture_game();
+        for (cell, seat, label) in [
+            ("A1", Seat::North, "count-site-a"),
+            ("B1", Seat::North, "count-site-b"),
+            ("C1", Seat::South, "count-site-c"),
+        ] {
+            let mut site = card(&game, "south-site-1", seat, label);
+            site.enter_realm().unwrap();
+            game.position.sites[Cell::parse(cell).unwrap().index()] =
+                Some(super::super::SitePosition {
+                    card: site,
+                    controller: seat,
+                    last_flight_turn: None,
+                    warded: false,
+                });
+        }
+        if rubble {
+            game.position.rubble[Cell::parse("D1").unwrap().index()] =
+                Some(identity_hash(&json!({"effect-test": "rubble"})).unwrap());
+        }
+        let mut target = minion(&game, "north-spell-48", Seat::South, "site-count", false);
+        target.location = Cell::parse("A1").unwrap();
+        let target_ref = UnitTarget::Minion {
+            seat: Seat::South,
+            instance_id: target.card.instance_id.clone(),
+        };
+        game.position.units = vec![target];
+        let magic = install(
+            &mut game,
+            vec![Effect::Damage {
+                recipients: UnitSet::Target,
+                amount: crate::ability::Quantity::Sites {
+                    sites: crate::ability::SiteDestinationQuery {
+                        area: crate::ability::SiteDestinationArea::Realm,
+                        controller,
+                    },
+                },
+            }],
+        );
+        let frame = game
+            .effect_frame(
+                magic,
+                AbilityEntry::Magic,
+                source("site-counted", Seat::North, 0, None),
+                Some(&target_ref),
+                None,
+                None,
+            )
+            .unwrap();
+        game.run_effect_frame(frame, &mut OutcomeLog::Ignore)
+            .unwrap();
+        // The target has three defense: `None` means it took lethal damage and left.
+        game.position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *target_ref.instance_id())
+            .map(|unit| unit.damage)
+    };
+    for rubble in [false, true] {
+        assert_eq!(run(ControllerRelation::Allied, rubble), Some(2));
+        assert_eq!(run(ControllerRelation::Enemy, rubble), Some(1));
+    }
+}
+
+#[test]
 fn declaration_side_deaths_finish_before_the_queued_effect_starts() {
     let mut game = fixture_game();
     let first = minion(&game, "south-spell-1", Seat::North, "before-start-a", false);
@@ -2218,6 +2285,120 @@ fn condition_skips_only_its_guarded_operations_when_too_few_units_match() {
     assert_eq!(drawn(2), (1, 1));
     assert_eq!(drawn(1), (0, 1), "the unguarded draw still happens");
     assert_eq!(drawn(0), (0, 1));
+}
+
+#[test]
+fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a_clone() {
+    use super::super::ability::UnitChoiceSpec;
+
+    let cohort = |controller| UnitCohort {
+        area: UnitArea::Realm { region: None },
+        kind: Some(super::super::UnitKind::Minion),
+        controller,
+        relation: None,
+        exclude_source: false,
+        subtype: None,
+    };
+    let mut game = fixture_game();
+    let first = minion(&game, "north-spell-48", Seat::North, "pause-first", true);
+    let second = minion(&game, "north-spell-48", Seat::North, "pause-second", true);
+    let enemy = minion(&game, "north-spell-48", Seat::South, "pause-enemy", false);
+    let enemy_id = enemy.card.instance_id.clone();
+    let late_ally = minion(&game, "north-spell-48", Seat::North, "pause-late", false);
+    let selected = UnitTarget::Minion {
+        instance_id: first.card.instance_id.clone(),
+        seat: Seat::North,
+    };
+    game.position.units = vec![first, second, enemy];
+    let source = game.unit_effect_source(&selected).expect("live source");
+    let source_id = source.instance_id.clone();
+    let id = install(
+        &mut game,
+        vec![
+            Effect::ChooseUnit(UnitChoiceSpec {
+                exclude_source: false,
+                kind: None,
+                relation: SpatialRelation::Adjacent,
+                allied_only: true,
+                optional: false,
+            }),
+            Effect::If {
+                condition: crate::ability::Condition::Exists {
+                    query: cohort(ControllerRelation::Enemy),
+                    at_least: 1,
+                },
+                then: 1,
+            },
+            Effect::Damage {
+                recipients: UnitSet::Query(cohort(ControllerRelation::Enemy)),
+                amount: crate::ability::Quantity::Count {
+                    count: cohort(ControllerRelation::Allied),
+                },
+            },
+            Effect::Draw {
+                zone: DeckZone::Atlas,
+                count: 1,
+            },
+        ],
+    );
+    let frame = game
+        .effect_frame(id, AbilityEntry::Magic, source, None, None, None)
+        .expect("program");
+    game.run_effect_frame(frame, &mut OutcomeLog::Ignore)
+        .expect("pause for choice");
+    assert_eq!(game.position.phase, Phase::AbilityChoice);
+    let atlas = |game: &Game| {
+        game.position.players[seat_index(Seat::North)]
+            .hand_atlas
+            .len()
+    };
+    let atlas_before = atlas(&game);
+    let resume = |mut game: Game| {
+        let mut outcomes = Vec::new();
+        game.apply_ability_choice_action(
+            Seat::North,
+            &source_id,
+            Some(&selected),
+            &mut OutcomeLog::Record(&mut outcomes),
+        )
+        .expect("resume");
+        let damage = game
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == enemy_id)
+            .map(|unit| unit.damage);
+        let damaged = outcomes
+            .iter()
+            .any(|(kind, _)| kind == "magic-damage-allocated");
+        (game, outcomes, damage, damaged)
+    };
+
+    // Unchanged position: two allies when the damage executes; a clone resumes identically.
+    let (resumed, outcomes, damage, damaged) = resume(game.clone());
+    let (branch, branch_outcomes, ..) = resume(game.clone());
+    assert_eq!(resumed.authoritative_state(), branch.authoritative_state());
+    assert_eq!(outcomes, branch_outcomes);
+    assert_eq!((damage, damaged), (Some(2), true));
+    assert_eq!(atlas(&resumed), atlas_before + 1);
+
+    // An ally that arrives during the pause is counted: three damage is lethal to three defense.
+    let mut grown = game.clone();
+    grown.position.units.push(late_ally);
+    let (grown, _, damage, damaged) = resume(grown);
+    assert!(damaged);
+    assert!(damage.is_none_or(|damage| damage >= 3));
+    assert_eq!(atlas(&grown), atlas_before + 1);
+
+    // An enemy that leaves during the pause fails the condition; only the guarded damage is skipped.
+    let mut emptied = game.clone();
+    emptied
+        .position
+        .units
+        .retain(|unit| unit.card.instance_id != enemy_id);
+    let (emptied, _, _, damaged) = resume(emptied);
+    assert!(!damaged);
+    assert_eq!(atlas(&emptied), atlas_before + 1);
 }
 
 #[test]
