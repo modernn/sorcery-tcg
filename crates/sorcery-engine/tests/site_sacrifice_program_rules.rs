@@ -237,3 +237,46 @@ fn unsettled_costs_requirements_and_places_are_refused_at_load() {
         "sites-near-source is unsupported",
     );
 }
+
+/// The site's water held one minion up, and counting it kept the other alive.
+#[test]
+fn everything_its_departure_kills_dies_together_and_the_player_orders_the_deathrites() {
+    let last =
+        |amount: u8| json!({"effects":[{"op":"lose-life","who":"opponent","amount":amount}]});
+    let extra = json!({
+        "volcano":volcano(&json!(["fire","water"])),
+        "swimmer":minion(&json!({"defense":9,"submerge":true,"deathriteProgram":last(1)})),
+        "proud":minion(&json!({"defense":2,"deathriteProgram":last(2),
+            "staticProgram":{"effects":[{"op":"mod-power","recipients":"self","amount":1,
+                "per":{"sites":{"area":"realm","controller":"allied"}}}]}})),
+    });
+    let spells = ["swimmer", "proud", "tough", "plain"];
+    scenario(&cards(&extra), &ATLAS, &spells, |session| {
+        play_site(session, "volcano", "C4")?;
+        let swimmer = summon(session, "swimmer", "C4", Some("underwater"))?;
+        pass(session, "atlas")?;
+        play_site(session, "ember", "C1")?;
+        let foe = summon(session, "tough", "C4", None)?;
+        pass(session, "atlas")?;
+        play_site(session, "ember", "C3")?;
+        let proud = summon(session, "proud", "C3", None)?;
+        let events = erupt(session)?;
+        assert_eq!(damage(session, &foe), Some(3), "an enemy unit");
+        assert!(event(&events, "rubble-created").is_some());
+        assert_eq!(state(session)["phase"], "trigger-order");
+        let offered: Vec<_> = session
+            .legal_actions()
+            .unwrap()
+            .iter()
+            .map(|action| action.descriptor["sourceInstanceId"].clone())
+            .collect();
+        assert_eq!(offered.len(), 2);
+        assert!(offered.contains(&swimmer) && offered.contains(&proud));
+        checkpoint(session);
+        act(session, |d| d["sourceInstanceId"] == proud)?;
+        assert!(unit(session, &swimmer).is_none() && unit(session, &proud).is_none());
+        assert_eq!(state(session)["players"]["south"]["avatar"]["life"], 20 - 3);
+        checkpoint(session);
+        Some(())
+    });
+}

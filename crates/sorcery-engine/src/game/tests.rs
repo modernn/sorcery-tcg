@@ -8083,6 +8083,8 @@ fn ranged_stealth_control_reversion_joins_hit_and_power_loss_deaths() {
     game.position.players[seat_index(Seat::South)]
         .avatar
         .location = Cell::parse("E1").unwrap();
+    // It floats over the void, so untapped it would first need a site (Codex af65379e).
+    game.position.players[seat_index(Seat::North)].avatar.tapped = true;
     assert!(game.static_power_death_ids().unwrap().is_empty());
     let parent_position = game.position.clone();
     let parent_hash = game.state_hash().unwrap();

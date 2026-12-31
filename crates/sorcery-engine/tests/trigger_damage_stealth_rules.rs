@@ -92,3 +92,19 @@ fn genesis_damage_reveals_its_source_even_when_prevented() {
         checkpoint(&mut session);
     }
 }
+
+#[test]
+fn triggered_damage_counts_as_interacting_without_stealth_too() {
+    let cards = json!({"legion":minion(&json!({
+        "genesisProgram":{"effects":[minions_here()]}}))});
+    for hits in [true, false] {
+        let mut session = opened(&["legion", "plain", "plain"], &cards);
+        if hits {
+            summon(&mut session, "plain");
+        }
+        let legion = summon(&mut session, "legion");
+        let marked = unit(&session, &legion).unwrap()["lastInteractedTurn"].is_number();
+        assert_eq!(marked, hits);
+        checkpoint(&mut session);
+    }
+}

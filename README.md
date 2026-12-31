@@ -136,8 +136,25 @@ played (the default player casts almost no spells), `--pieces` names a private J
 pieces, `--batch-minutes` limits how long one batch may take (60 by default), and `--output-id` saves
 the report under `.local/authority/reports/`.
 
+`--converted` names a private file from the card converter and plays its cards on top of the
+reviewed ones. Nobody has compared those cards with their text yet, so the report then says
+`cardData: includes-unreviewed-cards` and lists them for each deck. A card the converter refused doesn't load, even if it has an older
+reviewed entry. `--keep-reviewed "Card Name"` (repeatable) plays that older entry on purpose, and
+the report lists it under `refusedButKept`. A card the file doesn't mention keeps its reviewed
+entry and is listed under `notInConvertedFile`, which should be empty for a deck the file covers.
+Printed facts are still compared with the card snapshot. `--allow-printed-difference "Card Name"`
+(repeatable) accepts another attack, defense or mana cost for a card whose newer printing the snapshot
+doesn't have yet. `printedDifferences` lists each such field, and any subtype, element or
+artifact rarity a card adds.
+
+`--stand-ins` lets a blocked deck play before its last cards work. Each missing card is replaced by extra
+copies of other cards from the same deck, and the deck is then called `beta-water-test`, for example. These
+are not the real decks: the report says so, lists every swap under `standIns`, and never has `passed: true`.
+Use such games only to find bugs in the cards that are present.
+
 The report's `passed` is true only when all of these hold:
 
+- every deck is the real one, with no stand-ins;
 - no pairing is blocked, so every card in every selected deck has a binding and the cards fit together;
 - every scheduled game finished with a win or draw, with no stop of any kind;
 - every finished game replayed identically (a replay mismatch is a stop);

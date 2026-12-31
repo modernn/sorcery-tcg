@@ -1040,8 +1040,9 @@ impl Game {
             AuraEffect::AtEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStepThree => {
                 aura.controller == ending_seat
             }
-            AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree => true,
-            AuraEffect::SilenceMinionsAtAffectedSites
+            // The wandering Aura is on the ordered end-of-turn batch instead.
+            AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
+            | AuraEffect::SilenceMinionsAtAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
             | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
@@ -1136,22 +1137,6 @@ impl Game {
             .find(|aura| aura.card.instance_id == aura_instance_id)
             .ok_or(GameError::IllegalAction)?
             .clone();
-        let CardFacts::Aura(facts) = &self.rules.cards[usize::from(aura.card.card_id.0)].facts
-        else {
-            return Err(GameError::IllegalAction);
-        };
-        if matches!(
-            facts.effect,
-            AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
-        ) {
-            return self.begin_wildfire_end_turn(
-                seat,
-                &aura,
-                &remaining_aura_instance_ids,
-                outcomes,
-                random_draws,
-            );
-        }
         outcomes.push("aura-end-turn-triggered", || {
             json!({
                 "cells": aura.cells,
@@ -1176,6 +1161,8 @@ impl Game {
                 remaining_aura_instance_ids,
                 seat,
                 stage: EndTurnAuraStage::Move,
+                batched: false,
+                after: None,
             });
             self.position.decision_seat = seat;
             self.position.phase = Phase::EndTurnAura;
@@ -1201,6 +1188,8 @@ impl Game {
                 remaining_aura_instance_ids,
                 seat,
                 stage: EndTurnAuraStage::Random,
+                batched: false,
+                after: None,
             });
             self.position.decision_seat = seat;
             self.position.phase = Phase::EndTurnAura;
@@ -1230,6 +1219,8 @@ impl Game {
             remaining_aura_instance_ids,
             seat,
             stage: EndTurnAuraStage::Move,
+            batched: false,
+            after: None,
         });
         self.await_end_turn_aura(seat);
         self.position.state_version += 1;
@@ -1333,6 +1324,8 @@ impl Game {
             remaining_aura_instance_ids: remaining,
             seat: action.seat,
             stage: EndTurnAuraStage::Move,
+            batched: false,
+            after: None,
         });
         self.await_end_turn_aura(action.seat);
         self.position.state_version += 1;
@@ -1436,6 +1429,12 @@ impl Game {
             });
         }
         self.position.state_version += 1;
+        if pending.batched {
+            self.position.phase = Phase::Main;
+            self.position.decision_seat = pending.ending_seat;
+            let after = pending.after.ok_or(GameError::IllegalAction)?;
+            return self.continue_resolution_with_draws(after, outcomes, random_draws);
+        }
         self.begin_end_turn_aura(
             pending.ending_seat,
             &pending.remaining_aura_instance_ids,
@@ -1478,27 +1477,37 @@ impl Game {
             .collect()
     }
 
-    pub(super) fn begin_wildfire_end_turn(
+    /// Burns the Aura's square, then moves it on, as one trigger of the ordered batch.
+    pub(super) fn resolve_wandering_aura(
         &mut self,
-        ending_seat: Seat,
-        aura: &AuraPosition,
-        remaining_aura_instance_ids: &[IdentityHash],
+        source: &effect::EffectSource,
         outcomes: &mut OutcomeLog<'_>,
-        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
+        let reference = source.realm.as_ref().ok_or(GameError::IllegalAction)?;
+        // An Aura that left before its trigger resolves is ignored.
+        let Some(aura) = self
+            .position
+            .auras
+            .iter()
+            .find(|aura| reference.matches(&aura.card))
+        else {
+            return Ok(());
+        };
+        if aura.controller != source.controller {
+            return Err(GameError::UnsupportedMechanic(
+                "end-of-turn Aura that changed controller while waiting is unresolved".to_owned(),
+            ));
+        }
         let aura_instance_id = aura.card.instance_id.clone();
-        let controller = aura.controller;
+        let cell = *aura.cells.first().ok_or(GameError::IllegalAction)?;
         outcomes.push("aura-end-turn-triggered", || {
             json!({
-                "cells": aura.cells,
+                "cells": [cell],
                 "instanceId": aura_instance_id,
-                "seat": controller,
+                "seat": source.controller,
                 "sourceInstanceId": aura_instance_id,
             })
         });
-        let Some(cell) = aura.cells.first().copied() else {
-            return Err(GameError::IllegalAction);
-        };
         self.damage_each_unit_here_for_wildfire(
             (&aura_instance_id, aura.card.card_id),
             cell,
@@ -1506,22 +1515,16 @@ impl Game {
         )?;
         if self.position.terminal.is_some() {
             self.position.phase = Phase::Terminal;
-            self.position.state_version += 1;
             return Ok(());
         }
-        let continuation = EndTurnAuraDispel {
-            aura_instance_id,
-            ending_seat,
-            remaining_aura_instance_ids: remaining_aura_instance_ids.to_vec(),
-        };
-        if self.position.pending_deathrites.is_some() {
-            self.continue_resolution(
-                ResolutionContinuation::EndTurnAuraDispel(continuation),
-                outcomes,
-            )
-        } else {
-            self.finish_wildfire_damage(continuation, outcomes, random_draws)
-        }
+        self.continue_resolution(
+            ResolutionContinuation::EndTurnAuraDispel(EndTurnAuraDispel {
+                aura_instance_id,
+                ending_seat: self.position.active_seat,
+                remaining_aura_instance_ids: Vec::new(),
+            }),
+            outcomes,
+        )
     }
 
     /// Asks for the move once the deaths have settled, because they can make or unmake sites.
@@ -1530,36 +1533,38 @@ impl Game {
         &mut self,
         continuation: EndTurnAuraDispel,
         outcomes: &mut OutcomeLog<'_>,
-        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
-        let aura = self
+        if self.settle_within_turn_programs(outcomes)? {
+            return self.continue_resolution(
+                ResolutionContinuation::EndTurnAuraDispel(continuation),
+                outcomes,
+            );
+        }
+        let Some(aura) = self
             .position
             .auras
             .iter()
-            .find(|aura| aura.card.instance_id == continuation.aura_instance_id);
-        if let Some(aura) = aura {
-            let controller = aura.controller;
-            if !self.wildfire_unvisited_adjacent(aura).is_empty() {
-                self.position.pending_end_turn_aura = Some(PendingEndTurnAura {
-                    aura_instance_id: continuation.aura_instance_id,
-                    ending_seat: continuation.ending_seat,
-                    outcome_instance_ids: None,
-                    remaining_aura_instance_ids: continuation.remaining_aura_instance_ids,
-                    seat: controller,
-                    stage: EndTurnAuraStage::Move,
-                });
-                self.await_end_turn_aura(controller);
-                self.position.state_version += 1;
-                return Ok(());
-            }
-            self.dispel_aura(&continuation.aura_instance_id, outcomes)?;
+            .find(|aura| aura.card.instance_id == continuation.aura_instance_id)
+        else {
+            return Ok(());
+        };
+        let controller = aura.controller;
+        if self.wildfire_unvisited_adjacent(aura).is_empty() {
+            return self.dispel_aura(&continuation.aura_instance_id, outcomes);
         }
-        self.begin_end_turn_aura(
-            continuation.ending_seat,
-            &continuation.remaining_aura_instance_ids,
-            outcomes,
-            random_draws,
-        )
+        self.position.pending_end_turn_aura = Some(PendingEndTurnAura {
+            aura_instance_id: continuation.aura_instance_id,
+            ending_seat: continuation.ending_seat,
+            outcome_instance_ids: None,
+            remaining_aura_instance_ids: continuation.remaining_aura_instance_ids,
+            seat: controller,
+            stage: EndTurnAuraStage::Move,
+            batched: true,
+            after: None,
+        });
+        self.position.phase = Phase::EndTurnAura;
+        self.position.decision_seat = controller;
+        Ok(())
     }
 
     pub(super) fn damage_each_unit_here_for_wildfire(
@@ -1590,7 +1595,7 @@ impl Game {
             self.begin_minion_deaths(
                 &casualties.minions,
                 &casualties.avatars,
-                Phase::EndTurnAura,
+                self.position.phase,
                 self.position.decision_seat,
                 outcomes,
             )?;
