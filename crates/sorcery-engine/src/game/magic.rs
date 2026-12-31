@@ -816,14 +816,15 @@ impl Game {
                 else {
                     return Err(GameError::IllegalAction);
                 };
-                let absorbed = self.apply_silence_and_tap_minion(
+                self.apply_silence_and_tap_minion(
                     instance_id,
                     *target_seat,
                     seat,
                     card_instance_id,
                     outcomes,
                 )?;
-                if !absorbed && *draw_zone == Some(DeckZone::Spellbook) {
+                // The draw does not depend on the minion, so its Ward does not stop it.
+                if *draw_zone == Some(DeckZone::Spellbook) {
                     self.apply_genesis_draws(
                         seat,
                         card_instance_id,
