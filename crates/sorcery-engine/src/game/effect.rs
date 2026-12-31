@@ -41,6 +41,7 @@ pub(super) enum AbilityEntry {
     EndOfControllerTurn,
     StartOfControllerTurn,
     Deathrite,
+    EntersPlace,
 }
 
 impl AbilityEntry {
@@ -53,6 +54,7 @@ impl AbilityEntry {
             Self::EndOfControllerTurn => "end-of-controller-turn",
             Self::StartOfControllerTurn => "start-of-controller-turn",
             Self::Deathrite => "deathrite",
+            Self::EntersPlace => "enters-place",
         }
     }
 
@@ -67,6 +69,7 @@ impl AbilityEntry {
             Self::Entry => 3,
             Self::Activated => 4,
             Self::StartOfControllerTurn => 5,
+            Self::EntersPlace => 6,
         };
         range << 20
     }
@@ -309,6 +312,7 @@ impl Game {
             AbilityEntry::EndOfControllerTurn => &abilities.end_of_controller_turn,
             AbilityEntry::StartOfControllerTurn => &abilities.start_of_controller_turn,
             AbilityEntry::Deathrite => &abilities.deathrite,
+            AbilityEntry::EntersPlace => &abilities.enters_place,
         }
         .as_ref()
     }
@@ -1029,6 +1033,16 @@ impl Game {
                 }
                 continue;
             }
+            // Arriving somewhere because of this program resolves before its next operation.
+            if self.entries_wait_for(&frame) {
+                if self.begin_waiting_entries(outcomes)? {
+                    return self.continue_resolution(
+                        ResolutionContinuation::Effect(Box::new(frame)),
+                        outcomes,
+                    );
+                }
+                continue;
+            }
             // Cleanup and later triggers read the realm this operation leaves behind. Entry
             // equipment is part of arriving, so its whole group finishes before anything settles.
             if frame.entry != AbilityEntry::Entry
@@ -1413,7 +1427,9 @@ impl Game {
                     }
                     let targets = self.effect_recipients(&frame, recipients)?;
                     let allocated = match frame.entry {
-                        AbilityEntry::Entry => return Err(GameError::IllegalAction),
+                        AbilityEntry::Entry | AbilityEntry::EntersPlace => {
+                            return Err(GameError::IllegalAction);
+                        }
                         AbilityEntry::Magic => "magic-damage-allocated",
                         AbilityEntry::Genesis => "genesis-damage-allocated",
                         AbilityEntry::Activated
@@ -2214,7 +2230,7 @@ impl Game {
     pub(super) fn effect_frame_value(&self, frame: &EffectFrame) -> Value {
         let mut value = json!({
             "kind": "effect", "cardId": self.rules.cards[usize::from(frame.card_id.0)].id,
-            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
+            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EntersPlace => "enters-place", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
             "cursor": frame.cursor, "started": frame.started,
             "declarationPending": frame.declaration_pending,
             "source": frame.source.value(),

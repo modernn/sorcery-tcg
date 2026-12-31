@@ -2117,6 +2117,11 @@ strict_words!(PullToward {
     Target = "target",
 });
 strict_words!(PullRoute { Region = "region" });
+strict_words!(EnteringWho { Itself = "self" });
+strict_words!(EnteredPlace { Corner = "corner" });
+strict_words!(EntryLimit {
+    FirstPerPlace = "first-per-place",
+});
 strict_words!(StepWithin {
     BodyOfWater = "body-of-water",
 });
@@ -2186,6 +2191,44 @@ pub struct StaticProgram {
     pub condition: Option<StaticCondition>,
 }
 
+/// An ability that triggers when something enters a place.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EntersPlaceAbility {
+    /// Who has to enter.
+    pub who: EnteringWho,
+    /// Which place counts.
+    pub place: EnteredPlace,
+    /// How often it triggers.
+    pub limit: EntryLimit,
+    /// What happens.
+    pub program: AbilityProgram,
+}
+
+/// Who an entry ability watches.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum EnteringWho {
+    /// The minion that has the ability.
+    Itself,
+}
+
+/// The place an entry ability watches.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum EnteredPlace {
+    /// A corner of the realm, in any layer.
+    Corner,
+}
+
+/// How often an entry ability triggers.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum EntryLimit {
+    /// Once for each place, declined or not.
+    FirstPerPlace,
+}
+
 /// A place on a card that can carry an [`AbilityProgram`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntryContext {
@@ -2207,6 +2250,8 @@ pub enum EntryContext {
     Deathrite,
     /// A minion's `afterSurvivingDamageProgram`.
     SurvivedDamage,
+    /// A minion's `atEntersPlaceProgram`.
+    EntersPlace,
 }
 
 impl EntryContext {
@@ -2222,6 +2267,7 @@ impl EntryContext {
             Self::SiteActivated => "site activated",
             Self::Deathrite => "Deathrite",
             Self::SurvivedDamage => "after-surviving-damage",
+            Self::EntersPlace => "enters-place",
         }
     }
 }
@@ -2268,8 +2314,8 @@ struct Admission {
 /// the order refusals are reported.
 const ADMISSION: &[Admission] = {
     use EntryContext::{
-        Activated, Deathrite, Genesis, Magic, SiteActivated, SiteGenesis, SurvivedDamage, TurnEnd,
-        TurnStart,
+        Activated, Deathrite, EntersPlace, Genesis, Magic, SiteActivated, SiteGenesis,
+        SurvivedDamage, TurnEnd, TurnStart,
     };
     &[
         Admission {
@@ -2317,7 +2363,7 @@ const ADMISSION: &[Admission] = {
         // Among the dead of one wave a pause has its own order, and a site's program is a fixed list.
         Admission {
             need: Need::May,
-            allowed: &[Genesis, TurnStart, TurnEnd, Activated],
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, EntersPlace],
             refusal: "may is unsupported for {entry} programs",
         },
         // Healing among the dead of one wave, or from a site, has not been worked out.

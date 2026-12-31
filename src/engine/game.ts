@@ -1017,6 +1017,13 @@ export type GameCardDefinition =
     activatedProgram?: ActivatedProgram;
     atEndOfControllerTurnProgram?: EffectProgram;
     afterSurvivingDamageProgram?: EffectProgram;
+    /** Triggers when this minion enters a corner of the realm, once for each corner. */
+    atEntersPlaceProgram?: Readonly<{
+      limit: 'first-per-place';
+      place: 'corner';
+      program: EffectProgram;
+      who: 'self';
+    }>;
     atStartOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnControllerGainsLife?: number;
     atStartOfControllerTurnControllerGainsMana?: number;
@@ -2012,7 +2019,7 @@ const SUPPORTED_CARD_FIELDS = {
     teleportNearbyAllyThenDrawCard teleportTargetMinionArtifactOrAuraOneDiagonal thresholds untapTargetMinion untapTargetMinionAfterDamage
   `.trim().split(/\s+/)),
   minion: new Set(`
-    activatedProgram afterSurvivingDamageProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
+    activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
     charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
@@ -2172,7 +2179,7 @@ function validateEffectProgram(
   path: string,
   banished?: GameElement,
   entry?: 'magic' | 'genesis' | 'site-genesis' | 'turn-start' | 'turn-end'
-    | 'activated' | 'site-activated' | 'deathrite' | 'survived-damage',
+    | 'activated' | 'site-activated' | 'deathrite' | 'survived-damage' | 'enters-place',
   hasSpellcaster = false,
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
@@ -4415,6 +4422,25 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       );
     }
   }
+  if (card.atEntersPlaceProgram !== undefined) {
+    const entryPath = `${path}.atEntersPlaceProgram`;
+    const ability: unknown = card.atEntersPlaceProgram;
+    if (ability === null || typeof ability !== 'object' || Array.isArray(ability)) {
+      throw new RangeError(`${entryPath} must be an object`);
+    }
+    const value = ability as Record<string, unknown>;
+    const unknownField = Object.keys(value).find((key) => !['limit', 'place', 'program', 'who'].includes(key));
+    if (unknownField) throw new RangeError(`${entryPath}.${unknownField} is unsupported`);
+    if (value.who !== 'self') throw new RangeError(`${entryPath}.who must be self`);
+    if (value.place !== 'corner') throw new RangeError(`${entryPath}.place must be corner`);
+    if (value.limit !== 'first-per-place') throw new RangeError(`${entryPath}.limit must be first-per-place`);
+    const program: unknown = value.program;
+    validateEffectProgram(program, `${entryPath}.program`, undefined, 'enters-place');
+    if (program.selection || program.optionalSelection || program.effects.length < 1
+      || program.effects.some((effect) => !['may', 'draw', 'draw-card'].includes(effect.op))) {
+      throw new RangeError(`${entryPath}.program only draws are supported`);
+    }
+  }
   if (card.atStartOfControllerTurnProgram !== undefined) {
     validateEffectProgram(card.atStartOfControllerTurnProgram, `${path}.atStartOfControllerTurnProgram`, undefined, 'turn-start');
     if (card.atStartOfControllerTurnProgram.selection?.kind === 'location') {
@@ -5386,6 +5412,16 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.afterSurvivingDamageProgram !== undefined
               ? { afterSurvivingDamageProgram: cloneEffectProgram(card.afterSurvivingDamageProgram) }
+              : {}),
+            ...(card.atEntersPlaceProgram !== undefined
+              ? {
+                atEntersPlaceProgram: {
+                  limit: card.atEntersPlaceProgram.limit,
+                  place: card.atEntersPlaceProgram.place,
+                  program: cloneEffectProgram(card.atEntersPlaceProgram.program),
+                  who: card.atEntersPlaceProgram.who,
+                },
+              }
               : {}),
             ...(card.atStartOfControllerTurnProgram !== undefined
               ? { atStartOfControllerTurnProgram: cloneEffectProgram(card.atStartOfControllerTurnProgram) }

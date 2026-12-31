@@ -512,6 +512,8 @@ pub struct MinionFacts {
     /// What the minion does whenever it survives a group of damage.
     pub after_surviving_damage_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub at_start_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
+    /// What happens when it enters a place.
+    pub at_enters_place: Option<crate::ability::EntersPlaceAbility>,
     pub at_start_of_controller_turn_controller_gains_life: Option<u8>,
     pub at_start_of_controller_turn_controller_gains_mana: Option<u8>,
     pub at_start_of_controller_turn_controller_loses_life: Option<u8>,
@@ -1221,6 +1223,7 @@ const MINION_FIELDS: &[&str] = &[
     "atEndOfControllerTurnControllerLosesLife",
     "atEndOfControllerTurnDamageEachOtherUnitHere",
     "atEndOfControllerTurnProgram",
+    "atEntersPlaceProgram",
     "atStartOfControllerTurnProgram",
     "atStartOfControllerTurnControllerGainsLife",
     "atStartOfControllerTurnControllerGainsMana",
@@ -2562,6 +2565,37 @@ fn parse_turn_program(
     Ok(Some(std::sync::Arc::new(program)))
 }
 
+/// An ability for entering a place, with its program.
+fn parse_enters_place(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<crate::ability::EntersPlaceAbility>, FactError> {
+    let Some(value) = object.get("atEntersPlaceProgram") else {
+        return Ok(None);
+    };
+    let error = |message: String| FactError::new(format!("{path}.atEntersPlaceProgram"), message);
+    let ability: crate::ability::EntersPlaceAbility =
+        serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
+    ability.program.validate().map_err(error)?;
+    ability
+        .program
+        .admit(crate::ability::EntryContext::EntersPlace)
+        .map_err(error)?;
+    // Only draws so far: anything that moves or kills in the middle of a step is not worked out.
+    let draws = ability.program.effects.iter().all(|effect| {
+        matches!(
+            effect,
+            crate::ability::Effect::May { .. }
+                | crate::ability::Effect::Draw { .. }
+                | crate::ability::Effect::DrawCard
+        )
+    });
+    if !draws || ability.program.selection.is_some() {
+        return Err(error("only draws are supported".to_owned()));
+    }
+    Ok(Some(ability))
+}
+
 /// One printed activated ability: what its controller pays, how often, and what it does.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivatedAbility {
@@ -3225,6 +3259,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         at_end_of_controller_turn_program,
         after_surviving_damage_program,
         at_start_of_controller_turn_program,
+        at_enters_place: parse_enters_place(object, path)?,
         at_start_of_controller_turn_controller_gains_life,
         at_start_of_controller_turn_controller_gains_mana,
         at_start_of_controller_turn_controller_loses_life,

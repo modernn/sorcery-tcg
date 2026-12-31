@@ -22,6 +22,7 @@ pub(super) struct CompiledAbilities {
     pub(super) activated: Option<Arc<AbilityProgram>>,
     pub(super) end_of_controller_turn: Option<Arc<AbilityProgram>>,
     pub(super) start_of_controller_turn: Option<Arc<AbilityProgram>>,
+    pub(super) enters_place: Option<Arc<AbilityProgram>>,
     pub(super) deathrite: Option<Arc<AbilityProgram>>,
 }
 
@@ -48,6 +49,7 @@ impl CompiledAbilities {
                 end_of_controller_turn: None,
                 start_of_controller_turn: None,
                 deathrite: None,
+                enters_place: None,
             },
             CardFacts::Minion(facts) => Self {
                 magic: None,
@@ -67,6 +69,10 @@ impl CompiledAbilities {
                     .or_else(|| compile_end_of_turn(facts)),
                 start_of_controller_turn: facts.at_start_of_controller_turn_program.clone(),
                 deathrite: compile_deathrite(facts),
+                enters_place: facts
+                    .at_enters_place
+                    .as_ref()
+                    .map(|entry| Arc::new(entry.program.clone())),
             },
             CardFacts::Artifact(facts) => Self {
                 magic: None,
@@ -91,6 +97,7 @@ impl CompiledAbilities {
                 end_of_controller_turn: None,
                 start_of_controller_turn: None,
                 deathrite: None,
+                enters_place: None,
             },
             CardFacts::Avatar(facts) => Self {
                 magic: None,
@@ -103,6 +110,7 @@ impl CompiledAbilities {
                 end_of_controller_turn: None,
                 start_of_controller_turn: None,
                 deathrite: None,
+                enters_place: None,
             },
             CardFacts::Site(facts) => Self {
                 magic: None,
@@ -115,6 +123,7 @@ impl CompiledAbilities {
                 end_of_controller_turn: None,
                 start_of_controller_turn: None,
                 deathrite: None,
+                enters_place: None,
             },
             CardFacts::Aura(_) => Self {
                 magic: None,
@@ -124,6 +133,7 @@ impl CompiledAbilities {
                 end_of_controller_turn: None,
                 start_of_controller_turn: None,
                 deathrite: None,
+                enters_place: None,
             },
         }
     }
