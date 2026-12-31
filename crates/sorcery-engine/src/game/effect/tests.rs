@@ -5201,11 +5201,13 @@ mod site_token_proofs {
             let actor = minion(&game, "syn:bonus", seat, "departed-actor", false);
             f.source.actor = Some(RealmReference::from_card(&actor.card));
             let before = game.authoritative_state();
-            assert!(matches!(
-                game.run_effect_frame(f, &mut OutcomeLog::Ignore),
-                Err(GameError::UnsupportedMechanic(_))
-            ));
-            assert_eq!(before, game.authoritative_state());
+            // Gone before the start, so nothing happens (Codex 081fc13c).
+            let mut departed = game.clone();
+            departed
+                .run_effect_frame(f, &mut OutcomeLog::Ignore)
+                .unwrap();
+            assert_eq!(before["realm"], departed.authoritative_state()["realm"]);
+            assert!(departed.position.pending_ability_choice.is_none());
             let f = frame(&game, seat, "north-spell-49");
             game.run_effect_frame(f, &mut OutcomeLog::Ignore).unwrap();
             let location = game
