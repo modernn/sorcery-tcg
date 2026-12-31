@@ -149,6 +149,8 @@ struct LocationBinding {
 enum EffectSettlement {
     Region,
     StaticPower,
+    /// Everything a change of control can set off, repeated until nothing changes.
+    Consequences,
 }
 
 impl EffectSettlement {
@@ -156,6 +158,7 @@ impl EffectSettlement {
         match self {
             Self::Region => "region",
             Self::StaticPower => "static-power",
+            Self::Consequences => "consequences",
         }
     }
 }
@@ -454,6 +457,7 @@ impl Game {
         let selection = self
             .compiled_ability(frame.card_id, frame.entry)
             .and_then(|ability| ability.selection);
+        let mut ward_broken = false;
         if let Some(binding) = &mut frame.target {
             let selected = match selection {
                 Some(SelectionSpec::Unit { kind, relation }) => self
@@ -487,6 +491,8 @@ impl Game {
                         .expect("resolved target");
                     if unit.warded {
                         unit.warded = false;
+                        // Power that depended on the Ward is gone before the first operation.
+                        ward_broken = true;
                         binding.state = BindingState::Protected;
                         outcomes.push(
                             "ward-broken",
@@ -496,6 +502,9 @@ impl Game {
                 }
                 Some(_) => {}
             }
+        }
+        if ward_broken {
+            frame.pending_settlement = Some(EffectSettlement::StaticPower);
         }
         if let Some(binding) = &mut frame.location {
             let selected = match selection {
@@ -790,6 +799,9 @@ impl Game {
                             || self.realm_units() != units_before)
                             .then_some(EffectSettlement::Region)
                     }
+                    EffectSettlement::Consequences => self
+                        .settle_consequences(outcomes)?
+                        .then_some(EffectSettlement::Consequences),
                 };
                 if self.position.pending_deathrites.is_some() {
                     return self.continue_resolution(
@@ -812,6 +824,14 @@ impl Game {
             }
             let effect = program.effects.get(frame.cursor);
             let Some(effect) = effect else {
+                // The cursor stands one past the end once the activation itself is over.
+                if frame.entry == AbilityEntry::Activated && frame.cursor == program.effects.len() {
+                    frame.cursor += 1;
+                    if self.end_activation_stealth(&frame, outcomes)? {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                    continue;
+                }
                 break;
             };
             outcomes.enter_step(
@@ -1123,6 +1143,15 @@ impl Game {
                     frame.bound_sets.push((id, references));
                 }
                 Effect::Damage { recipients, amount } => {
+                    // A disabled minion deals no damage, even through an ability it had already
+                    // started. What the players or the game do in later operations goes on.
+                    if frame.source.realm.as_ref().is_some_and(|reference| {
+                        self.position.units.iter().any(|unit| {
+                            reference.matches(&unit.card) && self.minion_is_disabled(unit)
+                        })
+                    }) {
+                        continue;
+                    }
                     if let Some(reference) = &frame.source.realm
                         && let Some((kind, seat)) = self.referenced_unit(reference)
                     {
@@ -1152,13 +1181,28 @@ impl Game {
                         AbilityEntry::StartOfControllerTurn => "start-turn-damage-allocated",
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
-                    let casualties = self.apply_area_damage(
+                    let any_recipient = !targets.is_empty();
+                    let mut casualties = self.apply_area_damage(
                         targets,
                         amount,
                         frame.source.damage,
                         (allocated, &frame.source.instance_id),
                         outcomes,
                     )?;
+                    // Its damage ends the activating minion's Stealth before any Deathrite, even
+                    // when all of it is prevented.
+                    if any_recipient
+                        && frame.entry == AbilityEntry::Activated
+                        && self.end_activation_stealth(&frame, outcomes)?
+                    {
+                        // Minions that went home can take a power bonus with them.
+                        for id in self.static_power_death_ids()? {
+                            if !casualties.minions.contains(&id) {
+                                casualties.minions.push(id);
+                            }
+                        }
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
                     if frame.entry == AbilityEntry::Deathrite {
                         self.record_deathrite_casualties(&frame, &casualties, outcomes)?;
                     } else if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
@@ -1363,6 +1407,34 @@ impl Game {
         Ok(())
     }
 
+    /// The number of site cards at or near any of `cells`, in every region, that stand in
+    /// `controller` relation to `side`. Rubble is not a site.
+    pub(super) fn sites_near_cells(
+        &self,
+        cells: &[Cell],
+        controller: ControllerRelation,
+        side: Seat,
+    ) -> usize {
+        let mut nearby = std::collections::BTreeSet::new();
+        for cell in cells {
+            nearby.insert(*cell);
+            nearby.extend(cell.bordering(false));
+            nearby.extend(cell.diagonals(false));
+        }
+        nearby
+            .into_iter()
+            .filter(|cell| {
+                self.position.sites[cell.index()]
+                    .as_ref()
+                    .is_some_and(|site| match controller {
+                        ControllerRelation::Any => true,
+                        ControllerRelation::Allied => site.controller == side,
+                        ControllerRelation::Enemy => site.controller != side,
+                    })
+            })
+            .count()
+    }
+
     /// Reads an amount. Sites are counted from `side`: its allied sites are the ones that
     /// player controls. Units are always counted from the source controller's side.
     fn effect_quantity(
@@ -1381,24 +1453,7 @@ impl Game {
             {
                 // A site is counted wherever it is nearby, whatever region the source is in.
                 let (_, cells) = self.effect_anchor(&frame.source)?;
-                let mut nearby = std::collections::BTreeSet::new();
-                for cell in cells {
-                    nearby.insert(cell);
-                    nearby.extend(cell.bordering(false));
-                    nearby.extend(cell.diagonals(false));
-                }
-                nearby
-                    .into_iter()
-                    .filter(|cell| {
-                        self.position.sites[cell.index()]
-                            .as_ref()
-                            .is_some_and(|site| match sites.controller {
-                                ControllerRelation::Any => true,
-                                ControllerRelation::Allied => site.controller == side,
-                                ControllerRelation::Enemy => site.controller != side,
-                            })
-                    })
-                    .count()
+                self.sites_near_cells(&cells, sites.controller, side)
             }
             crate::ability::Quantity::Sites { sites } => self
                 .site_destination_cells(sites, side)
@@ -1644,7 +1699,11 @@ impl Game {
         Ok(())
     }
 
-    fn site_destination_cells(&self, query: SiteDestinationQuery, controller: Seat) -> Vec<Cell> {
+    pub(super) fn site_destination_cells(
+        &self,
+        query: SiteDestinationQuery,
+        controller: Seat,
+    ) -> Vec<Cell> {
         let anchor = self.position.players[seat_index(controller)]
             .avatar
             .location;

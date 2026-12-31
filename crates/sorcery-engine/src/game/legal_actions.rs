@@ -1632,6 +1632,7 @@ impl Game {
                 self.push_action(actions, descriptor, label);
             }
         }
+        self.append_activated_program_actions(actions, seat)?;
         self.append_area_damage_actions(actions, seat);
         self.append_discard_random_damage_actions(actions, seat);
         self.append_discard_to_gain_control_actions(actions, seat)?;
@@ -2082,6 +2083,11 @@ impl Game {
             .unwrap_or(false)
     }
 
+    /// Whether the minion can tap for a cost: summoning sickness stops that unless it has Charge.
+    fn minion_can_pay_tap(&self, unit: &UnitPosition) -> bool {
+        !unit.tapped && (!unit.summoning_sickness || self.minion_has_active_charge(unit))
+    }
+
     pub(super) fn mana_activation_amount(
         &self,
         seat: Seat,
@@ -2096,10 +2102,9 @@ impl Game {
         let unit = self.position.units.iter().find(|unit| {
             unit.card.instance_id == *instance_id
                 && unit.controller == seat
-                && !unit.tapped
-                && !unit.summoning_sickness
+                && self.minion_can_pay_tap(unit)
         })?;
-        if self.minion_is_disabled(unit) {
+        if self.minion_abilities_lost(unit) {
             return None;
         }
         let CardFacts::Minion(facts) = &self.rules.cards[usize::from(unit.card.card_id.0)].facts
@@ -2119,9 +2124,9 @@ impl Game {
         }
         for unit in &self.position.units {
             if unit.controller != seat
-                || unit.tapped
-                || unit.summoning_sickness
+                || !self.minion_can_pay_tap(unit)
                 || self.minion_abilities_lost(unit)
+                || self.printed_activated_ability(unit).is_some()
             {
                 continue;
             }
@@ -2170,7 +2175,7 @@ impl Game {
             return;
         }
         for unit in &self.position.units {
-            if unit.controller != seat || self.minion_is_disabled(unit) {
+            if unit.controller != seat || self.minion_abilities_lost(unit) {
                 continue;
             }
             let CardFacts::Minion(facts) =
@@ -2257,7 +2262,7 @@ impl Game {
                 continue;
             };
             if !facts.nearby_avatars_may_discard_card_to_gain_control_of_this
-                || self.minion_is_disabled(unit)
+                || self.minion_abilities_lost(unit)
             {
                 continue;
             }
@@ -2299,9 +2304,8 @@ impl Game {
         };
         if facts.tap_to_shoot_projectile_damage.is_none()
             || shooter.region != Region::Surface
-            || self.minion_is_disabled(shooter)
-            || shooter.tapped
-            || shooter.summoning_sickness
+            || self.minion_abilities_lost(shooter)
+            || !self.minion_can_pay_tap(shooter)
         {
             return Ok(Vec::new());
         }
@@ -2342,9 +2346,8 @@ impl Game {
         };
         if !facts.shoots_drag_projectile
             || shooter.region != Region::Surface
-            || self.minion_is_disabled(shooter)
-            || shooter.tapped
-            || shooter.summoning_sickness
+            || self.minion_abilities_lost(shooter)
+            || !self.minion_can_pay_tap(shooter)
         {
             return Ok(Vec::new());
         }
@@ -2413,7 +2416,7 @@ impl Game {
                     || self.minion_abilities_lost(shooter))
             || self.minion_is_disabled(shooter)
             || shooter.tapped && !allow_tapped
-            || shooter.summoning_sickness
+            || shooter.summoning_sickness && !self.minion_has_active_charge(shooter)
         {
             return Ok(Vec::new());
         }
@@ -2471,6 +2474,11 @@ impl Game {
             cell: origin_cell,
             region: Region::Surface,
         };
+        // An ally on the square the shot starts from is behind it, whatever else that ally covers.
+        // A large shooter's other squares are ordinary path.
+        let ignored = |unit: &UnitPosition| {
+            unit.controller == seat && Self::unit_occupies_cell(unit, origin_cell)
+        };
         let mut options = Vec::new();
         for direction in [
             ProjectileDirection::East,
@@ -2482,12 +2490,11 @@ impl Game {
             loop {
                 let location = path.last().copied().unwrap_or(origin);
                 let mut hits = Vec::new();
-                let on_own_footprint = Self::unit_occupies_cell(shooter, location.cell);
                 for target_seat in [Seat::North, Seat::South] {
                     let avatar = &self.position.players[seat_index(target_seat)].avatar;
                     if avatar.card.instance_id != *shooter_instance_id
                         && avatar.location == location.cell
-                        && (!on_own_footprint || target_seat != seat)
+                        && (location.cell != origin_cell || target_seat != seat)
                     {
                         hits.push(UnitTarget::Avatar {
                             instance_id: avatar.card.instance_id.clone(),
@@ -2504,7 +2511,7 @@ impl Game {
                                 && unit.region == Region::Surface
                                 && Self::unit_occupies_cell(unit, location.cell)
                                 && !self.minion_has_active_stealth(unit)
-                                && (!on_own_footprint || unit.controller != seat)
+                                && !ignored(unit)
                         })
                         .map(|unit| UnitTarget::Minion {
                             instance_id: unit.card.instance_id.clone(),

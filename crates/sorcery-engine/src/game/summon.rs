@@ -974,7 +974,7 @@ impl Game {
         caster_seat: Seat,
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
-    ) -> Result<bool, GameError> {
+    ) -> Result<(), GameError> {
         let unit = self
             .position
             .units
@@ -987,7 +987,7 @@ impl Game {
                 "ward-broken",
                 || json!({ "instanceId": instance_id, "seat": target_seat }),
             );
-            return Ok(true);
+            return Ok(());
         }
         if !unit
             .temporary_modifiers
@@ -1017,7 +1017,7 @@ impl Game {
                 })
             });
         }
-        Ok(false)
+        Ok(())
     }
 
     pub(super) fn apply_burrow_from_magic_target(
@@ -1152,11 +1152,13 @@ impl Game {
         Ok(())
     }
 
+    /// Taps one minion. Ward does not matter here: an opponent's targeting already met it when the
+    /// effect started, and an untargeted tap does not break it.
     pub(super) fn apply_tap_minion(
         &mut self,
         instance_id: &IdentityHash,
         seat: Seat,
-        caster_seat: Seat,
+        _caster_seat: Seat,
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
@@ -1166,14 +1168,6 @@ impl Game {
             .iter_mut()
             .find(|unit| unit.card.instance_id == *instance_id && unit.controller == seat)
             .ok_or(GameError::IllegalAction)?;
-        if unit.warded && seat != caster_seat {
-            unit.warded = false;
-            outcomes.push(
-                "ward-broken",
-                || json!({ "instanceId": instance_id, "seat": seat }),
-            );
-            return Ok(());
-        }
         if !unit.tapped {
             unit.tapped = true;
             outcomes.push("minion-tapped", || {

@@ -4,6 +4,8 @@ import { identityHash } from '../../src/authority/hash.ts';
 import type { JsonValue } from '../../src/authority/canonical-json.ts';
 import type { PrivateCardSnapshot } from '../../src/authority/private-cards.ts';
 import { assertPrintedCardFacts, presetCardCatalog } from '../../src/ingestion/preset-card-pool.ts';
+import { baselineGameDefinition } from '../../src/commands/run-private-game-check.ts';
+import { buildCandidateManifest } from '../../src/ingestion/candidate-manifest.ts';
 import type { GameCardDefinition } from '../../src/engine/game.ts';
 import { mergeReviewedCardBindings } from '../../src/ingestion/reviewed-card-bindings.ts';
 
@@ -126,4 +128,33 @@ test('both Site ingestion paths require exact printed subtypes without inventing
       characteristicSupplement: row.characteristicSupplement, review: row.review }), siteAuthority, new Map()), /supplements require/);
     assert.equal(identityHash(siteSource as unknown as JsonValue), originalHash);
   }
+});
+
+test('official keywords and umbrellas are never dropped without a review that names them', () => {
+  const plain = { ...source, manaCost: 1 };
+  const plainFacts = {
+    cardType: 'minion', attack: 1, defense: 1, manaCost: 1, thresholds, ordinary: true, subtypes: ['Beast'],
+  };
+  const noTags = { category: 'Spell', slot: null, keywords: [], umbrellas: [], back: null };
+  for (const tags of [{ keywords: ['Ward'] }, { umbrellas: ['Knight'] }]) {
+    const tagged = { ...plain, officialDetails: { ...noTags, ...tags } };
+    const within: PrivateCardSnapshot = { ...authority, cards: [tagged] };
+    const review = (officialDetails?: unknown) => binding({
+      cardId: tagged.stableId, sourceCardHash: identityHash(tagged as unknown as JsonValue), facts: plainFacts,
+      review: { ...row.review, ...(officialDetails === undefined ? {} : { officialDetails }) },
+    });
+    assert.throws(() => baselineGameDefinition(tagged), /does not cover the official/);
+    assert.throws(() => assertPrintedCardFacts(tagged, plainFacts as GameCardDefinition, 'preset binding'),
+      /does not cover the official/);
+    const deck = { avatar: tagged.stableId, atlas: [], spellbook: [] };
+    assert.deepEqual(buildCandidateManifest(within, {} as never, 1, { north: deck, south: deck }).diagnostics,
+      [{ cardId: tagged.stableId, reason: 'unsupported-card-facts' }]);
+    for (const incomplete of [undefined, { keywords: [], umbrellas: [] }, { keywords: ['Ward'], umbrellas: ['Knight'] }]) {
+      assert.throws(() => mergeReviewedCardBindings(review(incomplete), within, new Map()), /does not cover the official/);
+    }
+    const exact = { keywords: [], umbrellas: [], ...tags };
+    assert.equal(mergeReviewedCardBindings(review(exact), within, new Map()).size, 1);
+  }
+  const untagged = { ...plain, officialDetails: noTags };
+  assert.equal(baselineGameDefinition(untagged).cardType, 'minion');
 });

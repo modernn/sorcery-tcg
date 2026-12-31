@@ -194,6 +194,9 @@ impl Game {
             ActionDescriptor::ChooseDamageModifier { modifier_index } => {
                 self.apply_damage_order_action(*modifier_index, outcomes)
             }
+            ActionDescriptor::ActivateProgram { .. } => {
+                self.apply_activated_program_action(action, outcomes)
+            }
             ActionDescriptor::ActivateAreaDamage { .. } => {
                 self.apply_area_damage_action(action, outcomes)
             }

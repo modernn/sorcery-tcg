@@ -525,7 +525,7 @@ fn artifact_return_trigger_rejects_a_departed_and_reentered_incarnation() {
         .batch
         .commit(&second_id)
         .expect("order second return first");
-    game.drive_trigger_batch(pending, &mut OutcomeLog::Record(&mut events))
+    game.drive_trigger_batch(pending, &mut OutcomeLog::Record(&mut events), None)
         .expect("resolve ordered Artifact returns");
 
     assert!(game.position.artifacts.iter().any(|artifact| {

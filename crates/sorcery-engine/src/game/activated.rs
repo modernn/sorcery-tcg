@@ -4,6 +4,176 @@
 use super::*;
 
 impl Game {
+    pub(super) fn printed_activated_ability(
+        &self,
+        unit: &UnitPosition,
+    ) -> Option<&crate::facts::ActivatedAbility> {
+        match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
+            CardFacts::Minion(facts) => facts.activated_program.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Every way `seat` can activate this minion's printed ability right now.
+    fn activated_program_descriptors(
+        &self,
+        seat: Seat,
+        unit: &UnitPosition,
+    ) -> Vec<ActionDescriptor> {
+        let Some(ability) = self.printed_activated_ability(unit) else {
+            return Vec::new();
+        };
+        if self.position.phase != Phase::Main
+            || self.position.active_seat != seat
+            || self.position.decision_seat != seat
+            || unit.controller != seat
+            || unit.death_marked
+            || self.minion_abilities_lost(unit)
+            || (ability.taps
+                && (unit.tapped
+                    || (unit.summoning_sickness && !self.minion_has_active_charge(unit))))
+            || u16::from(ability.mana) > self.position.players[seat_index(seat)].mana
+            || (ability.once_per_turn
+                && unit.last_activated_turn == Some(self.position.turn_number))
+        {
+            return Vec::new();
+        }
+        self.selection_choices(
+            seat,
+            unit.region,
+            Self::unit_occupied_cells(unit),
+            ability.program.selection,
+        )
+        .into_iter()
+        .map(|choice| ActionDescriptor::ActivateProgram {
+            source_instance_id: unit.card.instance_id.clone(),
+            target: choice.target,
+            target_location: choice.target_location,
+        })
+        .collect()
+    }
+
+    pub(super) fn append_activated_program_actions(
+        &self,
+        actions: &mut Vec<IssuedAction>,
+        seat: Seat,
+    ) -> Result<(), GameError> {
+        for unit in &self.position.units {
+            for descriptor in self.activated_program_descriptors(seat, unit) {
+                let label = descriptor
+                    .state_independent_label()
+                    .ok_or_else(|| invalid("activate-program action requires a label"))?;
+                self.push_action(actions, descriptor, label);
+            }
+        }
+        Ok(())
+    }
+
+    /// A minion that activated an ability has interacted, which ends its Stealth. Returns whether
+    /// that changed who controls a minion, so the caller settles the realm.
+    pub(super) fn end_activation_stealth(
+        &mut self,
+        frame: &EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        let Some((instance_id, controller)) = frame.source.realm.as_ref().and_then(|source| {
+            self.position
+                .units
+                .iter()
+                .find(|unit| source.matches(&unit.card))
+                .map(|unit| (unit.card.instance_id.clone(), unit.controller))
+        }) else {
+            return Ok(false);
+        };
+        if !self.mark_unit_interaction(UnitKind::Minion, controller, &instance_id)? {
+            return Ok(false);
+        }
+        outcomes.push(
+            "stealth-lost",
+            || json!({ "instanceId": instance_id, "seat": controller }),
+        );
+        let moved_control = self.revert_matching_temporary_controls_without_settlement(
+            outcomes,
+            |effect, stealthed| {
+                effect.expiry == TemporaryControlExpiry::UntilStealthLost && !stealthed
+            },
+        )?;
+        // A minion that goes home can strip others, and every one of them is home before
+        // anything else resolves.
+        let mut settled = !moved_control;
+        while !settled {
+            let marks = self.settle_lost_ability_marks_without_settlement(outcomes)?;
+            let stealth = self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+            settled = !marks && !stealth;
+        }
+        Ok(moved_control)
+    }
+
+    /// Pays every cost at once, then runs the program like any other source's.
+    pub(super) fn apply_activated_program_action(
+        &mut self,
+        action: &IssuedAction,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let ActionDescriptor::ActivateProgram {
+            source_instance_id,
+            target,
+            target_location,
+        } = &action.descriptor
+        else {
+            return Err(GameError::IllegalAction);
+        };
+        let seat = action.seat;
+        let index = self
+            .position
+            .units
+            .iter()
+            .position(|unit| unit.card.instance_id == *source_instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        let unit = &self.position.units[index];
+        if !self
+            .activated_program_descriptors(seat, unit)
+            .contains(&action.descriptor)
+        {
+            return Err(GameError::IllegalAction);
+        }
+        let card_id = unit.card.card_id;
+        let ability = self
+            .printed_activated_ability(unit)
+            .ok_or(GameError::IllegalAction)?;
+        let (taps, mana) = (ability.taps, ability.mana);
+        let turn_number = self.position.turn_number;
+        self.position.players[seat_index(seat)].mana -= u16::from(mana);
+        let unit = &mut self.position.units[index];
+        unit.tapped |= taps;
+        unit.last_activated_turn = Some(turn_number);
+        outcomes.push("ability-activated", || {
+            json!({
+                "manaPaid": mana,
+                "seat": seat,
+                "sourceInstanceId": source_instance_id,
+                "tapped": taps,
+                "targetInstanceId": target.as_ref().map(UnitTarget::instance_id),
+                "targetLocation": target_location,
+            })
+        });
+        let source = self.unit_effect_source(&UnitTarget::Minion {
+            instance_id: source_instance_id.clone(),
+            seat,
+        })?;
+        let frame = self.effect_frame(
+            card_id,
+            AbilityEntry::Activated,
+            source,
+            target.as_ref(),
+            *target_location,
+            None,
+        )?;
+        self.run_effect_frame(frame, outcomes)?;
+        self.position.state_version += 1;
+        Ok(())
+    }
+
     pub(super) fn apply_mana_activation(
         &mut self,
         seat: Seat,
@@ -85,7 +255,6 @@ impl Game {
                 "sourceInstanceId": source_instance_id,
             })
         });
-        self.record_unit_interaction(UnitKind::Minion, seat, source_instance_id, outcomes)?;
         let frame = self.effect_frame(
             card_id,
             AbilityEntry::Activated,
@@ -674,7 +843,7 @@ impl Game {
                 .discard_spell_to_damage_random_other_unit_here
                 .ok_or(GameError::IllegalAction)?,
         );
-        if self.minion_is_disabled(source) {
+        if self.minion_abilities_lost(source) {
             return Err(GameError::IllegalAction);
         }
         let source_location = Location {
@@ -1258,6 +1427,17 @@ impl Game {
             return Err(invalid("cemetery minion candidate lacks minion facts"));
         };
         let dead_card_name = dead_definition.id.clone();
+        // Placement is asked as if the minion had already left the cemetery, which
+        // continuous effects learn from the pending summon.
+        self.position.pending_cemetery_summon = Some(PendingCemeterySummon {
+            card_instance_id: dead_instance_id.clone(),
+            card_owner,
+            caster_instance_id: caster_instance_id.clone(),
+            seat,
+            source_magic_card_id,
+            source_magic_instance_id: card_instance_id.clone(),
+            source_magic_owner,
+        });
         let placements = self.free_summon_destinations(seat, facts);
         outcomes.push("dead-minion-selected", || {
             json!({
@@ -1278,17 +1458,9 @@ impl Game {
                     "sourceInstanceId": card_instance_id,
                 })
             });
+            self.position.pending_cemetery_summon = None;
             return Ok(false);
         }
-        self.position.pending_cemetery_summon = Some(PendingCemeterySummon {
-            card_instance_id: dead_instance_id,
-            card_owner,
-            caster_instance_id: caster_instance_id.clone(),
-            seat,
-            source_magic_card_id,
-            source_magic_instance_id: card_instance_id.clone(),
-            source_magic_owner,
-        });
         self.position.phase = Phase::CemeterySummon;
         Ok(true)
     }

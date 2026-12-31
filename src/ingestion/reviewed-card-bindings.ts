@@ -28,6 +28,10 @@ export const reviewedCardBindingsSchema = z.strictObject({
     facts: z.record(z.string(), z.unknown()),
     review: z.strictObject({
       entireRulesText: z.literal(true),
+      officialDetails: z.strictObject({
+        keywords: z.array(z.string().min(1).max(200)).max(100),
+        umbrellas: z.array(z.string().min(1).max(200)).max(100),
+      }).optional(),
       proofs: z.array(z.string().min(1).max(512)).min(1).max(32),
     }),
   })).max(10_000),
@@ -72,7 +76,7 @@ export function mergeReviewedCardBindings(
     const allElements = new Set([...source.elements, ...(supplement?.elements ?? [])]);
     const elements = (['earth', 'fire', 'water', 'air'] as const).filter((element) => allElements.has(element));
     const effectiveSource = { ...source, subtypes, elements, rarity: supplement?.rarity ?? source.rarity };
-    assertPrintedCardFacts(effectiveSource, definition, 'reviewed binding');
+    assertPrintedCardFacts(effectiveSource, definition, 'reviewed binding', row.review.officialDetails);
     if ((source.cardType === 'minion' || source.cardType === 'site')
       && (row.facts.ordinary === true) !== (source.rarity === 'ordinary')) {
       throw new Error(`reviewed binding differs from source ordinary: ${row.cardId}`);

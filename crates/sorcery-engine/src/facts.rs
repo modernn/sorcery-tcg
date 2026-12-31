@@ -503,6 +503,7 @@ pub struct MinionFacts {
     pub deathrite_lose_life_per_nearby_site_controlled: bool,
     pub deathrite_mill_sites: bool,
     pub deathrite_mill_spells: bool,
+    pub activated_program: Option<ActivatedAbility>,
     pub deathrite_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub defense: u8,
     /// Artifact card IDs to create as unsuppressible carried entry equipment.
@@ -549,6 +550,8 @@ pub struct MinionFacts {
     pub ordinary: bool,
     pub other_controlled_mortals_power_bonus: bool,
     pub other_nearby_allies_power_bonus: bool,
+    /// Continuous effects authored as card data.
+    pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub provides: Option<Element>,
     pub ranged: bool,
     pub required_cast_region: Option<RequiredCastRegion>,
@@ -1202,6 +1205,7 @@ const MINION_FIELDS: &[&str] = &[
     "deathriteLoseLifePerNearbySiteControlled",
     "deathriteMillSites",
     "deathriteMillSpells",
+    "activatedProgram",
     "deathriteProgram",
     "defense",
     "entersCarrying",
@@ -1250,6 +1254,7 @@ const MINION_FIELDS: &[&str] = &[
     "ordinary",
     "otherControlledMortalsPowerBonus",
     "otherNearbyAlliesPowerBonus",
+    "staticProgram",
     "preventsDamageFromUnitsWithPowerAtLeast",
     "preventsDamageFrom",
     "nearbyDamagePrevention",
@@ -2480,6 +2485,92 @@ fn parse_turn_program(
     Ok(Some(std::sync::Arc::new(program)))
 }
 
+/// One printed activated ability: what its controller pays, how often, and what it does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActivatedAbility {
+    /// Taps the minion itself.
+    pub taps: bool,
+    /// Mana paid.
+    pub mana: u8,
+    /// Usable once each turn by the same object.
+    pub once_per_turn: bool,
+    pub program: std::sync::Arc<crate::ability::AbilityProgram>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawActivatedAbility {
+    #[serde(default)]
+    cost: Vec<RawActivationCost>,
+    #[serde(default)]
+    limit: Option<RawActivationLimit>,
+    program: crate::ability::AbilityProgram,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "cost", rename_all = "kebab-case", deny_unknown_fields)]
+enum RawActivationCost {
+    Tap {},
+    Mana { amount: u8 },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RawActivationLimit {
+    OncePerTurn,
+}
+
+fn parse_activated_program(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<ActivatedAbility>, FactError> {
+    let Some(value) = object.get("activatedProgram") else {
+        return Ok(None);
+    };
+    let error = |message: String| FactError::new(format!("{path}.activatedProgram"), message);
+    if object.contains_key("tapToDamageEachUnitAtAdjacentLocation") {
+        return Err(error(
+            "cannot be mixed with the legacy area damage activation".to_owned(),
+        ));
+    }
+    let raw: RawActivatedAbility =
+        serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
+    let mut ability = ActivatedAbility {
+        taps: false,
+        mana: 0,
+        once_per_turn: raw.limit.is_some(),
+        program: std::sync::Arc::new(raw.program),
+    };
+    for cost in raw.cost {
+        match cost {
+            RawActivationCost::Tap {} if !ability.taps => ability.taps = true,
+            RawActivationCost::Mana { amount }
+                if ability.mana == 0 && (1..=20).contains(&amount) =>
+            {
+                ability.mana = amount;
+            }
+            RawActivationCost::Tap {} | RawActivationCost::Mana { .. } => {
+                return Err(error(
+                    "cost must list tap at most once and one mana payment of 1-20".to_owned(),
+                ));
+            }
+        }
+    }
+    if !ability.taps && ability.mana == 0 && !ability.once_per_turn {
+        return Err(error("needs a cost or a once-per-turn limit".to_owned()));
+    }
+    ability.program.validate().map_err(error)?;
+    if ability.program.optional_selection {
+        return Err(error(
+            "optional target declaration is unsupported".to_owned(),
+        ));
+    }
+    if ability.program.uses_bearer() {
+        return Err(error("bearer requires an artifact source".to_owned()));
+    }
+    Ok(Some(ability))
+}
+
 /// Admits only the operations whose behaviour inside a Deathrite is settled. A Deathrite
 /// resolves while its source and every other dying minion are still in the realm, so
 /// operations that enter, move or settle realm objects stay closed until they are proved here.
@@ -2623,6 +2714,27 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let demon = subtype_predicate(object, subtypes.as_deref(), "demon", "Demon", path)?;
     let mortal = subtype_predicate(object, subtypes.as_deref(), "mortal", "Mortal", path)?;
     let undead = subtype_predicate(object, subtypes.as_deref(), "undead", "Undead", path)?;
+    let static_program = if let Some(value) = object.get("staticProgram") {
+        // One representation per card: the legacy continuous power facts lower into the
+        // same effects, so a card that authors a program must author all of them there.
+        if [
+            "otherControlledMortalsPowerBonus",
+            "otherNearbyAlliesPowerBonus",
+        ]
+        .iter()
+        .any(|field| object.contains_key(*field))
+        {
+            return Err(FactError::new(
+                format!("{path}.staticProgram"),
+                "cannot be mixed with legacy continuous power effects",
+            ));
+        }
+        let program = crate::ability::StaticProgram::from_json(value)
+            .map_err(|error| FactError::new(format!("{path}.staticProgram"), error))?;
+        Some(std::sync::Arc::new(program))
+    } else {
+        None
+    };
     let genesis_program = if let Some(value) = object.get("genesisProgram") {
         if object
             .keys()
@@ -2697,6 +2809,23 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         path,
     )?
     .map(compact_u8);
+    if [
+        at_end_of_controller_turn_controller_gains_life,
+        at_end_of_controller_turn_controller_loses_life,
+        at_end_of_controller_turn_damage_each_other_unit_here,
+    ]
+    .into_iter()
+    .flatten()
+    .count()
+        > 1
+    {
+        // One printed ability resolves as one trigger; separate ones are ordered separately.
+        return Err(FactError::new(
+            path,
+            "end-of-turn life and damage facts cannot be combined: write one ability as \
+             atEndOfControllerTurnProgram",
+        ));
+    }
     let at_start_of_controller_turn_controller_gains_life = optional_bounded_integer(
         object,
         "atStartOfControllerTurnControllerGainsLife",
@@ -2935,6 +3064,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         )?,
         deathrite_mill_sites: optional_bool(object, "deathriteMillSites", path)?,
         deathrite_mill_spells: optional_bool(object, "deathriteMillSpells", path)?,
+        activated_program: parse_activated_program(object, path)?,
         deathrite_program: parse_deathrite_program(object, path)?,
         defense: compact_u8(required_nonnegative_integer(
             object,
@@ -3018,6 +3148,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             1,
             path,
         )?,
+        static_program,
         provides: parse_provides(object, path)?,
         ranged,
         required_cast_region,

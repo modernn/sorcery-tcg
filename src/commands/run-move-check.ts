@@ -57,11 +57,11 @@ async function privateGames(deckIds: readonly string[], seeds: number, rulings: 
     authority,
     decks: Object.fromEntries(deckIds.map((id) => [id, STARTER_DECK_LISTS[id as StarterDeckId]])),
     pool,
-    // Only the manifests are wanted: the recorder plays the games itself.
+    // Only the manifests are wanted: the recorder plays the games itself, and nobody reads this stand-in report.
     runBatch: async (jobs) => {
       games.push(...jobs.map(({ manifest, north, seed, south }) => ({ game: `${north}-vs-${south}-seed-${seed}`, manifest })));
       return { ok: true, reports: jobs.map(() => ({
-        acceptedActionCount: 0, replayVerified: true, terminal: { result: 'not played' }, turnCount: 0,
+        acceptedActionCount: 0, replayVerified: true, terminal: { result: 'draw' as const, status: 'finished' as const }, turnCount: 0,
       })) };
     },
     seeds: Array.from({ length: seeds }, (_, index) => index + 1),

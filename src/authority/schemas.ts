@@ -107,6 +107,23 @@ export type RawCard = Readonly<{
   subtypes: readonly string[];
   printingSlugs: readonly string[];
   releasedAt: string | null;
+  officialDetails?: OfficialCardDetails;
+}>;
+
+type OfficialFaceTags = Readonly<{
+  category: string;
+  slot: string | null;
+  keywords: readonly string[];
+  umbrellas: readonly string[];
+}>;
+
+/**
+ * Official characteristics that newer card files give and older ones did not. They are kept so that
+ * a change to them changes the card's hash. A card with a back face is incomplete without it.
+ */
+export type OfficialCardDetails = OfficialFaceTags & Readonly<{
+  back: (OfficialFaceTags & Pick<RawCard, 'cardType' | 'elements' | 'rarity' | 'manaCost' | 'attack'
+    | 'defense' | 'life' | 'thresholds' | 'rulesText' | 'subtypes'>) | null;
 }>;
 
 export type RawCardSnapshot = Readonly<{
@@ -128,6 +145,8 @@ export type NormalizedCard = Readonly<{
   rulesText: string;
   subtypes: readonly string[];
   printingSlugs: readonly string[];
+  /** Absent when the source file did not give them. */
+  officialDetails?: OfficialCardDetails;
 }>;
 
 export type NormalizedCardSnapshot = Readonly<{
@@ -409,8 +428,7 @@ export const canonicalArtifactSchema = z.strictObject({
 
 const nonnegativeInteger = z.number().int().nonnegative().safe();
 const nullableNonnegativeInteger = nonnegativeInteger.nullable();
-const cardFields = {
-  name: z.string().min(1).max(300),
+const cardFaceFields = {
   cardType: z.enum(['avatar', 'site', 'minion', 'aura', 'artifact', 'magic']),
   elements: z.array(z.enum(['earth', 'fire', 'water', 'air'])).max(4),
   rarity: z.enum(['ordinary', 'exceptional', 'elite', 'unique']).nullable(),
@@ -426,7 +444,20 @@ const cardFields = {
   }),
   rulesText: z.string().max(20_000),
   subtypes: z.array(z.string().min(1).max(200).regex(SUBTYPE_PATTERN)).max(100),
+};
+const cardFields = {
+  name: z.string().min(1).max(300),
+  ...cardFaceFields,
   printingSlugs: z.array(z.string().min(1).max(200).regex(SLUG_PATTERN)).min(1).max(100),
+};
+const officialTag = z.string().min(1).max(64).regex(SUBTYPE_PATTERN);
+const uniqueTags = z.array(officialTag).max(100)
+  .refine((tags) => new Set(tags).size === tags.length, 'tags must be unique');
+const officialFaceFields = {
+  category: officialTag,
+  slot: officialTag.nullable(),
+  keywords: uniqueTags,
+  umbrellas: uniqueTags,
 };
 
 function addPrintingSlugIssues(
@@ -516,11 +547,22 @@ function addSnapshotPrintingSlugIssues(
   });
 }
 
+const officialDetailsSchema = z.strictObject({
+  ...officialFaceFields,
+  back: z.strictObject({ ...officialFaceFields, ...cardFaceFields })
+    .superRefine((face, context) => {
+      addElementIssues(face, context);
+      addSubtypeIssues(face, context);
+    })
+    .nullable(),
+});
+
 export const rawCardSchema = z
   .strictObject({
     sourceCardId: z.string().min(1).max(200),
     ...cardFields,
     releasedAt: z.iso.date().nullable(),
+    officialDetails: officialDetailsSchema.exactOptional(),
   })
   .superRefine(addCardIssues);
 
@@ -534,6 +576,7 @@ const normalizedCardObjectSchema = z.strictObject({
   stableId: stableIdSchema,
   officialSourceId: z.string().min(1).max(200).nullable(),
   ...cardFields,
+  officialDetails: officialDetailsSchema.exactOptional(),
 });
 
 export const normalizedCardSchema = normalizedCardObjectSchema.superRefine(addCardIssues);
@@ -672,6 +715,38 @@ export function sortDiagnostics(diagnostics: readonly Diagnostic[]): readonly Di
       compareText(left.code, right.code) ||
       compareText(left.message, right.message),
   );
+}
+
+/** Field names that may appear in printed diagnostics. Anything else in a path came from the input. */
+const PUBLIC_PATH_FIELDS = new Set(`
+  acquisitionProcedureHash addSubtypes addedSources arguments artifactKind artifacts artist atlasMinimum attack
+  attestation authorityClass avatarCount back baseRevision bundle byteHash candidate cards category
+  cardId code contentHash copyLimits corrections cost defence defense definition derivation durableLocator effectiveDate
+  elements elite engine exceptional expected expectedBaseRootHash expectedInputRootHash files finish
+  flavor flavorText formats guardian id identity input inputLock inputLockPath inputRoot inputRootHash
+  keywords kind licenseStatus life locator mediaType meta metadata method name notes ordinary outputRoot
+  parentByteHashes parentFormatStableId parentRefs path payload precedence precedencePolicyVersion
+  printedAt printingSlugs printings product rarity relativePath releasedAt reason retrievedAt revisionId rules
+  rulesText schemaVersion scope set sets slot slug sourceCardHash sourceId sourceRefs sources spellbookMinimum stableId
+  storageMode storagePolicy subTypes subtypes supersedes thresholds topic type typeText typeline
+  umbrellas unique url variants air earth fire water
+`.trim().split(/\s+/));
+
+/**
+ * Diagnostics safe to print: no text from the input, only positions, known field names and codes.
+ * Messages are rendered from the code, because a validator may have quoted the input in its own.
+ */
+export function publicDiagnostics(diagnostics: readonly Diagnostic[]): readonly Diagnostic[] {
+  return sortDiagnostics(diagnostics.map((diagnostic) => {
+    const segments = diagnostic.path.split('/').slice(1);
+    const shown = segments.map((segment) =>
+      /^\d+$/.test(segment) || PUBLIC_PATH_FIELDS.has(segment) ? segment : '[redacted]');
+    return {
+      path: shown.map((segment) => '/' + segment).join(''),
+      code: diagnostic.code,
+      message: diagnostic.code.replaceAll('_', ' '),
+    };
+  }));
 }
 
 function jsonPointer(path: readonly PropertyKey[]): string {

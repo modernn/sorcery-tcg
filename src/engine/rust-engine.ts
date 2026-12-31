@@ -21,7 +21,10 @@ import {
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const MAX_OUTPUT_BYTES = 16 * 1_048_576;
 /** One position can offer thousands of multi-step moves, each listing its whole path. */
-const MAX_SESSION_REPLY_NODES = 1_000_000;
+const MAX_SESSION_REPLY_NODES = 5_000_000;
+const MAX_SESSION_REPLY_STRING_BYTES = 64 * 1_048_576;
+/** An idle session exits as soon as its input ends. */
+const CLOSE_TIMEOUT_MS = 5_000;
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -525,6 +528,7 @@ export class RustSessionClient {
   private readonly child: ChildProcessWithoutNullStreams;
   readonly launchIdentity: RustSessionLaunchIdentity;
   private closed = false;
+  private fatal: Error | undefined;
   private readonly pending = new Map<number, PendingRpc>();
   private readonly reader: Interface;
   private nextId = 1;
@@ -541,10 +545,19 @@ export class RustSessionClient {
         this.failAll(new Error('Rust session-json stderr exceeded its limit'));
       }
     });
-    child.once('exit', (code) => {
+    child.once('exit', (code, signal) => {
+      const expected = this.closed && code === 0;
       this.closed = true;
-      this.failAll(new Error(`Rust session-json exited with code ${code ?? 'null'}`));
+      if (!expected) this.failAll(new Error(`Rust session-json exited with code ${code ?? signal ?? 'null'}`));
     });
+  }
+
+  /**
+   * The first protocol or process failure, kept even when no request was waiting for a reply.
+   * Read it after `close()` to learn whether everything the session said can be trusted.
+   */
+  get failure(): Error | undefined {
+    return this.fatal;
   }
 
   static async start(
@@ -574,12 +587,24 @@ export class RustSessionClient {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    this.reader.close();
-    this.child.stdin.end();
+    // Output is read to its end, so a failure behind the last reply is still noticed.
     await new Promise<void>((resolve) => {
-      this.child.once('exit', () => resolve());
-      this.child.kill();
+      const force = setTimeout(() => {
+        // Whatever it had left to say is lost, so its earlier replies can't be fully trusted either.
+        this.failAll(new Error(`Rust session-json had to be stopped: it did not close within ${CLOSE_TIMEOUT_MS / 1000} seconds`));
+        if (this.child.exitCode !== null || this.child.signalCode !== null) return resolve();
+        this.child.once('exit', () => resolve());
+        this.child.kill('SIGKILL');
+      }, CLOSE_TIMEOUT_MS);
+      this.child.once('close', () => {
+        clearTimeout(force);
+        resolve();
+      });
+      this.child.stdin.end();
     });
+    this.reader.close();
+    // The caller closed the session itself, so an unanswered request fails without marking the session as failed.
+    this.rejectPending(new Error('Rust session-json closed before it answered'));
   }
 
   async newSession(manifestJson: string): Promise<Readonly<{
@@ -810,6 +835,7 @@ export class RustSessionClient {
   }
 
   private async call(method: string, params: JsonValue): Promise<unknown> {
+    if (this.fatal) throw this.fatal;
     if (this.closed) throw new Error('Rust session-json process is closed');
     const id = this.nextId;
     this.nextId += 1;
@@ -836,9 +862,7 @@ export class RustSessionClient {
     try {
       parsed = parseJsonWithDuplicateKeyCheck(line, {
         maxNodes: MAX_SESSION_REPLY_NODES,
-        maxStringBytes: MAX_OUTPUT_BYTES,
-        // The canonical writer keeps the smaller limits meant for stored records.
-        validateCanonical: false,
+        maxStringBytes: MAX_SESSION_REPLY_STRING_BYTES,
       });
     } catch (error) {
       this.failAll(error instanceof Error ? error : new Error('invalid session-json response'));
@@ -871,6 +895,11 @@ export class RustSessionClient {
   }
 
   private failAll(error: Error): void {
+    this.fatal ??= error;
+    this.rejectPending(error);
+  }
+
+  private rejectPending(error: Error): void {
     for (const waiter of this.pending.values()) waiter.reject(error);
     this.pending.clear();
   }

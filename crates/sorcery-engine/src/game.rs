@@ -69,6 +69,7 @@ mod site_entry_tests;
 mod site_transition;
 mod sites;
 mod state_view;
+mod statics;
 mod summon;
 mod trigger_order;
 #[cfg(test)]
@@ -553,6 +554,7 @@ struct UnitPosition {
     death_marked: bool,
     disable_effects: Vec<DisableEffect>,
     disabled_until_damaged: bool,
+    last_activated_turn: Option<u64>,
     last_dropped_artifacts_turn: Option<u64>,
     last_interacted_turn: Option<u64>,
     last_picked_up_artifacts_turn: Option<u64>,
@@ -590,6 +592,7 @@ impl SummonPlacement {
             death_marked: false,
             disable_effects: Vec::new(),
             disabled_until_damaged: false,
+            last_activated_turn: None,
             last_dropped_artifacts_turn: None,
             last_interacted_turn: None,
             last_picked_up_artifacts_turn: None,
@@ -917,7 +920,6 @@ struct LuckyRandomRequest {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct EndTurnContinuation {
-    remaining_here_damage_ids: Vec<IdentityHash>,
     remaining_instance_ids: Vec<IdentityHash>,
     seat: Seat,
 }
@@ -959,6 +961,9 @@ struct TurnPrograms {
     sources: Vec<RealmReference>,
     /// Whether an authored batch is resolving, so an uncompiled trigger cannot join.
     batched: bool,
+    /// Whether every program on the batch comes from older card facts. Triggers that are not
+    /// programs yet then keep their fixed slots around the batch.
+    fixed_slots: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1556,6 +1561,12 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
             .genesis_program
             .iter()
             .chain(&minion.deathrite_program)
+            .chain(
+                minion
+                    .activated_program
+                    .as_ref()
+                    .map(|ability| &ability.program),
+            )
             .chain(&minion.at_end_of_controller_turn_program)
             .chain(&minion.at_start_of_controller_turn_program)
             .map(std::sync::Arc::as_ref)
@@ -1852,6 +1863,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         deathrite_lose_life_per_nearby_site_controlled: _,
         deathrite_mill_sites: _,
         deathrite_mill_spells: _,
+        activated_program: _,
         deathrite_program: _,
         defense: _,
         demon: _,
@@ -1895,6 +1907,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         ordinary: _,
         other_controlled_mortals_power_bonus: _,
         other_nearby_allies_power_bonus: _,
+        static_program: _,
         nearby_damage_prevention: _,
         provides: _,
         ranged: _,
@@ -2381,6 +2394,9 @@ impl Game {
                 if self.minion_is_silenced(unit) {
                     value["silenced"] = json!(true);
                 }
+                if let Some(turn) = unit.last_activated_turn {
+                    value["lastActivatedTurn"] = json!(turn);
+                }
                 if unit.carried_lance_count > 0 {
                     value["carriedLanceCount"] = json!(unit.carried_lance_count);
                 }
@@ -2728,6 +2744,119 @@ fn validate_manifest(
     Ok(facts)
 }
 
+/// Whether `program` can give Stealth to `source`, itself or through the Genesis of a token it
+/// summons. `own` says that `source` is the minion the program belongs to. `seen` holds the
+/// tokens already asked, so that each one is asked once however often it is summoned.
+fn may_give_stealth<'a>(
+    program: &'a crate::ability::AbilityProgram,
+    source: &MinionFacts,
+    own: bool,
+    facts: &'a BTreeMap<String, CardFacts>,
+    seen: &mut BTreeSet<&'a str>,
+) -> bool {
+    use crate::ability::{
+        ControllerRelation, Effect, SelectionSpec, UnitCohort, UnitKind, UnitSet,
+    };
+    let query_includes = |query: &UnitCohort| {
+        // An unlisted subtype is unknown, never absent.
+        let other_subtype = query.subtype.is_some_and(|subtype| {
+            source.subtypes.as_deref().is_some_and(|printed| {
+                !printed.iter().any(|name| {
+                    name == subtype.as_str()
+                        || query.or_subtype.is_some_and(|other| name == other.as_str())
+                })
+            })
+        });
+        !(own && query.exclude_source || query.kind == Some(UnitKind::Avatar) || other_subtype)
+    };
+    let includes = |index: usize, recipients: &UnitSet| {
+        match recipients {
+        // The source is no enemy of its controller until something can change who that is, and
+        // targeting already can: it may break a Ward.
+        UnitSet::Query(query) => {
+            query_includes(query)
+                && !(own
+                    && index == 0
+                    && program.selection.is_none()
+                    && query.controller == ControllerRelation::Enemy)
+        }
+        UnitSet::Bound(set) => program.effects.iter().any(|effect| {
+            matches!(effect, Effect::BindUnitSet { id, query } if id == set && query_includes(query))
+        }),
+        // A choice is never conditional, so the latest one stands.
+        UnitSet::Chosen => program.effects[..index]
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                Effect::ChooseUnit(spec) => Some(spec),
+                _ => None,
+            })
+            .is_none_or(|spec| {
+                !(own && spec.exclude_source || spec.kind == Some(UnitKind::Avatar))
+            }),
+        UnitSet::Target => !matches!(
+            program.selection,
+            Some(SelectionSpec::Unit {
+                kind: Some(UnitKind::Avatar),
+                ..
+            })
+        ),
+        UnitSet::Bearer => true,
+    }
+    };
+    program
+        .effects
+        .iter()
+        .enumerate()
+        .any(|(index, effect)| match effect {
+            Effect::GiveStealth { recipients } => includes(index, recipients),
+            Effect::SummonToken { token, .. } if seen.insert(token) => {
+                let Some(CardFacts::Minion(token)) = facts.get(token) else {
+                    return false;
+                };
+                token
+                    .genesis_program
+                    .as_ref()
+                    .is_some_and(|genesis| may_give_stealth(genesis, source, false, facts, seen))
+            }
+            _ => false,
+        })
+}
+
+/// A continuous effect is read at any time, so everything it can ask must be answerable
+/// for every card this game can hold.
+fn static_programs_answerable<'a>(
+    cards: impl Iterator<Item = &'a str> + Clone,
+    facts: &BTreeMap<String, CardFacts>,
+) -> Result<(), GameError> {
+    let complete_subtypes = cards.clone().all(|id| match &facts[id] {
+        CardFacts::Minion(minion) => minion.subtypes.is_some(),
+        _ => true,
+    });
+    for id in cards {
+        let CardFacts::Minion(minion) = &facts[id] else {
+            continue;
+        };
+        let Some(program) = minion.static_program.as_deref() else {
+            continue;
+        };
+        if program.reads_subtypes() && !complete_subtypes {
+            return Err(invalid(
+                "a continuous effect that reads subtypes requires subtype metadata on every minion",
+            ));
+        }
+        // A card that is not in this game has no copies; one that is must print subtypes.
+        if program.cemetery_subtyped_card_ids().any(|card_id| {
+            matches!(facts.get(card_id), Some(CardFacts::Minion(counted)) if counted.subtypes.is_none())
+        }) {
+            return Err(invalid(
+                "a continuous effect that reads subtypes requires subtype metadata on the counted card",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn referenced_manifest_cards<'a>(
     decks: &'a Decks,
     facts: &'a BTreeMap<String, CardFacts>,
@@ -2771,13 +2900,21 @@ fn referenced_manifest_cards<'a>(
                     .check_source_location_after(destroys)
                     .map_err(|problem| invalid(format!("cards.{card_id}: {problem}")))?;
             }
-            if let CardFacts::Minion(minion) = &facts[card_id]
-                && minion
-                    .genesis_program
-                    .as_ref()
-                    .is_some_and(|program| program.effects.iter().any(destroys))
-            {
-                genesis_destroys.insert(card_id);
+            if let CardFacts::Minion(minion) = &facts[card_id] {
+                // Activating ends the source's Stealth. Whether a mark it gains meanwhile
+                // survives is unsettled, so only a group without the source may gain one.
+                if let Some(ability) = &minion.activated_program
+                    && may_give_stealth(&ability.program, minion, true, facts, &mut BTreeSet::new())
+                {
+                    return Err(invalid(format!(
+                        "cards.{card_id}: an activated ability that may give its own minion Stealth is unsupported"
+                    )));
+                }
+                if let Some(program) = &minion.genesis_program
+                    && program.effects.iter().any(destroys)
+                {
+                    genesis_destroys.insert(card_id);
+                }
             }
             let depth = token_references(&facts[card_id])
                 .into_iter()
@@ -2842,6 +2979,7 @@ fn referenced_manifest_cards<'a>(
                         || token.stealth
                         || token.other_nearby_allies_power_bonus
                         || token.other_controlled_mortals_power_bonus
+                        || token.static_program.is_some()
                         || token.nearby_enemies_permanently_lose_stealth)
                 {
                     return Err(invalid(
@@ -2852,6 +2990,7 @@ fn referenced_manifest_cards<'a>(
             }
         }
     }
+    static_programs_answerable(depths.keys().copied(), facts)?;
     Ok(depths.into_keys().collect())
 }
 
