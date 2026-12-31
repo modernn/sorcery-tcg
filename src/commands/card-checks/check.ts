@@ -1,0 +1,143 @@
+import { canonicalJson, type JsonValue } from '../../authority/canonical-json.ts';
+import { RustSessionRpcError, type RustSessionClient } from '../../engine/rust-engine.ts';
+import type { Expectation, Scenario } from './scenario.ts';
+import { scenarioManifest, OpeningHandError, SetupError, Table, type Observation } from './table.ts';
+
+export type CheckResult = Readonly<{
+  id: string;
+  pieces: readonly string[];
+  variant: string;
+  /** `not-checked` means the board or template could not express it. It is never counted as a pass. */
+  status: 'pass' | 'fail' | 'unsupported' | 'not-checked';
+  problems: readonly string[];
+}>;
+
+type Json = Readonly<Record<string, JsonValue>>;
+/** Full attempts at a board, and quick looks at an opening hand. */
+const MAX_ATTEMPTS = 30;
+const MAX_SHUFFLES = 400;
+const UNSUPPORTED = /not yet supported|unsupported/u;
+
+const show = (value: JsonValue | undefined): string => value === undefined ? 'absent' : JSON.stringify(value);
+const same = (left: JsonValue | undefined, right: JsonValue | undefined): boolean =>
+  left === right || (left !== undefined && right !== undefined && canonicalJson(left) === canonicalJson(right));
+
+/** Compares two observations with the written expectation. Any change nobody predicted is a problem. */
+export function compare(
+  before: Observation,
+  after: Observation,
+  expected: Readonly<Record<string, Expectation>>,
+): readonly string[] {
+  const problems: string[] = [];
+  for (const [path, want] of Object.entries(expected)) {
+    const [was, now] = [before[path], after[path]];
+    if ('to' in want) {
+      if (!same(now, want.to)) problems.push(`${path}: expected ${show(want.to)}, got ${show(now)} (was ${show(was)})`);
+    } else if (typeof was !== 'number' || typeof now !== 'number') {
+      problems.push(`${path}: expected a change of ${want.by}, got ${show(now)} (was ${show(was)})`);
+    } else if (now - was !== want.by) {
+      problems.push(`${path}: expected a change of ${want.by}, got ${now - was} (${was} to ${now})`);
+    }
+  }
+  const leaves = (path: string): boolean => {
+    const name = path.slice(0, path.indexOf('.'));
+    const zone = expected[`${name}.zone`];
+    // Damage, position and marks of a card that was expected to change zone go with it.
+    return zone !== undefined && 'to' in zone && same(after[`${name}.zone`], zone.to)
+      && (before[path] === undefined || after[path] === undefined) && !path.endsWith('.zone');
+  };
+  for (const path of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
+    if (path in expected || same(before[path], after[path]) || leaves(path)) continue;
+    problems.push(`${path}: changed from ${show(before[path])} to ${show(after[path])}, which nothing predicts`);
+  }
+  return problems;
+}
+
+export async function runScenario(
+  client: RustSessionClient,
+  scenario: Scenario,
+  subject?: Json,
+  tokens: Readonly<Record<string, Json>> = {},
+): Promise<CheckResult> {
+  const { id, pieces, variant } = scenario;
+  const finish = (status: CheckResult['status'], problems: readonly string[] = []): CheckResult =>
+    ({ id, pieces, variant, status, problems });
+  const table = new Table(client, scenario);
+  let settingUp = true;
+  try {
+    const cost = subject !== undefined && scenario.realm.some(({ name }) => name === scenario.subject) ? Number(subject.manaCost ?? 0) : 0;
+    if (cost > scenario.mana) return finish('not-checked', [`the board has ${scenario.mana} mana, but the card costs ${cost}`]);
+    const named = scenario.realm.filter(({ name, seat }) => seat === 'north' && scenario.cards[name]?.cardType === 'site');
+    if (named.length > scenario.mana) return finish('not-checked', ['the board names more sites than its mana allows']);
+    // Another shuffle often reaches a board that the first one could not.
+    const stopped = new Map<string, number>();
+    let attempts = 0;
+    for (let seed = 1; ; seed += 1) {
+      try {
+        await table.open(scenarioManifest(scenario, subject, tokens, seed));
+        await table.setUp();
+        break;
+      } catch (error) {
+        if (!(error instanceof SetupError)) throw error;
+        stopped.set(error.message, (stopped.get(error.message) ?? 0) + 1);
+        if (!(error instanceof OpeningHandError)) attempts += 1;
+        if (attempts >= MAX_ATTEMPTS || seed >= MAX_SHUFFLES) {
+          return finish('not-checked', [...stopped].map(([reason, count]) => `${count} of ${seed} shuffles: ${reason}`));
+        }
+      }
+    }
+    const before = await table.observe();
+    const misplaced = scenario.realm.filter(({ name, at }) => before[`${name}.at`] !== at).map(({ name }) => name);
+    if (misplaced.length > 0) return finish('not-checked', [`starting board is wrong for ${misplaced.join(', ')}`]);
+    settingUp = false;
+
+    const problems: string[] = [];
+    for (const move of scenario.offers) {
+      if (await table.route(move) === null) problems.push(`should be offered but is not: ${JSON.stringify(move)}`);
+    }
+    for (const move of scenario.refuses) {
+      if (await table.route(move) !== null) problems.push(`should be refused but is offered: ${JSON.stringify(move)}`);
+    }
+    if (scenario.when.length > 0) {
+      for (const move of scenario.when) {
+        if (await table.route(move) === null) {
+          return finish('fail', [...problems, `the play is not available: ${JSON.stringify(move)}`]);
+        }
+        await table.perform(move);
+        await table.settle();
+      }
+      const pending = await table.pendingChoice();
+      if (pending !== null) problems.push(`the engine asks for a choice nothing predicts: ${pending}`);
+      for (const problem of compare(before, await table.observe(), scenario.then)) {
+        const causes = table.causes(problem.slice(0, problem.indexOf(': ')));
+        problems.push(causes.length === 0 ? problem : `${problem}. Changed by: ${causes.join('; ')}`);
+      }
+      if (!await client.verifyReplay()) problems.push('the check did not replay identically');
+    }
+    return finish(problems.length === 0 ? 'pass' : 'fail', problems);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const unsupported = UNSUPPORTED.test(message)
+      || (error instanceof RustSessionRpcError && error.sessionEffect === 'unsupported');
+    if (unsupported) return finish('unsupported', [message]);
+    if (settingUp || error instanceof SetupError) return finish('not-checked', [message]);
+    return finish('fail', [message]);
+  }
+}
+
+/** The numbers printed on a card, compared directly: playing it shows its cost but not its power. */
+export function checkPrintedNumbers(id: string, stats: Json, definition: Json): CheckResult {
+  const problems: string[] = [];
+  const pairs: readonly (readonly [string, JsonValue | undefined, JsonValue | undefined])[] = [
+    ['cost', stats.cost, definition.manaCost], ['attack', stats.attack, definition.attack],
+    ['defense', stats.defense, definition.defense], ['life', stats.life, definition.life],
+    ['threshold', stats.threshold, definition.thresholds],
+  ];
+  for (const [name, printed, held] of pairs) {
+    const absent = printed === undefined || printed === null;
+    // Sites have no cost or threshold of their own, so the engine leaves them out.
+    if (absent || (held === undefined && definition.cardType === 'site')) continue;
+    if (!same(printed, held)) problems.push(`${name}: the card says ${show(printed)}, the engine has ${show(held)}`);
+  }
+  return { id, pieces: ['printed numbers'], problems, status: problems.length === 0 ? 'pass' : 'fail', variant: 'numbers' };
+}
