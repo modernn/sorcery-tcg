@@ -2483,7 +2483,7 @@ fn parse_deathrite_program(
     object: &Map<String, Value>,
     path: &str,
 ) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
-    use crate::ability::{AbilityProgram, Effect, Quantity};
+    use crate::ability::AbilityProgram;
 
     let Some(value) = object.get("deathriteProgram") else {
         return Ok(None);
@@ -2508,6 +2508,14 @@ fn parse_deathrite_program(
     if program.uses_bearer() {
         return Err(error("bearer requires an artifact source".to_owned()));
     }
+    check_deathrite_steps(&program).map_err(error)?;
+    Ok(Some(std::sync::Arc::new(program)))
+}
+
+/// The operations and combinations a Deathrite program may use, each with settled timing.
+fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(), String> {
+    use crate::ability::{Effect, Quantity, TokenDestination};
+
     let mut damaged = false;
     let mut drawn_after_damage = 0_u8;
     for (index, effect) in program.effects.iter().enumerate() {
@@ -2515,18 +2523,18 @@ fn parse_deathrite_program(
         // the pause between several draws, orders against them is not settled.
         match effect {
             Effect::Damage { .. } if damaged => {
-                return Err(error(format!(
+                return Err(format!(
                     "effects[{index}] repeats damage, which is unsupported for Deathrite programs"
-                )));
+                ));
             }
             Effect::Damage {
                 amount: Quantity::Fixed(_),
                 ..
             } => damaged = true,
             Effect::Damage { .. } => {
-                return Err(error(format!(
+                return Err(format!(
                     "effects[{index}] computes its amount, which is unsupported for Deathrite programs"
-                )));
+                ));
             }
             Effect::Draw { count, .. } if damaged => {
                 drawn_after_damage = drawn_after_damage.saturating_add(*count);
@@ -2537,9 +2545,9 @@ fn parse_deathrite_program(
             _ => {}
         }
         if drawn_after_damage > 1 {
-            return Err(error(format!(
+            return Err(format!(
                 "effects[{index}] draws several cards after damage, which is unsupported for Deathrite programs"
-            )));
+            ));
         }
         if !matches!(
             effect,
@@ -2551,12 +2559,28 @@ fn parse_deathrite_program(
                 | Effect::Heal { .. }
                 | Effect::LoseLife { .. }
                 | Effect::Mill { .. }
+                | Effect::SummonToken {
+                    destination: TokenDestination::Source | TokenDestination::EachAdjacentToSource,
+                    ..
+                }
                 | Effect::Untap { .. }
         ) {
-            return Err(error(format!(
+            return Err(format!(
                 "effects[{index}] is unsupported for Deathrite programs"
-            )));
+            ));
         }
+    }
+    // Tokens can die as they enter. How that wave orders against deaths from other steps of the
+    // same program is not settled.
+    if program.effects.len() > 1
+        && let Some(index) = program
+            .effects
+            .iter()
+            .position(|effect| matches!(effect, Effect::SummonToken { .. }))
+    {
+        return Err(format!(
+            "effects[{index}] shares a Deathrite program with other steps, which is unsupported for tokens"
+        ));
     }
     // A draw or damage can end the game partway, and what then happens to the other clauses
     // is not settled.
@@ -2574,11 +2598,11 @@ fn parse_deathrite_program(
             )
         })
     {
-        return Err(error(format!(
+        return Err(format!(
             "effects[{index}] shares a Deathrite program with a draw or damage, which is unsupported"
-        )));
+        ));
     }
-    Ok(Some(std::sync::Arc::new(program)))
+    Ok(())
 }
 
 #[expect(

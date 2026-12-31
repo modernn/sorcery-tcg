@@ -1605,6 +1605,7 @@ fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequir
         CardFacts::Minion(minion) => minion
             .genesis_program
             .iter()
+            .chain(&minion.deathrite_program)
             .chain(&minion.at_end_of_controller_turn_program)
             .flat_map(|program| program.token_references())
             .chain(minion.enters_carrying.iter().map(|id| {
@@ -2830,6 +2831,25 @@ fn referenced_manifest_cards<'a>(
                             "token effect must reference a token minion"
                         }
                     }));
+                }
+                // These would interrupt the death chain, or change a Deathrite already waiting in it.
+                if let (CardFacts::Minion(maker), Some(CardFacts::Minion(token))) =
+                    (&facts[card_id], facts.get(token_id))
+                    && maker
+                        .deathrite_program
+                        .iter()
+                        .flat_map(|program| program.token_references())
+                        .any(|(id, _)| id == token_id)
+                    && (ability::genesis_clause_count(token) > 0
+                        || !token.enters_carrying.is_empty()
+                        || token.stealth
+                        || token.other_nearby_allies_power_bonus
+                        || token.other_controlled_mortals_power_bonus
+                        || token.nearby_enemies_permanently_lose_stealth)
+                {
+                    return Err(invalid(
+                        "a token created by a Deathrite cannot have a Genesis or Stealth, enter carrying items, or change allied power or nearby Stealth",
+                    ));
                 }
                 pending.push((token_id, false));
             }
