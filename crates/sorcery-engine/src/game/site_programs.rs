@@ -1,0 +1,83 @@
+//! Genesis programs whose source is a site.
+//!
+//! The trigger joins the same controller-ordered batch as minion Genesis, and its source is
+//! the exact site that entered, never whatever later stands on its square.
+
+#[allow(clippy::wildcard_imports)] // One module, split by area.
+use super::*;
+use effect::{EffectFrame, EffectSource, RealmReference};
+
+impl Game {
+    /// The square of a site that is still the same realm object.
+    pub(super) fn referenced_site_cell(&self, reference: &RealmReference) -> Option<Cell> {
+        Cell::ALL.into_iter().find(|cell| {
+            self.position.sites[cell.index()]
+                .as_ref()
+                .is_some_and(|site| reference.matches(&site.card))
+        })
+    }
+
+    /// Puts the Genesis program of a site that just entered on the trigger batch.
+    pub(super) fn begin_site_genesis_program(
+        &mut self,
+        seat: Seat,
+        cell: Cell,
+        instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        // A site gone before its Genesis is put on the batch has nothing to trigger.
+        let Some(site) = self.position.sites[cell.index()]
+            .as_ref()
+            .filter(|site| site.card.instance_id == *instance_id)
+        else {
+            return Ok(());
+        };
+        let source = EffectSource {
+            instance_id: site.card.instance_id.clone(),
+            owner: site.card.owner,
+            controller: seat,
+            realm: Some(RealmReference::from_card(&site.card)),
+            actor: None,
+            region: Region::Surface,
+            cells: vec![cell],
+            damage: UnitDamageSource {
+                origin: DamageOrigin::Other,
+                current_power: 0,
+                lethal: false,
+            },
+        };
+        let trigger = GenesisTrigger::Compiled(self.effect_frame(
+            site.card.card_id,
+            AbilityEntry::Genesis,
+            source,
+            None,
+            None,
+            None,
+        )?);
+        self.begin_genesis_triggers(vec![trigger], outcomes)
+    }
+
+    /// The rules do not settle a waiting site Genesis whose site stays but loses its ability
+    /// or changes controller. A site that left is dropped when the program starts.
+    pub(super) fn check_waiting_site_genesis(&self, frame: &EffectFrame) -> Result<(), GameError> {
+        let Some(cell) = frame
+            .source
+            .realm
+            .as_ref()
+            .and_then(|reference| self.referenced_site_cell(reference))
+        else {
+            return Ok(());
+        };
+        let kept = self.position.sites[cell.index()]
+            .as_ref()
+            .is_some_and(|site| site.controller == frame.source.controller)
+            && !self.site_abilities_lost(cell);
+        if kept {
+            return Ok(());
+        }
+        Err(GameError::UnsupportedMechanic(
+            "site Genesis whose site lost its ability or changed controller is unresolved"
+                .to_owned(),
+        ))
+    }
+}
