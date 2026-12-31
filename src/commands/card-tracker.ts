@@ -32,18 +32,18 @@ if (mode === 'audit') {
       sourceReviewCandidates: result.sourceReviewCandidateCount,
       sourceReviewed: result.sourceReviewedCount,
       currentlyBound: result.boundCount,
-      databasePath: result.databasePath,
-      authorityHash: result.authorityHash,
-      revisionId: result.revisionId,
-      feedHash: result.feedHash,
-      engineHash: result.engineHash,
     }));
   });
 } else if (mode === 'catalog' && (process.argv.length === 3 || (process.argv.length === 4 && process.argv[3] === '--check'))) {
   await withPublicErrors(async () => {
     const check = process.argv[3] === '--check';
     const state = await (check ? checkBindingsCatalog() : rebuildBindingsCatalog());
-    console.log(JSON.stringify(state));
+    console.log(JSON.stringify({
+      boundCards: state.boundCardCount,
+      catalogCurrent: state.catalogCurrent,
+      feedPinsCatalog: state.feedPinsCatalog,
+      keptCopies: 'previous' in state ? (state.previous as readonly string[]).length : 0,
+    }));
     if (!state.catalogCurrent || !state.feedPinsCatalog) {
       console.error(`${state.catalogCurrent ? 'The tracker feed names an older catalog' : 'The binding catalog is out of date with the reviewed data'}. Run pnpm cards:bindings-catalog.`);
       process.exitCode = 1;

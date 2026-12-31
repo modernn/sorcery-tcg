@@ -6,6 +6,7 @@ import fsPromises, {
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 
 import { canonicalJson, type JsonValue } from '../../src/authority/canonical-json.ts';
@@ -20,6 +21,8 @@ import { syncPrivateCardTracker } from '../../src/catalog/card-tracker.ts';
 
 const thresholds = { air: 0, earth: 0, fire: 1, water: 0 };
 const noPresets = async () => new Map();
+const runTracker = (root: string, ...args: string[]) =>
+  spawnSync(process.execPath, [resolve('src/commands/card-tracker.ts'), ...args], { cwd: root, encoding: 'utf8' });
 
 /** Two made-up cards, one of them reviewed, with a catalog that was never built. */
 async function fixture(t: TestContext) {
@@ -181,10 +184,30 @@ test('sync records a source-only review without binding its card, and never drop
   }
 
   await sourceOnly({});
-  const result = await sync();
-  assert.deepEqual([result.sourceReviewedCount, result.boundCount], [2, 1]);
-  await rm(join(authorityRoot, SOURCE_ONLY));
   const database = join(authorityRoot, 'catalog/card-tracker.sqlite3');
+  const references = () => {
+    const db = new DatabaseSync(database);
+    try {
+      return db.prepare('SELECT card_id||source_hash||reference AS row FROM proof_references ORDER BY 1').all().map(({ row }) => row);
+    } finally {
+      db.close();
+    }
+  };
+  // Evidence recorded against an earlier text of the card is history, not something the feed replaces.
+  const history = new DatabaseSync(database);
+  history.prepare("INSERT INTO proof_references VALUES (?,?,'old proof','referenced-unverified')").run(card.stableId, oldHash);
+  history.close();
+  const recorded = references();
+  assert.equal(recorded.length, 5);
+  const result = await sync();
+  assert.deepEqual(references(), recorded);
+  assert.deepEqual([result.sourceReviewedCount, result.boundCount], [2, 1]);
+  const run = runTracker(root, 'sync');
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), {
+    cards: 2, codexEntries: 281, groups: 0, requirements: 0, sourceReviewCandidates: 1, sourceReviewed: 2, currentlyBound: 1,
+  });
+  await rm(join(authorityRoot, SOURCE_ONLY));
   const before = await readFile(database);
   await assert.rejects(sync(), /would drop accepted results.*"sourceReviews":1/);
   assert.ok((await readFile(database)).equals(before));
@@ -260,10 +283,13 @@ test('a feed that hides its catalog hash behind an escaped key is refused, not e
 test('the tracker commands never print text from private input', async (t) => {
   const { root, card, reviewed, write } = await fixture(t);
   await write('codex/official-codex.snapshot.json', {});
-  await rebuildBindingsCatalog(root, noPresets);
+  assert.deepEqual(JSON.parse(runTracker(root, 'catalog').stdout),
+    { boundCards: 1, catalogCurrent: true, feedPinsCatalog: true, keptCopies: 1 });
+  assert.deepEqual(JSON.parse(runTracker(root, 'catalog', '--check').stdout),
+    { boundCards: 1, catalogCurrent: true, feedPinsCatalog: true, keptCopies: 0 });
   await reviewed({ secretFactName: true });
   for (const args of [['catalog'], ['catalog', '--check'], ['sync']]) {
-    const run = spawnSync(process.execPath, [resolve('src/commands/card-tracker.ts'), ...args], { cwd: root, encoding: 'utf8' });
+    const run = runTracker(root, ...args);
     assert.equal(run.status, 1);
     const output = run.stdout + run.stderr;
     assert.doesNotMatch(output, /secretFactName|Synthetic|\n\s+at /);

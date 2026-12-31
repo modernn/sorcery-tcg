@@ -576,7 +576,9 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
     }
     database.exec('DELETE FROM codex_refs');
     const insertRef = database.prepare('INSERT INTO codex_refs VALUES (?,?,?,?,?)');
-    database.exec('DELETE FROM proof_references');
+    // Only references to each card's current text are replaced. Older ones stay as history.
+    database.exec(`DELETE FROM proof_references WHERE EXISTS (SELECT 1 FROM cards c
+      WHERE c.is_current=1 AND c.card_id=proof_references.card_id AND c.source_hash=proof_references.source_hash)`);
     const insertProofReference = database.prepare("INSERT INTO proof_references VALUES (?,?,?,'referenced-unverified')");
     for (const raw of array(rows.feed.cards!, 'Feed cards')) {
       const card = record(raw, 'Feed card');
