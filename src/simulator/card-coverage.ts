@@ -6,8 +6,14 @@ import {
   type RustLegalAction,
 } from '../engine/rust-engine.ts';
 
-/** How often each kind of action was taken with each card, across every game of a campaign. */
+/** How often each thing was done with each card. */
 export type CoverageTally = Map<string, Map<string, number>>;
+
+/** `chosen` steers play across a whole campaign; `north` and `south` are evidence for the two decks. */
+export type CoverageTallies = Readonly<Record<'chosen' | 'north' | 'south', CoverageTally>>;
+
+/** Evidence key for a card that really left its owner's hand or atlas, taken from engine events. */
+export const PLAYED = 'played';
 
 export type CoverageGame = Readonly<{
   acceptedActionCount: number;
@@ -22,6 +28,12 @@ const PLAY_KINDS = new Set([
   'begin-chain-magic', 'cast-artifact', 'cast-aura', 'cast-magic', 'play-site', 'summon-minion',
 ]);
 
+const PLAY_EVENTS = new Set([
+  'artifact-conjured', 'aura-conjured', 'magic-cast', 'minion-summoned', 'site-played',
+]);
+/** Decisions that name no card and do not continue anyone's effect. */
+const TURN_KINDS = new Set(['discard-card', 'draw', 'draw-site', 'draw-spell', 'end-turn', 'mulligan']);
+
 type Json = Readonly<Record<string, JsonValue>>;
 
 function record(value: unknown): Json {
@@ -32,7 +44,7 @@ function record(value: unknown): Json {
 export function actionCard(descriptor: Json, cardByInstance: ReadonlyMap<string, string>): string | null {
   if (typeof descriptor.cardId === 'string') return descriptor.cardId;
   for (const key of ['sourceInstanceId', 'sourceSiteInstanceId', 'artifactInstanceId', 'minionInstanceId',
-    'shooterInstanceId', 'unitInstanceId']) {
+    'shooterInstanceId', 'auraInstanceId', 'unitInstanceId']) {
     const instance = descriptor[key];
     if (typeof instance === 'string') return cardByInstance.get(instance) ?? null;
   }
@@ -89,16 +101,36 @@ function learnInstances(value: JsonValue, cardByInstance: Map<string, string>): 
   }
 }
 
-/** Plays one game through engine-issued actions only. The tally carries over to the next game. */
+function add(tally: CoverageTally, cardId: string, kind: string): void {
+  const kinds = tally.get(cardId) ?? new Map<string, number>();
+  tally.set(cardId, kinds.set(kind, (kinds.get(kind) ?? 0) + 1));
+}
+
+/** Staged and deferred actions are accepted before the card is played, so only events are evidence. */
+export function recordPlays(receipt: unknown, tallies: Omit<CoverageTallies, 'chosen'>): void {
+  const { events } = record(receipt);
+  for (const value of Array.isArray(events) ? events : []) {
+    const event = record(value);
+    const payload = record(event.payload);
+    // A source marks a token, or a minion raised by another card, rather than a card being played.
+    if (PLAY_EVENTS.has(String(event.type)) && payload.sourceInstanceId === undefined
+      && typeof payload.cardId === 'string' && (payload.seat === 'north' || payload.seat === 'south')) {
+      add(tallies[payload.seat], payload.cardId, PLAYED);
+    }
+  }
+}
+
+/** Plays one game through engine-issued actions only. The tallies carry over to the next game. */
 export async function playCoverageGame(
   client: RustSessionClient,
   manifest: GameManifest,
-  tally: CoverageTally,
+  tallies: CoverageTallies,
   maxActions: number,
 ): Promise<CoverageGame> {
   await client.newSession(canonicalJson(manifest as unknown as JsonValue));
   const random = generator(manifest.seed);
   const cardByInstance = new Map<string, string>();
+  let lastCard: string | null = null;
   for (let accepted = 0; ; accepted += 1) {
     const view = record((await client.publicView('north')).view);
     learnInstances(view, cardByInstance);
@@ -110,25 +142,33 @@ export async function playCoverageGame(
     if (accepted >= maxActions) {
       return { acceptedActionCount: accepted, replayVerified: await client.verifyReplay(), status: 'action-limit' };
     }
-    const seat = view.decisionSeat === 'south' ? 'south' : 'north';
-    const action = chooseCoverageAction(await client.legalActions(seat), tally, cardByInstance, random);
-    const cardId = actionCard(action.descriptor, cardByInstance);
+    // One player can control the other's turn, so ask who holds the actions instead of trusting the view.
+    const north = await client.legalActions('north');
+    const actions = north.length > 0 ? north : await client.legalActions('south');
+    const action = chooseCoverageAction(actions, tallies.chosen, cardByInstance, random);
     const actionKind = String(action.descriptor.kind);
+    // A follow-up choice names no card: it continues the card used just before it.
+    const named = actionCard(action.descriptor, cardByInstance);
+    const cardId: string | null = named ?? (TURN_KINDS.has(actionKind) ? null : lastCard);
     try {
-      const step = await client.step({ actionId: action.actionId, seat, stateVersion: action.stateVersion });
+      const step = await client.step({
+        actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion,
+      });
       if (!step.accepted) throw new Error('the engine rejected an action it had issued');
+      recordPlays(step.receipt, tallies);
     } catch (error) {
       if (!(error instanceof RustSessionRpcError)) throw error;
       return {
         acceptedActionCount: accepted, actionKind, cardId, error: error.message, replayVerified: false, status: 'stopped',
       };
     }
-    const kinds = tally.get(cardId ?? '') ?? new Map<string, number>();
-    tally.set(cardId ?? '', kinds.set(actionKind, (kinds.get(actionKind) ?? 0) + 1));
+    add(tallies.chosen, named ?? '', actionKind);
+    if (named !== null) add(tallies[action.seat], named, actionKind);
+    lastCard = cardId;
   }
 }
 
-/** How many times each card was played from hand, zero included. */
+/** How many times a deck really played a card, zero included. */
 export function timesPlayed(tally: CoverageTally, cardId: string): number {
-  return [...tally.get(cardId) ?? []].reduce((sum, [kind, uses]) => PLAY_KINDS.has(kind) ? sum + uses : sum, 0);
+  return count(tally, cardId, PLAYED);
 }

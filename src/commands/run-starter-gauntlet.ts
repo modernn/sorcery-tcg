@@ -67,7 +67,7 @@ export type BatchOutcome =
   | Readonly<{ ok: false; error: string }>;
 
 export type GameStop = Readonly<{
-  /** The card whose action stopped the game. Only the coverage player can name it. */
+  /** The card whose action, or the choice following it, stopped the game. Only the coverage player can name it. */
   card?: string | null;
   kind: 'unsupported-mechanic' | 'unsupported-card-fact' | 'action-limit' | 'engine-error';
   north: string;
@@ -200,24 +200,34 @@ export async function playIsolated(
 /** Plays for breadth instead of strength, sharing one tally so later games seek what earlier ones missed. */
 export async function playForCoverage(
   jobs: readonly GameJob[],
-  tally: CoverageTally,
+  chosen: CoverageTally,
+  byDeck: Map<string, CoverageTally>,
   nameOf: (cardId: string) => string,
 ): Promise<Played> {
   const finished: Finished[] = [];
   const stops: GameStop[] = [];
   let client: RustSessionClient | undefined;
+  const evidence = (deck: string): CoverageTally => {
+    const tally = byDeck.get(deck) ?? new Map();
+    byDeck.set(deck, tally);
+    return tally;
+  };
   try {
     for (const job of jobs) {
       const { north, seed, south } = job;
       client ??= await RustSessionClient.start();
       let game: CoverageGame;
       try {
-        game = await playCoverageGame(client, job.manifest, tally, COVERAGE_ACTION_LIMIT);
+        game = await playCoverageGame(client, job.manifest, {
+          chosen, north: evidence(north), south: evidence(south),
+        }, COVERAGE_ACTION_LIMIT);
       } catch (error) {
         // The session is no longer trustworthy. Report this game, then give the next one a fresh session.
         await client.close();
         client = undefined;
-        stops.push({ kind: 'engine-error', north, reason: error instanceof Error ? error.message : String(error), seed, south });
+        stops.push({
+          ...classifyStop(error instanceof Error ? error.message : String(error)), north, seed, south,
+        });
         continue;
       }
       if (game.status === 'stopped') {
@@ -274,7 +284,8 @@ export async function runStarterGauntlet(input: Readonly<{
 }>) {
   const names = new Map(input.authority.cards.map((card) => [card.stableId, card.name]));
   const nameOf = (cardId: string): string => names.get(cardId) ?? cardId;
-  const tally: CoverageTally = new Map();
+  const chosen: CoverageTally = new Map();
+  const byDeck = new Map<string, CoverageTally>();
   const decks = Object.entries(input.decks).map(([id, list]) =>
     resolveStarterDeck(id, list, input.authority, input.pool, input.missingPieces));
   const pairings = [];
@@ -292,7 +303,7 @@ export async function runStarterGauntlet(input: Readonly<{
       for (let start = 0; start < jobs.length; start += MAX_BATCH_JOBS) {
         const batch = jobs.slice(start, start + MAX_BATCH_JOBS);
         const played = input.runBatch === undefined
-          ? await playForCoverage(batch, tally, nameOf)
+          ? await playForCoverage(batch, chosen, byDeck, nameOf)
           : await playIsolated(batch, input.runBatch);
         finished.push(...played.finished);
         stops.push(...played.stops);
@@ -300,8 +311,9 @@ export async function runStarterGauntlet(input: Readonly<{
       pairings.push({
         ...base,
         finished: finished.length,
-        started: jobs.length,
-        status: 'played' as const,
+        /** Every scheduled game is either finished or listed as a stop, including one refused at setup. */
+        scheduled: jobs.length,
+        status: 'attempted' as const,
         stops,
         ...summarize(base.decks, finished),
       });
@@ -317,6 +329,7 @@ export async function runStarterGauntlet(input: Readonly<{
     classification: 'unranked_partial_rules_unverified_authority' as const,
     ...(input.runBatch === undefined ? { coverage: decks.filter(({ spec }) => spec !== null).map(({ id, spec }) => {
       const cardIds = [...new Set([...spec!.atlas, ...spec!.spellbook])];
+      const tally: CoverageTally = byDeck.get(id) ?? new Map();
       return {
         deck: id,
         neverPlayed: cardIds.filter((cardId) => timesPlayed(tally, cardId) === 0).map(nameOf).sort(),

@@ -16,7 +16,13 @@ import {
 import { STARTER_DECK_LISTS } from '../../src/commands/starter-deck-presets.ts';
 import { createGameManifest, type GameCardDefinition } from '../../src/engine/game.ts';
 import type { RustLegalAction } from '../../src/engine/rust-engine.ts';
-import { chooseCoverageAction, type CoverageTally } from '../../src/simulator/card-coverage.ts';
+import {
+  actionCard,
+  chooseCoverageAction,
+  recordPlays,
+  timesPlayed,
+  type CoverageTally,
+} from '../../src/simulator/card-coverage.ts';
 
 const thresholds = { air: 0, earth: 0, fire: 0, water: 0 };
 const facts: Record<string, GameCardDefinition> = {
@@ -105,11 +111,11 @@ test('playable pairings run natively from both seats while a blocked deck is onl
     seeds: [1, 2],
   });
   assert.deepEqual(result.pairings.map(({ decks, status }) => [...decks, status]), [
-    ['small', 'large', 'played'], ['small', 'blocked', 'blocked'], ['large', 'blocked', 'blocked'],
+    ['small', 'large', 'attempted'], ['small', 'blocked', 'blocked'], ['large', 'blocked', 'blocked'],
   ]);
   const [played] = result.pairings;
-  assert.ok(played?.status === 'played');
-  assert.equal(played.started, 4);
+  assert.ok(played?.status === 'attempted');
+  assert.equal(played.scheduled, 4);
   assert.equal(played.finished + played.stops.length, 4);
   assert.deepEqual(played.stops, []);
   const wins = Object.values(played.wins).reduce((sum, { first, second }) => sum + first + second, 0);
@@ -139,14 +145,13 @@ test('coverage play is repeatable and names any card it never played', async () 
   const result = await run();
   assert.deepEqual(await run(), result);
   const [played] = result.pairings;
-  assert.ok(played?.status === 'played');
+  assert.ok(played?.status === 'attempted');
   assert.equal(played.finished + played.stops.length, 2);
   assert.deepEqual(result.coverage?.map(({ deck: id }) => id), ['small', 'large']);
   for (const { neverPlayed, uses } of result.coverage!) {
     for (const [name, kinds] of Object.entries(uses)) {
       if (name === 'Synthetic avatar') continue;
-      const plays = Object.keys(kinds).some((kind) => /^(play-site|cast-|summon-minion)/u.test(kind));
-      assert.equal(neverPlayed.includes(name), !plays, name);
+      assert.equal(neverPlayed.includes(name), !kinds.played, name);
     }
   }
 });
@@ -163,7 +168,20 @@ test('a broken session costs one coverage game, not the campaign', async () => {
   });
   const job = (manifest: typeof good, seed: number) => ({ manifest, north: 'a', seed, south: 'b' });
   const played = await playForCoverage(
-    [job({ ...good, manifestId: `sha256:${'1'.repeat(64)}` }, 1), job(good, 2)], new Map(), (id) => id);
+    [job({ ...good, manifestId: `sha256:${'1'.repeat(64)}` }, 1), job(good, 2)], new Map(), new Map(), (id) => id);
   assert.deepEqual(played.stops.map(({ kind, seed }) => [kind, seed]), [['engine-error', 1]]);
   assert.deepEqual(played.finished.map(({ job: { seed } }) => seed), [2]);
+});
+
+test('only a card that left its owner\'s hand counts as played, and only for that deck', () => {
+  const tallies = { north: new Map() as CoverageTally, south: new Map() as CoverageTally };
+  const event = (type: string, payload: object) => ({ events: [{ type, payload }] });
+  recordPlays(event('magic-cast', { cardId: 'shared', seat: 'south' }), tallies);
+  recordPlays(event('minion-summoned', { cardId: 'raised', seat: 'south', sourceInstanceId: 'spell' }), tallies);
+  recordPlays(event('random-choice-started', { cardId: 'deferred', seat: 'north' }), tallies);
+  assert.equal(timesPlayed(tallies.south, 'shared'), 1);
+  assert.equal(timesPlayed(tallies.north, 'shared'), 0);
+  assert.equal(timesPlayed(tallies.south, 'raised'), 0);
+  assert.equal(timesPlayed(tallies.north, 'deferred'), 0);
+  assert.equal(actionCard({ kind: 'move-aura', auraInstanceId: 'x' }, new Map([['x', 'storm']])), 'storm');
 });
