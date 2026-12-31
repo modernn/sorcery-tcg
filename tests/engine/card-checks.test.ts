@@ -266,8 +266,10 @@ describe('card checks against the engine', () => {
 
   it('should follow an aura that moves, and refuse where it has been', async () => {
     const aura = { atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent: 3, cardType: 'aura', manaCost: 0, thresholds: NONE };
+    const ground = { cardType: 'site', elements: [] };
     const board = (back: string): Json => ({
-      mana: 2, hand: ['subject'], when: [
+      mana: 4, hand: ['subject'], cards: { west: ground, end: ground, side: ground },
+      realm: [{ name: 'west', seat: 'north', at: 'B4' }, { name: 'end', seat: 'north', at: 'A4' }, { name: 'side', seat: 'north', at: 'B3' }], when: [
         { act: 'play', card: 'subject', at: 'C4', picks: ['C4'] }, { act: 'end-turn' },
         { act: 'choose', picks: ['B4'], refuses: [{ act: 'choose', picks: ['D3'] }] },
         { act: 'draw', picks: ['zone:atlas'] }, { act: 'end-turn' },

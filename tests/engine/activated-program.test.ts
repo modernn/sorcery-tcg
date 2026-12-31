@@ -88,7 +88,7 @@ test('activated programs refuse what Rust refuses', () => {
   const program = { effects: [{ op: 'draw-card' }] };
   const refused: readonly (readonly [unknown, RegExp])[] = [
     [{ program }, /needs a cost/],
-    [{ cost: [{ cost: 'sacrifice' }], program }, /must be tap, mana or banish-dead/],
+    [{ cost: [{ cost: 'sacrifice' }], program }, /must be tap, mana, sacrifice-self or banish-dead/],
     [{ cost: [{ cost: 'tap' }, { cost: 'tap' }], program }, /repeats a cost/],
     [{ cost: [{ amount: -1, cost: 'mana' }], program }, /from 1 to 20/],
     [{ cost: [{ amount: 1, cost: 'tap' }], program }, /unknown field/],

@@ -657,6 +657,11 @@ impl AbilityProgram {
                         "{path}.recipients query source-body-of-water cannot use a relation"
                     ));
                 }
+                if cohort.area == UnitArea::SitesNearSource && cohort.relation.is_some() {
+                    return Err(format!(
+                        "{path}.recipients query sites-near-source cannot use a relation"
+                    ));
+                }
                 if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
                     return Err(format!(
                         "{path}.recipients query orSubtype requires subtype"
@@ -1070,6 +1075,9 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::ChooseSite { .. })),
+                Need::UnitsAtNearbySites => self
+                    .cohorts()
+                    .any(|cohort| cohort.area == UnitArea::SitesNearSource),
             })
     }
 
@@ -1325,6 +1333,8 @@ pub enum UnitArea {
     ChosenSite,
     /// Every region of the whole body of water the source is in; nobody when it is in none.
     SourceBodyOfWater,
+    /// Every region of the source's own square and of each site near it.
+    SitesNearSource,
     /// The whole realm, optionally restricted to one region.
     Realm {
         /// The region to include, or every region when absent.
@@ -1336,7 +1346,10 @@ pub enum UnitArea {
 impl UnitArea {
     /// Whether the area is measured from where the source stands.
     fn is_at_source(self) -> bool {
-        matches!(self, Self::Source | Self::SourceBodyOfWater)
+        matches!(
+            self,
+            Self::Source | Self::SourceBodyOfWater | Self::SitesNearSource
+        )
     }
 }
 
@@ -2024,6 +2037,7 @@ enum Need {
     AdjacentToSource,
     SiteChoice,
     Submerge,
+    UnitsAtNearbySites,
 }
 
 /// One row of the admission table.
@@ -2142,6 +2156,11 @@ const ADMISSION: &[Admission] = {
             need: Need::Submerge,
             allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
             refusal: "submerge is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::UnitsAtNearbySites,
+            allowed: &[SiteActivated],
+            refusal: "sites-near-source is unsupported for {entry} programs",
         },
     ]
 };
@@ -2641,6 +2660,9 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
         (UnitArea::ChosenSite, _) => return Err("cannot use a chosen site".to_owned()),
         (UnitArea::SourceBodyOfWater, _) => {
             return Err("cannot use a body of water".to_owned());
+        }
+        (UnitArea::SitesNearSource, _) => {
+            return Err("cannot use the sites near the source".to_owned());
         }
     }
     if cohort.or_subtype.is_some() && cohort.subtype.is_none() {

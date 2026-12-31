@@ -87,7 +87,7 @@ export function matches(pattern: JsonValue, value: JsonValue | undefined, found:
   if (Array.isArray(pattern)) {
     if (!Array.isArray(value) || value.length !== pattern.length) return false;
     // Selector terms all have to hold, so their order carries no meaning.
-    const unordered = pattern.every((item) => isObject(item) && 'term' in item);
+    const unordered = pattern.every((item) => isObject(item) && ('term' in item || 'anyOf' in item));
     if (!unordered) return pattern.every((item, index) => matches(item, value[index], found));
     const left = [...value];
     return pattern.every((item) => {

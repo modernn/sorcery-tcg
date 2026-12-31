@@ -61,7 +61,7 @@ fn cards(north: &[&str; 3], cost: &Value, effects: &Value) -> Value {
             "thresholds":{"air":0,"earth":0,"fire":2,"water":1}})),
         "unframed":minion(&json!({"thresholds":{"air":0,"earth":0,"fire":3,"water":0}})),
         "framed":minion(&json!({"elements":["fire"]})),
-        "miller":minion(&json!({"genesisProgram":{"effects":[
+        "miller":minion(&json!({"elements":[],"genesisProgram":{"effects":[
             {"op":"mill","who":"controller","zone":"spellbook","count":3},
             {"op":"mill","who":"opponent","zone":"spellbook","count":1}]}})),
     });

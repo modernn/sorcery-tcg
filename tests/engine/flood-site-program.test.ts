@@ -116,3 +116,63 @@ test('a site carries only a free ability that chooses and floods', async () => {
   assert.throws(() => createGameManifest(withSite({ activatedProgram: { program: {
     effects: [near, brief] } } })), /needs a cost or/);
 });
+
+test('a site may sacrifice itself to damage the units at nearby sites', async () => {
+  const blast = (query: object = {}) => ({
+    amount: 3, op: 'damage', recipients: { query: { area: 'sites-near-source', ...query } },
+  });
+  const eruption = {
+    cost: [{ cost: 'sacrifice-self' }],
+    program: { effects: [blast()] },
+    requires: { affinity: 'fire', atLeast: 3 },
+  };
+  const withSite = (program: object): GameManifestInput => {
+    const base = input({});
+    return { ...base, cards: { ...base.cards, site: {
+      activatedProgram: { ...eruption, ...program }, cardType: 'site', elements: ['fire'],
+    } as GameCardDefinition } };
+  };
+  const client = await RustSessionClient.start();
+  try {
+    await client.newSession(canonicalJson(createGameManifest(withSite({}))));
+    assert.equal(await client.verifyReplay(), true);
+  } finally {
+    await client.close();
+  }
+  const refused: readonly (readonly [object, RegExp])[] = [
+    [{ cost: [] }, /needs a cost or/],
+    [{ cost: [{ cost: 'sacrifice-self' }, { cost: 'sacrifice-self' }] }, /repeats a cost/],
+    [{ cost: [{ cost: 'sacrifice-self' }, { cost: 'tap' }] }, /cost is unsupported/],
+    [{ cost: [{ cost: 'sacrifice-self', kind: 'site' }] }, /unknown field/],
+    [{ requires: { affinity: 'fire', atLeast: 0 } }, /atLeast must be/],
+    [{ requires: { affinity: 'wood', atLeast: 3 } }, /affinity must be/],
+    [{ requires: { ...eruption.requires, extra: 1 } }, /unknown field/],
+    [{ program: { effects: [choice, { ...flood, duration: 'this-turn' }] } }, /is unsupported/],
+    [{ program: { effects: [blast({ relation: 'nearby' })] } }, /cannot use a relation/],
+    [{ program: { effects: [blast({ area: 'source' })] } }, /is unsupported/],
+    [{ program: { effects: [blast({ kind: 'minion', subtype: 'Beast' })] } }, /is unsupported/],
+  ];
+  for (const [program, message] of refused) {
+    assert.throws(() => createGameManifest(withSite(program)), message, JSON.stringify(program));
+  }
+  assert.throws(() => createGameManifest(input({}, { activatedProgram: eruption })), /only on sites/);
+  assert.throws(() => createGameManifest(input({}, { activatedProgram: {
+    cost: [{ cost: 'tap' }], program: eruption.program } })), /sites-near-source/);
+});
+
+test('a skipped untap names a group of minions, as strictly as in Rust', () => {
+  const skip = (step: object = {}) => ({
+    op: 'skip-next-untap', recipients: { query: { area: 'chosen-site', kind: 'minion' } }, ...step,
+  });
+  createGameManifest(input(ability([choice, flood, skip()])));
+  createGameManifest(input(ability([choice, flood, bind, skip({ recipients: { bound: 1 } })])));
+  for (const step of [
+    { recipients: undefined }, { recipients: 'chosen' }, { recipients: { bound: 2 } },
+    { recipients: { query: { area: 'chosen-site' } } },
+    { recipients: { query: { area: 'chosen-site', kind: 'avatar' } } },
+    { recipients: { query: { area: 'everywhere', kind: 'minion' } } },
+  ]) {
+    assert.throws(() => createGameManifest(input(ability([choice, flood, bind, skip(step)]))),
+      /recipients/, JSON.stringify(step));
+  }
+});

@@ -17,6 +17,64 @@ impl Game {
         })
     }
 
+    /// The sites on `cells` and near them, Rubble included.
+    pub(super) fn sites_near(&self, cells: &[Cell]) -> Vec<Cell> {
+        let near: BTreeSet<_> = cells
+            .iter()
+            .flat_map(|cell| {
+                std::iter::once(*cell)
+                    .chain(cell.bordering(false))
+                    .chain(cell.diagonals(false))
+            })
+            .filter(|cell| self.surface_location_exists(*cell))
+            .collect();
+        near.into_iter().collect()
+    }
+
+    /// A site sacrificed as a cost leaves once its ability has resolved, unless something took
+    /// it away meanwhile. Returns whether the realm has to settle.
+    pub(super) fn bury_sacrificed_site(
+        &mut self,
+        frame: &EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        let CardFacts::Site(facts) = &self.rules.cards[usize::from(frame.card_id.0)].facts else {
+            return Ok(false);
+        };
+        if !facts
+            .activated_program
+            .as_ref()
+            .is_some_and(|ability| ability.sacrifices_self)
+        {
+            return Ok(false);
+        }
+        let Some(cell) = frame
+            .source
+            .realm
+            .as_ref()
+            .and_then(|reference| self.referenced_site_cell(reference))
+        else {
+            return Ok(false);
+        };
+        let site = self.position.sites[cell.index()]
+            .clone()
+            .ok_or(GameError::IllegalAction)?;
+        let source = &frame.source.instance_id;
+        let (cards, rubble) = self.destroy_sites_into_rubble(vec![(cell, site)], source)?;
+        for card in cards {
+            self.position.players[seat_index(card.owner)]
+                .cemetery
+                .push(card);
+        }
+        for (cell, instance_id) in rubble {
+            outcomes.push(
+                "rubble-created",
+                || json!({"cell": cell, "instanceId": instance_id, "sourceInstanceId": source}),
+            );
+        }
+        Ok(true)
+    }
+
     /// The site itself as an ability's source: it lends no power and no Lethal.
     pub(super) fn site_effect_source(site: &SitePosition, cell: Cell, seat: Seat) -> EffectSource {
         EffectSource {
