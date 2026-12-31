@@ -1404,6 +1404,8 @@ impl DamagePreventionSnapshot {
 struct UnitDamageStatus {
     prevention: DamagePreventionSnapshot,
     minion: Option<usize>,
+    /// Whether it had an ability for surviving damage before any unit of the group was hurt.
+    recovers: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

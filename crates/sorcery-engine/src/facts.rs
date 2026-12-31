@@ -2705,6 +2705,12 @@ fn parse_activated_program(
     if on_site {
         check_site_activation(&ability).map_err(error)?;
     }
+    // An Avatar has life, not damage, so all of its damage is no amount.
+    if ability.program.heals_source_by_damage() && card_type != Some("minion") {
+        return Err(error(
+            "healing the source by its damage requires a minion source".to_owned(),
+        ));
+    }
     // The rules do not say what happens to such a flood once its source has left the realm.
     if ability.program.floods_until_used_again() && card_type != Some("avatar") {
         return Err(error(
