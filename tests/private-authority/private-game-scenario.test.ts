@@ -1469,6 +1469,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
     cardType: 'site',
     elements: ['earth'],
     rangedUnitsHereRangeBonus: 1,
+    subtypes: [],
   });
   const quagmireId = Object.entries(airLesson.cardNames)
     .find(([, name]) => name === 'Quagmire')?.[0];
@@ -1477,6 +1478,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
     cardType: 'site',
     elements: ['earth'],
     genesisImmobilizeNearbyUntilNextTurn: true,
+    subtypes: [],
   });
   const entangleTerrainId = Object.entries(airLesson.cardNames)
     .find(([, name]) => name === 'Entangle Terrain')?.[0];
@@ -1494,6 +1496,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
     cardType: 'site',
     elements: ['earth'],
     genesisHealNearbyAvatars: 3,
+    subtypes: [],
   });
   const bedrockId = Object.entries(airLesson.cardNames)
     .find(([, name]) => name === 'Bedrock')?.[0];
@@ -1502,6 +1505,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
     cannotBeMovedDestroyedOrModified: true,
     cardType: 'site',
     elements: ['earth'],
+    subtypes: [],
   });
   const mountainPassId = Object.entries(airLesson.cardNames)
     .find(([, name]) => name === 'Mountain Pass')?.[0];
@@ -1510,6 +1514,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
     blocksGroundMinionEntryWhileMinionAtop: true,
     cardType: 'site',
     elements: ['air'],
+    subtypes: [],
   });
   const updraftRidgeId = Object.entries(airLesson.cardNames)
     .find(([, name]) => name === 'Updraft Ridge')?.[0];
@@ -1518,6 +1523,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
     airborneMinionsAtopMoveFreelyAway: true,
     cardType: 'site',
     elements: ['air'],
+    subtypes: [],
   });
   for (const name of ['Dark Tower', 'Gothic Tower', 'Lone Tower']) {
     const cardId = Object.entries(airLesson.cardNames)
@@ -1529,6 +1535,7 @@ test('private actual-card decks complete deterministic combat, Earth, Air, Fire,
       genesisGainManaIfOnlyControlledCopy: 1,
       isTower: true,
       ordinary: true,
+      subtypes: ['Tower'],
     });
   }
   const earthLesson = starterCatalog[1]!;
