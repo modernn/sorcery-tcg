@@ -410,6 +410,9 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
 }
 
 fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
+    if let Some(ability) = &facts.activated_program {
+        return Some(Arc::clone(&ability.program));
+    }
     facts.tap_to_damage_each_unit_at_adjacent_location.then(|| {
         ability_with_selection(
             Some(SelectionSpec::Location {

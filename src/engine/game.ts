@@ -166,6 +166,12 @@ type EffectProgram = Readonly<{
   selection?: EffectProgramSelection | null;
 }>;
 
+type ActivatedProgram = Readonly<{
+  cost?: readonly (Readonly<{ cost: 'tap' }> | Readonly<{ amount: number; cost: 'mana' }>)[];
+  limit?: 'once-per-turn';
+  program: EffectProgram;
+}>;
+
 type BearerUnitStrike = Readonly<{
   damageBonus?: number;
   destroyAfterStrike?: true;
@@ -233,6 +239,9 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   }
   if (card.cardType === 'minion' && card.deathriteProgram !== undefined) {
     addProgramRequirements(card.deathriteProgram.effects);
+  }
+  if (card.cardType === 'minion' && card.activatedProgram !== undefined) {
+    addProgramRequirements(card.activatedProgram.program.effects);
   }
   if (card.cardType === 'minion' && card.atEndOfControllerTurnProgram !== undefined) {
     addProgramRequirements(card.atEndOfControllerTurnProgram.effects);
@@ -886,6 +895,7 @@ export type GameCardDefinition =
     atEndOfControllerTurnControllerGainsLife?: number;
     atEndOfControllerTurnControllerLosesLife?: number;
     atEndOfControllerTurnDamageEachOtherUnitHere?: number;
+    activatedProgram?: ActivatedProgram;
     atEndOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnControllerGainsLife?: number;
@@ -1024,6 +1034,7 @@ type UnitInstance = Readonly<CardInstance & {
   damage: number;
   disableEffects?: readonly DisableEffect[];
   disabledUntilDamaged?: true;
+  lastActivatedTurn?: number;
   lastDroppedArtifactsTurn?: number;
   lastInteractedTurn?: number;
   lastPickedUpArtifactsTurn?: number;
@@ -1703,6 +1714,12 @@ type GameActionDescriptor =
   | Readonly<{ amount: number; kind: 'allocate-strike'; targetInstanceId: StateHash }>
   | Readonly<{ kind: 'choose-damage-modifier'; modifierIndex: number }>
   | Readonly<{
+    kind: 'activate-program';
+    sourceInstanceId: StateHash;
+    target?: GameUnitRef;
+    targetLocation?: GameLocation;
+  }>
+  | Readonly<{
     kind: 'activate-area-damage';
     sourceInstanceId: StateHash;
     targetLocation: GameLocation;
@@ -1853,7 +1870,7 @@ const SUPPORTED_CARD_FIELDS = {
     teleportNearbyAllyThenDrawCard teleportTargetMinionArtifactOrAuraOneDiagonal thresholds untapTargetMinion untapTargetMinionAfterDamage
   `.trim().split(/\s+/)),
   minion: new Set(`
-    disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
+    activatedProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
     charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
@@ -2124,6 +2141,46 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       }
     }
   });
+}
+
+function validateActivatedProgram(value: unknown, path: string): asserts value is ActivatedProgram {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new RangeError(`${path} must be an object`);
+  }
+  const ability = value as Record<string, unknown>;
+  if (Object.keys(ability).some((field) => !['cost', 'limit', 'program'].includes(field))) {
+    throw new RangeError(`${path} contains an unknown field`);
+  }
+  if (ability.limit !== undefined && ability.limit !== 'once-per-turn') {
+    throw new RangeError(`${path}.limit must be once-per-turn`);
+  }
+  const costs: unknown = ability.cost ?? [];
+  if (!Array.isArray(costs)) throw new RangeError(`${path}.cost must be an array`);
+  const paid = new Set<unknown>();
+  for (const [index, entry] of (costs as readonly unknown[]).entries()) {
+    const at = `${path}.cost[${index}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new RangeError(`${at} must be an object`);
+    }
+    const { amount, cost, ...unknown } = entry as Record<string, unknown>;
+    if (cost !== 'tap' && cost !== 'mana') throw new RangeError(`${at}.cost must be tap or mana`);
+    if (Object.keys(unknown).length > 0 || (cost === 'tap' && amount !== undefined)) {
+      throw new RangeError(`${at} contains an unknown field`);
+    }
+    if (cost === 'mana'
+      && (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 20)) {
+      throw new RangeError(`${at}.amount must be an integer from 1 to 20`);
+    }
+    if (paid.has(cost)) throw new RangeError(`${at} repeats a cost`);
+    paid.add(cost);
+  }
+  if (paid.size === 0 && ability.limit === undefined) {
+    throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
+  }
+  validateEffectProgram(ability.program, `${path}.program`);
+  if (ability.program.optionalSelection) {
+    throw new RangeError(`${path}.program optional target declaration is unsupported`);
+  }
 }
 
 function cloneEffectProgram(program: EffectProgram): EffectProgram {
@@ -3403,6 +3460,14 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       );
     }
   }
+  if (card.activatedProgram !== undefined) {
+    validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+    if (card.tapToDamageEachUnitAtAdjacentLocation !== undefined) {
+      throw new RangeError(
+        `${path}.activatedProgram cannot be mixed with the legacy area damage activation`,
+      );
+    }
+  }
   if (card.atEndOfControllerTurnProgram !== undefined) {
     validateEffectProgram(card.atEndOfControllerTurnProgram, `${path}.atEndOfControllerTurnProgram`);
     if (card.atEndOfControllerTurnProgram.selection?.kind === 'location') {
@@ -4338,6 +4403,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.burrowing === true ? { burrowing: true } : {}),
             cardType: 'minion' as const,
             ...(card.disabledUnlessAdjacentAlliedSpellcaster === true ? { disabledUnlessAdjacentAlliedSpellcaster: true as const } : {}),
+            ...(card.activatedProgram !== undefined
+              ? { activatedProgram: structuredClone(card.activatedProgram) }
+              : {}),
             ...(card.atEndOfControllerTurnProgram !== undefined
               ? { atEndOfControllerTurnProgram: cloneEffectProgram(card.atEndOfControllerTurnProgram) }
               : {}),

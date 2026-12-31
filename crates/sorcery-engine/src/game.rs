@@ -550,6 +550,7 @@ struct UnitPosition {
     death_marked: bool,
     disable_effects: Vec<DisableEffect>,
     disabled_until_damaged: bool,
+    last_activated_turn: Option<u64>,
     last_dropped_artifacts_turn: Option<u64>,
     last_interacted_turn: Option<u64>,
     last_picked_up_artifacts_turn: Option<u64>,
@@ -587,6 +588,7 @@ impl SummonPlacement {
             death_marked: false,
             disable_effects: Vec::new(),
             disabled_until_damaged: false,
+            last_activated_turn: None,
             last_dropped_artifacts_turn: None,
             last_interacted_turn: None,
             last_picked_up_artifacts_turn: None,
@@ -1626,6 +1628,12 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
             .genesis_program
             .iter()
             .chain(&minion.deathrite_program)
+            .chain(
+                minion
+                    .activated_program
+                    .as_ref()
+                    .map(|ability| &ability.program),
+            )
             .chain(&minion.at_end_of_controller_turn_program)
             .chain(&minion.at_start_of_controller_turn_program)
             .map(std::sync::Arc::as_ref)
@@ -1922,6 +1930,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         deathrite_lose_life_per_nearby_site_controlled: _,
         deathrite_mill_sites: _,
         deathrite_mill_spells: _,
+        activated_program: _,
         deathrite_program: _,
         defense: _,
         demon: _,
@@ -2452,6 +2461,9 @@ impl Game {
                 if self.minion_is_silenced(unit) {
                     value["silenced"] = json!(true);
                 }
+                if let Some(turn) = unit.last_activated_turn {
+                    value["lastActivatedTurn"] = json!(turn);
+                }
                 if unit.carried_lance_count > 0 {
                     value["carriedLanceCount"] = json!(unit.carried_lance_count);
                 }
@@ -2850,6 +2862,8 @@ fn referenced_manifest_cards<'a>(
     let mut depths = BTreeMap::<&str, usize>::new();
     // Cards whose Genesis destroys something, itself or through a token it summons.
     let mut genesis_destroys = BTreeSet::<&str>::new();
+    // The same for a Genesis that gives Stealth.
+    let mut genesis_gives_stealth = BTreeSet::<&str>::new();
     let mut visiting = BTreeSet::new();
     let mut pending = Vec::new();
     for deck in [&decks.north, &decks.south] {
@@ -2876,13 +2890,41 @@ fn referenced_manifest_cards<'a>(
                     .check_source_location_after(destroys)
                     .map_err(|problem| invalid(format!("cards.{card_id}: {problem}")))?;
             }
-            if let CardFacts::Minion(minion) = &facts[card_id]
-                && minion
-                    .genesis_program
-                    .as_ref()
-                    .is_some_and(|program| program.effects.iter().any(destroys))
-            {
-                genesis_destroys.insert(card_id);
+            let gives_stealth = |effect: &crate::ability::Effect| match effect {
+                crate::ability::Effect::GiveStealth { .. } => true,
+                crate::ability::Effect::SummonToken { token, .. } => {
+                    genesis_gives_stealth.contains(token.as_str())
+                }
+                _ => false,
+            };
+            if let CardFacts::Minion(minion) = &facts[card_id] {
+                // Activating ends the source's Stealth. Whether a mark it gains meanwhile
+                // survives is unsettled, so only a group without the source may gain one.
+                let source_may_gain = |effect: &crate::ability::Effect| {
+                    !matches!(effect, crate::ability::Effect::GiveStealth {
+                        recipients: crate::ability::UnitSet::Query(query),
+                    } if query.exclude_source)
+                        && gives_stealth(effect)
+                };
+                if let Some(ability) = &minion.activated_program
+                    && ability.program.effects.iter().any(source_may_gain)
+                {
+                    return Err(invalid(format!(
+                        "cards.{card_id}: an activated ability that may give its own minion Stealth is unsupported"
+                    )));
+                }
+                if let Some(program) = &minion.genesis_program {
+                    let (destroys, gives_stealth) = (
+                        program.effects.iter().any(destroys),
+                        program.effects.iter().any(gives_stealth),
+                    );
+                    if destroys {
+                        genesis_destroys.insert(card_id);
+                    }
+                    if gives_stealth {
+                        genesis_gives_stealth.insert(card_id);
+                    }
+                }
             }
             let depth = token_references(&facts[card_id])
                 .into_iter()
