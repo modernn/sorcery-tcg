@@ -347,6 +347,9 @@ impl Game {
             };
             return Ok((location.region, cells));
         }
+        if let Some(cell) = self.referenced_site_cell(reference) {
+            return Ok((Region::Surface, vec![cell]));
+        }
         Err(GameError::IllegalAction)
     }
 
@@ -448,13 +451,7 @@ impl Game {
                 })
                 .transpose()?,
             bound_sets: Vec::new(),
-            location: location.map(|location| LocationBinding {
-                location,
-                site: self.position.sites[location.cell.index()]
-                    .as_ref()
-                    .map(|site| RealmReference::from_card(&site.card)),
-                state: BindingState::Active,
-            }),
+            location: location.map(|location| self.location_binding(location)),
             shot: None,
             flight: None,
             magic,
@@ -522,6 +519,9 @@ impl Game {
             let selected = match selection {
                 Some(SelectionSpec::Location { relation }) => self
                     .selected_locations(frame.source.region, &frame.source.cells, relation)
+                    .contains(&binding.location),
+                Some(SelectionSpec::Site { relation }) => self
+                    .selected_locations(Region::Surface, &frame.source.cells, relation)
                     .contains(&binding.location),
                 _ => false,
             };
@@ -1729,6 +1729,30 @@ impl Game {
                 outcomes,
             );
         }
+    }
+
+    fn location_binding(&self, location: Location) -> LocationBinding {
+        LocationBinding {
+            location,
+            site: self.position.sites[location.cell.index()]
+                .as_ref()
+                .map(|site| RealmReference::from_card(&site.card)),
+            state: BindingState::Active,
+        }
+    }
+
+    /// Declares the location or site a waiting trigger targets.
+    pub(super) fn declare_effect_location(
+        &self,
+        frame: &mut EffectFrame,
+        location: Location,
+    ) -> Result<(), GameError> {
+        if !frame.declaration_pending {
+            return Err(GameError::IllegalAction);
+        }
+        frame.location = Some(self.location_binding(location));
+        frame.declaration_pending = false;
+        Ok(())
     }
 
     pub(super) fn declare_effect_target(

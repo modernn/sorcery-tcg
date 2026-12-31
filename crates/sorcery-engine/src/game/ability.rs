@@ -103,7 +103,16 @@ impl CompiledAbilities {
                 start_of_controller_turn: None,
                 deathrite: None,
             },
-            CardFacts::Aura(_) | CardFacts::Site(_) => Self {
+            CardFacts::Site(facts) => Self {
+                magic: None,
+                genesis: facts.genesis_program.clone(),
+                entry: None,
+                activated: None,
+                end_of_controller_turn: None,
+                start_of_controller_turn: None,
+                deathrite: None,
+            },
+            CardFacts::Aura(_) => Self {
                 magic: None,
                 genesis: None,
                 entry: None,

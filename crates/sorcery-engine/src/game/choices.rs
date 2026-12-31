@@ -177,11 +177,15 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
         random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
-        let pending = self
-            .position
-            .pending_ability_choice
-            .as_ref()
-            .ok_or(GameError::IllegalAction)?;
+        let Some(pending) = &self.position.pending_ability_choice else {
+            return self.apply_genesis_location_choice(
+                seat,
+                source,
+                location,
+                outcomes,
+                random_draws,
+            );
+        };
         if self.position.phase != Phase::AbilityChoice
             || seat != pending.frame.source.controller
             || source != &pending.frame.source.instance_id
@@ -270,14 +274,11 @@ impl Game {
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::SiteTokenLocation => {
                 for location in self.ability_location_choices(&pending.frame, &pending.spec)? {
-                    let descriptor = ActionDescriptor::ChooseAbilityLocation {
-                        source_instance_id: pending.frame.source.instance_id.clone(),
+                    self.push_ability_location_choice(
+                        actions,
+                        &pending.frame.source.instance_id,
                         location,
-                    };
-                    let label = descriptor
-                        .state_independent_label()
-                        .expect("location choice label");
-                    self.push_action(actions, descriptor, label);
+                    );
                 }
             }
             AbilityChoiceSpec::DrawCard => {
@@ -287,6 +288,22 @@ impl Game {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn push_ability_location_choice(
+        &self,
+        actions: &mut Vec<IssuedAction>,
+        source: &IdentityHash,
+        location: Location,
+    ) {
+        let descriptor = ActionDescriptor::ChooseAbilityLocation {
+            source_instance_id: source.clone(),
+            location,
+        };
+        let label = descriptor
+            .state_independent_label()
+            .expect("location choice label");
+        self.push_action(actions, descriptor, label);
     }
 
     pub(super) fn push_ability_choice(

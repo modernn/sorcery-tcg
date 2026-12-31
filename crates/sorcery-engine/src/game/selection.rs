@@ -111,6 +111,14 @@ impl Game {
                     ..MagicChoice::default()
                 })
                 .collect(),
+            Some(SelectionSpec::Site { relation }) => self
+                .selected_locations(Region::Surface, anchor, relation)
+                .into_iter()
+                .map(|target_location| MagicChoice {
+                    target_location: Some(target_location),
+                    ..MagicChoice::default()
+                })
+                .collect(),
         }
     }
 
