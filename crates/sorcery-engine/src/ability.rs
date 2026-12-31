@@ -293,7 +293,11 @@ impl AbilityProgram {
                         return Err(format!("{path}.count must be 1-32"));
                     }
                 }
-                Effect::DrawCard => {}
+                Effect::DrawCard { count } => {
+                    if !(1..=32).contains(count) {
+                        return Err(format!("{path}.count must be 1-32"));
+                    }
+                }
                 Effect::If { condition, then } => {
                     match *condition {
                         Condition::Exists { query, at_least } => {
@@ -912,7 +916,7 @@ impl AbilityProgram {
             } => false,
             Effect::Teleport { .. } => true,
             Effect::Draw { .. }
-            | Effect::DrawCard
+            | Effect::DrawCard { .. }
             | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
@@ -956,7 +960,7 @@ impl AbilityProgram {
             | Effect::Heal { .. }
             | Effect::LoseLife { .. }
             | Effect::Mill { .. }
-            | Effect::DrawCard
+            | Effect::DrawCard { .. }
             | Effect::If { .. }
             | Effect::May { .. }
             | Effect::Teleport { .. }
@@ -1645,7 +1649,7 @@ impl Effect {
             }
             Self::Submerge { recipients } => matches!(recipients, CardSet::Target(_)),
             Self::Draw { .. }
-            | Self::DrawCard
+            | Self::DrawCard { .. }
             | Self::Heal { .. }
             | Self::LoseLife { .. }
             | Self::Mill { .. }
@@ -1715,7 +1719,7 @@ impl Effect {
             | Self::Mill { .. }
             | Self::LoseLife { .. }
             | Self::Draw { .. }
-            | Self::DrawCard => false,
+            | Self::DrawCard { .. } => false,
         }
     }
 }
@@ -1967,6 +1971,18 @@ pub enum TemporaryModifierKind {
     Ranged,
     /// Grants the Silence keyword.
     Silence,
+}
+
+const fn one_card() -> u8 {
+    1
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip predicate signature"
+)]
+const fn is_one_card(count: &u8) -> bool {
+    *count == 1
 }
 
 /// How long an authored temporary modifier remains active.
@@ -3434,8 +3450,13 @@ pub enum Effect {
         /// The modifier duration.
         duration: EffectDuration,
     },
-    /// Draws one card from either deck according to runtime rules.
-    DrawCard,
+    /// Draws cards from either deck. For several, the player first says how many come from
+    /// each deck, and then draws them.
+    DrawCard {
+        /// How many cards.
+        #[serde(default = "one_card", skip_serializing_if = "is_one_card")]
+        count: u8,
+    },
     /// Runs the next `then` operations only when the condition holds as this executes.
     If {
         /// The condition checked when this operation executes.

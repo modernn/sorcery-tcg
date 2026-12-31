@@ -256,7 +256,8 @@ type EffectProgramEffect =
     duration: 'until-your-next-turn';
   }>
   | Readonly<{ op: 'give-stealth'; recipients: EffectProgramRecipients }>
-  | Readonly<{ op: 'draw-card' }>;
+  /** Several cards from either deck: the split is declared first, then they are drawn. */
+  | Readonly<{ count?: number; op: 'draw-card' }>;
 type EffectProgram = Readonly<{
   effects: readonly EffectProgramEffect[];
   optionalSelection?: boolean;
@@ -1908,6 +1909,12 @@ type GameActionDescriptor =
     sourceInstanceId: StateHash;
   }>
   | Readonly<{
+    kind: 'choose-ability-draw-split';
+    sites: number;
+    sourceInstanceId: StateHash;
+    spells: number;
+  }>
+  | Readonly<{
     kind: 'choose-ability-draw';
     sourceInstanceId: StateHash;
     zone: DeckZone;
@@ -2065,7 +2072,7 @@ const EFFECT_FIELDS = {
   'destroy': ['recipients'],
   'disable': ['duration', 'recipients'],
   'draw': ['count', 'from', 'zone'],
-  'draw-card': [],
+  'draw-card': ['count'],
   'flood-site': ['duration', 'site'],
   'give-stealth': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
@@ -2358,6 +2365,10 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.recipients bound set has unsupported fields`);
       }
       validateBindingId(recipients.bound, `${effectPath}.recipients.bound`);
+    }
+    if (value.op === 'draw-card' && value.count !== undefined && (typeof value.count !== 'number'
+      || !Number.isInteger(value.count) || value.count < 1 || value.count > 32)) {
+      throw new RangeError(`${effectPath}.count must be 1-32`);
     }
     if (value.op === 'draw' && value.from !== undefined
       && value.from !== 'top' && value.from !== 'bottom') {
