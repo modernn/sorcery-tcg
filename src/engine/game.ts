@@ -66,7 +66,8 @@ type EffectProgramSelection =
   | EffectProgramUnitSelection
   | EffectProgramLocationSelection
   | EffectProgramSiteSelection;
-type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | 'source-body-of-water' | Readonly<{
+type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | 'source-body-of-water'
+  | 'sites-near-source' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
 type EffectProgramUnitCohort = Readonly<{
@@ -224,10 +225,12 @@ type ActivatedProgram = Readonly<{
   cost?: readonly (
     | Readonly<{ cost: 'tap' }>
     | Readonly<{ amount: number; cost: 'mana' }>
+    | Readonly<{ cost: 'sacrifice-self' }>
     | Readonly<{ cost: 'banish-dead'; element: GameElement; kind: 'minion' }>
   )[];
   limit?: 'once-per-turn' | null;
   program: EffectProgram;
+  requires?: Readonly<{ affinity: GameElement; atLeast: number }> | null;
 }>;
 
 type BearerUnitStrike = Readonly<{
@@ -2094,7 +2097,7 @@ function validateEffectProgram(
   program: unknown,
   path: string,
   banished?: GameElement,
-  entry?: 'activated' | 'site-genesis',
+  entry?: 'activated' | 'site-activated' | 'site-genesis',
   hasSpellcaster = false,
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
@@ -2320,6 +2323,14 @@ function validateEffectProgram(
       if (query.area === 'source-body-of-water' && query.relation != null) {
         throw new RangeError(`${effectPath} query source-body-of-water cannot use a relation`);
       }
+      if (query.area === 'sites-near-source') {
+        if (query.relation != null) {
+          throw new RangeError(`${effectPath} query sites-near-source cannot use a relation`);
+        }
+        if (entry !== 'site-activated') {
+          throw new RangeError(`${effectPath} sites-near-source is supported only for site activated programs`);
+        }
+      }
       if (query.area !== 'chosen-site') continue;
       if (!hasSiteChoice) {
         throw new RangeError(`${effectPath} query chosen-site requires an earlier choose-site`);
@@ -2329,7 +2340,7 @@ function validateEffectProgram(
       }
     }
     if (value.op === 'choose-site') {
-      if (entry !== 'activated') {
+      if (entry !== 'activated' && entry !== 'site-activated') {
         throw new RangeError(`${effectPath} choose-site is supported only for activated programs`);
       }
       if (index < guardedUntil) {
@@ -2406,12 +2417,16 @@ function validateEffectProgram(
   });
 }
 
-function validateActivatedProgram(value: unknown, path: string): asserts value is ActivatedProgram {
+function validateActivatedProgram(
+  value: unknown,
+  path: string,
+  onSite = false,
+): asserts value is ActivatedProgram {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new RangeError(`${path} must be an object`);
   }
   const ability = value as Record<string, unknown>;
-  if (Object.keys(ability).some((field) => !['cost', 'limit', 'program'].includes(field))) {
+  if (Object.keys(ability).some((field) => !['cost', 'limit', 'program', 'requires'].includes(field))) {
     throw new RangeError(`${path} contains an unknown field`);
   }
   const limited = ability.limit !== undefined && ability.limit !== null;
@@ -2428,9 +2443,9 @@ function validateActivatedProgram(value: unknown, path: string): asserts value i
       throw new RangeError(`${at} must be an object`);
     }
     const { cost, ...rest } = entry as Record<string, unknown>;
-    const allowed = cost === 'tap' ? [] : cost === 'mana' ? ['amount']
+    const allowed = cost === 'tap' || cost === 'sacrifice-self' ? [] : cost === 'mana' ? ['amount']
       : cost === 'banish-dead' ? ['element', 'kind'] : undefined;
-    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana or banish-dead`);
+    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana, sacrifice-self or banish-dead`);
     if (Object.keys(rest).some((field) => !allowed.includes(field))) {
       throw new RangeError(`${at} contains an unknown field`);
     }
@@ -2452,7 +2467,25 @@ function validateActivatedProgram(value: unknown, path: string): asserts value i
   if (paid.size === 0 && !limited) {
     throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
   }
-  validateEffectProgram(ability.program, `${path}.program`, banished, 'activated');
+  const { requires } = ability;
+  if (requires !== undefined && requires !== null) {
+    if (typeof requires !== 'object' || Array.isArray(requires)) {
+      throw new RangeError(`${path}.requires must be an object`);
+    }
+    const { affinity, atLeast, ...rest } = requires as Record<string, unknown>;
+    if (Object.keys(rest).length > 0) throw new RangeError(`${path}.requires contains an unknown field`);
+    if (affinity !== 'earth' && affinity !== 'fire' && affinity !== 'water' && affinity !== 'air') {
+      throw new RangeError(`${path}.requires.affinity must be an element`);
+    }
+    if (typeof atLeast !== 'number' || !Number.isInteger(atLeast) || atLeast < 1 || atLeast > 20) {
+      throw new RangeError(`${path}.requires.atLeast must be 1-20`);
+    }
+  }
+  if (!onSite && (paid.has('sacrifice-self') || (requires !== undefined && requires !== null))) {
+    throw new RangeError(`${path} sacrifice-self and requires are supported only on sites`);
+  }
+  validateEffectProgram(
+    ability.program, `${path}.program`, banished, onSite ? 'site-activated' : 'activated');
   if (ability.program.optionalSelection) {
     throw new RangeError(`${path}.program optional target declaration is unsupported`);
   }
@@ -2693,14 +2726,23 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   });
 }
 
-/** Mirrors the Rust `check_site_activation`: a free ability that chooses and floods a site. */
+/** Mirrors the Rust `check_site_activation`: what a site may pay, and what it may do for that. */
 function validateSiteActivatedProgram(value: unknown, path: string): void {
-  validateActivatedProgram(value, path);
-  if (value.cost !== undefined && value.cost.length > 0) {
+  validateActivatedProgram(value, path, true);
+  const costs = value.cost ?? [];
+  const sacrifices = costs.some(({ cost }) => cost === 'sacrifice-self');
+  if (costs.some(({ cost }) => cost !== 'sacrifice-self')) {
     throw new RangeError(`${path}.cost is unsupported for site activated programs`);
   }
   value.program.effects.forEach((effect, index) => {
-    if (effect.op !== 'choose-site' && effect.op !== 'flood-site') {
+    let settled = !sacrifices && (effect.op === 'choose-site' || effect.op === 'flood-site');
+    if (effect.op === 'damage' && typeof effect.amount === 'number'
+      && typeof effect.recipients === 'object' && 'query' in effect.recipients) {
+      const { query } = effect.recipients;
+      settled = query.area === 'sites-near-source' && query.subtype == null
+        && query.withoutKeyword == null && query.excludeSource !== true;
+    }
+    if (!settled) {
       throw new RangeError(`${path}.effects[${index}] is unsupported for site activated programs`);
     }
     if (effect.op === 'flood-site' && effect.duration === 'until-used-again') {

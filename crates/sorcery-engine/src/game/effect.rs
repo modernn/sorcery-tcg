@@ -650,12 +650,15 @@ impl Game {
                 };
                 let anchor = matches!(
                     cohort.area,
-                    super::ability::UnitArea::Source | super::ability::UnitArea::SourceBodyOfWater
+                    super::ability::UnitArea::Source
+                        | super::ability::UnitArea::SourceBodyOfWater
+                        | super::ability::UnitArea::SitesNearSource
                 )
                 .then(|| self.effect_anchor(&frame.source))
                 .transpose()?;
                 let chosen_site_cell;
                 let water;
+                let nearby;
                 let (region, cells) = match cohort.area {
                     super::ability::UnitArea::Realm { region } => (region, None),
                     super::ability::UnitArea::Source => {
@@ -669,6 +672,11 @@ impl Game {
                             .into_iter()
                             .collect::<Vec<_>>();
                         (None, Some(water.as_slice()))
+                    }
+                    super::ability::UnitArea::SitesNearSource => {
+                        let (_, cells) = anchor.as_ref().ok_or(GameError::IllegalAction)?;
+                        nearby = self.sites_near(cells);
+                        (None, Some(nearby.as_slice()))
                     }
                     super::ability::UnitArea::ChosenSite => {
                         let Some(cell) = frame
@@ -936,6 +944,9 @@ impl Game {
                     frame.cursor += 1;
                     if self.end_activation_stealth(&frame, outcomes)? {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                    if self.bury_sacrificed_site(&frame, outcomes)? {
+                        frame.pending_settlement = Some(EffectSettlement::Region);
                     }
                     continue;
                 }

@@ -2533,6 +2533,10 @@ pub struct ActivatedAbility {
     pub once_per_turn: bool,
     /// Banishes every dead minion of this element from its controller's own cemetery.
     pub banishes_dead: Option<Element>,
+    /// Sacrifices the source itself, which stays in the realm until the ability has resolved.
+    pub sacrifices_self: bool,
+    /// Affinity its controller must have to use it, without spending any.
+    pub requires_affinity: Option<(Element, u8)>,
     pub program: std::sync::Arc<crate::ability::AbilityProgram>,
 }
 
@@ -2543,6 +2547,8 @@ struct RawActivatedAbility {
     cost: Vec<RawActivationCost>,
     #[serde(default)]
     limit: Option<RawActivationLimit>,
+    #[serde(default)]
+    requires: Option<RawActivationRequirement>,
     program: crate::ability::AbilityProgram,
 }
 
@@ -2550,6 +2556,7 @@ struct RawActivatedAbility {
 #[serde(tag = "cost", rename_all = "kebab-case", deny_unknown_fields)]
 enum RawActivationCost {
     Tap {},
+    SacrificeSelf {},
     Mana {
         amount: u8,
     },
@@ -2557,6 +2564,13 @@ enum RawActivationCost {
         kind: RawBanishedKind,
         element: Element,
     },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawActivationRequirement {
+    affinity: Element,
+    at_least: u8,
 }
 
 #[derive(serde::Deserialize)]
@@ -2593,11 +2607,18 @@ fn parse_activated_program(
         mana: 0,
         once_per_turn: raw.limit.is_some(),
         banishes_dead: None,
+        sacrifices_self: false,
+        requires_affinity: raw
+            .requires
+            .map(|requirement| (requirement.affinity, requirement.at_least)),
         program: std::sync::Arc::new(raw.program),
     };
     for cost in raw.cost {
         match cost {
             RawActivationCost::Tap {} if !ability.taps => ability.taps = true,
+            RawActivationCost::SacrificeSelf {} if !ability.sacrifices_self => {
+                ability.sacrifices_self = true;
+            }
             RawActivationCost::Mana { amount }
                 if ability.mana == 0 && (1..=20).contains(&amount) =>
             {
@@ -2617,9 +2638,21 @@ fn parse_activated_program(
     if !ability.taps
         && ability.mana == 0
         && ability.banishes_dead.is_none()
+        && !ability.sacrifices_self
         && !ability.once_per_turn
     {
         return Err(error("needs a cost or a once-per-turn limit".to_owned()));
+    }
+    if ability
+        .requires_affinity
+        .is_some_and(|(_, amount)| !(1..=20).contains(&amount))
+    {
+        return Err(error("requires.atLeast must be 1-20".to_owned()));
+    }
+    if !on_site && (ability.sacrifices_self || ability.requires_affinity.is_some()) {
+        return Err(error(
+            "sacrifice-self and requires are supported only on sites".to_owned(),
+        ));
     }
     ability
         .program
@@ -2645,16 +2678,29 @@ fn parse_activated_program(
     Ok(Some(ability))
 }
 
-/// A site is no unit: it has nothing to tap, and only a free ability that chooses and floods a
-/// site is settled for it.
+/// A site is no unit: it has nothing to tap. It may choose and flood a site for free, or damage
+/// the units at the sites near it, and only for that may it sacrifice itself.
 fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
-    use crate::ability::Effect;
+    use crate::ability::{Effect, Quantity, UnitArea, UnitSet};
 
     if ability.taps || ability.mana > 0 || ability.banishes_dead.is_some() {
         return Err("cost is unsupported for site activated programs".to_owned());
     }
     for (index, effect) in ability.program.effects.iter().enumerate() {
-        if !matches!(effect, Effect::ChooseSite { .. } | Effect::FloodSite { .. }) {
+        let settled = match effect {
+            Effect::ChooseSite { .. } | Effect::FloodSite { .. } => !ability.sacrifices_self,
+            Effect::Damage {
+                recipients: UnitSet::Query(cohort),
+                amount: Quantity::Fixed(_),
+            } => {
+                cohort.area == UnitArea::SitesNearSource
+                    && cohort.subtype.is_none()
+                    && cohort.without_keyword.is_none()
+                    && !cohort.exclude_source
+            }
+            _ => false,
+        };
+        if !settled {
             return Err(format!(
                 "effects[{index}] is unsupported for site activated programs"
             ));
