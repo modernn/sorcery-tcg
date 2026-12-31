@@ -1678,6 +1678,10 @@ fn cast_keeps_declared_references_when_revealing_stealth_reverts_caster_control(
     game.position.players[seat_index(Seat::North)]
         .hand_spellbook
         .push(magic);
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut game.position.players {
+        player.avatar.tapped = true;
+    }
     let action = game.legal_actions().unwrap().into_iter().find(|action| matches!(
         &action.descriptor,
         ActionDescriptor::CastMagic { card_instance_id, caster_instance_id, target: Some(target), .. }

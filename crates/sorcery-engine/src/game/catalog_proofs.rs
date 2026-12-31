@@ -745,6 +745,10 @@ pub fn rule_catalog_0704_sinkhole_preserves_subsurface_on_water_destruction() {
     base.position.phase = Phase::Main;
     base.position.players[seat_index(Seat::North)].domain_established = true;
 
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut base.position.players {
+        player.avatar.tapped = true;
+    }
     let water_action = base
         .legal_actions()
         .expect("Water site destruction actions")

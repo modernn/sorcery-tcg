@@ -90,6 +90,7 @@ mod turn_program_tests;
 mod turn_programs;
 mod turn_triggers;
 mod units;
+mod untap;
 mod waters;
 use ability::{CompiledAbilities, SelectionSpec, SpatialRelation};
 use choices::PendingAbilityChoice;
@@ -588,17 +589,6 @@ struct UnitPosition {
     tapped: bool,
     temporary_modifiers: TemporaryModifiers,
     warded: bool,
-}
-
-impl UnitPosition {
-    /// Untaps the minion, unless it owes a skipped untap, which this uses up instead.
-    fn untap(&mut self) -> bool {
-        if !self.tapped || std::mem::take(&mut self.skips_next_untap) {
-            return false;
-        }
-        self.tapped = false;
-        true
-    }
 }
 
 /// The card-derived facts a freshly summoned minion needs before it becomes a realm unit.
@@ -2396,6 +2386,14 @@ impl Game {
                     if let Some(subtypes) = &facts.subtypes {
                         site_value["subtypes"] = json!(subtypes);
                     }
+                    if self
+                        .position
+                        .site_activations
+                        .iter()
+                        .any(|used| used.matches(&site.card))
+                    {
+                        site_value["lastActivatedTurn"] = json!(self.position.turn_number);
+                    }
                     if site.warded {
                         site_value["warded"] = json!(true);
                     }
@@ -2963,6 +2961,38 @@ fn static_programs_answerable<'a>(
     Ok(())
 }
 
+/// A cost that banishes every dead minion of an element has to know that of each minion, and
+/// adds up their thresholds.
+fn banishing_costs_answerable<'a>(
+    cards: impl Iterator<Item = &'a str> + Clone,
+    facts: &BTreeMap<String, CardFacts>,
+) -> Result<(), GameError> {
+    let mut elements = cards.clone().filter_map(|id| {
+        match &facts[id] {
+            CardFacts::Minion(minion) => minion.activated_program.as_ref(),
+            CardFacts::Avatar(avatar) => avatar.activated_program.as_ref(),
+            _ => None,
+        }?
+        .banishes_dead
+    });
+    let known = |element: Element| {
+        cards.clone().all(|id| match &facts[id] {
+            CardFacts::Minion(minion) => {
+                let threshold = minion.thresholds.get(element);
+                (threshold > 0 || minion.elements.is_some())
+                    && minion.thresholds.canonical().iter().all(|n| *n <= 20)
+            }
+            _ => true,
+        })
+    };
+    if elements.any(|element| !known(element)) {
+        return Err(invalid(
+            "a cost that banishes dead minions of an element requires every minion to list its elements, with thresholds of at most 20",
+        ));
+    }
+    Ok(())
+}
+
 /// The subtype whose minions this card controls continuously.
 fn continuous_control(facts: &CardFacts) -> Option<&crate::ability::SubtypeName> {
     match facts {
@@ -3158,6 +3188,7 @@ fn referenced_manifest_cards<'a>(
         }
     }
     static_programs_answerable(depths.keys().copied(), facts)?;
+    banishing_costs_answerable(depths.keys().copied(), facts)?;
     continuous_control_orderable(depths.keys().copied(), facts)?;
     Ok(depths.into_keys().collect())
 }

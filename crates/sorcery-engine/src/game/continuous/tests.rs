@@ -254,6 +254,10 @@ fn source_silence_removes_both_but_recipient_silence_preserves_power_and_basic_a
                 _ => unreachable!(),
             }
         ));
+        // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+        for player in &mut game.position.players {
+            player.avatar.tapped = true;
+        }
         let actions = game.legal_actions().unwrap();
         assert!(actions.iter().any(|a| matches!(&a.descriptor,crate::game::ActionDescriptor::MoveAndAttack{unit_instance_id,..} if unit_instance_id==&bearer.card.instance_id)));
         assert!(actions.iter().any(|a| matches!(
@@ -508,6 +512,10 @@ fn after_turn_source_gate_does_not_cancel_captured_return_work() {
         .artifact_return_trigger(&game.position.artifacts[0])
         .unwrap();
     silence(&mut game, "source-silence");
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut game.position.players {
+        player.avatar.tapped = true;
+    }
     let end = game
         .legal_actions()
         .unwrap()

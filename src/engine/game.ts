@@ -2081,7 +2081,8 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
     part !== null && typeof part === 'object' ? (part as Record<string, unknown>)[key] : undefined;
   const areas = [effect.query, inner(effect.recipients, 'query'), inner(effect.amount, 'count'),
     inner(inner(effect.condition, 'exists'), 'query')].map((query) => inner(query, 'area'));
-  if (areas.some((area) => area === 'source' || area === 'source-body-of-water')) return true;
+  if (areas.some((area) => area === 'source' || area === 'source-body-of-water'
+    || area === 'sites-near-source')) return true;
   switch (effect.op) {
     case 'choose-direction': case 'choose-site': case 'projectile': return true;
     case 'choose-location': case 'choose-unit': return effect.relation !== 'anywhere';
@@ -2138,6 +2139,7 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection.relation is unsupported`);
     }
   }
+  const boundQueries = new Map<unknown, unknown>();
   let mayHaveKilledSource = false;
   let hasLocationChoice = false;
   let hasDirectionChoice = false;
@@ -2206,9 +2208,23 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath} withoutKeyword must be submerge on a minion query`);
       }
     }
-    if (value.op === 'skip-next-untap' && typeof value.recipients === 'string') {
-      throw new RangeError(`${effectPath}.recipients must be a group for a skipped untap`);
+    if (value.op === 'skip-next-untap') {
+      const { bound } = record(value.recipients);
+      const group = bound === undefined ? record(value.recipients).query : boundQueries.get(bound);
+      if (group === undefined || group === null) {
+        throw new RangeError(`${effectPath}.recipients must be a group for a skipped untap`);
+      }
+      const { area, kind } = record(group);
+      if (kind !== 'minion') {
+        throw new RangeError(`${effectPath}.recipients requires a minion-only recipient`);
+      }
+      if (typeof area === 'string'
+        ? !['source', 'location', 'chosen-site', 'source-body-of-water', 'sites-near-source'].includes(area)
+        : record(area).realm === undefined || record(area).realm === null) {
+        throw new RangeError(`${effectPath}.recipients.query.area is unsupported`);
+      }
     }
+    if (value.op === 'bind-unit-set') boundQueries.set(value.id, value.query);
     if (value.op === 'bind-unit-set') {
       validateBindingId(value.id, `${effectPath}.id`);
       if (value.query === null || typeof value.query !== 'object' || Array.isArray(value.query)) {

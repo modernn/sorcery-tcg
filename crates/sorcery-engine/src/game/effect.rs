@@ -238,6 +238,11 @@ pub(super) struct EffectFrame {
 }
 
 impl EffectFrame {
+    /// Settles everything the paid cost set off before the ability starts.
+    pub(super) const fn settle_before_start(&mut self) {
+        self.pending_settlement = Some(EffectSettlement::Consequences);
+    }
+
     /// Declining the declared target skipped every operation before the frame started.
     pub(super) const fn declined(&self) -> bool {
         !self.started && self.cursor > 0
@@ -858,6 +863,38 @@ impl Game {
         result
     }
 
+    /// Runs one round of what the realm owes. Returns whether deaths suspend the program.
+    fn settle_effect_step(
+        &mut self,
+        frame: &mut EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        let Some(settlement) = frame.pending_settlement else {
+            return Ok(false);
+        };
+        let units_before = self.realm_units();
+        frame.pending_settlement = match settlement {
+            EffectSettlement::Region => {
+                self.settle_region_occupancy(outcomes)?;
+                if self.position.pending_deathrites.is_some() || self.realm_units() != units_before
+                {
+                    Some(EffectSettlement::Region)
+                } else {
+                    Some(EffectSettlement::StaticPower)
+                }
+            }
+            EffectSettlement::StaticPower => {
+                self.settle_static_power_deaths(outcomes)?;
+                (self.position.pending_deathrites.is_some() || self.realm_units() != units_before)
+                    .then_some(EffectSettlement::Region)
+            }
+            EffectSettlement::Consequences => self
+                .settle_consequences(outcomes)?
+                .then_some(EffectSettlement::Consequences),
+        };
+        Ok(self.position.pending_deathrites.is_some())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one ordered operation dispatch owns suspension and settlement"
@@ -881,7 +918,16 @@ impl Game {
             if frame.declaration_pending {
                 return Err(GameError::IllegalAction);
             }
-            if !self.prepare_effect_source(&mut frame)? {
+            // What the cost set off resolves before the ability starts.
+            while frame.pending_settlement.is_some() && self.position.terminal.is_none() {
+                if self.settle_effect_step(&mut frame, outcomes)? {
+                    return self.continue_resolution(
+                        ResolutionContinuation::Effect(Box::new(frame)),
+                        outcomes,
+                    );
+                }
+            }
+            if self.position.terminal.is_some() || !self.prepare_effect_source(&mut frame)? {
                 self.finish_effect_frame(frame, outcomes);
                 return Ok(());
             }
@@ -895,30 +941,8 @@ impl Game {
         );
         while self.position.terminal.is_none() {
             self.reject_late_turn_triggers()?;
-            if let Some(settlement) = frame.pending_settlement {
-                let units_before = self.realm_units();
-                frame.pending_settlement = match settlement {
-                    EffectSettlement::Region => {
-                        self.settle_region_occupancy(outcomes)?;
-                        if self.position.pending_deathrites.is_some()
-                            || self.realm_units() != units_before
-                        {
-                            Some(EffectSettlement::Region)
-                        } else {
-                            Some(EffectSettlement::StaticPower)
-                        }
-                    }
-                    EffectSettlement::StaticPower => {
-                        self.settle_static_power_deaths(outcomes)?;
-                        (self.position.pending_deathrites.is_some()
-                            || self.realm_units() != units_before)
-                            .then_some(EffectSettlement::Region)
-                    }
-                    EffectSettlement::Consequences => self
-                        .settle_consequences(outcomes)?
-                        .then_some(EffectSettlement::Consequences),
-                };
-                if self.position.pending_deathrites.is_some() {
+            if frame.pending_settlement.is_some() {
+                if self.settle_effect_step(&mut frame, outcomes)? {
                     return self.continue_resolution(
                         ResolutionContinuation::Effect(Box::new(frame)),
                         outcomes,
@@ -1418,18 +1442,7 @@ impl Game {
                         if kind != UnitKind::Minion {
                             return Err(GameError::IllegalAction);
                         }
-                        let unit = self
-                            .position
-                            .units
-                            .iter_mut()
-                            .find(|unit| unit.card.instance_id == id)
-                            .ok_or(GameError::IllegalAction)?;
-                        if !std::mem::replace(&mut unit.skips_next_untap, true) {
-                            let source = &frame.source.instance_id;
-                            outcomes.push("minion-skips-next-untap", || {
-                                json!({"instanceId": id, "seat": seat, "sourceInstanceId": source})
-                            });
-                        }
+                        self.skip_next_untap(&id, seat, &frame.source.instance_id, outcomes)?;
                     }
                 }
                 Effect::LoseLife { who, amount } => {

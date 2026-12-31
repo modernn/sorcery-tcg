@@ -913,6 +913,10 @@ fn ranged_hit_consumes_equipment_but_a_miss_does_not() {
         CardSource::Token,
         &shooter,
     ));
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut root.position.players {
+        player.avatar.tapped = true;
+    }
     root.position.units = vec![shooter, target];
     for hit_expected in [false, true] {
         let mut game = root.clone();

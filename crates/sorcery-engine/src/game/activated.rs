@@ -329,6 +329,7 @@ impl Game {
             None,
         )?;
         frame.banished_thresholds = banished;
+        frame.settle_before_start();
         self.run_effect_frame(frame, outcomes)?;
         self.position.state_version += 1;
         Ok(())
