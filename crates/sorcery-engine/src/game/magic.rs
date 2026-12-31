@@ -472,8 +472,10 @@ impl Game {
                     cell,
                     combatants: vec![target.clone()],
                     defenders: Vec::new(),
+                    origin: FightOrigin::Effect,
                     original_target: Some(original_target),
                     region,
+                    struck_first: Vec::new(),
                     target_removed: false,
                 },
                 warded_target_index,
@@ -603,14 +605,18 @@ impl Game {
                 current_power: 0,
                 lethal: false,
             };
-            Some(self.effect_frame(
+            let mut frame = self.effect_frame(
                 compact_card_id,
                 AbilityEntry::Magic,
                 source,
                 target.as_ref(),
                 *target_location,
                 held_magic.take(),
-            )?)
+            )?;
+            if let Some(artifact) = target_artifact_instance_id {
+                self.declare_effect_artifact(&mut frame, artifact)?;
+            }
+            Some(frame)
         } else {
             None
         };
@@ -1480,14 +1486,6 @@ impl Game {
                     outcomes,
                 )?;
             }
-            MagicEffect::SubmergeTargetMinion => {
-                self.apply_submerge_from_magic_target(
-                    target.as_ref(),
-                    seat,
-                    card_instance_id,
-                    outcomes,
-                )?;
-            }
             MagicEffect::AllySubmergesTargetNearbyMinion => {
                 if ally.is_none() {
                     return Err(GameError::IllegalAction);
@@ -2054,6 +2052,7 @@ impl Game {
             | MagicEffect::DamageTargetUnit { .. }
             | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
+            | MagicEffect::SubmergeTargetMinion
             | MagicEffect::HealController(_)
             | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
             | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps

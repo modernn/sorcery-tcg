@@ -804,8 +804,10 @@ fn effect_strikes_and_fight_windows_share_wake_settlement_without_retroactive_st
                             cell: Cell::parse("C3").unwrap(),
                             combatants: targets.clone(),
                             defenders: vec![],
+                            origin: FightOrigin::Attack,
                             original_target: None,
                             region: Region::Surface,
+                            struck_first: Vec::new(),
                             target_removed: false,
                         };
                         g.resolve_fight_window_with_damage(
@@ -1092,8 +1094,10 @@ fn strike_control_reversion_and_consumption_finish_before_one_lethal_cohort() {
                             cell: Cell::parse("C3").unwrap(),
                             combatants: vec![target.clone(), extra_target.clone()],
                             defenders: vec![],
+                            origin: FightOrigin::Attack,
                             original_target: None,
                             region: Region::Surface,
+                            struck_first: Vec::new(),
                             target_removed: false,
                         };
                         g.resolve_fight_window_with_damage(
@@ -1593,8 +1597,10 @@ fn first_strike_wake_recovers_power_for_the_later_normal_window_only() {
             seat: Seat::North,
         }],
         defenders: vec![],
+        origin: FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     });
     let mut silent = game.clone();
@@ -1786,8 +1792,10 @@ fn first_strike_control_continuation_fixture(
             seat: enemy,
         }],
         defenders: vec![],
+        origin: FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     });
     (game, striker, defender)

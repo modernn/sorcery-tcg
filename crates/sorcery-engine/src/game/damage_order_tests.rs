@@ -325,8 +325,10 @@ fn fight_setup() -> (Game, IdentityHash, IdentityHash) {
             seat: Seat::South,
         }],
         defenders: vec![],
+        origin: super::FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     });
     (game, attacker, defender)

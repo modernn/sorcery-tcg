@@ -927,8 +927,7 @@ impl Game {
             MagicEffect::ReturnTargetSiteFromOwnCemetery => {
                 self.own_cemetery_type_choices(seat, OwnCemeteryReturn::Site)
             }
-            MagicEffect::SubmergeTargetMinion
-            | MagicEffect::ReturnTargetMinionToOwnerHand
+            MagicEffect::ReturnTargetMinionToOwnerHand
             | MagicEffect::GrantAirborneToTargetMinion
             | MagicEffect::GrantWardToTargetMinion
             | MagicEffect::HealTargetMinion(_) => {
@@ -1106,6 +1105,7 @@ impl Game {
             | MagicEffect::DamageTargetUnit { .. }
             | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
+            | MagicEffect::SubmergeTargetMinion
             | MagicEffect::HealController(_)
             | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
             | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps

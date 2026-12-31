@@ -4,6 +4,7 @@ mod damage_grid;
 mod heal_units;
 mod projectile;
 mod strike;
+mod submerge;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};
 

@@ -237,8 +237,10 @@ impl Game {
             cell: to.cell,
             combatants: Vec::new(),
             defenders: Vec::new(),
+            origin: FightOrigin::Attack,
             original_target: None,
             region: to.region,
+            struck_first: Vec::new(),
             target_removed: false,
         });
         self.position.phase = Phase::Attack;

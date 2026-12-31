@@ -498,6 +498,20 @@ impl Game {
                     )
                     .iter()
                     .any(|target| target.instance_id() == &binding.reference.instance_id),
+                Some(SelectionSpec::MinionOrArtifact { .. }) => self
+                    .selection_choices(
+                        frame.source.controller,
+                        frame.source.region,
+                        &frame.source.cells,
+                        selection,
+                    )
+                    .iter()
+                    .any(|choice| {
+                        choice.target.as_ref().map(UnitTarget::instance_id)
+                            == Some(&binding.reference.instance_id)
+                            || choice.target_artifact_instance_id.as_ref()
+                                == Some(&binding.reference.instance_id)
+                    }),
                 _ => false,
             };
             if !selected {
@@ -505,6 +519,12 @@ impl Game {
             }
             match self.referenced_unit(&binding.reference) {
                 _ if binding.state == BindingState::Invalid => {}
+                // An artifact has no Ward of its own, and its bearer's does not cover it.
+                None if self
+                    .position
+                    .artifacts
+                    .iter()
+                    .any(|artifact| binding.reference.matches(&artifact.card)) => {}
                 None => binding.state = BindingState::Invalid,
                 Some((UnitKind::Minion, seat)) if seat != frame.source.controller => {
                     let unit = self
@@ -1246,6 +1266,11 @@ impl Game {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }
+                Effect::Submerge { recipients } => {
+                    if self.op_submerge(&frame, recipients, outcomes)? {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
                 Effect::ChooseUnit(spec) => {
                     return self.begin_ability_unit_choice(frame, spec, outcomes);
                 }
@@ -1861,6 +1886,29 @@ impl Game {
                 .map(|site| RealmReference::from_card(&site.card)),
             state: BindingState::Active,
         }
+    }
+
+    /// Declares the artifact a cast targets.
+    pub(super) fn declare_effect_artifact(
+        &self,
+        frame: &mut EffectFrame,
+        instance_id: &IdentityHash,
+    ) -> Result<(), GameError> {
+        if !frame.declaration_pending {
+            return Err(GameError::IllegalAction);
+        }
+        let artifact = self
+            .position
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.card.instance_id == *instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        frame.target = Some(UnitBinding {
+            reference: RealmReference::from_card(&artifact.card),
+            state: BindingState::Active,
+        });
+        frame.declaration_pending = false;
+        Ok(())
     }
 
     /// Declares the location or site a waiting trigger targets.
