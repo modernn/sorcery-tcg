@@ -475,6 +475,8 @@ pub struct MinionFacts {
     pub at_end_of_controller_turn_damage_each_other_unit_here: Option<u8>,
     /// Ordered program triggered at the end of its controller's turn.
     pub at_end_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
+    /// Ordered program triggered at the start of its controller's turn.
+    pub at_start_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub at_start_of_controller_turn_controller_gains_life: Option<u8>,
     pub at_start_of_controller_turn_controller_gains_mana: Option<u8>,
     pub at_start_of_controller_turn_controller_loses_life: Option<u8>,
@@ -1174,6 +1176,7 @@ const MINION_FIELDS: &[&str] = &[
     "atEndOfControllerTurnControllerLosesLife",
     "atEndOfControllerTurnDamageEachOtherUnitHere",
     "atEndOfControllerTurnProgram",
+    "atStartOfControllerTurnProgram",
     "atStartOfControllerTurnControllerGainsLife",
     "atStartOfControllerTurnControllerGainsMana",
     "atStartOfControllerTurnControllerLosesLife",
@@ -2440,21 +2443,21 @@ const LEGACY_END_OF_TURN_FIELDS: &[&str] = &[
     "untapsAtEndOfControllerTurn",
 ];
 
-fn parse_end_of_controller_turn_program(
+fn parse_turn_program(
     object: &Map<String, Value>,
     path: &str,
+    field: &str,
+    boundary: &str,
+    is_legacy: impl Fn(&str) -> bool,
 ) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
-    let Some(value) = object.get("atEndOfControllerTurnProgram") else {
+    let Some(value) = object.get(field) else {
         return Ok(None);
     };
-    let path = format!("{path}.atEndOfControllerTurnProgram");
-    if LEGACY_END_OF_TURN_FIELDS
-        .iter()
-        .any(|field| object.contains_key(*field))
-    {
+    let path = format!("{path}.{field}");
+    if object.keys().any(|field| is_legacy(field)) {
         return Err(FactError::new(
             path,
-            "cannot be mixed with legacy end-of-turn effects",
+            format!("cannot be mixed with legacy {boundary} effects"),
         ));
     }
     let program: crate::ability::AbilityProgram = serde_json::from_value(value.clone())
@@ -2471,7 +2474,7 @@ fn parse_end_of_controller_turn_program(
     ) {
         return Err(FactError::new(
             path,
-            "location selection is unsupported for end-of-turn programs",
+            format!("location selection is unsupported for {boundary} programs"),
         ));
     }
     Ok(Some(std::sync::Arc::new(program)))
@@ -2654,7 +2657,20 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     } else {
         None
     };
-    let at_end_of_controller_turn_program = parse_end_of_controller_turn_program(object, path)?;
+    let at_end_of_controller_turn_program = parse_turn_program(
+        object,
+        path,
+        "atEndOfControllerTurnProgram",
+        "end-of-turn",
+        |field| LEGACY_END_OF_TURN_FIELDS.contains(&field),
+    )?;
+    let at_start_of_controller_turn_program = parse_turn_program(
+        object,
+        path,
+        "atStartOfControllerTurnProgram",
+        "start-of-turn",
+        |field| field.starts_with("atStartOf") && field != "atStartOfControllerTurnProgram",
+    )?;
     let airborne = optional_bool(object, "airborne", path)?;
     let alternative_summon_payment = parse_alternative_summon_payment(object, path)?;
     let at_end_of_controller_turn_controller_gains_life = optional_bounded_integer(
@@ -2875,6 +2891,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         at_end_of_controller_turn_controller_loses_life,
         at_end_of_controller_turn_damage_each_other_unit_here,
         at_end_of_controller_turn_program,
+        at_start_of_controller_turn_program,
         at_start_of_controller_turn_controller_gains_life,
         at_start_of_controller_turn_controller_gains_mana,
         at_start_of_controller_turn_controller_loses_life,

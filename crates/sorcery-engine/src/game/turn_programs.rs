@@ -1,0 +1,246 @@
+//! Authored programs that trigger as their controller's turn starts or ends.
+//!
+//! Both boundaries share one window: sources are recorded once, their programs go on a batch
+//! the controller orders, and a trigger gained before the window closes is refused.
+
+#[allow(clippy::wildcard_imports)] // One module, split by area.
+use super::*;
+
+impl Game {
+    /// Opens the window for `seat`'s turn boundary; true when an authored batch now owns it.
+    pub(super) fn open_turn_programs(
+        &mut self,
+        boundary: TurnBoundary,
+        seat: Seat,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        if !self
+            .rules
+            .cards
+            .iter()
+            .any(|card| card.abilities.turn_program(boundary).is_some())
+        {
+            return Ok(false);
+        }
+        let sources = self.turn_program_sources(boundary, seat);
+        let batch = TriggerBatch::new(self.turn_program_triggers(boundary, seat, &sources)?, seat);
+        self.position.turn_programs = Some(TurnPrograms {
+            boundary,
+            sources: sources
+                .into_iter()
+                .map(|(_, reference)| reference)
+                .collect(),
+            batched: batch.is_some(),
+        });
+        let Some(batch) = batch else {
+            return Ok(false);
+        };
+        if self.has_uncompiled_turn_trigger(boundary, seat)? {
+            let boundary = boundary.as_str();
+            return Err(GameError::UnsupportedMechanic(format!(
+                "ordering an authored {boundary}-of-turn program with an uncompiled \
+                 {boundary}-of-turn trigger"
+            )));
+        }
+        self.continue_resolution(
+            ResolutionContinuation::TriggerBatch(Box::new(PendingTriggerOrder {
+                batch,
+                continuation: Some(match boundary {
+                    TurnBoundary::End => ResolutionContinuation::EndTurnProgramsComplete { seat },
+                    TurnBoundary::Start => ResolutionContinuation::StartTurnProgramsComplete,
+                }),
+                return_phase: self.position.phase,
+                return_decision_seat: self.position.decision_seat,
+            })),
+            outcomes,
+        )?;
+        Ok(true)
+    }
+
+    /// Minions whose authored program triggers at this boundary of `seat`'s turn.
+    fn turn_program_sources(
+        &self,
+        boundary: TurnBoundary,
+        seat: Seat,
+    ) -> Vec<(CardId, RealmReference)> {
+        self.position
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.controller == seat
+                    && self
+                        .compiled_ability(unit.card.card_id, boundary.entry())
+                        .is_some()
+                    && !self.minion_abilities_lost(unit)
+            })
+            .map(|unit| (unit.card.card_id, RealmReference::from_card(&unit.card)))
+            .collect()
+    }
+
+    /// Reports a trigger at this boundary that does not resolve through the ordered batch.
+    fn has_uncompiled_turn_trigger(
+        &self,
+        boundary: TurnBoundary,
+        seat: Seat,
+    ) -> Result<bool, GameError> {
+        match boundary {
+            TurnBoundary::Start => Ok(!self.start_turn_trigger_instance_ids(seat).is_empty()),
+            TurnBoundary::End => self.has_uncompiled_end_turn_trigger(seat),
+        }
+    }
+
+    /// Builds the triggers that can go on the batch.
+    ///
+    /// A program with a declared target and no legal candidate cannot be used, so it never
+    /// joins and never competes with another trigger.
+    fn turn_program_triggers(
+        &self,
+        boundary: TurnBoundary,
+        seat: Seat,
+        sources: &[(CardId, RealmReference)],
+    ) -> Result<Vec<GenesisTrigger>, GameError> {
+        let mut triggers = Vec::with_capacity(sources.len());
+        for (card_id, reference) in sources {
+            let source = self.unit_effect_source(&UnitTarget::Minion {
+                seat,
+                instance_id: reference.instance_id().clone(),
+            })?;
+            let selection = self
+                .compiled_ability(*card_id, boundary.entry())
+                .ok_or(GameError::IllegalAction)?
+                .selection;
+            if self
+                .selection_choices(seat, source.region, &source.cells, selection)
+                .is_empty()
+            {
+                continue;
+            }
+            triggers.push(GenesisTrigger::Compiled(self.effect_frame(
+                *card_id,
+                boundary.entry(),
+                source,
+                None,
+                None,
+                None,
+            )?));
+        }
+        Ok(triggers)
+    }
+
+    /// Closes the start-of-turn window once an action settles in the Draw phase.
+    ///
+    /// Some uncompiled start-of-turn triggers enter that phase before their own deaths finish,
+    /// so the window outlives them.
+    pub(super) fn close_start_turn_window(&mut self) -> Result<(), GameError> {
+        if self.position.phase == Phase::Draw
+            && self
+                .position
+                .turn_programs
+                .as_ref()
+                .is_some_and(|programs| programs.boundary == TurnBoundary::Start)
+        {
+            self.reject_late_turn_triggers()?;
+            self.position.turn_programs = None;
+        }
+        Ok(())
+    }
+
+    /// Whether an authored turn batch is resolving.
+    pub(super) fn turn_programs_resolving(&self) -> bool {
+        self.position
+            .turn_programs
+            .as_ref()
+            .is_some_and(|programs| programs.batched)
+    }
+
+    /// Settles between the steps of an authored turn batch, nested Genesis included.
+    ///
+    /// Outside such a batch, and inside a death chain that settles for itself, this does nothing.
+    pub(super) fn settle_within_turn_programs(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        Ok(self.turn_programs_resolving()
+            && self.position.pending_deathrites.is_none()
+            && self.settle_turn_trigger_consequences(outcomes)?)
+    }
+
+    /// Settles what the last turn trigger changed before the turn moves past it.
+    ///
+    /// Cleanup removes damage, so a death that a trigger caused has to happen first. Returns
+    /// whether that opened work the caller must wait behind.
+    pub(super) fn settle_turn_trigger_consequences(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        let marks = |game: &Self| {
+            let units = game.position.units.iter();
+            units
+                .map(|unit| (unit.controller, unit.stealthed, unit.warded))
+                .collect::<Vec<_>>()
+        };
+        loop {
+            self.reject_late_turn_triggers()?;
+            let before = marks(self);
+            self.settle_region_occupancy(outcomes)?;
+            self.settle_nearby_enemy_stealth(outcomes)?;
+            self.settle_static_power_deaths(outcomes)?;
+            if self.position.terminal.is_some() || self.position.pending_deathrites.is_some() {
+                return Ok(true);
+            }
+            // A death can end control of a unit whose return changes something else.
+            if marks(self) == before {
+                return Ok(false);
+            }
+        }
+    }
+
+    /// The rules do not say whether a source that arrives or regains its ability while turn
+    /// triggers resolve still triggers. One that has no legal target could not trigger either way.
+    ///
+    /// Runs wherever such a source can appear and before anything can remove or suppress it, so
+    /// one that is gone again before the window closes is still reported.
+    pub(super) fn reject_late_turn_triggers(&self) -> Result<(), GameError> {
+        let Some(programs) = &self.position.turn_programs else {
+            return Ok(());
+        };
+        let seat = self.position.active_seat;
+        let mut late = self.turn_program_sources(programs.boundary, seat);
+        late.retain(|(_, reference)| !programs.sources.contains(reference));
+        if !self.turn_program_triggers(programs.boundary, seat, &late)?.is_empty()
+            // An authored batch starts only when no uncompiled trigger is due.
+            || (programs.batched && self.has_uncompiled_turn_trigger(programs.boundary, seat)?)
+        {
+            return Err(GameError::UnsupportedMechanic(format!(
+                "{0}-of-turn trigger gained during the {0} phase is unresolved",
+                programs.boundary.as_str()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether a waiting turn trigger still resolves: a departed source leaves it ignored.
+    ///
+    /// The rules do not settle a source that stays but loses its ability or changes
+    /// controller first.
+    pub(super) fn waiting_turn_trigger_resolves(
+        &self,
+        source: &effect::EffectSource,
+    ) -> Result<bool, GameError> {
+        let Some(unit) = source.realm.as_ref().and_then(|reference| {
+            self.position
+                .units
+                .iter()
+                .find(|unit| reference.matches(&unit.card))
+        }) else {
+            return Ok(false);
+        };
+        if unit.controller != source.controller || self.minion_abilities_lost(unit) {
+            return Err(GameError::UnsupportedMechanic(
+                "turn trigger whose source lost its ability or changed controller is unresolved"
+                    .to_owned(),
+            ));
+        }
+        Ok(true)
+    }
+}

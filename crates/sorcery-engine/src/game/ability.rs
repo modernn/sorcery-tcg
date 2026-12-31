@@ -21,10 +21,21 @@ pub(super) struct CompiledAbilities {
     pub(super) entry: Option<Arc<AbilityProgram>>,
     pub(super) activated: Option<Arc<AbilityProgram>>,
     pub(super) end_of_controller_turn: Option<Arc<AbilityProgram>>,
+    pub(super) start_of_controller_turn: Option<Arc<AbilityProgram>>,
     pub(super) deathrite: Option<Arc<AbilityProgram>>,
 }
 
 impl CompiledAbilities {
+    pub(super) const fn turn_program(
+        &self,
+        boundary: super::TurnBoundary,
+    ) -> Option<&Arc<AbilityProgram>> {
+        match boundary {
+            super::TurnBoundary::Start => self.start_of_controller_turn.as_ref(),
+            super::TurnBoundary::End => self.end_of_controller_turn.as_ref(),
+        }
+    }
+
     /// Lowers the supported effects in validated card facts.
     #[must_use]
     pub(super) fn from_facts(facts: &CardFacts) -> Self {
@@ -35,6 +46,7 @@ impl CompiledAbilities {
                 entry: None,
                 activated: None,
                 end_of_controller_turn: None,
+                start_of_controller_turn: None,
                 deathrite: None,
             },
             CardFacts::Minion(facts) => Self {
@@ -50,6 +62,7 @@ impl CompiledAbilities {
                 })),
                 activated: compile_minion_activation(facts),
                 end_of_controller_turn: facts.at_end_of_controller_turn_program.clone(),
+                start_of_controller_turn: facts.at_start_of_controller_turn_program.clone(),
                 deathrite: compile_deathrite(facts),
             },
             CardFacts::Artifact(facts) => Self {
@@ -72,6 +85,7 @@ impl CompiledAbilities {
                     _ => None,
                 },
                 end_of_controller_turn: None,
+                start_of_controller_turn: None,
                 deathrite: None,
             },
             CardFacts::Avatar(_) | CardFacts::Aura(_) | CardFacts::Site(_) => Self {
@@ -80,6 +94,7 @@ impl CompiledAbilities {
                 entry: None,
                 activated: None,
                 end_of_controller_turn: None,
+                start_of_controller_turn: None,
                 deathrite: None,
             },
         }

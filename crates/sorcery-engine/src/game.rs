@@ -78,6 +78,7 @@ mod trigger_tests;
 )]
 mod triggers;
 mod turn_end;
+mod turn_programs;
 mod turn_triggers;
 mod units;
 use ability::{CompiledAbilities, SelectionSpec, SpatialRelation};
@@ -137,8 +138,8 @@ pub struct Position {
     pending_genesis_spell_order: PendingField<PendingGenesisSpellOrder>,
     pending_genesis_token: PendingField<PendingGenesisToken>,
     pending_end_turn_aura: Option<PendingEndTurnAura>,
-    /// Set while end-of-turn triggers resolve, when any card has an authored one.
-    end_turn_programs: Option<EndTurnPrograms>,
+    /// Set while start- or end-of-turn triggers resolve, when any card has an authored one.
+    turn_programs: Option<TurnPrograms>,
     pending_player_controllers: [Option<PendingPlayerControl>; 2],
     pending_random_outcome: Option<PendingRandomOutcome>,
     pending_ranged_step: PendingField<PendingRangedStep>,
@@ -883,6 +884,28 @@ struct EndTurnContinuation {
     seat: Seat,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TurnBoundary {
+    Start,
+    End,
+}
+
+impl TurnBoundary {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::End => "end",
+        }
+    }
+
+    const fn entry(self) -> AbilityEntry {
+        match self {
+            Self::Start => AbilityEntry::StartOfControllerTurn,
+            Self::End => AbilityEntry::EndOfControllerTurn,
+        }
+    }
+}
+
 /// A wandering Aura with nowhere left to go, dispelled once the deaths it caused finish.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct EndTurnAuraDispel {
@@ -892,8 +915,9 @@ struct EndTurnAuraDispel {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct EndTurnPrograms {
-    /// Sources whose authored ability was live when the turn ended.
+struct TurnPrograms {
+    boundary: TurnBoundary,
+    /// Sources whose authored ability was live when the turn reached the boundary.
     sources: Vec<RealmReference>,
     /// Whether an authored batch is resolving, so an uncompiled trigger cannot join.
     batched: bool,
@@ -939,6 +963,8 @@ enum ResolutionContinuation {
     },
     EndTurnAuraDispel(EndTurnAuraDispel),
     EndTurnStart(EndTurnStartContinuation),
+    /// Every start-of-turn program of the starting turn has resolved.
+    StartTurnProgramsComplete,
     Effect(Box<EffectFrame>),
     FirstStrike(FirstStrikeContinuation),
     LeapAttack(LeapAttackContinuation),
@@ -1575,6 +1601,7 @@ fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequir
             .iter()
             .chain(&minion.deathrite_program)
             .chain(&minion.at_end_of_controller_turn_program)
+            .chain(&minion.at_start_of_controller_turn_program)
             .flat_map(|program| program.token_references())
             .chain(minion.enters_carrying.iter().map(|id| {
                 (
@@ -1820,6 +1847,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         at_end_of_controller_turn_controller_loses_life: _,
         at_end_of_controller_turn_damage_each_other_unit_here: _,
         at_end_of_controller_turn_program: _,
+        at_start_of_controller_turn_program: _,
         at_start_of_controller_turn_controller_gains_life: _,
         at_start_of_controller_turn_controller_gains_mana: _,
         at_start_of_controller_turn_controller_loses_life: _,
@@ -2055,7 +2083,7 @@ impl Game {
                 pending_genesis_spell_order: PendingField::Absent,
                 pending_genesis_token: PendingField::Absent,
                 pending_end_turn_aura: None,
-                end_turn_programs: None,
+                turn_programs: None,
                 pending_player_controllers: [None, None],
                 pending_random_outcome: None,
                 pending_ranged_step: PendingField::Absent,

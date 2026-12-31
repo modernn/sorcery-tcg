@@ -21,6 +21,7 @@ pub(super) enum AbilityEntry {
     Entry,
     Activated,
     EndOfControllerTurn,
+    StartOfControllerTurn,
     Deathrite,
 }
 
@@ -35,6 +36,7 @@ impl AbilityEntry {
             Self::EndOfControllerTurn => 2,
             Self::Entry => 3,
             Self::Activated => 4,
+            Self::StartOfControllerTurn => 5,
         };
         range << 20
     }
@@ -249,6 +251,7 @@ impl Game {
             AbilityEntry::Entry => &abilities.entry,
             AbilityEntry::Activated => &abilities.activated,
             AbilityEntry::EndOfControllerTurn => &abilities.end_of_controller_turn,
+            AbilityEntry::StartOfControllerTurn => &abilities.start_of_controller_turn,
             AbilityEntry::Deathrite => &abilities.deathrite,
         }
         .as_ref()
@@ -736,7 +739,7 @@ impl Game {
                 .ok_or(GameError::IllegalAction)?,
         );
         while self.position.terminal.is_none() {
-            self.reject_late_end_turn_triggers()?;
+            self.reject_late_turn_triggers()?;
             if let Some(settlement) = frame.pending_settlement {
                 let units_before = self.position.units.len();
                 frame.pending_settlement = match settlement {
@@ -1103,6 +1106,7 @@ impl Game {
                         }
                         AbilityEntry::Activated => "area-damage-allocated",
                         AbilityEntry::EndOfControllerTurn => "end-turn-damage-allocated",
+                        AbilityEntry::StartOfControllerTurn => "start-turn-damage-allocated",
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
                     let casualties = self.apply_area_damage(
@@ -1311,7 +1315,7 @@ impl Game {
                 }
             }
         }
-        self.reject_late_end_turn_triggers()?;
+        self.reject_late_turn_triggers()?;
         self.finish_effect_frame(frame, outcomes);
         Ok(())
     }
@@ -1723,7 +1727,7 @@ impl Game {
     pub(super) fn effect_frame_value(&self, frame: &EffectFrame) -> Value {
         let mut value = json!({
             "kind": "effect", "cardId": self.rules.cards[usize::from(frame.card_id.0)].id,
-            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn" },
+            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
             "cursor": frame.cursor, "started": frame.started,
             "declarationPending": frame.declaration_pending,
             "source": frame.source.value(),
