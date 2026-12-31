@@ -814,3 +814,47 @@ fn token_entry_reuses_region_and_projected_suppression_guards() {
         1
     );
 }
+
+#[test]
+fn entering_under_silence_gives_no_printed_marks_and_a_granted_ranged_has_no_printed_follow_ups() {
+    let mut game = fixture();
+    let mut entering = unit(&game, "conditional", "entering", Seat::North);
+    entering.warded = true;
+    entering.stealthed = true;
+    entering.carried_lance_count = 1;
+    let kept = game.without_silenced_entry_marks(entering.clone());
+    assert!(kept.warded && kept.stealthed && kept.carried_lance_count == 1);
+
+    // Where Silence already applies the minion has no printed ability to mark it.
+    silence(&mut game, "recipient-silence");
+    let withheld = game.without_silenced_entry_marks(entering.clone());
+    assert!(!withheld.warded && !withheld.stealthed && withheld.carried_lance_count == 0);
+
+    // Marks it already holds are not taken by Silence afterwards.
+    entering.temporary_modifiers.grant(
+        crate::ability::TemporaryModifierKind::Ranged,
+        1,
+        id("granted-ranged"),
+    );
+    let entering_id = entering.card.instance_id.clone();
+    let card_id = entering.card.card_id;
+    game.position.units = vec![entering];
+    game.settle_lost_ability_marks(&mut crate::game::OutcomeLog::Ignore)
+        .unwrap();
+    assert!(game.position.units[0].warded && game.position.units[0].stealthed);
+
+    // A granted Ranged survives Silence; the shooter's own printed follow-ups do not.
+    let CardFacts::Minion(facts) = &mut std::sync::Arc::get_mut(&mut game.rules)
+        .expect("fixture rules are uniquely owned")
+        .cards[usize::from(card_id.0)]
+    .facts
+    else {
+        unreachable!()
+    };
+    facts.may_step_after_ranged_strike = true;
+    let facts = facts.clone();
+    assert!(game.minion_is_ranged(&game.position.units[0], &facts));
+    assert!(!game.shooter_may_step_after_ranged_strike(&entering_id));
+    game.position.auras.clear();
+    assert!(game.shooter_may_step_after_ranged_strike(&entering_id));
+}

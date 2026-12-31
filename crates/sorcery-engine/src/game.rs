@@ -490,8 +490,40 @@ struct PlayerPosition {
     hand_atlas: Vec<CardInstance>,
     hand_spellbook: Vec<CardInstance>,
     mana: u16,
+    /// Mana already spent this turn beyond what the player still has available, after a
+    /// site that supplied it left their control. New mana pays this off first.
+    mana_deficit: u16,
     mulligan_complete: bool,
     spellbook: Vec<CardInstance>,
+}
+
+impl PlayerPosition {
+    /// Adds mana, paying off any deficit first.
+    ///
+    /// Mana is what the player has available now against what they have spent this turn
+    /// (October 2026 rulebook, pp. 17 and 34), so mana gained after a loss first covers what
+    /// was already spent.
+    fn gain_mana(&mut self, amount: u16) -> Result<(), GameError> {
+        let repaid = amount.min(self.mana_deficit);
+        self.mana_deficit -= repaid;
+        self.mana = self
+            .mana
+            .checked_add(amount - repaid)
+            .ok_or(GameError::IllegalAction)?;
+        Ok(())
+    }
+
+    /// Removes mana that a departed source was supplying this turn. Whatever was already
+    /// spent becomes a deficit.
+    fn lose_mana(&mut self, amount: u16) -> Result<(), GameError> {
+        let taken = amount.min(self.mana);
+        self.mana -= taken;
+        self.mana_deficit = self
+            .mana_deficit
+            .checked_add(amount - taken)
+            .ok_or(GameError::IllegalAction)?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2529,6 +2561,9 @@ impl Game {
             "mulliganComplete": player.mulligan_complete,
             "spellbookCount": player.spellbook.len(),
         });
+        if player.mana_deficit > 0 {
+            value["manaDeficit"] = json!(player.mana_deficit);
+        }
         if let Some(count) = player.air_thresholds_cast_this_turn {
             value["airThresholdsCastThisTurn"] = json!(count);
         }
@@ -2957,6 +2992,7 @@ fn create_player(
         hand_atlas: atlas,
         hand_spellbook: spellbook,
         mana: 0,
+        mana_deficit: 0,
         mulligan_complete: false,
         spellbook: remaining_spellbook,
     })

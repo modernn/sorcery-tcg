@@ -3479,7 +3479,7 @@ fn correction_activation(session: &Session, kind: &str, bearer: &str) -> bool {
 }
 
 #[test]
-fn granted_abilities_respect_silence_while_artifact_owned_tap_costs_remain_available() {
+fn artifact_granted_abilities_survive_silence_and_are_lost_to_disable() {
     let cases = [
         (
             "sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves",
@@ -3528,9 +3528,11 @@ fn granted_abilities_respect_silence_while_artifact_owned_tap_costs_remain_avail
                 correction_cast(&mut session, "followup", &bearer);
                 assert_eq!(unit(&state(&session), &bearer)["tapped"], false);
                 let silenced = blocker.starts_with("silence");
+                // Silence removes only printed abilities (October 2026 rulebook, p. 35), so
+                // an ability the artifact grants its bearer stays; Disable removes it (p. 33).
                 assert_eq!(
                     correction_activation(&session, kind, &bearer),
-                    silenced && !granted,
+                    silenced,
                     "suppression boundary {actor} {field} {blocker}"
                 );
                 correction_checkpoint(&mut session);

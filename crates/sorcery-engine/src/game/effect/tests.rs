@@ -3491,6 +3491,7 @@ mod site_token_proofs {
     use super::super::super::{CardFacts, PendingField, PendingGenesisToken, SitePosition};
     use super::*;
     use crate::ability::{SiteDestinationArea, SiteDestinationQuery};
+    use crate::game::{GenesisTokenChoice, IssuedAction};
 
     fn fixture(seat: Seat) -> Game {
         fixture_with_facts(seat, None)
@@ -3786,6 +3787,191 @@ mod site_token_proofs {
                 .len(),
             hand + 1
         );
+    }
+
+    #[test]
+    fn losing_a_site_lowers_the_active_players_mana_at_once_and_new_mana_repays_what_was_spent() {
+        for seat in [Seat::North, Seat::South] {
+            let other = super::super::super::other_seat(seat);
+            let mut game = fixture(seat);
+            let site_id = |game: &Game, at: &str| {
+                game.position.sites[cell(seat, at).index()]
+                    .as_ref()
+                    .unwrap()
+                    .card
+                    .instance_id
+                    .clone()
+            };
+            let mana = |game: &Game, seat: Seat| {
+                let player = &game.position.players[seat_index(seat)];
+                (player.mana, player.mana_deficit)
+            };
+            let source = identity_hash(&json!({"mana-proof": "source"})).unwrap();
+            game.position.players[seat_index(seat)].mana = 1;
+            game.position.players[seat_index(other)].mana = 0;
+
+            // An opponent's site leaving changes nobody's mana on this turn.
+            let enemy = site_id(&game, "D3");
+            game.apply_destroy_target_site(
+                cell(seat, "D3"),
+                &enemy,
+                &source,
+                &mut OutcomeLog::Ignore,
+            )
+            .unwrap();
+            assert_eq!((mana(&game, seat), mana(&game, other)), ((1, 0), (0, 0)));
+
+            // Losing a site takes unspent mana first.
+            let own = site_id(&game, "E4");
+            game.apply_destroy_target_site(
+                cell(seat, "E4"),
+                &own,
+                &source,
+                &mut OutcomeLog::Ignore,
+            )
+            .unwrap();
+            assert_eq!(mana(&game, seat), (0, 0));
+
+            // With nothing unspent, the loss is owed, whether the site is destroyed or returned.
+            let own = site_id(&game, "A4");
+            game.apply_return_target_site_to_owner_hand(
+                cell(seat, "A4"),
+                &own,
+                &source,
+                &mut OutcomeLog::Ignore,
+            )
+            .unwrap();
+            assert_eq!(mana(&game, seat), (0, 1));
+            assert_eq!(
+                game.player_value(&game.position.players[seat_index(seat)])["manaDeficit"],
+                json!(1)
+            );
+            let cloned = game.clone();
+            assert_eq!(cloned.state_hash().unwrap(), game.state_hash().unwrap());
+
+            // New mana repays what is owed before any of it can be spent.
+            let player = &mut game.position.players[seat_index(seat)];
+            player.gain_mana(1).unwrap();
+            assert_eq!((player.mana, player.mana_deficit), (0, 0));
+            player.lose_mana(2).unwrap();
+            player.gain_mana(3).unwrap();
+            assert_eq!((player.mana, player.mana_deficit), (1, 0));
+        }
+    }
+
+    #[test]
+    fn a_mana_deficit_is_repaid_before_a_played_sites_token_or_anything_else_is_paid_for() {
+        for seat in [Seat::North, Seat::South] {
+            let play_actions = |game: &Game| {
+                let mut actions = Vec::new();
+                game.append_play_site_actions(&mut actions, seat, None)
+                    .unwrap();
+                actions
+            };
+            let choice_at = |actions: &[IssuedAction], want: GenesisTokenChoice, at: Cell| {
+                actions
+                    .iter()
+                    .find(|action| {
+                        matches!(action.descriptor, ActionDescriptor::PlaySite {
+                            cell, genesis_token_choice: Some(choice), ..
+                        } if cell == at && choice == want)
+                    })
+                    .cloned()
+            };
+            let mut game = fixture(seat);
+            let at = cell(seat, "C3");
+            let mut atlas_card = card(&game, "syn:paid-clear", seat, "debt-hand");
+            atlas_card.source = CardSource::Atlas;
+            game.position.players[seat_index(seat)].hand_atlas = vec![atlas_card];
+            game.position.players[seat_index(seat)].avatar.tapped = false;
+
+            // Without a deficit the played site's own mana pays for its token.
+            game.position.players[seat_index(seat)].mana = 0;
+            let pay = choice_at(&play_actions(&game), GenesisTokenChoice::PayOneMana, at)
+                .expect("the site's mana pays");
+
+            // In deficit the site's mana is already owed: paying is neither offered nor accepted.
+            game.position.players[seat_index(seat)].mana_deficit = 1;
+            let owed = play_actions(&game);
+            assert!(choice_at(&owed, GenesisTokenChoice::PayOneMana, at).is_none());
+            let decline =
+                choice_at(&owed, GenesisTokenChoice::Decline, at).expect("declining is free");
+            let before = game.authoritative_state();
+            assert!(matches!(
+                game.apply_play_site_action(&pay, &mut OutcomeLog::Ignore),
+                Err(GameError::IllegalAction)
+            ));
+            assert_eq!(before, game.authoritative_state());
+            // The deficit survives a clone and shows in the hash.
+            let cloned = game.clone();
+            assert_eq!(cloned.state_hash().unwrap(), game.state_hash().unwrap());
+            game.position.players[seat_index(seat)].mana_deficit = 0;
+            assert_ne!(cloned.state_hash().unwrap(), game.state_hash().unwrap());
+            game.position.players[seat_index(seat)].mana_deficit = 1;
+
+            // Playing the site repays the deficit and leaves nothing to spend.
+            game.apply_play_site_action(&decline, &mut OutcomeLog::Ignore)
+                .unwrap();
+            let player = &game.position.players[seat_index(seat)];
+            assert_eq!((player.mana, player.mana_deficit), (0, 0));
+
+            // A site played over one the player already controls brings no extra mana: the
+            // old site's mana leaves as the new one's arrives, so the token needs mana in hand.
+            let mut game = fixture_with_facts(
+                seat,
+                Some(&json!({"syn:flood": {
+                    "cardType": "aura", "manaCost": 0,
+                    "thresholds": {"air": 0, "earth": 0, "fire": 0, "water": 0},
+                    "affectedSitesAreFlooded": true,
+                }})),
+            );
+            let over = cell(seat, "B2");
+            game.position.auras.push(super::super::super::AuraPosition {
+                card: card(&game, "syn:flood", seat, "flood"),
+                cells: vec![over],
+                controller: seat,
+                turn_counters: 0,
+                visited_cells: std::collections::BTreeSet::new(),
+            });
+            assert!(game.overlay_covered_playable_site_cell(seat, over));
+            let mut atlas_card = card(&game, "syn:paid-clear", seat, "replace-hand");
+            atlas_card.source = CardSource::Atlas;
+            game.position.players[seat_index(seat)].hand_atlas = vec![atlas_card];
+            game.position.players[seat_index(seat)].avatar.tapped = false;
+            game.position.players[seat_index(seat)].mana = 1;
+            let pay = choice_at(&play_actions(&game), GenesisTokenChoice::PayOneMana, over)
+                .expect("mana in hand pays");
+            game.position.players[seat_index(seat)].mana = 0;
+            assert!(
+                choice_at(&play_actions(&game), GenesisTokenChoice::PayOneMana, over).is_none()
+            );
+            let before = game.authoritative_state();
+            assert!(matches!(
+                game.apply_play_site_action(&pay, &mut OutcomeLog::Ignore),
+                Err(GameError::IllegalAction)
+            ));
+            assert_eq!(before, game.authoritative_state());
+            game.position.players[seat_index(seat)].mana = 1;
+            game.apply_play_site_action(&pay, &mut OutcomeLog::Ignore)
+                .unwrap();
+            let player = &game.position.players[seat_index(seat)];
+            assert_eq!((player.mana, player.mana_deficit), (0, 0));
+
+            // A minion tapped for mana repays a deficit the same way.
+            let mut game = fixture(seat);
+            let mut tapper = minion(&game, "syn:genesis-site-summoner", seat, "tapper", false);
+            tapper.summoning_sickness = false;
+            let tapper_id = tapper.card.instance_id.clone();
+            game.position.units = vec![tapper];
+            minion_facts_mut(&mut game, "syn:genesis-site-summoner").tap_for_mana = Some(2);
+            let player = &mut game.position.players[seat_index(seat)];
+            player.mana = 0;
+            player.mana_deficit = 1;
+            game.apply_mana_activation(seat, 2, &tapper_id, &mut OutcomeLog::Ignore)
+                .unwrap();
+            let player = &game.position.players[seat_index(seat)];
+            assert_eq!((player.mana, player.mana_deficit), (1, 0));
+        }
     }
 
     #[test]

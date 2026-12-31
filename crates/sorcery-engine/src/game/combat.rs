@@ -1934,16 +1934,18 @@ impl Game {
             return Err(GameError::IllegalAction);
         };
         Ok(carried_first
-            || !self.minion_abilities_lost(unit)
-                && (unit.carried_lance_count > 0
+            || self.minion_has_keyword(
+                unit,
+                if attacking {
+                    facts.strikes_first_while_attacking
+                } else {
+                    facts.strikes_first_while_defending
+                },
+                unit.carried_lance_count > 0
                     || unit
                         .temporary_modifiers
-                        .has(TemporaryModifierKind::FirstStrike)
-                    || if attacking {
-                        facts.strikes_first_while_attacking
-                    } else {
-                        facts.strikes_first_while_defending
-                    }))
+                        .has(TemporaryModifierKind::FirstStrike),
+            ))
     }
 
     pub(super) fn temporary_modifiers_mut(
