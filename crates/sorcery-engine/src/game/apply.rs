@@ -406,6 +406,17 @@ impl Game {
                 outcomes,
                 random_draws,
             ),
+            ActionDescriptor::ChooseAbilityDrawSplit {
+                sites,
+                source_instance_id,
+                spells,
+            } => self.apply_ability_draw_split_action(
+                action.seat,
+                source_instance_id,
+                (*sites, *spells),
+                outcomes,
+                random_draws,
+            ),
             ActionDescriptor::ChooseAbilityDraw {
                 source_instance_id,
                 zone,

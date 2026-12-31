@@ -31,6 +31,8 @@ pub(super) enum AbilityChoiceSpec {
     /// Where the next pulled unit ends up, when more than one place is possible.
     PullLanding,
     DrawCard,
+    /// How many of several cards come from each deck.
+    DrawSplit(u8),
     Direction,
     ProjectileHit,
     May,
@@ -263,11 +265,16 @@ impl Game {
         Ok(())
     }
 
-    pub(super) fn begin_ability_draw_choice(&mut self, frame: EffectFrame) {
+    pub(super) fn begin_ability_draw_choice(&mut self, frame: EffectFrame, count: u8) {
         let controller = frame.source.controller;
+        let spec = if count > 1 && !frame.has_draw_split() {
+            AbilityChoiceSpec::DrawSplit(count)
+        } else {
+            AbilityChoiceSpec::DrawCard
+        };
         self.position.pending_ability_choice = Some(Box::new(PendingAbilityChoice {
             frame: Box::new(frame),
-            spec: AbilityChoiceSpec::DrawCard,
+            spec,
             continuation: None,
             interrupted: self.position.pending_ability_choice.take(),
             return_phase: self.position.phase,
@@ -327,6 +334,9 @@ impl Game {
                 }
             }
             AbilityChoiceSpec::May => self.append_may_actions(actions, &pending.frame),
+            AbilityChoiceSpec::DrawSplit(count) => {
+                self.append_draw_split_actions(actions, &pending.frame, *count);
+            }
             AbilityChoiceSpec::DrawCard => {
                 for zone in [DeckZone::Atlas, DeckZone::Spellbook] {
                     self.push_ability_draw_choice(actions, &pending.frame.source.instance_id, zone);
@@ -450,11 +460,12 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        let pending = self
+        let mut pending = self
             .position
             .pending_ability_choice
             .take()
             .expect("pending draw choice");
+        pending.frame.take_from_draw_split(zone)?;
         outcomes.push(
             "ability-draw-choice-committed",
             || json!({"seat": seat, "sourceInstanceId": source, "zone": zone}),
@@ -523,7 +534,9 @@ impl Game {
                 self.projectile_hit_choices(&pending.frame)?.is_empty()
             }
             AbilityChoiceSpec::May => !self.may_has_effect(&pending.frame)?,
-            AbilityChoiceSpec::DrawCard | AbilityChoiceSpec::Direction => false,
+            AbilityChoiceSpec::DrawCard
+            | AbilityChoiceSpec::DrawSplit(_)
+            | AbilityChoiceSpec::Direction => false,
         };
         if empty {
             let mut pending = self
@@ -546,6 +559,7 @@ impl Game {
                 // A pulled unit always has a place to be, even if only its own.
                 AbilityChoiceSpec::PullLanding => return Err(GameError::IllegalAction),
                 AbilityChoiceSpec::DrawCard
+                | AbilityChoiceSpec::DrawSplit(_)
                 | AbilityChoiceSpec::Direction
                 | AbilityChoiceSpec::TeleportPlace => {}
             }
@@ -572,6 +586,7 @@ impl Game {
             "choice": match &pending.spec {
                 AbilityChoiceSpec::Unit(_) => "unit",
                 AbilityChoiceSpec::DrawCard => "draw-card",
+                AbilityChoiceSpec::DrawSplit(_) => "draw-split",
                 AbilityChoiceSpec::Direction => "direction",
                 AbilityChoiceSpec::ProjectileHit => "projectile-hit",
                 AbilityChoiceSpec::Location(_) => "location",

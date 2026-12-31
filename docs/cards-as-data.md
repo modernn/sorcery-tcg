@@ -310,3 +310,10 @@ controllers, other relations, unit/site selections and all non-Magic entries ref
 An Avatar anchor cannot be expressed yet: data needing one must be refused, not narrowed
 to minions. Omitting `orNear` preserves existing program bytes and manifest identities.
 `excludeCaster` remains an independent recipient-query option and may be combined with it.
+
+## Drawing several cards from either deck
+
+`{"op":"draw-card","count":2}` first asks how many come from each deck, before any card is
+seen. The split is public and may name an empty deck, whose draw then loses the game as usual.
+Two separate `draw-card` steps are a different card: the first is seen before the second is
+chosen. In a mixed split the player picks the order card by card, which is provisional.
