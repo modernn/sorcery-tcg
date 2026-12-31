@@ -2700,6 +2700,34 @@ fn adjacent_token_summons_need_a_realm_source() {
 }
 
 #[test]
+fn static_programs_load_on_minions_and_do_not_mix_with_the_facts_they_replace() {
+    let program = json!({"effects": [{
+        "op": "mod-power", "amount": 1,
+        "recipients": {"area": "source", "relation": "nearby", "controller": "allied",
+            "excludeSource": true},
+    }]});
+    let mut authored = minion();
+    authored["staticProgram"] = program.clone();
+    parse_card_definition("minion", &authored).expect("a minion can carry continuous effects");
+    for legacy in [
+        "otherNearbyAlliesPowerBonus",
+        "otherControlledMortalsPowerBonus",
+    ] {
+        let mut mixed = authored.clone();
+        mixed[legacy] = json!(1);
+        let error = parse_card_definition("minion", &mixed).expect_err("one representation");
+        assert!(format!("{error:?}").contains("staticProgram"), "{error:?}");
+    }
+    let mut unreadable = minion();
+    unreadable["staticProgram"] = json!({"effects": [{
+        "op": "mod-power", "amount": 1, "recipients": {"area": "location"},
+    }]});
+    parse_card_definition("minion", &unreadable).expect_err("no declared location");
+    parse_card_definition("magic", &spell("magic", ("staticProgram", program)))
+        .expect_err("Magic is never in the realm");
+}
+
+#[test]
 fn genesis_programs_reject_bearer_recipients() {
     let mut carried = minion();
     carried["genesisProgram"] = json!({"effects": [{"op": "untap", "recipients": "bearer"}]});

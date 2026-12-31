@@ -1639,6 +1639,16 @@ fn token_makers_that_would_need_unsettled_timing_fail_to_load() {
             "change allied power or nearby Stealth",
         ),
         (
+            // The same continuous power written as card data.
+            program(json!([summon])),
+            token(
+                &json!({"staticProgram":{"effects":[{"op":"mod-power","amount":1,
+                "recipients":{"area":"source","relation":"nearby","controller":"allied",
+                    "excludeSource":true}}]}}),
+            ),
+            "change allied power or nearby Stealth",
+        ),
+        (
             program(json!([summon])),
             token(&json!({"nearbyEnemiesPermanentlyLoseStealth":true})),
             "change allied power or nearby Stealth",
