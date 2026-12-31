@@ -1943,6 +1943,20 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 "bearer requires an artifact source",
             ));
         }
+        if program.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                crate::ability::Effect::Projectile {
+                    element: Some(_),
+                    ..
+                }
+            )
+        }) {
+            return Err(FactError::new(
+                format!("{path}.effectProgram"),
+                "element belongs to a source that is not Magic",
+            ));
+        }
         if program.counts_sites_near_source() {
             return Err(FactError::new(
                 format!("{path}.effectProgram"),

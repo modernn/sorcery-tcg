@@ -197,6 +197,8 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::If { .. }
         | Effect::BindUnitSet { .. }
         | Effect::ChooseLocation { .. }
+        | Effect::ChooseDirection {}
+        | Effect::Projectile { .. }
         | Effect::ChooseUnit(_)
         | Effect::SummonToken { .. }
         | Effect::ConjureToken { .. } => None,
@@ -226,6 +228,7 @@ fn install_carried_conjure_tail(game: &mut Game, destination: TokenDestination) 
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     )
@@ -257,6 +260,7 @@ fn run_target_program(
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -432,6 +436,7 @@ fn selection_is_revalidated_before_protection_but_not_after_an_effect_starts() {
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -516,6 +521,7 @@ fn magic_actor_departure_before_start_cancels_all_effects_and_releases_once() {
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -598,6 +604,7 @@ fn magic_started_before_caster_departure_resumes_remaining_effects() {
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -673,6 +680,7 @@ fn magic_moved_caster_with_spatial_selection_returns_explicit_unsupported_error(
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -847,6 +855,7 @@ fn damage_cohort_orders_deathrites_then_resumes_draw_and_magic_cleanup() {
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -1128,6 +1137,7 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -1256,6 +1266,7 @@ fn exhausted_draw_finishes_held_magic_before_the_terminal_event() {
         vec![Effect::Draw {
             zone: DeckZone::Spellbook,
             count: 1,
+            from: crate::ability::DeckEnd::Top,
         }],
     );
     game.position.players[seat_index(Seat::North)]
@@ -1563,6 +1574,7 @@ fn declaration_side_deaths_finish_before_the_queued_effect_starts() {
         vec![Effect::Draw {
             zone: DeckZone::Spellbook,
             count: 1,
+            from: crate::ability::DeckEnd::Top,
         }],
     );
     let frame = game
@@ -1790,6 +1802,7 @@ fn site_ward_protects_the_target_location_but_preserves_an_independent_draw() {
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -1879,6 +1892,7 @@ fn realm_entry_prevents_rebinding_before_start_but_started_frame_survives_source
         vec![Effect::Draw {
             zone: DeckZone::Spellbook,
             count: 1,
+            from: crate::ability::DeckEnd::Top,
         }],
     );
     let frame = game
@@ -1924,6 +1938,7 @@ fn realm_entry_prevents_rebinding_before_start_but_started_frame_survives_source
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -2062,6 +2077,7 @@ fn emptied_choice_after_source_departure_resumes_independent_effects() {
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -2279,10 +2295,12 @@ fn condition_skips_only_its_guarded_operations_when_too_few_units_match() {
                 Effect::Draw {
                     zone: DeckZone::Spellbook,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 },
                 Effect::Draw {
                     zone: DeckZone::Atlas,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 },
             ],
         );
@@ -2359,6 +2377,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
             Effect::Draw {
                 zone: DeckZone::Atlas,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -3144,6 +3163,7 @@ fn disable_settles_before_an_ordered_draw_tail() {
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -3300,6 +3320,7 @@ fn disable_settlement_survives_region_and_static_power_interruptions() {
             Effect::Draw {
                 zone: DeckZone::Spellbook,
                 count: 1,
+                from: crate::ability::DeckEnd::Top,
             },
         ],
     );
@@ -4390,6 +4411,7 @@ mod site_token_proofs {
                 Effect::Draw {
                     zone: DeckZone::Spellbook,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 },
             ],
         );
@@ -6030,6 +6052,7 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
                 Effect::Draw {
                     zone: DeckZone::Spellbook,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 },
             ],
         );
