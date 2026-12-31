@@ -2684,6 +2684,21 @@ fn magic_programs_reject_source_relative_queries_in_every_position() {
 }
 
 #[test]
+fn near_source_site_counts_need_a_realm_source() {
+    let program = json!({"effects": [{
+        "op": "lose-life",
+        "who": "each",
+        "amount": {"sites": {"area": "near-source", "controller": "allied"}},
+    }]});
+    let error = parse_card_definition("magic", &spell("magic", ("effectProgram", program.clone())))
+        .expect_err("Magic has no footprint");
+    assert!(format!("{error:?}").contains("near-source"), "{error:?}");
+    let mut genesis = minion();
+    genesis["genesisProgram"] = program;
+    parse_card_definition("minion", &genesis).expect("a minion has a footprint");
+}
+
+#[test]
 fn genesis_programs_reject_bearer_recipients() {
     let mut carried = minion();
     carried["genesisProgram"] = json!({"effects": [{"op": "untap", "recipients": "bearer"}]});

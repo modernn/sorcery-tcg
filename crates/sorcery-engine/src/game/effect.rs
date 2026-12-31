@@ -975,20 +975,7 @@ impl Game {
                             .combatant_damage_stats(kind, seat, &reference.instance_id)?
                             .1;
                     }
-                    let amount = match amount {
-                        crate::ability::Quantity::Fixed(amount) => amount,
-                        crate::ability::Quantity::Count { count } => u16::try_from(
-                            self.effect_recipients(&frame, UnitSet::Query(count))?.len(),
-                        )
-                        .map_err(|_| GameError::IllegalAction)?,
-                        crate::ability::Quantity::Sites { sites } => u16::try_from(
-                            self.site_destination_cells(sites, frame.source.controller)
-                                .into_iter()
-                                .filter(|cell| self.position.sites[cell.index()].is_some())
-                                .count(),
-                        )
-                        .map_err(|_| GameError::IllegalAction)?,
-                    };
+                    let amount = self.effect_quantity(&frame, amount, frame.source.controller)?;
                     if amount == 0 {
                         continue;
                     }
@@ -1052,6 +1039,27 @@ impl Game {
                             &frame.source.instance_id,
                             outcomes,
                         )?;
+                    }
+                }
+                Effect::LoseLife { who, amount } => {
+                    let controller = frame.source.controller;
+                    let seats: &[Seat] = match who {
+                        crate::ability::PlayerSet::Controller => &[controller],
+                        crate::ability::PlayerSet::Opponent => &[super::other_seat(controller)],
+                        crate::ability::PlayerSet::Each => &[Seat::North, Seat::South],
+                    };
+                    // Every amount is read before any life changes.
+                    let losses = seats
+                        .iter()
+                        .map(|seat| Ok((*seat, self.effect_quantity(&frame, amount, *seat)?)))
+                        .collect::<Result<Vec<_>, GameError>>()?;
+                    for (seat, amount) in losses {
+                        self.apply_avatar_life_loss(
+                            seat,
+                            amount,
+                            &frame.source.instance_id,
+                            outcomes,
+                        );
                     }
                 }
                 Effect::Heal { who, amount } => {
@@ -1166,6 +1174,52 @@ impl Game {
         }
         self.finish_effect_frame(frame, outcomes);
         Ok(())
+    }
+
+    /// Reads an amount. Sites are counted from `side`: its allied sites are the ones that
+    /// player controls. Units are always counted from the source controller's side.
+    fn effect_quantity(
+        &self,
+        frame: &EffectFrame,
+        amount: crate::ability::Quantity,
+        side: Seat,
+    ) -> Result<u16, GameError> {
+        let count = match amount {
+            crate::ability::Quantity::Fixed(amount) => return Ok(amount),
+            crate::ability::Quantity::Count { count } => {
+                self.effect_recipients(frame, UnitSet::Query(count))?.len()
+            }
+            crate::ability::Quantity::Sites { sites }
+                if sites.area == SiteDestinationArea::NearSource =>
+            {
+                let (region, cells) = self.effect_anchor(&frame.source)?;
+                let mut nearby = std::collections::BTreeSet::new();
+                for cell in cells {
+                    nearby.insert(cell);
+                    nearby.extend(cell.bordering(false));
+                    nearby.extend(cell.diagonals(false));
+                }
+                nearby
+                    .into_iter()
+                    .filter(|cell| {
+                        self.location_exists_in_region(*cell, region)
+                            && self.position.sites[cell.index()]
+                                .as_ref()
+                                .is_some_and(|site| match sites.controller {
+                                    ControllerRelation::Any => true,
+                                    ControllerRelation::Allied => site.controller == side,
+                                    ControllerRelation::Enemy => site.controller != side,
+                                })
+                    })
+                    .count()
+            }
+            crate::ability::Quantity::Sites { sites } => self
+                .site_destination_cells(sites, side)
+                .into_iter()
+                .filter(|cell| self.position.sites[cell.index()].is_some())
+                .count(),
+        };
+        u16::try_from(count).map_err(|_| GameError::IllegalAction)
     }
 
     fn referenced_player(frame: &EffectFrame, who: crate::ability::PlayerRef) -> Seat {
@@ -1407,6 +1461,8 @@ impl Game {
         let scope = match query.area {
             SiteDestinationArea::Realm => super::SiteCountScope::Realm,
             SiteDestinationArea::NearControllerAvatar => super::SiteCountScope::Nearby,
+            // Validation admits this area only in a counted amount, read by `effect_quantity`.
+            SiteDestinationArea::NearSource => return Vec::new(),
         };
         Cell::ALL
             .into_iter()

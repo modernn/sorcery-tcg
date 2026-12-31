@@ -1929,6 +1929,12 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 "bearer requires an artifact source",
             ));
         }
+        if program.counts_sites_near_source() {
+            return Err(FactError::new(
+                format!("{path}.effectProgram"),
+                "near-source sites require a realm source",
+            ));
+        }
         Some(std::sync::Arc::new(program))
     } else {
         None

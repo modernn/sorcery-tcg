@@ -139,7 +139,7 @@ test('bound cohort damage and Disable are admitted and survive an engine checkpo
     {
       id: 1,
       op: 'bind-unit-set' as const,
-      query: { area: 'source' as const, excludeSource: true, kind: 'minion' as const },
+      query: { area: 'source' as const, kind: 'minion' as const },
     },
     { amount: 1, op: 'damage' as const, recipients: { bound: 1 } },
     { duration: 'until-your-next-turn' as const, op: 'disable' as const, recipients: { bound: 1 } },
