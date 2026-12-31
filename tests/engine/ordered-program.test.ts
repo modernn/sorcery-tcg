@@ -399,3 +399,25 @@ test('damage grids are admitted as strictly as the Rust engine does', () => {
     assert.throws(() => load(program), RangeError, JSON.stringify(program));
   }
 });
+
+test('strikes are admitted as strictly as the Rust engine does', () => {
+  const strike = (striker: string, recipients: unknown) => ({ op: 'strike', recipients, striker });
+  const here = { query: { area: 'source', kind: 'minion' } };
+  const selection = { kind: 'unit', relation: 'nearby', unitKind: 'minion' };
+  const load = (program: unknown) =>
+    createGameManifest(input(program as Parameters<typeof input>[0]));
+  load({ effects: [strike('target', here)], selection });
+  load({ effects: [{ op: 'choose-unit', relation: 'nearby' }, strike('chosen', 'chosen')] });
+  for (const program of [
+    { effects: [strike('target', here)] },
+    { effects: [strike('chosen', here)] },
+    { effects: [strike('bearer', here)], selection },
+    { effects: [strike('source', 'target')], selection },
+    { effects: [strike('target', 'source')], selection },
+    { effects: [{ op: 'damage', amount: 1, recipients: 'source' }] },
+    { effects: [{ ...strike('target', here), amount: 1 }], selection },
+    { effects: [{ op: 'if', condition: { 'target-declared': true }, then: 1 }, strike('target', here)], selection },
+  ]) {
+    assert.throws(() => load(program), RangeError, JSON.stringify(program));
+  }
+});

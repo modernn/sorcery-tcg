@@ -240,16 +240,26 @@ impl AbilityProgram {
                 }
                 Effect::DrawCard => {}
                 Effect::If { condition, then } => {
-                    let Condition::Exists { query, at_least } = *condition;
-                    if at_least == 0 {
-                        return Err(format!("{path}.condition.atLeast must be positive"));
+                    match *condition {
+                        Condition::Exists { query, at_least } => {
+                            if at_least == 0 {
+                                return Err(format!("{path}.condition.atLeast must be positive"));
+                            }
+                            self.validate_recipients(
+                                UnitSet::Query(query),
+                                previous_choice,
+                                &bound_sets,
+                                &format!("{path}.condition"),
+                            )?;
+                        }
+                        Condition::TargetDeclared(_) => {
+                            if !self.optional_selection {
+                                return Err(format!(
+                                    "{path}.condition target-declared requires optionalSelection"
+                                ));
+                            }
+                        }
                     }
-                    self.validate_recipients(
-                        UnitSet::Query(query),
-                        previous_choice,
-                        &bound_sets,
-                        &format!("{path}.condition"),
-                    )?;
                     let guarded = self
                         .effects
                         .get(index + 1..index + 1 + usize::from(*then))
@@ -272,6 +282,29 @@ impl AbilityProgram {
                         return Err(format!(
                             "{path}.then cannot guard a choice, a binding or another condition"
                         ));
+                    }
+                }
+                Effect::Strike {
+                    striker,
+                    recipients,
+                } => {
+                    match striker {
+                        Striker::Source => {}
+                        Striker::Target => self.validate_recipients(
+                            UnitSet::Target,
+                            previous_choice,
+                            &bound_sets,
+                            &format!("{path}.striker"),
+                        )?,
+                        Striker::Chosen => self.validate_recipients(
+                            UnitSet::Chosen,
+                            previous_choice,
+                            &bound_sets,
+                            &format!("{path}.striker"),
+                        )?,
+                    }
+                    if *recipients != UnitSet::Source {
+                        self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     }
                 }
                 Effect::BindUnitSet { id, query } => {
@@ -431,7 +464,47 @@ impl AbilityProgram {
                 }
             }
         }
-        self.check_source_location_after(|effect| matches!(effect, Effect::Destroy { .. }))
+        self.check_undeclared_target()?;
+        self.check_source_location_after(|effect| {
+            matches!(effect, Effect::Destroy { .. } | Effect::Strike { .. })
+        })
+    }
+
+    /// Whether the program goes on when its controller declares no target. Otherwise declining
+    /// skips all of it.
+    pub(crate) fn asks_whether_declared(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::If {
+                    condition: Condition::TargetDeclared(_),
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Refuses a step that uses the target where none may have been declared. A program that
+    /// asks reaches every step either way, so each use of the target must be guarded.
+    fn check_undeclared_target(&self) -> Result<(), String> {
+        if !self.asks_whether_declared() {
+            return Ok(());
+        }
+        let mut guarded_until = 0;
+        for (index, effect) in self.effects.iter().enumerate() {
+            if let Effect::If {
+                condition: Condition::TargetDeclared(true),
+                then,
+            } = effect
+            {
+                guarded_until = index + 1 + usize::from(*then);
+            } else if index >= guarded_until && effect.uses_target() {
+                return Err(format!(
+                    "effects[{index}] uses a target that may not have been declared"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Refuses a step that needs the source's location after one that `destroys`. Any destroy may
@@ -449,7 +522,7 @@ impl AbilityProgram {
             .position(Effect::needs_source_location)
         {
             Some(offset) => Err(format!(
-                "effects[{}] needs the source's location after a destroy",
+                "effects[{}] needs the source's location after a destroy or strike",
                 first + 1 + offset
             )),
             None => Ok(()),
@@ -478,6 +551,9 @@ impl AbilityProgram {
                 return Err(format!(
                     "{path}.recipients bound set {id} has no preceding binding"
                 ));
+            }
+            UnitSet::Source => {
+                return Err(format!("{path}.recipients source is only for a strike"));
             }
             UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => {}
             UnitSet::Query(cohort) => {
@@ -554,7 +630,12 @@ impl AbilityProgram {
             | Effect::Destroy { recipients }
             | Effect::Grant { recipients, .. }
             | Effect::GiveStealth { recipients }
+            | Effect::Strike { recipients, .. }
             | Effect::Disable { recipients, .. } => anchored(recipients),
+            Effect::If {
+                condition: Condition::TargetDeclared(_),
+                ..
+            } => false,
             Effect::Draw { .. } | Effect::DrawCard | Effect::Heal { .. } | Effect::Mill { .. } => {
                 false
             }
@@ -587,6 +668,7 @@ impl AbilityProgram {
             | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. }
+            | Effect::Strike { recipients, .. }
             | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
             Effect::Draw { .. }
             | Effect::Heal { .. }
@@ -655,6 +737,7 @@ impl AbilityProgram {
                 | Effect::Destroy { recipients }
                 | Effect::GiveStealth { recipients }
                 | Effect::Disable { recipients, .. }
+                | Effect::Strike { recipients, .. }
                 | Effect::Grant { recipients, .. } => Some(recipients),
                 _ => None,
             };
@@ -696,6 +779,18 @@ impl AbilityProgram {
                         effect,
                         Effect::Projectile {
                             element: Some(_),
+                            ..
+                        }
+                    )
+                }),
+                Need::SourceUnit => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Strike {
+                            striker: Striker::Source,
+                            ..
+                        } | Effect::Strike {
+                            recipients: UnitSet::Source,
                             ..
                         }
                     )
@@ -805,7 +900,7 @@ fn minion_only(
             .is_some_and(|cohort| cohort.kind == Some(UnitKind::Minion)),
         UnitSet::Query(cohort) => cohort.kind == Some(UnitKind::Minion),
         // A bearer may be an Avatar.
-        UnitSet::Bearer => false,
+        UnitSet::Bearer | UnitSet::Source => false,
     }
 }
 
@@ -986,6 +1081,40 @@ pub struct UnitCohort {
 }
 
 impl Effect {
+    /// Whether this operation reads the declared unit target.
+    fn uses_target(&self) -> bool {
+        match self {
+            Self::Damage { recipients, .. }
+            | Self::Untap { recipients }
+            | Self::Tap { recipients }
+            | Self::SkipNextUntap { recipients }
+            | Self::Banish { recipients }
+            | Self::Destroy { recipients }
+            | Self::Grant { recipients, .. }
+            | Self::GiveStealth { recipients }
+            | Self::Disable { recipients, .. } => *recipients == UnitSet::Target,
+            Self::Strike {
+                striker,
+                recipients,
+            } => *striker == Striker::Target || *recipients == UnitSet::Target,
+            Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
+                *destination == TokenDestination::Target
+            }
+            Self::Draw { .. }
+            | Self::DrawCard
+            | Self::Heal { .. }
+            | Self::LoseLife { .. }
+            | Self::Mill { .. }
+            | Self::If { .. }
+            | Self::BindUnitSet { .. }
+            | Self::ChooseLocation { .. }
+            | Self::ChooseDirection {}
+            | Self::Projectile { .. }
+            | Self::DamageGrid { .. }
+            | Self::ChooseUnit(_) => false,
+        }
+    }
+
     /// Whether executing this operation asks where the source is at that moment.
     fn needs_source_location(&self) -> bool {
         let at_source = |recipients: &UnitSet| matches!(recipients, UnitSet::Query(query) if query.area == UnitArea::Source);
@@ -1001,7 +1130,12 @@ impl Effect {
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
             | Self::GiveStealth { recipients }
+            | Self::Strike { recipients, .. }
             | Self::Disable { recipients, .. } => at_source(recipients),
+            Self::If {
+                condition: Condition::TargetDeclared(_),
+                ..
+            } => false,
             Self::BindUnitSet { query, .. }
             | Self::If {
                 condition: Condition::Exists { query, .. },
@@ -1128,6 +1262,10 @@ pub enum Condition {
         /// The smallest number of matches that satisfies the condition.
         at_least: u8,
     },
+    /// Whether the controller declared the optional target. It stays declared when it is later
+    /// gone, illegal or protected. A program that asks this goes on without a target; any other
+    /// is skipped whole when none is declared.
+    TargetDeclared(bool),
 }
 
 /// An amount that is either printed or computed when its operation executes.
@@ -1175,6 +1313,33 @@ pub enum UnitSet {
     Bound(u8),
     /// The unit carrying the source artifact; empty while it lies loose or has left.
     Bearer,
+    /// The source unit itself; only for a strike.
+    Source,
+}
+
+/// The unit that strikes for an effect.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", rename_all = "kebab-case")]
+pub enum Striker {
+    /// The source unit.
+    Source,
+    /// The declared unit target.
+    Target,
+    /// The unit selected by a preceding ordinary choice.
+    Chosen,
+}
+
+impl TryFrom<String> for Striker {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        match word.as_str() {
+            "source" => Ok(Self::Source),
+            "target" => Ok(Self::Target),
+            "chosen" => Ok(Self::Chosen),
+            _ => Err("striker must be source, target or chosen".to_owned()),
+        }
+    }
 }
 
 /// Temporary keyword modifiers that an authored program may grant.
@@ -1341,6 +1506,7 @@ enum Need {
     ExcludeSource,
     Bearer,
     NamedElement,
+    SourceUnit,
     SitesNearSource,
     AdjacentToSource,
 }
@@ -1386,6 +1552,11 @@ const ADMISSION: &[Admission] = {
             need: Need::NamedElement,
             allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
             refusal: "element belongs to a source that is not Magic",
+        },
+        Admission {
+            need: Need::SourceUnit,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated],
+            refusal: "a strike with the source requires a unit source",
         },
         Admission {
             need: Need::SitesNearSource,
@@ -2041,6 +2212,15 @@ pub enum Effect {
             skip_serializing_if = "Option::is_none"
         )]
         element: Option<DamageElement>,
+    },
+    /// A unit strikes every recipient at once: a separate strike at its full current power for
+    /// each, with its strike bonuses. They do not strike back. Without a recipient, or when the
+    /// striker is gone or disabled, nothing is struck and nothing is used up.
+    Strike {
+        /// The unit that strikes.
+        striker: Striker,
+        /// The units it strikes, which may include itself.
+        recipients: UnitSet,
     },
     /// Damages every unit on the numbered squares around an anchor, all at once. A unit on
     /// several of them takes the sum. Only the anchor's region is reached; squares outside the
