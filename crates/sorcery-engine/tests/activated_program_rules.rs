@@ -409,6 +409,29 @@ fn stolen_minions_go_home_before_the_deathrites() {
     checkpoint(&mut session);
 }
 
+/// Every token summons the next one twice, so a walk that forgot its answers would never end.
+#[test]
+fn a_long_doubling_token_chain_loads_quickly() {
+    let summon_twice = |next: String| {
+        let step = json!({"op":"summon-token","token":next,"count":1,"destination":"source"});
+        json!([step, step])
+    };
+    let mut cards = json!({"source":minion(&ability(&json!([]), true,
+        &effects(&summon_twice("token-0".to_owned()))))});
+    for depth in 0..60 {
+        let genesis = if depth == 59 {
+            json!([draw_spell()])
+        } else {
+            summon_twice(format!("token-{}", depth + 1))
+        };
+        cards[format!("token-{depth}")] = with(
+            minion(&json!({"genesisProgram":{"effects":genesis}})),
+            &json!({"token":true,"manaCost":null}),
+        );
+    }
+    Session::new(&manifest(1, &["source", "plain", "plain"], &cards)).unwrap();
+}
+
 #[test]
 fn only_groups_that_can_hold_the_source_may_not_gain_stealth() {
     let give = |recipients: Value| json!({"op":"give-stealth","recipients":recipients});
@@ -428,11 +451,29 @@ fn only_groups_that_can_hold_the_source_may_not_gain_stealth() {
     let one =
         |program: Value| json!({"source":minion(&ability(&json!([]), true, &effects(&program)))});
     let bound = |exclude| json!([{"op":"bind-unit-set","id":0,"query":group(exclude)}, give(json!({"bound":0}))]);
+    let enemies = give(json!({"query":{
+        "area":{"realm":{"region":null}},"kind":"minion","controller":"enemy"}}));
     let cases = [
         (one(bound(true)), true),
         (one(bound(false)), false),
         (one(json!([choose(true), give(json!("chosen"))])), true),
         (one(json!([choose(false), give(json!("chosen"))])), false),
+        // The latest choice before the step is the one that counts.
+        (
+            one(json!([choose(false), choose(true), give(json!("chosen"))])),
+            true,
+        ),
+        (
+            one(json!([choose(true), give(json!("chosen")), choose(false)])),
+            true,
+        ),
+        (
+            one(json!([choose(true), choose(false), give(json!("chosen"))])),
+            false,
+        ),
+        (one(json!([enemies])), true),
+        // The first step may have changed who controls the source.
+        (one(json!([draw_spell(), enemies])), false),
         (undead(&json!({"subtypes":["Beast"]})), true),
         (undead(&json!({"subtypes":["Undead"]})), false),
         (undead(&json!({})), false),
