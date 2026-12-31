@@ -2208,6 +2208,9 @@ function validateEffectProgram(
   let hasSiteChoice = false;
   let guardedUntil = 0;
   let declaredUntil = 0;
+  let chosenKind: unknown;
+  let hasUnitChoice = false;
+  const boundKinds = new Map<unknown, unknown>();
   const asksWhetherDeclared = (candidate.effects as readonly unknown[]).some((effect) => {
     const condition = (effect as Record<string, unknown> | null)?.condition;
     return condition !== null && typeof condition === 'object' && 'target-declared' in condition;
@@ -2381,8 +2384,9 @@ function validateEffectProgram(
       const counted = counts.length === 1 && counts[0]![1] === 'recipient'
         && (counts[0]![0] === 'bodyOfWater' || counts[0]![0] === 'damage');
       if (counted && counts[0]![0] === 'damage' && value.recipients !== 'source'
-        && value.recipients !== 'chosen' && !('bound' in record(value.recipients))
-        && record(record(value.recipients).query).kind !== 'minion') {
+        && (value.recipients === 'chosen' ? chosenKind : 'bound' in record(value.recipients)
+          ? boundKinds.get(record(value.recipients).bound)
+          : record(record(value.recipients).query).kind) !== 'minion') {
         throw new RangeError(`${effectPath}.amount damage requires recipients that are minions`);
       }
       if (!counted && (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
@@ -2546,7 +2550,27 @@ function validateEffectProgram(
     if (value.op === 'disable' && value.duration !== 'until-your-next-turn') {
       throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
     }
+    const bound = record(value.recipients).bound;
+    if (bound !== undefined && !boundKinds.has(bound)) {
+      throw new RangeError(`${effectPath}.recipients requires an earlier bind-unit-set of that id`);
+    }
+    if (value.recipients === 'chosen' && !hasUnitChoice) {
+      throw new RangeError(`${effectPath}.recipients chosen requires a preceding choose-unit`);
+    }
+    if (value.op === 'bind-unit-set') boundKinds.set(value.id, record(value.query).kind);
+    if (value.op === 'choose-unit') {
+      hasUnitChoice = true;
+      chosenKind = value.kind;
+    }
   });
+}
+
+/** An Avatar has life and an artifact neither, so only a minion can heal all of its damage. */
+function rejectSourceDamageHeal(ability: ActivatedProgram, path: string): void {
+  if (ability.program.effects.some((effect) => effect.op === 'heal-units' && effect.recipients === 'source'
+    && typeof effect.amount === 'object' && 'damage' in effect.amount)) {
+    throw new RangeError(`${path} healing the source by its damage requires a minion source`);
+  }
 }
 
 function validateActivatedProgram(
@@ -3140,6 +3164,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
     if (card.activatedProgram !== undefined) {
       validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+      rejectSourceDamageHeal(card.activatedProgram, `${path}.activatedProgram`);
     }
     if (card.replaceAdjacentRubbleWithTopAtlasSite !== undefined
       && card.replaceAdjacentRubbleWithTopAtlasSite !== true) {

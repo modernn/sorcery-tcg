@@ -1114,6 +1114,19 @@ impl AbilityProgram {
         Ok(())
     }
 
+    /// Whether a step heals the source of all the damage it has, a number only a minion has.
+    pub(crate) fn heals_source_by_damage(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::HealUnits {
+                    recipients: UnitSet::Source,
+                    amount: HealAmount::Damage { .. },
+                }
+            )
+        })
+    }
+
     /// Card definitions required by this program, including multiple token kinds.
     pub fn token_references(&self) -> impl Iterator<Item = (&str, TokenRequirement)> {
         self.effects.iter().filter_map(|effect| match effect {
