@@ -85,6 +85,7 @@ mod turn_program_tests;
 mod turn_programs;
 mod turn_triggers;
 mod units;
+mod waters;
 use ability::{CompiledAbilities, SelectionSpec, SpatialRelation};
 use choices::PendingAbilityChoice;
 use damage_order::{FightDamage, PendingDamageOrder, RangedDamage};
