@@ -524,8 +524,7 @@ impl Game {
                     profile.power,
                 )
                 && destination_cells
-                    .is_none_or(|cells| self.square_allows_power_entry(cells, profile.power))
-                && self.unit_entry_allowed(from, destination, profile));
+                    .is_none_or(|cells| self.square_allows_power_entry(cells, profile.power)));
         if legal && !stays {
             self.move_minion_to(source_instance_id, destination, destination_cells, outcomes)?;
             outcomes.push("unit-teleported", || {
@@ -821,7 +820,7 @@ impl Game {
         for enemy in &self.position.units {
             if enemy.controller != enemy_seat
                 || enemy.region != source.region
-                || self.minion_is_disabled(enemy)
+                || self.minion_has_active_stealth(enemy)
             {
                 continue;
             }
@@ -833,33 +832,31 @@ impl Game {
                 cell: enemy.location,
                 region: enemy.region,
             };
-            let starting_distance = minimum_cardinal_distance(enemy_cells, source_cells);
             let target = UnitTarget::Minion {
                 instance_id: enemy.card.instance_id.clone(),
                 seat: enemy_seat,
             };
-            let mut added = false;
-            let connects_top_bottom = self.minion_connects_top_bottom(enemy);
-            for destination in self.card_effect_step_destinations(&target, from)? {
-                let destination_cells = match enemy.occupied_cells {
-                    Some(area) => Self::translate_footprint(
-                        area,
-                        from.cell,
-                        destination.cell,
-                        connects_top_bottom,
-                    )
-                    .ok_or(GameError::IllegalAction)?
-                    .to_vec(),
-                    None => vec![destination.cell],
-                };
-                if minimum_cardinal_distance(&destination_cells, source_cells) >= starting_distance
-                {
-                    continue;
-                }
-                choices.push((enemy.card.instance_id.clone(), destination));
-                added = true;
-            }
-            if !added {
+            // The chooser picks one square the minion covers, and the whole minion takes a step
+            // that brings that square closer. A square with no such step leaves it in place, as
+            // does a minion that can take no step of its own.
+            let steps = self.card_effect_step_destinations(&target, from)?;
+            let brings_closer = |cell: Cell, destination: &Location| {
+                cell.translated(from.cell, destination.cell)
+                    .is_some_and(|moved| {
+                        minimum_cardinal_distance(&[moved], source_cells)
+                            < minimum_cardinal_distance(&[cell], source_cells)
+                    })
+            };
+            choices.extend(
+                steps
+                    .iter()
+                    .filter(|step| enemy_cells.iter().any(|cell| brings_closer(*cell, step)))
+                    .map(|step| (enemy.card.instance_id.clone(), *step)),
+            );
+            if enemy_cells
+                .iter()
+                .any(|cell| !steps.iter().any(|step| brings_closer(*cell, step)))
+            {
                 choices.push((enemy.card.instance_id.clone(), from));
             }
         }
@@ -895,6 +892,22 @@ impl Game {
             .any(|(candidate, to)| candidate == target_instance_id && *to == destination)
         {
             return Err(GameError::IllegalAction);
+        }
+        // The lure targets, so an enemy minion's Ward breaks and that minion stays put.
+        let target = self
+            .position
+            .units
+            .iter_mut()
+            .find(|unit| unit.card.instance_id == *target_instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        if std::mem::take(&mut target.warded) {
+            outcomes.push(
+                "ward-broken",
+                || json!({ "instanceId": target_instance_id, "seat": other_seat(seat) }),
+            );
+            self.complete_start_turn_trigger(source_instance_id, outcomes)?;
+            self.position.state_version += 1;
+            return Ok(());
         }
         let enemy = UnitTarget::Minion {
             instance_id: target_instance_id.clone(),
@@ -1071,7 +1084,7 @@ impl Game {
             .cells
             .iter()
             .copied()
-            .filter(|cell| self.position.sites[cell.index()].is_some())
+            .filter(|cell| self.surface_location_exists(*cell))
             .collect();
         let mut candidates = Vec::new();
         for target_seat in [Seat::North, Seat::South] {

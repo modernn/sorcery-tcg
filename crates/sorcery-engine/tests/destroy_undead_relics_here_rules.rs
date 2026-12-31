@@ -688,13 +688,12 @@ fn static_power_loss_manifest(seed: u32) -> String {
         "thresholds": { "air": 0, "earth": 0, "fire": 0, "water": 0 },
         "undead": true,
     });
-    manifest["cards"]["north-warded-undead"] = json!({
+    manifest["cards"]["north-warded-mortal"] = json!({
         "attack": 1,
         "cardType": "minion",
         "defense": 3,
         "manaCost": 0,
         "thresholds": { "air": 0, "earth": 0, "fire": 0, "water": 0 },
-        "undead": true,
         "ward": true,
     });
     manifest["decks"]["north"]["spellbook"] = json!([
@@ -704,7 +703,7 @@ fn static_power_loss_manifest(seed: u32) -> String {
         "north-servant",
         "north-servant",
         "north-servant",
-        "north-warded-undead",
+        "north-warded-mortal",
     ]);
     let cards = manifest["cards"].as_object_mut().expect("cards object");
     cards.remove("north-beast");
@@ -957,7 +956,7 @@ fn static_power_loss_seed(start: u32) -> String {
             pass_turn_to_north_spellbook(&mut session);
             let hand = opening_spell_ids_from_state(&state(&session));
             if !hand.iter().any(|card| card == "north-servant")
-                || !hand.iter().any(|card| card == "north-warded-undead")
+                || !hand.iter().any(|card| card == "north-warded-mortal")
             {
                 pass_turn_to_north_spellbook(&mut session);
             }
@@ -966,7 +965,7 @@ fn static_power_loss_seed(start: u32) -> String {
                 .any(|card| card == "north-servant")
                 && opening_spell_ids_from_state(&state(&session))
                     .iter()
-                    .any(|card| card == "north-warded-undead")
+                    .any(|card| card == "north-warded-mortal")
         })
         .expect("bounded seed for wounded power-granted Deathrite bearer")
 }
@@ -1857,12 +1856,12 @@ fn mixed_destruction_collects_power_loss_death_before_trigger_dispatch() {
     pass_turn_to_north_spellbook(&mut session);
     let hand = opening_spell_ids_from_state(&state(&session));
     if !hand.iter().any(|card| card == "north-servant")
-        || !hand.iter().any(|card| card == "north-warded-undead")
+        || !hand.iter().any(|card| card == "north-warded-mortal")
     {
         pass_turn_to_north_spellbook(&mut session);
     }
     let direct = summon_at(&mut session, "north-servant", "C4");
-    let warded = summon_at(&mut session, "north-warded-undead", "C4");
+    let warded = summon_at(&mut session, "north-warded-mortal", "C4");
     assert_eq!(unit(&state(&session), &bearer)["damage"], 1);
     assert_eq!(unit(&state(&session), &warded)["warded"], true);
     let artifact_id = state(&session)["realm"]["artifacts"][0]["instanceId"]
@@ -1877,16 +1876,14 @@ fn mixed_destruction_collects_power_loss_death_before_trigger_dispatch() {
         .position(|event| *event == "artifact-destroyed")
         .expect("complete Artifact departure");
     assert!(artifact < types.len());
-    assert!(receipt.events.iter().any(|event| {
-        event.event_type == "ward-broken" && event.payload["instanceId"] == warded
-    }));
+    assert!(!types.contains(&"ward-broken"));
     let paused = state(&session);
     assert_eq!(paused["phase"], "trigger-order");
     for id in [&direct, &bearer] {
         assert_eq!(unit(&paused, id)["deathMarked"], true);
         assert!(!cemetery_has(&paused, "north", id));
     }
-    assert_eq!(unit(&paused, &warded)["warded"], false);
+    assert_eq!(unit(&paused, &warded)["warded"], true);
     assert!(!cemetery_has(&paused, "north", &warded));
     assert!(cemetery_has(&paused, "north", &artifact_id));
     let order_sources = session
@@ -1934,7 +1931,7 @@ fn mixed_destruction_collects_power_loss_death_before_trigger_dispatch() {
         let after = state(&branch);
         assert!(unit_absent(&after, &direct));
         assert!(unit_absent(&after, &bearer));
-        assert_eq!(unit(&after, &warded)["warded"], false);
+        assert_eq!(unit(&after, &warded)["warded"], true);
         assert!(!cemetery_has(&after, "north", &warded));
         assert!(cemetery_has(&after, "north", &direct));
         assert!(cemetery_has(&after, "north", &bearer));

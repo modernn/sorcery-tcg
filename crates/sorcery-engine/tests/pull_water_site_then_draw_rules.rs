@@ -481,6 +481,7 @@ fn cast_riptide_pull(session: &mut Session, cell: &str, target_id: &str) -> Rece
     let (_, receipt) = accept_where(session, |descriptor| {
         descriptor["kind"] == "cast-magic"
             && descriptor["cardId"] == "north-riptide"
+            && descriptor["drawZone"] == "spellbook"
             && descriptor["targetLocation"]["cell"] == cell
             && descriptor["target"]["instanceId"] == target_id
     });
@@ -491,8 +492,9 @@ fn cast_riptide_no_target(session: &mut Session) -> Receipt {
     let (_, receipt) = accept_where(session, |descriptor| {
         descriptor["kind"] == "cast-magic"
             && descriptor["cardId"] == "north-riptide"
+            && descriptor["drawZone"] == "spellbook"
             && descriptor["target"].is_null()
-            && descriptor["targetLocation"].is_null()
+            && descriptor["targetLocation"]["cell"] == "C4"
     });
     receipt
 }
@@ -555,6 +557,7 @@ fn rule_catalog_0547_riptide_pulls_an_adjacent_unit_onto_a_water_site_then_draws
     let (cast, granted) = accept_where(&mut session, |descriptor| {
         descriptor["kind"] == "cast-magic"
             && descriptor["cardId"] == "north-riptide"
+            && descriptor["drawZone"] == "spellbook"
             && descriptor["targetLocation"]["cell"] == "C4"
             && descriptor["target"]["instanceId"] == ally_id
     });
@@ -611,14 +614,15 @@ fn rule_catalog_0548_riptide_still_draws_without_an_adjacent_unit() {
     assert!(
         offered
             .iter()
-            .all(|(cell, target)| cell.is_empty() && target.is_none())
+            .all(|(cell, target)| cell == "C4" && target.is_none())
     );
 
     let (_, granted) = accept_where(&mut session, |descriptor| {
         descriptor["kind"] == "cast-magic"
             && descriptor["cardId"] == "north-riptide"
+            && descriptor["drawZone"] == "spellbook"
             && descriptor["target"].is_null()
-            && descriptor["targetLocation"].is_null()
+            && descriptor["targetLocation"]["cell"] == "C4"
     });
     assert_eq!(
         event_types(&granted),
@@ -669,6 +673,7 @@ fn rule_catalog_0993_riptide_pull_then_empty_spellbook_is_a_deck_out() {
     let (cast, granted) = accept_where(&mut session, |descriptor| {
         descriptor["kind"] == "cast-magic"
             && descriptor["cardId"] == "north-riptide"
+            && descriptor["drawZone"] == "spellbook"
             && descriptor["targetLocation"]["cell"] == "C4"
             && descriptor["target"]["instanceId"] == ally_id
     });
@@ -906,6 +911,7 @@ fn rule_catalog_1069_pull_water_site_then_draw_withheld_during_pending_deathrite
     let (_, granted) = accept_where(session, |descriptor| {
         descriptor["kind"] == "cast-magic"
             && descriptor["cardId"] == "north-riptide"
+            && descriptor["drawZone"] == "spellbook"
             && descriptor["targetLocation"]["cell"] == "C4"
             && descriptor["target"]["instanceId"] == ally_id
     });

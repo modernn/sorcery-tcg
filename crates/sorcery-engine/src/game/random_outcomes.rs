@@ -87,6 +87,9 @@ impl Game {
                 if let (MagicEffect::DamageRandomUnitAtLocation(_), Some(location)) =
                     (&facts.effect, target_location)
                 {
+                    if self.location_ward_stops(*location, seat) {
+                        return None;
+                    }
                     let candidates = self
                         .units_at_location(*location)
                         .into_iter()
@@ -174,6 +177,9 @@ impl Game {
                 source_instance_id,
                 target_location,
             } => {
+                if self.location_ward_stops(*target_location, seat) {
+                    return None;
+                }
                 let candidates = self
                     .random_unit_candidates_at_location(*target_location, Some(source_instance_id))
                     .into_iter()
@@ -212,10 +218,7 @@ impl Game {
         Cell::ALL
             .into_iter()
             .filter_map(|cell| {
-                if self.position.rubble[cell.index()].is_some() {
-                    return None;
-                }
-                let region = if self.position.sites[cell.index()].is_some() {
+                let region = if self.surface_location_exists(cell) {
                     Region::Surface
                 } else {
                     Region::Void
@@ -261,14 +264,10 @@ impl Game {
         &self,
         cells: SquareArea,
     ) -> Option<(IdentityHash, RandomSiteOrVoidDestination)> {
-        let all_void = cells.iter().all(|cell| {
-            self.position.sites[cell.index()].is_none()
-                && self.position.rubble[cell.index()].is_none()
-        });
-        let all_surface = cells.iter().all(|cell| {
-            self.position.sites[cell.index()].is_some()
-                && self.position.rubble[cell.index()].is_none()
-        });
+        let all_void = cells
+            .iter()
+            .all(|cell| !self.surface_location_exists(*cell));
+        let all_surface = cells.iter().all(|cell| self.surface_location_exists(*cell));
         if !all_void && !all_surface {
             return None;
         }

@@ -765,7 +765,7 @@ impl Game {
                 };
                 (
                     self.minion_has_airborne(unit, facts),
-                    facts.connects_top_bottom,
+                    self.minion_has_keyword(unit, facts.connects_top_bottom, false),
                     true,
                     self.minion_entry_power(unit)?,
                 )
@@ -1203,7 +1203,7 @@ impl Game {
             .ok_or(GameError::IllegalAction)?;
         if start != from.cell
             || !self
-                .movement_paths(from, profile)
+                .movement_paths(unit_instance_id, from, profile)
                 .iter()
                 .any(|candidate| candidate == path)
             || profile
@@ -1722,6 +1722,13 @@ impl Game {
             .ok_or(GameError::IllegalAction)?;
         if site.card.instance_id != site_instance_id || site.controller != target_seat {
             return Err(GameError::IllegalAction);
+        }
+        // An attacker disabled since it attacked strikes nothing, as in any other fight.
+        if !self.combatant_can_strike(attacker_kind, &attacker_id) {
+            self.position.pending_combat = None;
+            self.position.phase = Phase::Main;
+            self.position.decision_seat = self.position.active_seat;
+            return Ok(());
         }
         let (attack, _) =
             self.combatant_damage_stats(attacker_kind, attacking_seat, &attacker_id)?;

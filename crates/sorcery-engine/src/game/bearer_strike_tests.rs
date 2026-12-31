@@ -989,3 +989,32 @@ fn empty_genesis_strike_does_not_consume_or_require_damage_ordering() {
             .has(TemporaryModifierKind::NextStrikeDouble)
     );
 }
+
+#[test]
+fn an_attacker_disabled_after_it_attacked_does_not_strike_the_site() {
+    let mut game = fixture();
+    let mut unit = minion(&game, "site-attacker", Seat::North);
+    unit.disabled_until_damaged = true;
+    let mut combat = pending(&unit);
+    let card = game.position.players[1].hand_atlas.remove(0);
+    combat.original_target = Some(CombatTarget::Site {
+        instance_id: card.instance_id.clone(),
+        seat: Seat::South,
+    });
+    game.position.sites[unit.location.index()] = Some(super::SitePosition {
+        card,
+        controller: Seat::South,
+        last_flight_turn: None,
+        warded: true,
+    });
+    game.position.units = vec![unit];
+    game.position.pending_combat = Some(combat);
+    let life_before = game.position.players[1].avatar.life;
+    let mut events = Vec::new();
+    game.resolve_undefended_site_strike(&mut OutcomeLog::Record(&mut events))
+        .expect("the attack ends without a strike");
+    assert!(events.is_empty());
+    assert!(game.position.pending_combat.is_none());
+    assert_eq!(game.position.players[1].avatar.life, life_before);
+    assert!(game.position.sites.iter().flatten().all(|site| site.warded));
+}

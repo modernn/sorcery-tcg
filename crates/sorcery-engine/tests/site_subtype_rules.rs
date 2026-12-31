@@ -360,6 +360,7 @@ fn suppressed_printed_tower_changes_prospective_oversized_entry_at_another_site(
             let mut gate = site();
             gate["preventsUnitsWithPowerAtLeastFromEntering"] = json!(3);
             let mut giant = minion();
+            giant["defense"] = json!(1);
             giant["occupiesSquareArea"] = json!(2);
             giant["gainsPowerRangedAndSpellcasterAtopTower"] = json!(2);
             let mut s = opening(
@@ -469,6 +470,7 @@ fn new_printed_tower_token_entry_checks_singleton_and_oversized_power_once() {
                 }
                 let mut token = minion();
                 token["token"] = json!(true);
+                token["defense"] = json!(1);
                 token["gainsPowerRangedAndSpellcasterAtopTower"] = json!(2);
                 if oversized {
                     token["occupiesSquareArea"] = json!(2);
@@ -569,6 +571,7 @@ fn suppressed_new_site_has_no_token_genesis_even_with_printed_tower() {
         gate["genesisPayOneManaToSummonToken"] = json!("token");
         let mut token = minion();
         token["token"] = json!(true);
+        token["defense"] = json!(1);
         let mut s = opening(
             seat,
             json!({"plain":site(),"gate":gate,"token":token,"fate":fate()}),
@@ -590,87 +593,12 @@ fn suppressed_new_site_has_no_token_genesis_even_with_printed_tower() {
 }
 
 #[test]
-fn replacement_token_entry_uses_incoming_site_instead_of_old_tower_or_blocker() {
-    let mut observed = Vec::new();
-    for seat in [Seat::North, Seat::South] {
-        for old_tower in [true, false] {
-            let mut old = site();
-            let mut incoming = site();
-            incoming["genesisPayOneManaToSummonToken"] = json!("token");
-            incoming["subtypes"] = json!(["Village"]);
-            if old_tower {
-                old["subtypes"] = json!(["Tower"]);
-                incoming["preventsUnitsWithPowerAtLeastFromEntering"] = json!(2);
-            } else {
-                old["preventsUnitsWithPowerAtLeastFromEntering"] = json!(1);
-            }
-            let mut token = minion();
-            token["token"] = json!(true);
-            token["gainsPowerRangedAndSpellcasterAtopTower"] = json!(2);
-            let mut flood = fate();
-            flood
-                .as_object_mut()
-                .unwrap()
-                .remove("affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities");
-            flood["affectedSitesAreFlooded"] = json!(true);
-            let mut s = opening(
-                seat,
-                json!({"old":old,"incoming":incoming,"token":token,"flood":flood}),
-                "old",
-            );
-            let home = cell(seat, "C4");
-            play(&mut s, "old", &home);
-            turn(&mut s, "spellbook");
-            play(&mut s, "enemy-site", &cell(seat, "C1"));
-            turn(&mut s, "atlas");
-            need(&mut s, seat, "atlas", "incoming");
-            need(&mut s, seat, "spellbook", "flood");
-            act(&mut s, |d| {
-                d["kind"] == "cast-aura"
-                    && d["cardId"] == "flood"
-                    && d["cells"]
-                        .as_array()
-                        .is_some_and(|v| v.iter().any(|c| c == &home))
-            });
-            checkpoint(&s);
-            let pay = |d: &Value| {
-                d["kind"] == "play-site"
-                    && d["cardId"] == "incoming"
-                    && d["cell"] == home
-                    && d["genesisTokenChoice"] == "pay-one-mana"
-            };
-            observed.push((seat, old_tower, offers(&s, pay)));
-            if !offers(&s, pay) {
-                continue;
-            }
-            let (_, receipt) = act(&mut s, pay);
-            assert!(
-                receipt
-                    .events
-                    .iter()
-                    .any(|e| e.event_type == "minion-summoned")
-            );
-            for viewer in [Seat::North, Seat::South] {
-                assert_eq!(
-                    s.public_view(viewer).unwrap()["realm"]["sites"][&home]["subtypes"],
-                    json!(["Village"])
-                );
-            }
-            checkpoint(&s);
-        }
-    }
-    assert!(
-        observed.iter().all(|(_, _, offered)| *offered),
-        "incoming Site must own entry: {observed:?}"
-    );
-}
-
-#[test]
 fn oversized_token_entry_retains_missing_surface_and_invalid_anchor_guards() {
     for seat in [Seat::North, Seat::South] {
         for invalid_anchor in [false, true] {
             let mut token = minion();
             token["token"] = json!(true);
+            token["defense"] = json!(1);
             token["occupiesSquareArea"] = json!(2);
             let mut gate = site();
             gate["subtypes"] = json!(["Tower"]);

@@ -123,17 +123,24 @@ impl<'a> EffectiveView<'a> {
         if !facts.disabled_unless_adjacent_allied_spellcaster {
             return false;
         }
+        // The unit answers for itself where it is asked about, which may be a step ahead of where
+        // it stands in the realm, or before it enters.
+        if self.supported_caster(unit).is_some() {
+            return false;
+        }
         self.lacks_adjacent_spellcaster(
+            Some(&unit.card.instance_id),
             unit.controller,
             unit.region,
             Game::unit_occupied_cells(unit),
         )
     }
 
-    /// Whether no allied Spellcaster in the realm stands here or adjacent. Supported witnesses
-    /// can witness themselves. Unsupported Spirits never bootstrap a cycle.
+    /// Whether no allied Spellcaster in the realm stands here or adjacent. `asking` is the
+    /// unit in question, which has already answered for itself. Unsupported Spirits never bootstrap a cycle.
     fn lacks_adjacent_spellcaster(
         &self,
+        asking: Option<&super::IdentityHash>,
         controller: Seat,
         region: Region,
         occupied: &[Cell],
@@ -145,7 +152,8 @@ impl<'a> EffectiveView<'a> {
             return false;
         }
         !self.stage_three().iter().any(|(ally, capability)| {
-            ally.controller == controller
+            Some(&ally.card.instance_id) != asking
+                && ally.controller == controller
                 && ally.region == region
                 && Game::footprints_here_or_bordering(occupied, Game::unit_occupied_cells(ally))
                 && capability.is_some()
@@ -164,7 +172,7 @@ impl<'a> EffectiveView<'a> {
         facts.disabled_unless_adjacent_allied_spellcaster
             && !facts.spellcaster
             && !facts.gains_power_ranged_and_spellcaster_atop_tower
-            && self.lacks_adjacent_spellcaster(controller, region, cells)
+            && self.lacks_adjacent_spellcaster(None, controller, region, cells)
     }
 
     fn stage_three(&self) -> &[SupportedCaster<'a>] {
