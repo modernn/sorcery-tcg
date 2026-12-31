@@ -411,6 +411,8 @@ impl Game {
             ActionDescriptor::ResolveRandomOutcome { .. } => Err(GameError::IllegalAction),
         };
         applied?;
+        // A finished game or a trigger that still waits must not hide one gained by this action.
+        self.reject_late_turn_triggers()?;
         if self.position.terminal.is_some() {
             self.position.turn_programs = None;
         }

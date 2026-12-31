@@ -197,6 +197,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     token: token.clone(),
                     count: 1,
                     destination: TokenDestination::Chosen,
+                    controller: crate::ability::PlayerRef::Controller,
                 },
                 Effect::Draw {
                     zone: DeckZone::Spellbook,

@@ -2699,6 +2699,23 @@ fn near_source_site_counts_need_a_realm_source() {
 }
 
 #[test]
+fn adjacent_token_summons_need_a_realm_source() {
+    let program = json!({"effects": [{
+        "op": "summon-token", "token": "syn:token", "count": 1,
+        "destination": "each-adjacent-to-source", "controller": "opponent",
+    }]});
+    let error = parse_card_definition("magic", &spell("magic", ("effectProgram", program.clone())))
+        .expect_err("Magic has no footprint");
+    assert!(
+        format!("{error:?}").contains("each-adjacent-to-source"),
+        "{error:?}"
+    );
+    let mut genesis = minion();
+    genesis["genesisProgram"] = program;
+    parse_card_definition("minion", &genesis).expect("a minion has a footprint");
+}
+
+#[test]
 fn genesis_programs_reject_bearer_recipients() {
     let mut carried = minion();
     carried["genesisProgram"] = json!({"effects": [{"op": "untap", "recipients": "bearer"}]});

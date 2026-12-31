@@ -94,11 +94,15 @@ impl Game {
                 );
             }
             if let Some(programs) = &self.position.turn_programs {
+                // Checkpoints hash this view, so each boundary keeps a key of its own.
+                let key = match programs.boundary {
+                    TurnBoundary::Start => "startTurnPrograms",
+                    TurnBoundary::End => "endTurnPrograms",
+                };
                 object.insert(
-                    "turnPrograms".to_owned(),
+                    key.to_owned(),
                     json!({
                         "batched": programs.batched,
-                        "boundary": programs.boundary.as_str(),
                         "sources": programs.sources.iter().map(RealmReference::value).collect::<Vec<_>>(),
                     }),
                 );

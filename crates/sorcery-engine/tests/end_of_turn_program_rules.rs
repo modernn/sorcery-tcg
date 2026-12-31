@@ -83,6 +83,11 @@ fn controller_orders_programs_and_the_second_waits_for_deathrites() {
         assert!(!types(&receipt).contains(&"turn-ended"));
         assert_eq!(state(&session)["phase"], "trigger-order");
         assert_eq!(state(&session)["decisionSeat"], "north");
+        // Saved games hash this shape, so it must not change without a version bump.
+        let window = state(&session)["endTurnPrograms"].clone();
+        assert_eq!(window["batched"], true);
+        assert_eq!(window["sources"].as_array().unwrap().len(), 2);
+        assert_eq!(window.as_object().unwrap().len(), 2);
         checkpoint(&mut session);
         let first = if reversed { &draw } else { &pulse };
         let receipt = order_first(&mut session, first);
@@ -421,7 +426,7 @@ fn deck_loss_inside_a_program_ends_the_game_without_a_turn_transition() {
     assert_eq!(types(&receipt).last(), Some(&"game-ended"));
     assert!(!types(&receipt).contains(&"turn-ended"));
     assert_eq!(state(&session)["phase"], "terminal");
-    assert!(state(&session).get("turnPrograms").is_none());
+    assert!(state(&session).get("endTurnPrograms").is_none());
     assert!(session.verify_replay().unwrap());
 }
 

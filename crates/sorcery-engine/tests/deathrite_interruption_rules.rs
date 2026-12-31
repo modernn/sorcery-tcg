@@ -583,6 +583,60 @@ fn start_of_turn_token_settles_the_death_it_causes_before_the_next_step() {
     }
 }
 
+/// The teleporting spellcaster lands beside a disabled minion and so switches on its program,
+/// while another uncompiled trigger still waits.
+#[test]
+fn start_turn_program_gained_between_uncompiled_triggers_fails_closed() {
+    let late = minion(&json!({"disabledUnlessAdjacentAlliedSpellcaster":true,
+        "atStartOfControllerTurnProgram":{"effects":[
+            {"op":"draw","zone":"spellbook","count":1}]}}));
+    let caster = minion(&json!({"spellcaster":true,"voidwalk":true,
+        "atStartOfControllerTurnTeleportToRandomSiteOrVoid":true}));
+    scenario(
+        &[
+            ("late", late),
+            ("caster", caster),
+            (
+                "healer",
+                minion(&json!({"atStartOfControllerTurnControllerGainsLife":1})),
+            ),
+            ("plain", minion(&json!({}))),
+        ],
+        &["late", "caster", "healer"],
+        &["plain", "plain", "plain", "plain"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            pass(session, "atlas")?;
+            let caster = summon(session, "caster", "C4")?;
+            summon(session, "healer", "C4")?;
+            summon(session, "late", "C1")?;
+            pass(session, "atlas")?;
+            act(session, |d| d["kind"] == "end-turn")?;
+            let action = session
+                .legal_actions()
+                .unwrap()
+                .into_iter()
+                .find(|action| {
+                    action.descriptor["kind"] == "resolve-start-turn-trigger"
+                        && action.descriptor["sourceInstanceId"] == caster
+                })?;
+            let error = session
+                .step(ActionRequest {
+                    action_id: action.action_id.to_string(),
+                    seat: action.seat,
+                    state_version: action.state_version,
+                })
+                .err()?
+                .to_string();
+            assert!(error.contains("gained during the start phase"), "{error}");
+            Some(())
+        },
+    );
+}
+
 /// Resolves the start-of-turn trigger of `source`.
 fn start_trigger(session: &mut Session, source: &Value) -> Option<Events> {
     act(session, |d| {

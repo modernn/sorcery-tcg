@@ -46,7 +46,7 @@ fn single_program_resolves_between_untap_and_draw_on_its_controllers_turn_only()
     assert_eq!(current["phase"], "draw");
     assert_eq!(current["activeSeat"], "north");
     assert_eq!(current["players"]["north"]["mana"], 1);
-    assert!(current.get("turnPrograms").is_none());
+    assert!(current.get("startTurnPrograms").is_none());
     assert_eq!(unit(&session, &bystander).unwrap()["damage"], 1);
     checkpoint(&mut session);
     act(&mut session, |d| {
@@ -95,7 +95,7 @@ fn controller_orders_programs_and_deathrites_interrupt_them() {
         let current = state(&session);
         assert_eq!(current["phase"], "trigger-order");
         assert_eq!(current["decisionSeat"], "north");
-        assert_eq!(current["turnPrograms"]["boundary"], "start");
+        assert_eq!(current["startTurnPrograms"]["batched"], true);
         checkpoint(&mut session);
         let (first, expected) = if reversed {
             (&draw, vec![draw.clone(), pulse.clone()])
@@ -187,7 +187,7 @@ fn departed_source_is_ignored_and_unusable_program_is_skipped() {
     let current = state(&session);
     assert_eq!(current["phase"], "draw");
     assert_eq!(current["players"]["north"]["mana"], 2);
-    assert!(current.get("turnPrograms").is_none());
+    assert!(current.get("startTurnPrograms").is_none());
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn deck_loss_inside_a_program_ends_the_game() {
     let receipt = end_turn(&mut session);
     assert_eq!(types(&receipt).last(), Some(&"game-ended"));
     assert_eq!(state(&session)["phase"], "terminal");
-    assert!(state(&session).get("turnPrograms").is_none());
+    assert!(state(&session).get("startTurnPrograms").is_none());
     assert!(session.verify_replay().unwrap());
 }
 
