@@ -135,6 +135,17 @@ impl AbilityProgram {
                     }
                 },
                 Effect::Heal { amount, .. } => validate_amount(*amount, &path, "amount")?,
+                Effect::HealUnits { recipients, amount } => {
+                    if *recipients == UnitSet::Target {
+                        return Err(format!(
+                            "{path}.recipients must not be the target: targeted healing is not built"
+                        ));
+                    }
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if let HealAmount::Fixed(amount) = amount {
+                        validate_amount(*amount, &path, "amount")?;
+                    }
+                }
                 Effect::Mill { count, .. } => {
                     if *count == 0 || *count > 32 {
                         return Err(format!("{path}.count must be 1-32"));
@@ -706,6 +717,7 @@ impl AbilityProgram {
             Effect::Untap { recipients }
             | Effect::Tap { recipients }
             | Effect::SkipNextUntap { recipients }
+            | Effect::HealUnits { recipients, .. }
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::Grant { recipients, .. }
@@ -746,6 +758,7 @@ impl AbilityProgram {
             | Effect::Untap { recipients }
             | Effect::Tap { recipients }
             | Effect::SkipNextUntap { recipients }
+            | Effect::HealUnits { recipients, .. }
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
@@ -817,6 +830,7 @@ impl AbilityProgram {
                 | Effect::Untap { recipients }
                 | Effect::Tap { recipients }
                 | Effect::SkipNextUntap { recipients }
+                | Effect::HealUnits { recipients, .. }
                 | Effect::Banish { recipients }
                 | Effect::Destroy { recipients }
                 | Effect::GiveStealth { recipients }
@@ -867,6 +881,10 @@ impl AbilityProgram {
                         }
                     )
                 }),
+                Need::HealUnits => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::HealUnits { .. })),
                 Need::SourceUnit => self.effects.iter().any(|effect| {
                     matches!(
                         effect,
@@ -1178,6 +1196,7 @@ impl Effect {
             | Self::Untap { recipients }
             | Self::Tap { recipients }
             | Self::SkipNextUntap { recipients }
+            | Self::HealUnits { recipients, .. }
             | Self::Banish { recipients }
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
@@ -1218,6 +1237,7 @@ impl Effect {
             Self::Untap { recipients }
             | Self::Tap { recipients }
             | Self::SkipNextUntap { recipients }
+            | Self::HealUnits { recipients, .. }
             | Self::Banish { recipients }
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
@@ -1384,6 +1404,44 @@ pub enum Quantity {
         #[serde(rename = "banishedThreshold")]
         banished_threshold: crate::facts::Element,
     },
+}
+
+/// How much a heal restores to each unit.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum HealAmount {
+    /// The same printed amount for every unit.
+    Fixed(u16),
+    /// For each unit, the number of water sites in the body of water it is in, whoever controls
+    /// them, or nothing. A large unit counts a body once; one in two bodies is unsupported.
+    BodyOfWater {
+        /// Whose body of water, written `"recipient"`.
+        #[serde(rename = "bodyOfWater")]
+        body_of_water: RecipientWord,
+    },
+}
+
+/// Exactly the string `"recipient"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RecipientWord;
+
+impl TryFrom<String> for RecipientWord {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "recipient" {
+            Ok(Self)
+        } else {
+            Err("bodyOfWater must be \"recipient\"".to_owned())
+        }
+    }
+}
+
+impl From<RecipientWord> for String {
+    fn from(_: RecipientWord) -> Self {
+        "recipient".to_owned()
+    }
 }
 
 impl From<u16> for Quantity {
@@ -1667,6 +1725,7 @@ enum Need {
     Bearer,
     NamedElement,
     SourceUnit,
+    HealUnits,
     SitesNearSource,
     AdjacentToSource,
     SiteChoice,
@@ -1720,6 +1779,12 @@ const ADMISSION: &[Admission] = {
             need: Need::SourceUnit,
             allowed: &[Genesis, TurnStart, TurnEnd, Activated],
             refusal: "a strike with the source requires a unit source",
+        },
+        // Healing among the dead of one wave, or from a site, has not been worked out.
+        Admission {
+            need: Need::HealUnits,
+            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            refusal: "healing units is unsupported for {entry} programs",
         },
         Admission {
             need: Need::SitesNearSource,
@@ -2357,6 +2422,15 @@ pub enum Effect {
         who: PlayerRef,
         /// The life restored.
         amount: u16,
+    },
+    /// Heals each recipient, all at once and untargeted: a minion of up to that much damage, an
+    /// Avatar up to its printed life and never from zero. It never touches Ward. An undamaged
+    /// unit is a recipient that nothing happens to.
+    HealUnits {
+        /// The units healed.
+        recipients: UnitSet,
+        /// How much each is healed.
+        amount: HealAmount,
     },
     /// Moves cards from the top of a player's deck to that player's cemetery.
     /// A deck with fewer cards is emptied; this is not a draw and cannot lose the game.

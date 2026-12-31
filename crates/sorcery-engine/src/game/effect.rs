@@ -1409,6 +1409,9 @@ impl Game {
                         outcomes,
                     )?;
                 }
+                Effect::HealUnits { recipients, amount } => {
+                    self.op_heal_units(&frame, recipients, amount, outcomes)?;
+                }
                 Effect::Mill { who, zone, count } => {
                     self.apply_mill_library(
                         Self::referenced_player(&frame, who),
