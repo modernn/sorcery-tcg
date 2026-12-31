@@ -130,6 +130,18 @@ unit in the realm, an Avatar, and a minion about to enter. A card cannot mix the
 source's own site, whoever controls them, flooded Rubble included, and zero off water. The
 source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
 
+`{"op": "gain-control", "recipients": {"area": {"realm": {}}, "kind": "minion", "subtype": "..."}}`
+gives the source's controller every minion of that subtype, on either side and in any region,
+itself included. `game/control.rs` works the controllers out again between events, before
+power and deaths: from the player each minion entered under, then each source, oldest arrival
+first. So an older source takes a younger one, an arrival changes sides before its Genesis, and
+everything goes back when the source leaves or loses its abilities. The minion keeps its damage,
+marks, tapping and sickness, and carried artifacts go with it. Control by arrival order alone is
+right only while nothing else changes control, so a game is refused if it also has another card
+that changes control, a second controlled subtype, or such a source that is a token or lacks the
+subtype. A change of sides during an unfinished move, before an attack's fight, or while the
+minion's trigger waits is reported as unsupported.
+
 ## Site Genesis programs
 
 `genesisProgram` on a site runs when the site enters the realm, by being played or by replacing

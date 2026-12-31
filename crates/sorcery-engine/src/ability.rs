@@ -1825,6 +1825,11 @@ pub enum StaticEffect {
         /// The keyword given.
         keyword: StaticKeyword,
     },
+    /// The source's controller controls each matching minion. Applies before power.
+    GainControl {
+        /// The minions affected: one subtype across the whole realm, whoever controls them.
+        recipients: UnitCohort,
+    },
 }
 
 /// Who a continuous effect applies to.
@@ -1973,7 +1978,23 @@ impl StaticProgram {
                     }
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
+            StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
         })
+    }
+
+    /// The subtype of the minions the program takes control of.
+    #[must_use]
+    pub fn controlled_subtype(&self) -> Option<&SubtypeName> {
+        self.effects.iter().find_map(|effect| match effect {
+            StaticEffect::GainControl { recipients } => recipients.subtype.as_ref(),
+            _ => None,
+        })
+    }
+
+    /// Whether the program takes control of minions.
+    #[must_use]
+    pub fn gains_control(&self) -> bool {
+        self.controlled_subtype().is_some()
     }
 
     /// Whether any amount counts the source's body of water.
@@ -2048,6 +2069,30 @@ impl StaticProgram {
                         if cohort.kind != Some(UnitKind::Minion) {
                             return Err(format!("{path}.recipients must be kind minion"));
                         }
+                    }
+                }
+                StaticEffect::GainControl { recipients } => {
+                    validate_static_cohort(recipients)
+                        .map_err(|error| format!("{path}.recipients {error}"))?;
+                    // Other queries need an order between sources that is not worked out.
+                    if recipients.area != (UnitArea::Realm { region: None })
+                        || recipients.controller != ControllerRelation::Any
+                        || recipients.exclude_source
+                        || recipients.subtype.is_none()
+                        || recipients.or_subtype.is_some()
+                    {
+                        return Err(format!(
+                            "{path}.recipients must be every minion of one subtype across the realm"
+                        ));
+                    }
+                    if self.condition.is_some() {
+                        return Err(format!("{path} cannot have a condition"));
+                    }
+                    if self.effects[..index]
+                        .iter()
+                        .any(|earlier| matches!(earlier, StaticEffect::GainControl { .. }))
+                    {
+                        return Err("effects can gain control once".to_owned());
                     }
                 }
             }

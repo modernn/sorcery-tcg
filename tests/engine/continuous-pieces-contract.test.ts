@@ -63,3 +63,31 @@ test('power may count the body of water of a source on one site', () => {
     /one site/u,
   );
 });
+
+test('continuous control loads only where arrival order settles it', () => {
+  const recipients = { area: { realm: {} }, kind: 'minion', subtype: 'Mortal' };
+  const effect = { op: 'gain-control', recipients };
+  const king = (effects: readonly object[], extra: object = {}) =>
+    input({ staticProgram: { effects, ...extra }, subtypes: ['Mortal'] });
+  createGameManifest(king([effect]));
+  for (const refused of [
+    { ...effect, amount: 1 }, { ...effect, recipients: 'self' },
+    { ...effect, recipients: { ...recipients, controller: 'enemy' } },
+    { ...effect, recipients: { ...recipients, excludeSource: true } },
+    { ...effect, recipients: { ...recipients, orSubtype: 'Beast' } },
+    { ...effect, recipients: { ...recipients, area: { realm: { region: 'void' } } } },
+    { ...effect, recipients: { area: { realm: {} }, kind: 'minion' } },
+  ]) {
+    assert.throws(() => createGameManifest(king([refused])), /staticProgram/u);
+  }
+  assert.throws(() => createGameManifest(king([effect, effect])), /gain control once/u);
+  assert.throws(() => createGameManifest(king([effect], { condition: 'source-has-ward' })), /condition/u);
+  assert.throws(
+    () => createGameManifest(king([{ ...effect, recipients: { ...recipients, subtype: 'Beast' } }])),
+    /subtype it controls/u,
+  );
+  assert.throws(() => createGameManifest(input({
+    genesisGainControlOfTappedMinionsHereUntilThisLeaves: true,
+    staticProgram: { effects: [effect] }, subtypes: ['Mortal'],
+  })), /another card that changes control/u);
+});
