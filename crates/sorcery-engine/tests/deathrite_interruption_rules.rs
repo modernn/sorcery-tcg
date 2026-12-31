@@ -1378,6 +1378,39 @@ fn end_turn_deaths_keep_the_random_draw_of_the_aura_behind_them() {
     }
 }
 
+/// A Deathrite choice inside an end-of-turn batch hands the resuming action the Aura's random draw.
+#[test]
+fn end_turn_batch_keeps_the_random_draw_behind_a_paused_death() {
+    let aura = spell(
+        "aura",
+        &json!({"atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep":3}),
+    );
+    let pulse = minion(&json!({"defense":9,"atEndOfControllerTurnDamageEachOtherUnitHere":1}));
+    scenario(
+        &[("dying", draws_either()), ("pulse", pulse), ("aura", aura)],
+        &["dying", "pulse", "aura", "aura"],
+        &["dying", "pulse", "aura"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            summon(session, "dying", "C4")?;
+            summon(session, "pulse", "C4")?;
+            act(session, |d| {
+                d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+            })?;
+            let (_, events, draws) = act_with_draws(session, |d| d["kind"] == "end-turn")?;
+            assert!(!has(&events, "aura-end-turn-damage-allocated"));
+            assert!(draws.is_empty());
+            checkpoint(session);
+            let (_, events, draws) = act_with_draws(session, |_| true)?;
+            assert_order(&events, &["minion-died", "aura-end-turn-damage-allocated"]);
+            assert_eq!(draws, ["aura_end_turn_random_unit_at_affected_sites"]);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
 /// Declining one Aura's move leads straight into the next Aura's random target.
 #[test]
 fn aura_move_receipt_keeps_the_next_auras_random_draw() {

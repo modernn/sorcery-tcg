@@ -1254,7 +1254,12 @@ fn try_pending_deathrite_during_dual_end_turn_pulse(
     let first_pulser_id = first.0["cardInstanceId"].as_str()?.to_owned();
     let second_pulser_id = second.0["cardInstanceId"].as_str()?.to_owned();
     let snapshot = state(&session);
-    let remaining = snapshot["pendingDeathrites"]["continuation"].to_string();
+    let waiting: Vec<_> = snapshot["pendingDeathrites"]["continuation"]["steps"]
+        .as_array()?
+        .iter()
+        .filter(|step| step["kind"] == "end-turn" && !step["frame"].is_null())
+        .map(|step| step["frame"]["source"]["instanceId"].clone())
+        .collect();
     let resolved_source = session
         .transcript()
         .iter()
@@ -1271,9 +1276,7 @@ fn try_pending_deathrite_during_dual_end_turn_pulse(
         first_pulser_id.clone()
     };
     let first_pulser_id = resolved_source.to_owned();
-    if !remaining.contains(&deferred_pulser_id) {
-        return None;
-    }
+    assert_eq!(waiting, [json!(deferred_pulser_id)]);
     let mut resolved_sources = std::collections::BTreeSet::new();
     for event in session
         .transcript()

@@ -726,6 +726,78 @@ fn controller_orders_older_damage_triggers_beside_each_other_and_a_program() {
     }
 }
 
+/// Facts on one minion are one ability, so a minion that dies first loses all of them.
+#[test]
+fn older_facts_on_one_minion_resolve_together() {
+    let drainer = minion(
+        &json!({"defense":1,"atEndOfControllerTurnControllerLosesLife":2,
+        "atEndOfControllerTurnDamageEachOtherUnitHere":1}),
+    );
+    let mut session = opened(
+        &["first", "second", "plain"],
+        &json!({"first": drainer, "second": drainer}),
+    );
+    let first = summon(&mut session, "first");
+    let second = summon(&mut session, "second");
+    end_turn(&mut session);
+    let (_, receipt) = act(&mut session, |d| {
+        d["kind"] == "order-triggers" && d["sourceInstanceId"] == second
+    });
+    let losses = types(&receipt)
+        .iter()
+        .filter(|kind| **kind == "avatar-life-lost")
+        .count();
+    // Two life from the ability and one from its damage to the Avatar standing here.
+    assert_eq!(state(&session)["players"]["north"]["avatar"]["life"], 17);
+    assert!(losses > 0);
+    assert!(unit(&session, &first).is_none());
+    checkpoint(&mut session);
+}
+
+#[test]
+fn waiting_older_trigger_whose_source_lost_its_ability_fails_closed() {
+    let mut session = opened(
+        &["disabler", "older", "plain"],
+        &json!({
+            "disabler": programmed(&json!([disable_others_here()])),
+            "older": minion(&json!({"atEndOfControllerTurnControllerGainsLife":1})),
+        }),
+    );
+    let disabler = summon(&mut session, "disabler");
+    summon(&mut session, "older");
+    end_turn(&mut session);
+    unsupported(
+        &mut session,
+        |d| d["kind"] == "order-triggers" && d["sourceInstanceId"] == disabler,
+        "lost its ability or changed controller",
+    );
+}
+
+/// Having such a card in the deck adds nothing to a turn end in which none triggers, so games
+/// saved before these facts became programs keep their hashes.
+#[test]
+fn older_trigger_that_is_not_due_leaves_no_trace_in_the_saved_state() {
+    let aura = json!({"cardType":"aura","manaCost":0,
+        "thresholds":{"air":0,"earth":0,"fire":0,"water":0},
+        "atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep":3});
+    let mut session = opened(
+        &["older", "aura", "plain"],
+        &json!({"older": minion(&json!({"atEndOfControllerTurnControllerGainsLife":1})),
+            "aura": aura}),
+    );
+    act(&mut session, |d| {
+        d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+    });
+    end_turn(&mut session);
+    assert_eq!(
+        state(&session)["activeSeat"],
+        "north",
+        "the Aura waits for its move"
+    );
+    assert!(state(&session)["endTurnPrograms"].is_null());
+    checkpoint(&mut session);
+}
+
 /// Older triggers that are not programs keep their fixed places around the ordered ones.
 #[test]
 fn ordered_older_triggers_keep_deaths_and_aura_draws_behind_them() {

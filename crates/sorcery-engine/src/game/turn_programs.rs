@@ -30,6 +30,10 @@ impl Game {
             && triggers
                 .iter()
                 .all(|trigger| self.is_older_end_turn_trigger(trigger.card_id()));
+        // Without an authored program in the game, a turn no older trigger is due in opens nothing.
+        if triggers.is_empty() && !self.has_authored_turn_program(boundary) {
+            return Ok(false);
+        }
         let batch = TriggerBatch::new(triggers, seat);
         self.position.turn_programs = Some(TurnPrograms {
             boundary,
@@ -72,6 +76,16 @@ impl Game {
             random_draws,
         )?;
         Ok(true)
+    }
+
+    /// Whether any card in the game has an authored program for this boundary.
+    fn has_authored_turn_program(&self, boundary: TurnBoundary) -> bool {
+        self.rules.cards.iter().any(|card| {
+            matches!(&card.facts, CardFacts::Minion(facts) if match boundary {
+                TurnBoundary::Start => facts.at_start_of_controller_turn_program.is_some(),
+                TurnBoundary::End => facts.at_end_of_controller_turn_program.is_some(),
+            })
+        })
     }
 
     /// Whether the card's end-of-turn program comes from older facts rather than an authored one.

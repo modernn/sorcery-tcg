@@ -412,7 +412,9 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
     Some(ability_with_selection(selection, [effect]))
 }
 
-/// One minion's older end-of-turn facts resolve as one trigger: gain life, lose life, damage.
+/// One minion's older end-of-turn facts describe one printed ability: gain life, lose life,
+/// damage, always in that order. Separate end-of-turn abilities on one minion would each be
+/// ordered by the controller, which these facts cannot express.
 fn compile_end_of_turn(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
     let mut effects = Vec::new();
     if let Some(amount) = facts.at_end_of_controller_turn_controller_gains_life {
