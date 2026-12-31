@@ -202,6 +202,22 @@ impl Game {
         Ok(choices)
     }
 
+    /// Stealth also hides what its minion carries from the opponent's targeting.
+    pub(super) fn artifact_hidden_from(&self, seat: Seat, artifact_id: &IdentityHash) -> bool {
+        self.position
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.card.instance_id == *artifact_id)
+            .and_then(|artifact| artifact.bearer())
+            .is_some_and(|bearer| {
+                bearer.seat() != seat
+                    && self.position.units.iter().any(|unit| {
+                        unit.card.instance_id == *bearer.instance_id()
+                            && self.minion_has_active_stealth(unit)
+                    })
+            })
+    }
+
     pub(super) fn artifact_target_choices(
         &self,
         seat: Seat,
@@ -212,16 +228,7 @@ impl Game {
             .position
             .artifacts
             .iter()
-            .filter(|artifact| {
-                // Stealth also hides what its minion carries from the opponent.
-                artifact.bearer().is_none_or(|bearer| {
-                    bearer.seat() == seat
-                        || !self.position.units.iter().any(|unit| {
-                            unit.card.instance_id == *bearer.instance_id()
-                                && self.minion_has_active_stealth(unit)
-                        })
-                })
-            })
+            .filter(|artifact| !self.artifact_hidden_from(seat, &artifact.card.instance_id))
             .filter_map(|artifact| {
                 let location = self.artifact_location(artifact).ok()?;
                 (location.region == caster_location.region).then_some(MagicChoice {

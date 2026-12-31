@@ -236,6 +236,7 @@ impl Game {
                 choices.extend(
                     self.selected_artifacts(region, anchor, relation)
                         .into_iter()
+                        .filter(|instance_id| !self.artifact_hidden_from(seat, instance_id))
                         .map(|instance_id| MagicChoice {
                             target_artifact_instance_id: Some(instance_id),
                             ..MagicChoice::default()
