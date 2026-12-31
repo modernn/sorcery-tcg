@@ -58,6 +58,7 @@ type EffectProgramUnitSelection = Readonly<{
 type EffectProgramLocationSelection = Readonly<{
   kind: 'location';
   relation: EffectProgramRelation;
+  orNear?: Readonly<{ kind: 'minion'; controller: 'allied'; subtype: string }>;
 }>;
 /** A site, Rubble included; a `location` query then finds the units atop it. */
 type EffectProgramSiteSelection = Readonly<{
@@ -2123,7 +2124,8 @@ function validateEffectProgram(
   program: unknown,
   path: string,
   banished?: GameElement,
-  entry?: 'activated' | 'deathrite' | 'magic' | 'site-genesis',
+  entry?: 'magic' | 'genesis' | 'site-genesis' | 'turn-start' | 'turn-end'
+    | 'activated' | 'deathrite' | 'survived-damage',
   hasSpellcaster = false,
 ): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
@@ -2161,7 +2163,8 @@ function validateEffectProgram(
     const unknownSelectionField = Object.keys(value).find((key) =>
       key !== 'kind' && key !== 'relation'
       && !((key === 'unitKind' || key === 'power') && value.kind === 'unit')
-      && !(key === 'terrain' && value.kind === 'site'));
+      && !(key === 'terrain' && value.kind === 'site')
+      && !(key === 'orNear' && value.kind === 'location'));
     if (unknownSelectionField) {
       throw new RangeError(`${path}.selection.${unknownSelectionField} is unsupported`);
     }
@@ -2173,6 +2176,20 @@ function validateEffectProgram(
         throw new RangeError(`${path}.selection.power requires unitKind minion`);
       }
       if (entry === 'site-genesis') throw new RangeError(`${path}.selection.power requires a unit source`);
+    }
+    if (Object.hasOwn(value, 'orNear')) {
+      if (entry !== 'magic') throw new RangeError(`${path}.selection.orNear requires a Magic program`);
+      const filter = value.orNear;
+      if (filter === null || typeof filter !== 'object' || Array.isArray(filter)) {
+        throw new RangeError(`${path}.selection.orNear must be an object`);
+      }
+      const anchor = filter as Record<string, unknown>;
+      if (Object.keys(anchor).some((key) => !['kind', 'controller', 'subtype'].includes(key))
+        || anchor.kind !== 'minion' || anchor.controller !== 'allied'
+        || typeof anchor.subtype !== 'string' || anchor.subtype.length === 0
+        || Buffer.byteLength(anchor.subtype, 'utf8') > 32 || value.relation !== 'nearby') {
+        throw new RangeError(`${path}.selection.orNear requires nearby and an allied minion subtype`);
+      }
     }
     const relation = value.relation;
     if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
@@ -4167,7 +4184,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.genesisProgram !== undefined) {
-    validateEffectProgram(card.genesisProgram, `${path}.genesisProgram`);
+    validateEffectProgram(card.genesisProgram, `${path}.genesisProgram`, undefined, 'genesis');
     if (card.genesisProgram.selection?.kind === 'location') {
       throw new RangeError(
         `${path}.genesisProgram location selection is unsupported for Genesis programs`,
@@ -4196,7 +4213,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.atEndOfControllerTurnProgram !== undefined) {
-    validateEffectProgram(card.atEndOfControllerTurnProgram, `${path}.atEndOfControllerTurnProgram`);
+    validateEffectProgram(card.atEndOfControllerTurnProgram, `${path}.atEndOfControllerTurnProgram`, undefined, 'turn-end');
     if (card.atEndOfControllerTurnProgram.selection?.kind === 'location') {
       throw new RangeError(
         `${path}.atEndOfControllerTurnProgram location selection is unsupported for end-of-turn programs`,
@@ -4210,7 +4227,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.afterSurvivingDamageProgram !== undefined) {
     const program: unknown = card.afterSurvivingDamageProgram;
-    validateEffectProgram(program, `${path}.afterSurvivingDamageProgram`);
+    validateEffectProgram(program, `${path}.afterSurvivingDamageProgram`, undefined, 'survived-damage');
     const [heal, ...others] = program.effects;
     if (heal?.op !== 'heal-units' || heal.recipients !== 'source' || typeof heal.amount !== 'object'
       || !('damage' in heal.amount) || others.length > 0 || program.selection
@@ -4221,7 +4238,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.atStartOfControllerTurnProgram !== undefined) {
-    validateEffectProgram(card.atStartOfControllerTurnProgram, `${path}.atStartOfControllerTurnProgram`);
+    validateEffectProgram(card.atStartOfControllerTurnProgram, `${path}.atStartOfControllerTurnProgram`, undefined, 'turn-start');
     if (card.atStartOfControllerTurnProgram.selection?.kind === 'location') {
       throw new RangeError(
         `${path}.atStartOfControllerTurnProgram location selection is unsupported for start-of-turn programs`,
@@ -4669,6 +4686,15 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
   if (cardEntries.length !== referencedCardIds.size
     || cardEntries.some(([cardId]) => !referencedCardIds.has(cardId))) {
     throw new RangeError('cards must contain exactly the deck-referenced definitions');
+  }
+  if (cardEntries.some(([, card]) => card.cardType === 'magic'
+    && card.effectProgram?.selection?.kind === 'location'
+    && card.effectProgram.selection.orNear !== undefined)) {
+    for (const [cardId, card] of cardEntries) {
+      if (card.cardType === 'minion' && card.subtypes === undefined) {
+        throw new RangeError(`orNear requires subtype metadata on minion ${cardId}`);
+      }
+    }
   }
   validateContinuousControl(cardEntries);
   if (cardEntries.some(([, card]) => card.cardType === 'minion' && card.siteProvidesNoThreshold === true)

@@ -193,6 +193,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
                 area: UnitArea::Location,
                 ..
             }) => Some(SelectionSpec::Location {
+                or_near: None,
                 relation: SpatialRelation::Anywhere,
             }),
             UnitSet::Query(_)
