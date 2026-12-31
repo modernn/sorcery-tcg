@@ -163,6 +163,73 @@ describe('card checks against the engine', () => {
     assert.deepEqual([result.status, result.problems], ['pass', []]);
   });
 
+  const scene = (extra: Json): ReturnType<typeof scenarioSchema.parse> => scenarioSchema.parse({
+    version: 1, id: 'scene', pieces: ['scene'], variant: 'works', provenance: source, subject: 'subject', mana: 2, cards: {}, ...extra,
+  });
+  const quake: Json = {
+    cardType: 'site', elements: [], genesisProgram: {
+      selection: { kind: 'site', relation: 'nearby' },
+      effects: [{ op: 'damage', amount: 2, recipients: { query: { area: 'location', kind: 'minion' } } }],
+    },
+  };
+  const playsSite = { 'north-avatar.tapped': { to: true }, 'north.hand-sites': { by: -1 }, 'north.mana': { by: 1 }, 'subject.zone': { to: 'realm' }, 'subject.at': { to: 'C3' } };
+
+  it('should pick a site by its name, and Rubble by its cell', async () => {
+    const foe = { cards: { foe: minion({ defense: 9 }), yard: { cardType: 'site', elements: [] } }, hand: ['subject'], clear: ['C3'] };
+    const named = scene({
+      ...foe, realm: [{ name: 'yard', seat: 'north', at: 'B4' }, { name: 'foe', seat: 'south', at: 'B4' }],
+      when: [{ act: 'play', card: 'subject', at: 'C3', picks: ['yard'] }], then: { ...playsSite, 'foe.damage': { to: 2 } },
+    });
+    const rubble = scene({
+      cards: { foe: minion({ defense: 9 }) }, hand: ['subject'], clear: ['C3'], rubble: ['B4'], realm: [{ name: 'foe', seat: 'south', at: 'B4' }],
+      when: [{ act: 'play', card: 'subject', at: 'C3', picks: ['B4'] }], then: { ...playsSite, 'foe.damage': { to: 2 } },
+    });
+    for (const scenario of [named, rubble]) {
+      const result = await runScenario(client, scenario, quake);
+      assert.deepEqual([result.status, result.problems], ['pass', []]);
+    }
+  });
+
+  it('should know who attacks, and say what a unit was given', async () => {
+    const attack = await runScenario(client, scene({
+      realm: [{ name: 'subject', seat: 'north', at: 'C4' }, { name: 'foe', seat: 'south', at: 'C3' }], cards: { foe: minion({ defense: 9, attack: 0 }) },
+      when: [{ act: 'move', card: 'subject', at: 'C3' }, { act: 'attack', card: 'subject', picks: ['foe'] }],
+      then: { 'subject.at': { to: 'C3' }, 'subject.tapped': { to: true }, 'foe.damage': { to: 1 } },
+    }), minion());
+    assert.ok(!attack.problems.some((problem) => problem.includes('not available')), attack.problems.join('\n'));
+
+    const gift: Json = {
+      cardType: 'magic', manaCost: 0, thresholds: NONE, effectProgram: { effects: [
+        { op: 'choose-unit', relation: 'anywhere', alliedOnly: true }, { op: 'grant', recipients: 'chosen', modifier: 'movement', amount: 1, duration: 'this-turn' },
+      ] },
+    };
+    const given = await runScenario(client, scene({
+      cards: { friend: minion() }, realm: [{ name: 'friend', seat: 'north', at: 'C4' }], hand: ['subject'],
+      when: [{ act: 'play', card: 'subject', picks: ['friend'] }],
+      then: { 'north.hand-spells': { by: -1 }, 'north.cemetery': { by: 1 }, 'subject.zone': { to: 'cemetery' }, 'friend.granted': { to: ['movement 1'] } },
+    }), gift);
+    assert.deepEqual([given.status, given.problems], ['pass', []]);
+  });
+
+  it('should answer the second question about one pick', async () => {
+    const ray: Json = {
+      cardType: 'magic', manaCost: 0, thresholds: NONE,
+      effectProgram: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: [4, 3], piercing: true, optionalDamage: true }] },
+    };
+    const result = await runScenario(client, scene({
+      cards: { foe: minion({ defense: 9 }), other: minion({ defense: 9 }) }, hand: ['subject'],
+      realm: [{ name: 'foe', seat: 'south', at: 'C3' }, { name: 'other', seat: 'south', at: 'C3' }],
+      when: [{ act: 'play', card: 'subject', picks: ['direction:south', 'foe'] }],
+      then: { 'north.hand-spells': { by: -1 }, 'north.cemetery': { by: 1 }, 'subject.zone': { to: 'cemetery' }, 'foe.damage': { to: 3 } },
+    }), ray);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
+  it('should check a card that is nowhere on the board', async () => {
+    const result = await runScenario(client, scene({ refuses: [{ act: 'play', card: 'subject' }] }), quake);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
   it('should call missing or refused engine data unsupported', async () => {
     assert.equal((await checkCard(start, spell, templates, undefined)).status, 'unsupported');
     assert.equal((await checkCard(start, spell, templates, { ...spark(2), inventedRule: true })).status, 'unsupported');

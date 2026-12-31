@@ -10,6 +10,8 @@ export type Observation = Readonly<Record<string, JsonValue>>;
 const FREE = { air: 0, earth: 0, fire: 0, water: 0 };
 const PLAIN_AVATAR = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
 const PADDING = { attack: 1, cardType: 'minion', defense: 1, manaCost: 0, thresholds: FREE };
+/** Rubble is made as a game makes it: a site is played there and destroyed. */
+const BREAKER = { cardType: 'magic', destroyTargetSite: true, manaCost: 0, thresholds: FREE };
 const MAX_SETUP_TURNS = 40;
 const MAX_CHOICE_DEPTH = 4;
 /** Roles that say who acts, not what the player picked. */
@@ -40,19 +42,21 @@ function distance(left: string, right: string): number {
 }
 
 export function scenarioManifest(
-  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'subject'>,
+  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject'>,
   subject: Json | undefined,
   tokens: Readonly<Record<string, Json>>,
   seed = 1,
 ): Json {
   const cards: Record<string, JsonValue> = { padding: PADDING, ...tokens };
   for (const [name, definition] of Object.entries(scenario.cards)) cards[name] = definition as Json;
-  if (scenario.subject !== undefined) {
+  // A card that is nowhere on the board is in no deck, and the engine takes no unused cards.
+  const absent = ![...scenario.realm.map(({ name }) => name), ...scenario.hand, ...Object.values(scenario.avatars)].includes(scenario.subject);
+  if (scenario.subject !== undefined && !absent) {
     if (subject === undefined) throw new SetupError('the card under test has no engine data');
     cards[scenario.subject] = subject;
   }
   // Small decks: everything named is drawn within a few turns, whatever the shuffle.
-  const lands = scenario.mana + 8;
+  const lands = scenario.mana + scenario.rubble.length + 8;
   const isSite = (name: string): boolean => record(cards[name]).cardType === 'site';
   const deck = (seat: Seat): JsonValue => {
     const avatar = scenario.avatars[seat] ?? `${seat}-avatar`;
@@ -61,6 +65,9 @@ export function scenarioManifest(
       ...(seat === 'north' ? scenario.hand : [])];
     const atlas = mine.filter(isSite);
     const spells = mine.filter((name) => !isSite(name));
+    if (seat === 'north') {
+      for (const at of scenario.rubble) { spells.push(`breaker-${at.toLowerCase()}`); cards[`breaker-${at.toLowerCase()}`] = BREAKER; }
+    }
     for (let index = 0; index < lands; index += 1) {
       const name = `${seat}-land-${index}`;
       atlas.push(name);
@@ -99,6 +106,10 @@ export class Table {
   readonly client: RustSessionClient;
   readonly scenario: Scenario;
   private readonly names = new Map<string, string>();
+  /** Where each site is. The engine asks for a site by its cell. */
+  private readonly siteCells = new Map<string, string>();
+  /** The last unit that moved. An attack is declared by it, and the engine doesn't say so again. */
+  private mover: string | undefined;
   private readonly entities: ReadonlySet<string>;
   private readonly changes: RustStateChange[] = [];
 
@@ -117,7 +128,9 @@ export class Table {
   }
 
   async state(): Promise<Json> {
-    return record(record(await this.client.exportSession() as JsonValue).state);
+    const state = record(record(await this.client.exportSession() as JsonValue).state);
+    for (const [at, site] of Object.entries(record(record(state.realm).sites))) this.siteCells.set(String(record(site).cardId), at);
+    return state;
   }
 
   private learn(value: JsonValue): void {
@@ -142,6 +155,7 @@ export class Table {
   private async takeWatched(action: RustLegalAction): Promise<void> {
     const step = await this.client.stepExplained({ actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion });
     if (!step.accepted) throw new Error('the engine rejected an action it had issued');
+    if (action.descriptor.kind === 'move-and-attack') this.mover = this.actor(action);
     this.changes.push(...step.causes?.changes ?? []);
   }
 
@@ -169,6 +183,7 @@ export class Table {
       if (typeof id === 'string') return this.names.get(id);
     }
     const kind = String(action.descriptor.kind);
+    if (kind === 'declare-attack') return this.mover;
     if (kind === 'draw-site' || kind === 'draw-spell') return this.scenario.avatars[action.seat] ?? `${action.seat}-avatar`;
     return undefined;
   }
@@ -176,6 +191,9 @@ export class Table {
   /** Every entity, cell and region the player commits to by taking this action. */
   private picks(action: RustLegalAction): ReadonlySet<string> {
     const found = new Set<string>();
+    // The kind of these actions says which deck is drawn from.
+    if (action.descriptor.kind === 'draw-site') found.add('zone:atlas');
+    if (action.descriptor.kind === 'draw-spell') found.add('zone:spellbook');
     const visit = (value: JsonValue, key: string): void => {
       if (Array.isArray(value)) { value.forEach((item) => visit(item, key)); return; }
       if (typeof value === 'object' && value !== null) {
@@ -228,8 +246,9 @@ export class Table {
         .filter((action) => depth === 0 ? this.opens(action, move) : this.continues(action))
         .map((action) => ({ action, picks: this.picks(action) }))
         .filter(({ picks }) => this.onlyAsked(picks, move))
-        .map(({ action, picks }) => ({ action, left: left.filter((pick) => !picks.has(pick)) }))
-        .filter((candidate) => depth === 0 || candidate.left.length < left.length)
+        .map(({ action, picks }) => ({ action, left: left.filter((pick) => !picks.has(pick) && !picks.has(this.siteCells.get(pick) ?? pick)),
+          again: this.repeats(picks, move, left) }))
+        .filter((candidate) => depth === 0 || candidate.left.length < left.length || candidate.again)
         .sort((a, b) => a.left.length - b.left.length);
       const done = candidates.find((candidate) => candidate.left.length === 0);
       if (done) return [done.action];
@@ -249,6 +268,12 @@ export class Table {
     }
   }
 
+  /** The engine sometimes asks twice about one pick, such as who is hit and then whether to hurt it. */
+  private repeats(picks: ReadonlySet<string>, move: Move, left: readonly string[]): boolean {
+    const units = [...picks].filter((pick) => this.entities.has(pick));
+    return units.length > 0 && units.every((pick) => move.picks.includes(pick) && !left.includes(pick));
+  }
+
   /** An action that also picks another named entity is a different move. */
   private onlyAsked(picks: ReadonlySet<string>, move: Move): boolean {
     return [...picks].every((pick) => !this.entities.has(pick) || move.picks.includes(pick));
@@ -259,6 +284,13 @@ export class Table {
     if (route === null) throw new Error(`the play is not available: ${JSON.stringify(move)}`);
     // Replaying from the same checkpoint issues identical action IDs.
     for (const action of route) await this.takeWatched(action);
+    for (let step = 0; step < MAX_CHOICE_DEPTH; step += 1) {
+      const asked = await this.actions();
+      if (!asked.every((action) => this.continues(action))) break;
+      const again = asked.filter((action) => this.repeats(this.picks(action), move, []));
+      if (again.length !== 1) break;
+      await this.takeWatched(again[0]!);
+    }
     this.learn(await this.state());
   }
 
@@ -313,7 +345,7 @@ export class Table {
       if (zone === 'sites') {
         for (const [cell, site] of Object.entries(record(value))) {
           const row = record(site);
-          const name = String(row.cardId);
+          const name = row.rubble === true ? 'rubble' : String(row.cardId);
           if (this.entities.has(name)) put(name, { zone: 'realm', at: cell, controller: row.controller ?? null, ...this.extras(row) });
           else if (!/-land-\d+$/u.test(name)) others.push(`${name}@${cell}`);
         }
@@ -339,8 +371,12 @@ export class Table {
 
   /** Engine fields without a rules-level name still count as changes. */
   private extras(row: Json): Json {
+    const granted = list(row.temporaryModifiers).map((item) => {
+      const { amount, kind } = record(item);
+      return kind === 'movement' || kind === 'power' ? `${kind} ${String(amount)}` : String(kind);
+    }).sort();
     const known = new Set(['card', 'cardId', 'cell', 'controller', 'damage', 'deathDoorTurn', 'instanceId', 'lastInteractedTurn',
-      'life', 'location', 'owner', 'realmEntry', 'region', 'source', 'stealthed', 'summoningSickness', 'tapped', 'warded']);
+      'life', 'location', 'owner', 'realmEntry', 'region', 'source', 'stealthed', 'summoningSickness', 'tapped', 'temporaryModifiers', 'warded']);
     const named = (value: JsonValue): JsonValue => {
       if (typeof value === 'string') return this.names.get(value) ?? value;
       if (Array.isArray(value)) return value.map(named);
@@ -349,7 +385,10 @@ export class Table {
       }
       return value;
     };
-    return Object.fromEntries(Object.entries(row).filter(([key]) => !known.has(key)).map(([key, value]) => [key, named(value)]));
+    return {
+      ...Object.fromEntries(Object.entries(row).filter(([key]) => !known.has(key)).map(([key, value]) => [key, named(value)])),
+      ...(granted.length > 0 ? { granted } : {}),
+    };
   }
 
   /** Reaches the starting board through legal play only, then waits a full round so everything is ready. */
@@ -384,10 +423,11 @@ export class Table {
       const player = record(record(state.players)[seat]);
       const names = (cards: JsonValue | undefined): string[] => list(cards).map((card) => String(record(card).cardId));
       if (kinds.has('draw')) {
-        const wanted = new Set([...waiting.keys(), ...(seat === 'north' ? hand : [])]);
+        const unbroken = this.scenario.rubble.filter((at) => record(record(record(state.realm).sites)[at]).rubble !== true);
+        const wanted = new Set([...waiting.keys(), ...(seat === 'north' ? [...hand, ...unbroken.map((at) => `breaker-${at.toLowerCase()}`)] : [])]);
         const needsSpell = names(player.spellbook).some((name) => wanted.has(name));
         const owned = Object.values(record(record(state.realm).sites)).filter((site) => record(site).controller === seat).length;
-        const shortOfLand = names(record(player.hand).atlas).length === 0 && owned < (seat === 'north' ? mana : 2);
+        const shortOfLand = names(record(player.hand).atlas).length === 0 && owned < (seat === 'north' ? mana + unbroken.length : 2);
         const zone = shortOfLand ? 'atlas' : needsSpell ? 'spellbook' : 'atlas';
         await this.take(actions.find(({ descriptor }) => descriptor.zone === zone) ?? first);
         continue;
@@ -398,16 +438,18 @@ export class Table {
         throw new SetupError(`unexpected choice while setting up: ${[...kinds].join(', ')}`);
       }
       const held = [...names(record(player.hand).spellbook), ...names(record(player.hand).atlas)];
+      const rubble = new Set<string>(seat === 'north' ? this.scenario.rubble : []);
+      const unbroken = [...rubble].filter((at) => record(record(record(state.realm).sites)[at]).rubble !== true);
       const mine = Object.entries(record(record(state.realm).sites))
-        .filter(([, site]) => record(site).controller === seat).map(([at]) => at);
+        .filter(([at, site]) => record(site).controller === seat && !rubble.has(at)).map(([at]) => at);
       const richPlaced = Object.values(record(record(state.realm).sites))
         .filter((site) => seat === 'north' && this.isAffinityLand(String(record(site).cardId))).length;
-      const placed = mine.length === mana && richPlaced === Math.min(richTotal, mana) && hand.every((name) => held.includes(name));
+      const placed = mine.length === mana && richPlaced === Math.min(richTotal, mana) && hand.every((name) => held.includes(name)) && unbroken.length === 0;
       const ready = waiting.size === 0 && placed;
       if (seat === 'north' && ready && (!busy || last !== undefined)) return;
       if (seat === 'north') busy = false;
       const early = last === undefined || (placed && waiting.size === 1) ? waiting : new Map([...waiting].filter(([name]) => name !== last));
-      const next = this.setupAction(actions, seat, early, mine, richPlaced);
+      const next = this.breaking(actions, unbroken, new Set([...waiting.values()].map(({ at }) => at))) ?? this.setupAction(actions, seat, early, mine, richPlaced, unbroken);
       if (next) {
         const name = String(next.descriptor.cardId);
         waiting.delete(name);
@@ -435,6 +477,15 @@ export class Table {
     throw new SetupError(`the starting board was not reached: waiting for ${[...waiting.keys()].join(', ') || 'mana or hand'}`);
   }
 
+  /** The next step of turning a cell into rubble: destroy the site there, or play a blank one.
+   * Whoever belongs there comes first, because a unit stays when its site is destroyed. */
+  private breaking(actions: readonly RustLegalAction[], cells: readonly string[], occupied: ReadonlySet<string>): RustLegalAction | undefined {
+    const wrecks = actions.find(({ descriptor }) => descriptor.kind === 'cast-magic'
+      && cells.some((at) => !occupied.has(at) && JSON.stringify(descriptor).includes(`"${at}"`)) && /^breaker-/u.test(String(descriptor.cardId)));
+    return wrecks ?? actions.find(({ descriptor }) => descriptor.kind === 'play-site' && cells.includes(String(descriptor.cell))
+      && /^north-land-/u.test(String(descriptor.cardId)) && !this.isAffinityLand(String(descriptor.cardId)));
+  }
+
   private isAffinityLand(name: string): boolean {
     const index = /^north-land-(\d+)$/u.exec(name)?.[1];
     return index !== undefined && Number(index) < Math.max(0, ...Object.values(this.scenario.affinity).map((count) => count ?? 0));
@@ -446,6 +497,7 @@ export class Table {
     waiting: ReadonlyMap<string, Scenario['realm'][number]>,
     mine: readonly string[],
     richPlaced: number,
+    unbroken: readonly string[],
   ): RustLegalAction | undefined {
     const plays = actions.filter(({ descriptor }) => PLAY_KINDS.has(String(descriptor.kind)));
     const named = plays.find(({ descriptor }) => {
@@ -457,13 +509,13 @@ export class Table {
       && String(descriptor.cardId).startsWith(`${seat}-land-`));
     const isSite = (name: string): boolean => record((this.scenario.cards[name] ?? {}) as Json).cardType === 'site';
     const open = [...waiting.values()].filter((entry) => entry.seat === seat);
-    const reserved = new Set([...this.scenario.clear, ...[...waiting.values()].filter(({ name }) => isSite(name)).map(({ at }) => at)]);
+    const reserved = new Set([...this.scenario.clear, ...this.scenario.rubble, ...[...waiting.values()].filter(({ name }) => isSite(name)).map(({ at }) => at)]);
     const covered = [...waiting.values()].filter(({ name }) => !isSite(name));
     const budget = seat === 'north' ? this.scenario.mana - mine.length - open.filter(({ name }) => isSite(name)).length
       : open.length > 0 ? 1 : 0;
     if (budget <= 0) return undefined;
     // Walk toward a cell that still needs ground, else stay on the home row and out of the way.
-    const goals = [...open.map(({ at }) => at), ...(seat === 'north' ? covered.map(({ at }) => at) : [])]
+    const goals = [...open.map(({ at }) => at), ...unbroken, ...(seat === 'north' ? covered.map(({ at }) => at) : [])]
       .filter((at) => !mine.includes(at));
     const home = seat === 'north' ? '4' : '1';
     const cost = (action: RustLegalAction): number => {

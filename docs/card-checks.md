@@ -45,6 +45,8 @@ legal play, so each site must connect to its owner's other sites.
 - `mana`: how many sites north controls, so also north's mana. Blank sites fill the
   number. When the real card starts in play, this must be at least its cost. `affinity` gives how many of them provide each element. Both are exact.
 - `clear`: cells that must stay without a site.
+- `rubble`: cells with Rubble on them, each beside a site that north has. Rubble shows in `realm.tokens` as `rubble@B3`.
+  Pick it by its cell.
 - A minion's cell needs a site. A blank site is added there if none is named.
 
 ## Moves
@@ -60,7 +62,8 @@ cards, a cell such as `C3`, a location such as `C3:underwater`, `zone:atlas`, or
 because an unlisted change fails the check.
 
 - A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`), `.at`, `.region`,
-  `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`. When a card changes zone, list only the zone.
+  `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`, and `.granted` for what it has been given for a time, sorted,
+  such as `["airborne", "movement 1"]`. When a card changes zone, list only the zone.
 - A player: `north.life`, `.mana`, `.hand-spells`, `.hand-sites`, `.spellbook`, `.atlas`,
   `.cemetery` (sizes), `.at-deaths-door`.
 - `realm.tokens`: list of `name@cell/controller`.
