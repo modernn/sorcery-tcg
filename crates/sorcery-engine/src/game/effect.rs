@@ -532,7 +532,14 @@ impl Game {
         }
         if let Some(binding) = &mut frame.location {
             let selected = match selection {
-                Some(SelectionSpec::Location { relation }) => self
+                // Fallible anchor reach was checked by prepare_effect_source before this frame.
+                Some(SelectionSpec::Location {
+                    or_near: Some(_), ..
+                }) => binding.state != BindingState::Invalid,
+                Some(SelectionSpec::Location {
+                    relation,
+                    or_near: None,
+                }) => self
                     .selected_locations(frame.source.region, &frame.source.cells, relation)
                     .contains(&binding.location),
                 Some(SelectionSpec::Site { relation }) => self
@@ -831,6 +838,40 @@ impl Game {
                         "spellcaster moved before target resolution; casting-origin ruling unresolved"
                             .to_owned(),
                     ));
+                }
+            }
+            if let Some(SelectionSpec::Location {
+                relation,
+                or_near: Some(filter),
+            }) = self
+                .compiled_ability(frame.card_id, frame.entry)
+                .and_then(|program| program.selection)
+            {
+                if frame
+                    .source
+                    .actor
+                    .as_ref()
+                    .and_then(|actor| self.referenced_unit(actor))
+                    .is_some_and(|(_, controller)| controller != frame.source.controller)
+                {
+                    return Err(GameError::UnsupportedMechanic(
+                        "spellcaster changed controller before orNear resolution; ruling unresolved"
+                            .to_owned(),
+                    ));
+                }
+                // Inferred, not settled by text: any currently qualifying anchor suffices,
+                // including one that did not qualify when this location was declared.
+                let reachable = self.anchored_locations(
+                    frame.source.controller,
+                    frame.source.region,
+                    &frame.source.cells,
+                    relation,
+                    Some(filter),
+                )?;
+                if let Some(binding) = &mut frame.location
+                    && !reachable.contains(&binding.location)
+                {
+                    binding.state = BindingState::Invalid;
                 }
             }
         } else if let Some(reference) = &frame.source.realm {

@@ -196,6 +196,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 |name| Some(crate::ability::SubtypeName::new(name).expect("short subtype name"));
             return Some(ability_with_selection(
                 Some(SelectionSpec::Location {
+                    or_near: None,
                     relation: SpatialRelation::Measured(2),
                 }),
                 [Effect::Banish {
@@ -217,6 +218,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps => {
             return Some(ability_with_selection(
                 Some(SelectionSpec::Location {
+                    or_near: None,
                     relation: SpatialRelation::Measured(2),
                 }),
                 [Effect::Destroy {
@@ -444,6 +446,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
     };
     let selection = match &facts.effect {
         MagicEffect::DamageEachUnitAtLocationWithinTwoSteps(_) => Some(SelectionSpec::Location {
+            or_near: None,
             relation: SpatialRelation::Measured(2),
         }),
         _ => None,
@@ -496,6 +499,7 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
     facts.tap_to_damage_each_unit_at_adjacent_location.then(|| {
         ability_with_selection(
             Some(SelectionSpec::Location {
+                or_near: None,
                 relation: SpatialRelation::Adjacent,
             }),
             [Effect::Damage {
@@ -800,6 +804,7 @@ mod tests {
         assert_eq!(
             location.selection,
             Some(SelectionSpec::Location {
+                or_near: None,
                 relation: SpatialRelation::Measured(2),
             })
         );
@@ -838,6 +843,7 @@ mod tests {
         assert_eq!(
             minion.selection,
             Some(SelectionSpec::Location {
+                or_near: None,
                 relation: SpatialRelation::Adjacent,
             })
         );
