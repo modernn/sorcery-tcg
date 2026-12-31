@@ -9,6 +9,8 @@ use sorcery_engine::contract::Receipt;
 use sorcery_engine::session::Session;
 use turn_programs::{act, checkpoint, end_turn, minion, opened, position, state, types, unit};
 
+const UNRAVEL: &str = "destroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps";
+
 fn magic(key: &str) -> Value {
     json!({"cardType":"magic","manaCost":0, key:true,
         "thresholds":{"air":0,"earth":0,"fire":0,"water":0}})
@@ -37,10 +39,15 @@ impl Cast {
 /// South owns C1 and may ward it. North then summons an ally at `ally_cell` and casts the spell
 /// with this fact at C1.
 fn cast_at_enemy_site(fact: &str, element: &str, ally_cell: &str, warded: bool) -> Cast {
+    // Only the spell that looks for Undead needs one. Undead are Evil, which cannot be warded.
+    let mut ally = minion(&json!({"burrowing":true,"spellcaster":true}));
+    if fact == UNRAVEL {
+        ally["undead"] = json!(true);
+    }
     let mut session = opened(
         &["spell", "ally", "ally"],
         &json!({
-            "ally":minion(&json!({"burrowing":true,"spellcaster":true,"undead":true})),
+            "ally":ally,
             "plain":magic("wardNearbyMinionOrSite"),
             "site":{"cardType":"site","elements":[element]},
             "spell":magic(fact),
@@ -161,12 +168,7 @@ fn a_ward_stops_the_pull_but_not_the_draw_after_it() {
 
 #[test]
 fn a_location_that_is_only_chosen_passes_the_sites_ward() {
-    let cast = cast_at_enemy_site(
-        "destroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps",
-        "earth",
-        "C1",
-        true,
-    );
+    let cast = cast_at_enemy_site(UNRAVEL, "earth", "C1", true);
     assert!(!cast.ward_broke());
     assert!(cast.site_is_warded());
     assert!(cast.ally().is_none());
