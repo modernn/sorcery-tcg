@@ -15,6 +15,8 @@ pub(super) struct PendingAbilityChoice {
     pub(super) frame: Box<EffectFrame>,
     pub(super) spec: AbilityChoiceSpec,
     pub(super) continuation: Option<ResolutionContinuation>,
+    /// The choice that was already open when a Deathrite inside its settlement needed one.
+    pub(super) interrupted: Option<Box<PendingAbilityChoice>>,
     pub(super) return_phase: Phase,
     pub(super) return_decision_seat: Seat,
 }
@@ -29,6 +31,17 @@ pub(super) enum AbilityChoiceSpec {
 }
 
 impl Game {
+    /// Whether the interrupted action itself still owes a choice, rather than a Deathrite
+    /// that its deaths triggered.
+    pub(super) fn action_owes_ability_choice(&self) -> bool {
+        self.position
+            .pending_ability_choice
+            .as_ref()
+            .is_some_and(|pending| {
+                pending.frame.entry != AbilityEntry::Deathrite || pending.interrupted.is_some()
+            })
+    }
+
     pub(super) fn ability_unit_choices(
         &self,
         source: &EffectSource,
@@ -71,6 +84,7 @@ impl Game {
             frame: Box::new(frame),
             spec: AbilityChoiceSpec::Unit(spec),
             continuation: None,
+            interrupted: self.position.pending_ability_choice.take(),
             return_phase: self.position.phase,
             return_decision_seat: self.position.decision_seat,
         }));
@@ -144,6 +158,7 @@ impl Game {
             frame: Box::new(frame),
             spec,
             continuation: None,
+            interrupted: self.position.pending_ability_choice.take(),
             return_phase: self.position.phase,
             return_decision_seat: self.position.decision_seat,
         }));
@@ -206,6 +221,7 @@ impl Game {
             frame: Box::new(frame),
             spec: AbilityChoiceSpec::DrawCard,
             continuation: None,
+            interrupted: self.position.pending_ability_choice.take(),
             return_phase: self.position.phase,
             return_decision_seat: self.position.decision_seat,
         }));
@@ -370,6 +386,7 @@ impl Game {
             self.position.phase = pending.return_phase;
             self.position.decision_seat = pending.return_decision_seat;
         }
+        self.position.pending_ability_choice = pending.interrupted;
         if pending.frame.entry == AbilityEntry::Deathrite {
             // Later work waits on the death chain, never on the choice inside it.
             if pending.continuation.is_some() {
@@ -443,7 +460,7 @@ impl Game {
 
     pub(super) fn ability_choice_value(&self, pending: &PendingAbilityChoice) -> Value {
         // The immutable program and cursor identify the selector; do not duplicate its facts.
-        json!({"frame": self.effect_frame_value(&pending.frame),
+        let mut value = json!({"frame": self.effect_frame_value(&pending.frame),
             "choice": match &pending.spec {
                 AbilityChoiceSpec::Unit(_) => "unit",
                 AbilityChoiceSpec::DrawCard => "draw-card",
@@ -454,6 +471,10 @@ impl Game {
             "locationReference": match &pending.spec { AbilityChoiceSpec::TokenLocation(reference) => Some(reference.value()), _ => None },
             "returnPhase": pending.return_phase.as_str(),
             "returnDecisionSeat": pending.return_decision_seat,
-            "continuation": pending.continuation.as_ref().map(|tail| self.resolution_continuation_value(tail))})
+            "continuation": pending.continuation.as_ref().map(|tail| self.resolution_continuation_value(tail))});
+        if let Some(interrupted) = &pending.interrupted {
+            value["interrupted"] = self.ability_choice_value(interrupted);
+        }
+        value
     }
 }

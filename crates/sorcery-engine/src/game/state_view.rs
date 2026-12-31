@@ -393,6 +393,12 @@ impl Game {
                 "heldCard": held_card.as_ref().map(|card| self.card_value(card)),
             }),
             ResolutionContinuation::Effect(frame) => self.effect_frame_value(frame),
+            ResolutionContinuation::EndTurnAuraDispel(continuation) => json!({
+                "kind": "end-turn-aura-dispel",
+                "auraInstanceId": continuation.aura_instance_id,
+                "endingSeat": continuation.ending_seat,
+                "remainingAuraInstanceIds": continuation.remaining_aura_instance_ids,
+            }),
             ResolutionContinuation::Blink(continuation) => json!({
                 "cardId": continuation.card_id,
                 "instanceId": continuation.instance_id,

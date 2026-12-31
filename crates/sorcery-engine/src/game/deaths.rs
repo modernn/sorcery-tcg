@@ -20,9 +20,14 @@ impl Game {
             return_decision_seat,
             None,
             outcomes,
+            None,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one death wave carries its return point, later work and both receipts"
+    )]
     pub(super) fn begin_minion_deaths_with_continuation(
         &mut self,
         instance_ids: &[IdentityHash],
@@ -31,6 +36,7 @@ impl Game {
         return_decision_seat: Seat,
         continuation: Option<ResolutionContinuation>,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         if self.position.pending_deathrites.is_some()
             || self.position.units.iter().any(|unit| unit.death_marked)
@@ -63,7 +69,7 @@ impl Game {
             self.position.pending_deathrites = Some(pending);
             return Ok(());
         }
-        self.drive_deathrites(pending, outcomes, None)
+        self.drive_deathrites(pending, outcomes, random_draws)
     }
 
     pub(super) fn apply_deathrite_order_action(
@@ -248,7 +254,12 @@ impl Game {
 
     /// Reclaims the chain after its program ran, unless a choice or the end of the game holds it.
     fn take_resolved_deathrite(&mut self) -> Result<Option<PendingDeathrites>, GameError> {
-        if self.position.pending_ability_choice.is_some() {
+        if self
+            .position
+            .pending_ability_choice
+            .as_ref()
+            .is_some_and(|choice| choice.frame.entry == AbilityEntry::Deathrite)
+        {
             return Ok(None);
         }
         let terminal = self.position.terminal.is_some();
@@ -338,9 +349,19 @@ impl Game {
         Ok(())
     }
 
+    /// Choosing or binding units is not a clause of its own.
     fn is_single_effect(&self, frame: &EffectFrame) -> bool {
         self.compiled_ability(frame.card_id, frame.entry)
-            .is_some_and(|program| program.effects.len() == 1)
+            .is_some_and(|program| {
+                program
+                    .effects
+                    .iter()
+                    .filter(|effect| {
+                        !matches!(effect, Effect::ChooseUnit(_) | Effect::BindUnitSet { .. })
+                    })
+                    .count()
+                    == 1
+            })
     }
 
     #[expect(
@@ -806,6 +827,10 @@ impl Game {
                         None => &mut local,
                     }),
                 )
+            }
+            ResolutionContinuation::EndTurnAuraDispel(continuation) => {
+                restore();
+                self.finish_wildfire_dead_end(&continuation, outcomes, random_draws)
             }
             ResolutionContinuation::EndTurnStart(continuation) => {
                 restore();

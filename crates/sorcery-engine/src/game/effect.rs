@@ -654,11 +654,12 @@ impl Game {
         mut frame: EffectFrame,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        if self.position.pending_damage_order.is_some()
-            || (self.position.pending_deathrites.is_some()
-                && !self.owns_resolving_deathrite(&frame))
-            || self.position.pending_trigger_order.is_some()
-            || self.position.pending_ability_choice.is_some()
+        // The death chain's own program runs now, whatever decision the deaths interrupted.
+        if !self.owns_resolving_deathrite(&frame)
+            && (self.position.pending_damage_order.is_some()
+                || self.position.pending_deathrites.is_some()
+                || self.position.pending_trigger_order.is_some()
+                || self.position.pending_ability_choice.is_some())
         {
             return self
                 .continue_resolution(ResolutionContinuation::Effect(Box::new(frame)), outcomes);
@@ -981,6 +982,7 @@ impl Game {
                             self.position.active_seat,
                             Some(ResolutionContinuation::Effect(Box::new(frame))),
                             outcomes,
+                            None,
                         );
                     }
                 }
