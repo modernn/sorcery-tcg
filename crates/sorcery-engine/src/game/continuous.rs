@@ -34,7 +34,7 @@ impl<'a> EffectiveView<'a> {
     pub(super) fn artifact_active(&self, artifact: &ArtifactPosition) -> bool {
         // Location resolves this physical instance's current bearer, including footprint cell.
         self.game.artifact_location(artifact).is_ok_and(|location| {
-            !(self.game.position.sites[location.cell.index()].is_some()
+            !(self.game.surface_location_exists(location.cell)
                 && self.aura_covers_cell(
                     location.cell,
                     AuraEffect::SilenceAffectedSitesAndArtifactsThere,
@@ -47,10 +47,11 @@ impl<'a> EffectiveView<'a> {
             || self.silenced_cells(Game::unit_occupied_cells(unit), None)
     }
 
-    /// Entry queries may project the incoming site before its placement exists.
+    /// Rubble is a site here too. Entry queries may project the incoming site before its
+    /// placement exists.
     pub(super) fn silenced_cells(&self, cells: &[Cell], incoming_site: Option<Cell>) -> bool {
         cells.iter().any(|cell| {
-            (self.game.position.sites[cell.index()].is_some() || incoming_site == Some(*cell))
+            (self.game.surface_location_exists(*cell) || incoming_site == Some(*cell))
                 && self.aura_covers_cell(*cell, AuraEffect::SilenceMinionsAtAffectedSites)
         })
     }
@@ -64,6 +65,10 @@ impl<'a> EffectiveView<'a> {
         else {
             return true;
         };
+        // Waterbound and Landbound survive the disability they cause, but Silence removes them.
+        if !(facts.waterbound || facts.landbound) || self.silenced(unit) {
+            return false;
+        }
         let occupied = Game::unit_occupied_cells(unit);
         (facts.waterbound && !occupied.iter().any(|cell| self.game.is_water_site(*cell)))
             || (facts.landbound && !occupied.iter().any(|cell| self.game.is_land_site(*cell)))
