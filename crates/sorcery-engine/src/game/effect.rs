@@ -659,6 +659,10 @@ impl Game {
                         .filter(|reference| self.realm_reference_exists(reference))
                         .map(|reference| &reference.instance_id),
                 });
+                let mut units = units;
+                if let Some(keyword) = cohort.without_keyword {
+                    units.retain(|(id, _, _)| !self.minion_answers_keyword(id, keyword));
+                }
                 let Some(subtype) = cohort.subtype else {
                     return Ok(units);
                 };
@@ -686,6 +690,22 @@ impl Game {
                 Ok(matching)
             }
         }
+    }
+
+    /// Whether the minion has `keyword` now. No effect grants any keyword a query can ask about.
+    fn minion_answers_keyword(
+        &self,
+        instance_id: &IdentityHash,
+        keyword: crate::ability::QueryKeyword,
+    ) -> bool {
+        self.position.units.iter().any(|unit| {
+            unit.card.instance_id == *instance_id
+                && matches!(
+                    (&self.rules.cards[usize::from(unit.card.card_id.0)].facts, keyword),
+                    (CardFacts::Minion(facts), crate::ability::QueryKeyword::Submerge)
+                        if self.minion_has_keyword(unit, facts.submerge, false)
+                )
+        })
     }
 
     fn prepare_effect_source(&self, frame: &mut EffectFrame) -> Result<bool, GameError> {

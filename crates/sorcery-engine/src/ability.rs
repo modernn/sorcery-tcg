@@ -81,6 +81,10 @@ impl AbilityProgram {
             | Effect::LoseLife {
                 amount: Quantity::Banished { banished_threshold },
                 ..
+            }
+            | Effect::Projectile {
+                amount: ProjectileAmount::Each(Quantity::Banished { banished_threshold }),
+                ..
             } = effect
                 && banished != Some(*banished_threshold)
             {
@@ -160,6 +164,8 @@ impl AbilityProgram {
                         ProjectileAmount::Each(Quantity::Fixed(amount)) => {
                             validate_amount(*amount, &path, "amount")?;
                         }
+                        // The check above ties it to a cost that banishes.
+                        ProjectileAmount::Each(Quantity::Banished { .. }) => {}
                         ProjectileAmount::Each(_) => {
                             return Err(format!("{path}.amount cannot be counted"));
                         }
@@ -439,6 +445,11 @@ impl AbilityProgram {
                 if cohort.subtype.is_some() && cohort.kind != Some(UnitKind::Minion) {
                     return Err(format!(
                         "{path}.recipients query subtype requires minion kind"
+                    ));
+                }
+                if cohort.without_keyword.is_some() && cohort.kind != Some(UnitKind::Minion) {
+                    return Err(format!(
+                        "{path}.recipients query withoutKeyword requires minion kind"
                     ));
                 }
                 if matches!(cohort.area, UnitArea::Location)
@@ -861,6 +872,15 @@ pub enum ControllerRelation {
     Enemy,
 }
 
+/// A keyword that a unit query can ask about. Only printed facts can answer it, so one that an
+/// effect can also grant needs its own reading before it joins this list.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum QueryKeyword {
+    /// Submerge.
+    Submerge,
+}
+
 /// A bounded query describing a recipient cohort.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -885,6 +905,10 @@ pub struct UnitCohort {
     /// Widens `subtype` to minions with either printed subtype ("Demon or Undead").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub or_subtype: Option<SubtypeName>,
+    /// Restricts the query to minions that do not have this keyword now, when present. One that
+    /// lost a printed keyword to Silence or Disable does not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without_keyword: Option<QueryKeyword>,
     /// Set only by the lowering of a legacy fact, never by card data: a minion without a
     /// subtype list then answers Demon, Mortal and Undead from its legacy flags, where an
     /// absent flag means no. An authored query always requires the subtype list.
@@ -1636,6 +1660,9 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
     if cohort.subtype.is_some() && cohort.kind != Some(UnitKind::Minion) {
         return Err("subtype requires kind minion".to_owned());
     }
+    if cohort.without_keyword.is_some() {
+        return Err("cannot use withoutKeyword".to_owned());
+    }
     Ok(())
 }
 
@@ -2361,6 +2388,7 @@ mod tests {
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
+                    without_keyword: None,
                 }),
                 modifier: TemporaryModifierKind::Silence,
                 amount: 1,
@@ -2411,6 +2439,7 @@ mod tests {
             subtype: None,
             or_subtype: None,
             legacy_subtype_flags: false,
+            without_keyword: None,
         };
         let damage = |id| Effect::Damage {
             recipients: UnitSet::Bound(id),
@@ -2483,6 +2512,7 @@ mod tests {
             subtype: None,
             or_subtype: None,
             legacy_subtype_flags: false,
+            without_keyword: None,
         });
         let program = AbilityProgram {
             selection: None,
@@ -2508,6 +2538,7 @@ mod tests {
             subtype: None,
             or_subtype: None,
             legacy_subtype_flags: false,
+            without_keyword: None,
         });
         let valid = AbilityProgram {
             selection: None,
@@ -2533,6 +2564,7 @@ mod tests {
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
+                    without_keyword: None,
                 }),
             };
             assert!(invalid.validate().is_err());
@@ -2567,6 +2599,7 @@ mod tests {
                     subtype: None,
                     or_subtype: None,
                     legacy_subtype_flags: false,
+                    without_keyword: None,
                 }),
             }]
             .into_boxed_slice(),
