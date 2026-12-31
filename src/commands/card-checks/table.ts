@@ -13,6 +13,7 @@ const PADDING = { attack: 1, cardType: 'minion', defense: 1, manaCost: 0, thresh
 /** Rubble is made as a game makes it: a site is played there and destroyed. */
 const BREAKER = { cardType: 'magic', destroyTargetSite: true, manaCost: 0, thresholds: FREE };
 const MAX_SETUP_TURNS = 40;
+const SPARE_CARDS = 3;
 const MAX_CHOICE_DEPTH = 4;
 /** Roles that say who acts, not what the player picked. */
 const ACTOR_KEYS = new Set([
@@ -443,7 +444,7 @@ export class Table {
         const needsSpell = names(player.spellbook).some((name) => wanted.has(name));
         const owned = Object.values(record(record(state.realm).sites)).filter((site) => record(site).controller === seat).length;
         const shortOfLand = names(record(player.hand).atlas).length === 0 && owned < (seat === 'north' ? mana + unbroken.length : 2);
-        const spare = list(player.spellbook).length > list(player.atlas).length ? 'spellbook' : 'atlas';
+        const spare = list(player.spellbook).length > Math.max(SPARE_CARDS, list(player.atlas).length) ? 'spellbook' : 'atlas';
         const zone = shortOfLand ? 'atlas' : needsSpell ? 'spellbook' : spare;
         await this.take(actions.find(({ descriptor }) => descriptor.zone === zone) ?? first);
         continue;
@@ -475,11 +476,10 @@ export class Table {
         let turn: Seat = 'north';
         for (const { act, picks } of when) {
           if (act === 'end-turn') turn = turn === 'north' ? 'south' : 'north';
-          if (act !== 'draw') continue;
-          const deck = `${turn}/${picks[0] ?? ''}`;
-          if (left[deck] === 0) throw new SetupError('too few cards were left to draw');
-          if (left[deck] !== undefined) left[deck] -= 1;
+          if (act === 'draw') for (const pick of picks) { const deck = `${turn}/${pick}`; if (left[deck] !== undefined) left[deck] -= 1; }
         }
+        // Cards draw too, often without a pick, so some are left on top of the draws the check names.
+        if (Object.values(left).some((count) => count < SPARE_CARDS)) throw new SetupError('too few cards were left to draw');
         return;
       }
       if (seat === 'north') busy = false;
