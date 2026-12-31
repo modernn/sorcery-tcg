@@ -686,7 +686,9 @@ impl AbilityProgram {
         self.effects.iter().any(|effect| match effect {
             Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
-            Effect::ChooseSite { .. } | Effect::ChooseDirection {} | Effect::Projectile { .. } => true,
+            Effect::ChooseSite { .. } | Effect::ChooseDirection {} | Effect::Projectile { .. } => {
+                true
+            }
             Effect::DamageGrid { anchor, .. } => *anchor != GridAnchor::Target,
             Effect::BindUnitSet { query, .. }
             | Effect::If {
@@ -714,9 +716,11 @@ impl AbilityProgram {
                 condition: Condition::TargetDeclared(_),
                 ..
             } => false,
-            Effect::Draw { .. } | Effect::DrawCard | Effect::FloodSite { .. } | Effect::Heal { .. } | Effect::Mill { .. } => {
-                false
-            }
+            Effect::Draw { .. }
+            | Effect::DrawCard
+            | Effect::FloodSite { .. }
+            | Effect::Heal { .. }
+            | Effect::Mill { .. } => false,
         })
     }
 
@@ -1197,6 +1201,8 @@ impl Effect {
             | Self::ChooseDirection {}
             | Self::Projectile { .. }
             | Self::DamageGrid { .. }
+            | Self::ChooseSite { .. }
+            | Self::FloodSite { .. }
             | Self::ChooseUnit(_) => false,
         }
     }
