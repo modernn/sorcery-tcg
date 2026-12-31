@@ -67,7 +67,8 @@ export async function runScenario(
   try {
     const cost = subject !== undefined && scenario.realm.some(({ name }) => name === scenario.subject) ? Number(subject.manaCost ?? 0) : 0;
     if (cost > scenario.mana) return finish('not-checked', [`the board has ${scenario.mana} mana, but the card costs ${cost}`]);
-    const named = scenario.realm.filter(({ name, seat }) => seat === 'north' && scenario.cards[name]?.cardType === 'site');
+    const named = scenario.realm.filter(({ name, seat }) => seat === 'north'
+      && (name === scenario.subject ? subject?.cardType : scenario.cards[name]?.cardType) === 'site');
     if (named.length > scenario.mana) return finish('not-checked', ['the board names more sites than its mana allows']);
     // Another shuffle often reaches a board that the first one could not.
     const stopped = new Map<string, number>();

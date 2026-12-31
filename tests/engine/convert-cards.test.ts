@@ -45,7 +45,7 @@ const good: readonly (readonly [Row, Json])[] = [
   [row('volley', 'magic', [{
     kind: 'spell', effects: [{ control: 'repeat', n: 2, effects: [shot(4, { dir: 'same' })] }, { op: 'draw', deck: 'atlas', end: 'bottom' }],
   }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
     effectProgram: { effects: [
       { op: 'choose-direction' }, { op: 'projectile', amount: 4 }, { op: 'projectile', amount: 4 },
       { op: 'draw', zone: 'atlas', count: 1, from: 'bottom' },
@@ -62,7 +62,7 @@ const good: readonly (readonly [Row, Json])[] = [
       }],
     }],
   }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
     effectProgram: { effects: [
       { op: 'choose-direction' }, { op: 'projectile', amount: [6, 5], piercing: true, optionalDamage: true },
     ] },
@@ -71,7 +71,7 @@ const good: readonly (readonly [Row, Json])[] = [
     kind: 'spell', target: [[{ term: 'location' }, { term: 'within', n: 3, of: [{ term: 'caster' }] }]],
     effects: [damage(2, [{ term: 'enemy' }, { term: 'minion' }, { term: 'at', of: [{ term: 'target' }] }])],
   }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
     effectProgram: {
       effects: [{ op: 'damage', amount: 2, recipients: { query: { area: 'location', controller: 'enemy', kind: 'minion' } } }],
       selection: { kind: 'location', relation: { measured: 3 } },
@@ -132,14 +132,14 @@ const good: readonly (readonly [Row, Json])[] = [
       { op: 'choose-site', area: 'near-source-body-of-water' }, { op: 'flood-site', site: 'chosen', duration: 'this-turn' }] } },
   }],
   [row('tide', 'aura', [{ kind: 'static', effects: [{ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'site' }, { term: 'affected' }] }] }]), {
-    affectedSitesAreFlooded: true, cardType: 'aura', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 1 },
+    affectedSitesAreFlooded: true, cardType: 'aura', elements: ['water'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 1 },
   }],
   [row('balm', 'magic', [{
     kind: 'spell', effects: [{ control: 'foreach', of: [{ term: 'minion' }, { term: 'enemy' }], effects: [{
       op: 'heal', recipients: it1, n: { quantity: 'count', of: [...water, { term: 'connected', via: water, of: it1 }] },
     }] }],
   }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: { effects: [{
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: { effects: [{
       op: 'heal-units', amount: { bodyOfWater: 'recipient' }, recipients: { query: { area: { realm: {} }, controller: 'enemy', kind: 'minion' } },
     }] },
   }],
@@ -147,7 +147,7 @@ const good: readonly (readonly [Row, Json])[] = [
     kind: 'spell', target: [[{ term: 'within', n: 2, of: [{ term: 'caster' }] }, { term: 'location' }]],
     effects: [damage(1, [{ term: 'unit' }, { term: 'other', than: [{ term: 'caster' }] }, { term: 'at', of: [{ term: 'target' }] }])],
   }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
       effects: [{ op: 'damage', amount: 1, recipients: { query: { area: 'location', excludeCaster: true } } }],
       selection: { kind: 'location', relation: { measured: 2 } },
     },
@@ -162,7 +162,7 @@ const good: readonly (readonly [Row, Json])[] = [
         { op: 'if', condition: { 'target-declared': true }, then: 1 }, { op: 'strike', striker: 'source', recipients: 'target' },
         { op: 'if', condition: { 'target-declared': false }, then: 1 }, { op: 'strike', striker: 'source', recipients: 'source' },
       ],
-      optionalSelection: true, selection: { kind: 'unit', relation: 'nearby', unitKind: 'minion' },
+      optionalSelection: true, selection: { kind: 'unit', excludeSource: true, relation: 'nearby', unitKind: 'minion' },
     },
   }],
   [row('regrower', 'minion', [{
@@ -187,18 +187,18 @@ const good: readonly (readonly [Row, Json])[] = [
     kind: 'spell', target: [[{ term: 'within', n: 1, of: [{ term: 'caster' }] }, { term: 'location' }]],
     effects: [{ op: 'submerge', recipients: [{ term: 'at', of: [{ term: 'target' }] }, things] }],
   }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
       effects: [{ op: 'submerge', recipients: { query: { area: 'location', kind: 'minion-or-artifact' } } }],
       selection: { kind: 'location', relation: { measured: 1 } },
     },
   }],
   [row('deluge', 'magic', [{ kind: 'spell', effects: [{ op: 'submerge', recipients: [things, { term: 'atop', of: water }] }, { op: 'draw' }] }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
       effects: [{ op: 'submerge', recipients: { query: { area: 'realm', kind: 'minion-or-artifact' } } }, { op: 'draw-card' }],
     },
   }],
   [row('anchor', 'magic', [{ kind: 'spell', target: [[things]], effects: [{ op: 'submerge', recipients: [{ term: 'target' }] }, { op: 'draw' }] }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
       effects: [{ op: 'submerge', recipients: 'target' }, { op: 'draw-card' }], selection: { kind: 'minion-or-artifact', relation: 'anywhere' },
     },
   }],
@@ -229,7 +229,7 @@ const good: readonly (readonly [Row, Json])[] = [
     kind: 'spell', target: [[{ term: 'water' }, { term: 'site' }]],
     effects: [{ op: 'submerge', recipients: [things, { term: 'at', of: [{ term: 'target' }] }] }, { op: 'draw' }],
   }]), {
-    cardType: 'magic', manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
       effects: [{ op: 'submerge', recipients: { query: { area: 'location', kind: 'minion-or-artifact' } } }, { op: 'draw-card' }],
       selection: { kind: 'site', relation: 'anywhere', terrain: 'water' },
     },
@@ -249,6 +249,39 @@ const good: readonly (readonly [Row, Json])[] = [
   ]), {
     attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], genesisProgram: { effects: [{ op: 'draw-card' }] }, manaCost: 2, ordinary: true,
     staticProgram: { effects: [{ op: 'flood', site: 'source' }] }, subtypes: ['Beast', 'Mortal'], thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+  }],
+  [row('drake fire', 'magic', [{
+    kind: 'spell', target: [[{ term: 'location' }, {
+      anyOf: [{ term: 'nearby', of: [{ term: 'caster' }] }, { term: 'nearby', of: [{ term: 'sub', type: 'dragon' }, { term: 'ally' }] }],
+    }]], effects: [damage(2, [{ term: 'minion' }, { term: 'at', of: [{ term: 'target' }] }])],
+  }]), {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: {
+      effects: [{ op: 'damage', amount: 2, recipients: { query: { area: 'location', kind: 'minion' } } }],
+      selection: { kind: 'location', relation: 'nearby', orNear: { kind: 'minion', controller: 'allied', subtype: 'Dragon' } },
+    },
+  }],
+  [row('breacher', 'minion', [{
+    kind: 'activated', cost: [{ cost: 'tap' }], effects: [
+      { op: 'surface', recipients: [{ term: 'self' }, { term: 'region', r: 'underwater' }] },
+      { control: 'ifdo', effects: [{ control: 'foreach', of: [{ term: 'enemy' }, { term: 'minion' }, { term: 'adjacent' }], effects: [{ op: 'strike', what: it1 }] }] },
+      { op: 'draw' },
+    ],
+  }], { keywords: [{ keyword: 'submerge' }] }), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, submerge: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, activatedProgram: { cost: [{ cost: 'tap' }], program: { effects: [
+      { op: 'surface', recipients: 'source' }, { op: 'if', condition: { 'source-surfaced': true }, then: 1 },
+      { op: 'strike', striker: 'source', recipients: { query: { area: 'source', controller: 'enemy', kind: 'minion', relation: 'adjacent' } } },
+      { op: 'draw-card' },
+    ] } },
+  }],
+  [row('fuelled', 'minion', [{
+    kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: 'self' }], by: [{ term: 'element', e: 'water' }] }],
+    effects: [{ op: 'instead', do: [{ op: 'modPower', n: 3, duration: { until: 'thisTurn' } }] }],
+  }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, staticProgram: { effects: [{
+      op: 'replace-damage', recipients: 'self', from: { element: 'water' }, with: { gain: 'power', amount: 3, duration: 'this-turn' },
+    }] },
   }],
   [row('host', 'avatar', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [
@@ -312,6 +345,15 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     kind: 'activated', cost: [{ cost: 'sacrifice' }], effects: [damage(1, [{ term: 'unit' }, { term: 'at', of: [{ term: 'site' }, { term: 'nearby' }] }])] }]), /how a site/u],
   ['several cards from decks the player splits', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'draw', n: 2 }] }]), /several cards/u],
   ['healing by a number', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'heal', n: 2, recipients: [{ term: 'self' }] }] }]), /how much/u],
+  ['a follow-up to something other than surfacing', row('x', 'magic', [
+    { kind: 'spell', effects: [{ op: 'draw' }, { control: 'ifdo', effects: [{ op: 'draw' }] }] }]), /after anything but/u],
+  ['a place near an ally of a kind it does not know', row('x', 'magic', [{
+    kind: 'spell', target: [[{ term: 'location' }, {
+      anyOf: [{ term: 'nearby', of: [{ term: 'caster' }] }, { term: 'nearby', of: [{ term: 'sub', type: 'snail' }, { term: 'ally' }] }],
+    }]], effects: [damage(2, [{ term: 'unit' }, { term: 'at', of: [{ term: 'target' }] }])] }]), /near a snail/u],
+  ['a minion with no list of subtypes', row('x', 'minion', [], { stats: { attack: 1, cost: 1, defense: 1, elements: ['Fire'] } }), /subtypes are not listed/u],
+  ['a card with no list of elements', row('x', 'magic', [], { stats: { cost: 1 } }), /elements are not listed/u],
+  ['an avatar with a subtype', row('x', 'avatar', [], { stats: { attack: 1, defense: 1, elements: ['None'], life: 20, subtypes: ['Dragon'] } }), /avatar with a subtype/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];
 

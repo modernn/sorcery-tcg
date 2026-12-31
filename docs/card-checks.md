@@ -97,6 +97,8 @@ bystanders that must not be affected.
 A generated check joins one entry with every effect of the ability. Changes to the same
 number are added. Anything else that two parts both change is reported as a gap.
 
+Every `scene` template that matches is run, so a later set of boards adds to an earlier one.
+
 `match` is exact: a detail in the data that the pattern leaves out means no match. In a
 pattern `"$n"` captures a value. Elsewhere `"$n"` repeats it and a string starting with
 `=` is a sum, such as `"=n+1"` or `"=-cost"`; `"=cost|3"` is the larger of two. `cost`, `attack`, `defense` and `life` come

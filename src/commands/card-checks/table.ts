@@ -9,9 +9,9 @@ export type Observation = Readonly<Record<string, JsonValue>>;
 
 const FREE = { air: 0, earth: 0, fire: 0, water: 0 };
 const PLAIN_AVATAR = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
-const PADDING = { attack: 1, cardType: 'minion', defense: 1, elements: [], manaCost: 0, thresholds: FREE };
+const PADDING = { attack: 1, cardType: 'minion', defense: 1, elements: [], manaCost: 0, subtypes: [], thresholds: FREE };
 /** Rubble is made as a game makes it: a site is played there and destroyed. */
-const BREAKER = { cardType: 'magic', destroyTargetSite: true, manaCost: 0, thresholds: FREE };
+const BREAKER = { cardType: 'magic', destroyTargetSite: true, elements: [], manaCost: 0, thresholds: FREE };
 const MAX_SETUP_TURNS = 40;
 const SPARE_CARDS = 1;
 const MAX_CHOICE_DEPTH = 4;
@@ -57,8 +57,10 @@ export function scenarioManifest(
   seed = 1,
 ): Json {
   const cards: Record<string, JsonValue> = { padding: PADDING, ...tokens };
-  // An invented site that lists no subtypes has none, nor an invented minion elements. The engine would take that as unknown.
-  const unlisted: Readonly<Record<string, Json>> = { minion: { elements: [] }, site: { subtypes: [] } };
+  // An invented card that lists no elements or subtypes has none. The engine would take that as unknown.
+  const unlisted: Readonly<Record<string, Json>> = {
+    artifact: { elements: [] }, aura: { elements: [] }, magic: { elements: [] }, minion: { elements: [], subtypes: [] }, site: { subtypes: [] },
+  };
   for (const [name, definition] of Object.entries(scenario.cards)) {
     cards[name] = { ...unlisted[String(definition.cardType)], ...definition as Json };
   }
@@ -101,6 +103,12 @@ export function scenarioManifest(
     const elements = ordered.filter(([, count]) => index < count).map(([name]) => name);
     cards[`north-land-${index}`] = { cardType: 'site', elements, subtypes: [] };
   }
+  // South's own cards need elements as well. Its blank sites have only those, because a water site changes the board.
+  const foes = scenario.realm.filter(({ name, seat }) => seat === 'south' && !isSite(name)).map(({ name }) => record(record(cards[name]).thresholds));
+  const needed = order.filter((element) => foes.some((threshold) => Number(threshold[element] ?? 0) > 0));
+  if (needed.length > 0) {
+    for (const name of Object.keys(cards)) if (/^south-land-/u.test(name)) cards[name] = { cardType: 'site', elements: needed, subtypes: [] };
+  }
   const body = {
     authority: { contentHash: identityHash({ fixture: 'card-check-v1' }), mode: 'synthetic', revisionId: 'card-check-v1' },
     cards,
@@ -126,6 +134,7 @@ export class Table {
   private affinity: Readonly<Record<string, number>> = {};
   /** Whether the card under test does something as it enters. */
   private arrives = false;
+  private subjectIsSite = false;
   /** Where each site is. The engine asks for a site by its cell. */
   private readonly siteCells = new Map<string, string>();
   /** The last unit that moved. An attack is declared by it, and the engine doesn't say so again. */
@@ -144,6 +153,7 @@ export class Table {
 
   async open(manifest: Json): Promise<void> {
     const subject = record(record(manifest.cards)[this.scenario.subject ?? '']);
+    this.subjectIsSite = subject.cardType === 'site';
     this.arrives = subject.cardType === 'minion' && subject.genesisProgram !== undefined;
     this.affinity = blankAffinity(this.scenario, record(manifest.cards));
     await this.client.newSession(canonicalJson(manifest));
@@ -269,7 +279,7 @@ export class Table {
         .filter((action) => depth === 0 ? this.opens(action, move) : this.continues(action))
         .map((action) => ({ action, picks: this.picks(action) }))
         .filter(({ picks }) => this.onlyAsked(picks, move))
-        .map(({ action, picks }) => ({ action, left: left.filter((pick) => !picks.has(pick) && !picks.has(this.siteCells.get(pick) ?? pick)),
+        .map(({ action, picks }) => ({ action, left: left.filter((pick) => !picks.has(pick) && !this.picksSite(action, picks, pick)),
           again: this.repeats(picks, move, left) }))
         .filter((candidate) => depth === 0 || candidate.left.length < left.length || candidate.again)
         .sort((a, b) => a.left.length - b.left.length);
@@ -289,6 +299,12 @@ export class Table {
     } finally {
       await this.client.resume(start);
     }
+  }
+
+  /** Whether a site is picked by its cell. Entering at a square is no choice of the site there. */
+  private picksSite(action: RustLegalAction, picks: ReadonlySet<string>, pick: string): boolean {
+    const cell = this.siteCells.get(pick);
+    return cell !== undefined && picks.has(cell) && !(action.descriptor.kind === 'summon-minion' && action.descriptor.cell === cell);
   }
 
   /** The engine sometimes asks twice about one pick, such as who is hit and then whether to hurt it. */
@@ -400,7 +416,7 @@ export class Table {
       const { amount, kind } = record(item);
       return kind === 'movement' || kind === 'power' ? `${kind} ${String(amount)}` : String(kind);
     }).sort();
-    const known = new Set(['card', 'cardId', 'cell', 'cells', 'controller', 'damage', 'deathDoorTurn', 'floods', 'instanceId', 'lastActivatedTurn', 'lastInteractedTurn',
+    const known = new Set(['card', 'cardId', 'cell', 'cells', 'controller', 'damage', 'deathDoorTurn', 'floods', 'instanceId', 'lastActivatedTurn', 'lastDamagedTurn', 'lastInteractedTurn',
       'life', 'location', 'owner', 'realmEntry', 'region', 'skipsNextUntap', 'source', 'stealthed', 'summoningSickness', 'tapped', 'temporaryModifiers', 'turnCounters', 'visitedCells', 'warded']);
     const named = (value: JsonValue): JsonValue => {
       if (typeof value === 'string') return this.names.get(value) ?? value;
@@ -422,7 +438,8 @@ export class Table {
   async setUp(): Promise<void> {
     const { realm, hand, mana, subject, when } = this.scenario;
     // A card tested at the end of the turn comes in last. Waiting a round would set it off during setup.
-    const last = when[0]?.act === 'end-turn' && realm.some(({ name, seat }) => name === subject && seat === 'north')
+    // A site can't wait: the rest of the board is built on it.
+    const last = !this.subjectIsSite && when[0]?.act === 'end-turn' && realm.some(({ name, seat }) => name === subject && seat === 'north')
       ? subject : undefined;
     const richTotal = Math.max(0, ...Object.values(this.affinity));
     const blank = mana - realm.filter((entry) => entry.seat === 'north' && this.isSite(entry.name)).length;
@@ -432,7 +449,7 @@ export class Table {
     let busy = true;
     const opening = await this.state();
     for (const [seat, home] of [['north', 'C4'], ['south', 'C1']] as const) {
-      const needed = realm.find((entry) => entry.seat === seat && entry.at === home && this.scenario.cards[entry.name]?.cardType === 'site');
+      const needed = realm.find((entry) => entry.seat === seat && entry.at === home && this.isSite(entry.name));
       const lands = list(record(record(record(opening.players)[seat]).hand).atlas).map((card) => record(card).cardId);
       if (needed && !lands.includes(needed.name)) throw new OpeningHandError('a named home site was not in the opening hand');
     }
@@ -540,7 +557,7 @@ export class Table {
   }
 
   private isSite(name: string): boolean {
-    return record((this.scenario.cards[name] ?? {}) as Json).cardType === 'site';
+    return name === this.scenario.subject ? this.subjectIsSite : record((this.scenario.cards[name] ?? {}) as Json).cardType === 'site';
   }
 
   private isAffinityLand(name: string): boolean {
