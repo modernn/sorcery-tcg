@@ -188,3 +188,11 @@ hand, so it is not a continuous effect of a site in the realm.
 Mana availability, Silence, Stealth, Ward and Lance changed. Build or lift those
 primitives against the current rulebook and correct the old expectations, instead
 of carrying the old proofs forward.
+
+## Leaving out the caster
+
+A unit query in a Magic `effectProgram` may set `"excludeCaster": true`. It leaves out the
+unit that cast the Magic, by identity: another unit on the same square still matches, and a
+caster that left the realm and came back is a different unit. It works for recipients, bound
+sets, counts and conditions. Entries without a spellcaster refuse it, as does a query that
+also sets `excludeSource`. The default is false and is omitted from the manifest.
