@@ -189,6 +189,8 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
             UnitSet::Query(_) | UnitSet::Chosen | UnitSet::Bound(_) | UnitSet::Bearer => None,
         },
         Effect::Draw { .. }
+        | Effect::Heal { .. }
+        | Effect::Mill { .. }
         | Effect::DrawCard
         | Effect::If { .. }
         | Effect::BindUnitSet { .. }
@@ -4980,4 +4982,73 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
             assert_eq!(game.position.players[0].hand_spellbook.len(), before + 3);
         }
     }
+}
+
+#[test]
+fn heal_and_mill_name_a_player_relative_to_the_controller() {
+    let mut game = fixture_game();
+    let north = seat_index(Seat::North);
+    let south = seat_index(Seat::South);
+    let full = game.position.players[north].avatar.life;
+    game.position.players[north].avatar.life = full - 3;
+    game.position.players[south].avatar.life = 0;
+    let spells = game.position.players[north].spellbook.len();
+    let sites = game.position.players[south].atlas.len();
+    assert!(spells >= 2 && sites >= 1);
+    let graves = [north, south].map(|seat| game.position.players[seat].cemetery.len());
+    let who = crate::ability::PlayerRef::Controller;
+    let other = crate::ability::PlayerRef::Opponent;
+    let magic = install(
+        &mut game,
+        vec![
+            // Capped at printed life.
+            Effect::Heal { who, amount: 5 },
+            // An Avatar at zero life is not healed.
+            Effect::Heal {
+                who: other,
+                amount: 2,
+            },
+            Effect::Mill {
+                who,
+                zone: DeckZone::Spellbook,
+                count: 2,
+            },
+            // More than the deck holds empties it without ending the game.
+            Effect::Mill {
+                who: other,
+                zone: DeckZone::Atlas,
+                count: 32,
+            },
+        ],
+    );
+    let frame = game
+        .effect_frame(
+            magic,
+            AbilityEntry::Magic,
+            source("heal-mill", Seat::North, 0, None),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    let mut events = Vec::new();
+    game.run_effect_frame(frame, &mut OutcomeLog::Record(&mut events))
+        .unwrap();
+    assert_eq!(game.position.players[north].avatar.life, full);
+    assert_eq!(game.position.players[south].avatar.life, 0);
+    assert_eq!(game.position.players[north].spellbook.len(), spells - 2);
+    assert!(game.position.players[south].atlas.is_empty());
+    assert_eq!(game.position.players[north].cemetery.len(), graves[0] + 2);
+    assert_eq!(
+        game.position.players[south].cemetery.len(),
+        graves[1] + sites
+    );
+    assert!(game.position.terminal.is_none());
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.0 == "avatar-healed")
+            .count(),
+        1
+    );
 }

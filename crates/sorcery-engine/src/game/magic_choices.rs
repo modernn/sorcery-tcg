@@ -642,8 +642,7 @@ impl Game {
         }
         let effect = &facts.effect;
         Ok(match effect {
-            MagicEffect::HealController(_)
-            | MagicEffect::DrawSiteThenMayPlayLandSite
+            MagicEffect::DrawSiteThenMayPlayLandSite
             | MagicEffect::DrawSiteThenMayPlayWaterSite
             | MagicEffect::SummonRandomMinionFromAnyCemetery
             | MagicEffect::SummonTokenToEachControlledSiteBorderingEnemySite(_) => {
@@ -1094,6 +1093,7 @@ impl Game {
             | MagicEffect::DamageTargetUnit { .. }
             | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
+            | MagicEffect::HealController(_)
             | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
             | MagicEffect::DrawSites(_)
             | MagicEffect::DrawSpells(_)
