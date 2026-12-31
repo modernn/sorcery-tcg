@@ -1510,6 +1510,7 @@ export type GameState = Readonly<{
   pendingDeathrites?: PendingDeathrites | null;
   pendingDiscardCards?: PendingDiscardCards;
   pendingFilteredSitePlay?: PendingFilteredSitePlay;
+  unresolvedCasters?: readonly Readonly<{ instanceId: StateHash; realmEntry: number }>[];
   pendingEndTurnAura?: PendingEndTurnAura | null;
   pendingGenesisSpell?: PendingGenesisSpell | null;
   pendingGenesisSpellOrder?: PendingGenesisSpellOrder | null;
