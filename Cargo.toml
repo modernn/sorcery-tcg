@@ -13,3 +13,19 @@ unsafe_code = "forbid"
 all = "warn"
 pedantic = "warn"
 
+
+# The edit loop. Dependencies are optimised once and cached; the engine itself is
+# not, so a small engine edit rebuilds in seconds.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Full test runs. Optimising the engine costs more to compile and saves far more
+# while the tests run. Debug assertions and overflow checks stay on.
+[profile.suite]
+inherits = "dev"
+
+[profile.suite.package.sorcery-engine]
+opt-level = 1

@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { enclosingContext, parseDiff, selectAffectedTests } from '../../src/commands/run-affected-rust-tests.ts';
+
+const GAME = 'crates/sorcery-engine/src/game/magic.rs';
+const SOURCE = [
+  'impl Game {',
+  '    fn apply_cast_magic_action(&mut self) {',
+  '        match effect {',
+  '            MagicEffect::HealMinion => {',
+  '                self.heal(1);',
+  '            }',
+  '        }',
+  '    }',
+  '}',
+].join('\n');
+const TESTS = new Map([
+  ['heal_rules', 'json!({ "effect": "healMinion" })'],
+  ['tap_rules', '#[path = "common/marked_death.rs"]\nmod marked_death;'],
+  ['other_rules', 'fn unrelated_case() {}'],
+]);
+
+function select(path: string, line: string, position: number) {
+  const diff = `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -${position} +${position} @@\n+${line}`;
+  return selectAffectedTests(parseDiff(diff), TESTS, () => SOURCE);
+}
+
+test('a changed match arm selects the tests that name its effect', () => {
+  assert.match(enclosingContext(SOURCE.split('\n'), 5), /HealMinion/u);
+  assert.deepEqual(select(GAME, 'self.heal(1);', 5).tests, ['heal_rules']);
+});
+
+test('changed test files and shared helpers select their users', () => {
+  assert.deepEqual(select('crates/sorcery-engine/tests/other_rules.rs', '', 1).tests, ['other_rules']);
+  assert.deepEqual(select('crates/sorcery-engine/tests/common/marked_death.rs', '', 1).tests, ['tap_rules']);
+});
+
+test('a dependency change asks for the full suite', () => {
+  assert.match(select('Cargo.lock', '', 1).fullSuiteReason ?? '', /Cargo\.lock changed/u);
+});
+
+test('an identifier used by most test files does not select them all', () => {
+  const many = new Map(Array.from({ length: 30 }, (_, index) => [`rules_${index}`, 'heal_minion']));
+  const diff = `diff --git a/${GAME} b/${GAME}\n@@ -5 +5 @@\n+self.heal(1);`;
+  const affected = selectAffectedTests(parseDiff(diff), many, () => SOURCE);
+  assert.deepEqual(affected.tests, []);
+  assert.ok(affected.tooCommon.includes('heal_minion'));
+});
