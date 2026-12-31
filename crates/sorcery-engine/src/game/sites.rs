@@ -864,7 +864,7 @@ impl Game {
             summoning_sickness: true,
             tapped: false,
             temporary_modifiers: TemporaryModifiers::new(),
-            warded: matches!(facts.damage_prevention, Some(DamagePrevention::Ward)),
+            warded: Self::facts_start_warded(facts),
         }))
     }
 
@@ -1562,15 +1562,16 @@ impl Game {
             .iter()
             .find(|artifact| artifact.card.instance_id == *target_artifact_instance_id)
             .ok_or(GameError::IllegalAction)?;
-        if !Self::artifact_controlled_by(artifact, seat) {
+        if artifact.card.owner != seat && !Self::artifact_controlled_by(artifact, seat) {
             return Err(GameError::IllegalAction);
         }
         let location = self.artifact_location(artifact)?;
         if expected_location.is_some_and(|expected| expected != location) {
             return Err(GameError::IllegalAction);
         }
-        let excluded_bearer = artifact.bearer().map(|bearer| bearer.instance_id().clone());
-        self.apply_destroy_target_artifact(
+        // A bearer is at the location too. It takes the damage without what the artifact gave it,
+        // and whoever dies from either dies together.
+        self.destroy_artifact_without_settlement(
             target_artifact_instance_id,
             source_instance_id,
             outcomes,
@@ -1578,7 +1579,6 @@ impl Game {
         let targets = self
             .units_at_location(location)
             .into_iter()
-            .filter(|(instance_id, _, _)| excluded_bearer.as_ref() != Some(instance_id))
             .map(|(instance_id, kind, target_seat)| {
                 let status = self.unit_damage_status(kind, target_seat, &instance_id)?;
                 Ok((instance_id, kind, target_seat, status))

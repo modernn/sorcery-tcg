@@ -65,7 +65,7 @@ impl Game {
     ) -> Result<Vec<MagicChoice>, GameError> {
         let (origin, caster_cells) = self.spellcaster_occupied_cells(seat, caster_instance_id)?;
         // The minion or site is chosen, not targeted: Stealth does not hide the minion, and the
-        // site may be in another region than the caster.
+        // site may be in another region than the caster. An Evil minion cannot be warded.
         let mut choices: Vec<_> = self
             .selected_units(
                 UnitQuery {
@@ -79,6 +79,11 @@ impl Game {
                 None,
             )
             .into_iter()
+            .filter(|target| {
+                !self.position.units.iter().any(|unit| {
+                    unit.card.instance_id == *target.instance_id() && self.minion_is_evil(unit)
+                })
+            })
             .map(|target| MagicChoice {
                 target: Some(target),
                 ..MagicChoice::default()
@@ -177,7 +182,9 @@ impl Game {
             .position
             .artifacts
             .iter()
-            .filter(|artifact| Self::artifact_controlled_by(artifact, seat))
+            .filter(|artifact| {
+                artifact.card.owner == seat || Self::artifact_controlled_by(artifact, seat)
+            })
             .map(|artifact| {
                 Ok(MagicChoice {
                     target_artifact_instance_id: Some(artifact.card.instance_id.clone()),
@@ -1590,7 +1597,7 @@ impl Game {
         unit: &UnitTarget,
         location: Location,
     ) -> Result<bool, GameError> {
-        if location.region != Region::Surface || !self.is_water_site(location.cell) {
+        if !self.is_water_site(location.cell) {
             return Ok(false);
         }
         if self.unit_target_location(unit)?.region != Region::Surface {
@@ -1666,25 +1673,30 @@ impl Game {
             let Some(location) = site_choice.target_location else {
                 continue;
             };
-            if location.region != Region::Surface || !self.is_water_site(location.cell) {
+            if !self.is_water_site(location.cell) {
                 continue;
             }
+            // The site is the target. The unit is only chosen, and there may be none to pull.
+            let mut pulled = Vec::new();
             for unit in self.aboveground_unit_targets() {
                 if self.unit_is_adjacent_to_cell(&unit, location.cell)? {
+                    pulled.push(Some(unit));
+                }
+            }
+            if pulled.is_empty() {
+                pulled.push(None);
+            }
+            for unit in pulled {
+                for zone in [DeckZone::Atlas, DeckZone::Spellbook] {
                     choices.push(MagicChoice {
-                        target: Some(unit),
-                        target_location: Some(location),
-                        target_site_instance_id: site_choice.target_site_instance_id.clone(),
-                        ..MagicChoice::default()
+                        draw_zone: Some(zone),
+                        target: unit.clone(),
+                        ..site_choice.clone()
                     });
                 }
             }
         }
-        if choices.is_empty() {
-            Ok(vec![MagicChoice::default()])
-        } else {
-            Ok(choices)
-        }
+        Ok(choices)
     }
 
     pub(super) fn unit_occupies_enemy_site(&self, unit: &UnitPosition) -> bool {

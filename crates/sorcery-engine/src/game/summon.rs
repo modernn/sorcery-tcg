@@ -105,7 +105,7 @@ impl Game {
         }
         let lance_count = facts.lance_count;
         let starts_stealthed = facts.stealth;
-        let starts_warded = facts.damage_prevention == Some(DamagePrevention::Ward);
+        let starts_warded = Self::facts_start_warded(facts);
         let Some(destination) =
             self.summon_destinations(seat, facts)
                 .into_iter()
@@ -476,7 +476,7 @@ impl Game {
         };
         let lance_count = facts.lance_count.unwrap_or(0);
         let starts_stealthed = facts.stealth;
-        let starts_warded = facts.damage_prevention == Some(DamagePrevention::Ward);
+        let starts_warded = Self::facts_start_warded(facts);
         let placeable = self
             .free_summon_destinations(seat, facts)
             .into_iter()
@@ -948,12 +948,16 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let unit = self
+        let index = self
             .position
             .units
-            .iter_mut()
-            .find(|unit| unit.card.instance_id == *instance_id && unit.controller == seat)
+            .iter()
+            .position(|unit| unit.card.instance_id == *instance_id && unit.controller == seat)
             .ok_or(GameError::IllegalAction)?;
+        if self.minion_is_evil(&self.position.units[index]) {
+            return Ok(());
+        }
+        let unit = &mut self.position.units[index];
         if !unit.warded {
             unit.warded = true;
             outcomes.push("minion-warded", || {

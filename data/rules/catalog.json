@@ -7757,7 +7757,7 @@
         "RULE-04",
         "RULE-05"
       ],
-      "plainLanguage": "Cave-In burrows every surface minion that occupies the target land site. A 2×2 square that occupies that cell and also covers Water is still hit. Occupancy then kills the illegal underground footprint. The minion does not stay on the surface unharmed.",
+      "plainLanguage": "Cave-In burrows every surface minion at the target land site that fits underground. A 2×2 square that also covers Water does not fit, so it stays on the surface unharmed. An artifact it carries on the target square is burrowed alone.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "burrowAllMinionsAndArtifactsAtTargetLandSite",
@@ -7769,12 +7769,11 @@
       ],
       "eventHints": [
         "magic-cast",
-        "minion-burrowed",
-        "minion-died"
+        "artifact-burrowed"
       ],
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/cave_in_footprint_rules.rs",
-        "testName": "rule_catalog_0353_cave_in_burrows_mixed_square_occupying_target"
+        "testName": "rule_catalog_0353_cave_in_leaves_a_mixed_square_that_does_not_fit_underground"
       }
     },
     {
@@ -12603,7 +12602,7 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "Pull-adjacent-aboveground-unit-to-target-water-site then draw-spell Magic offers a Water site and an aboveground unit bordering that site, pulls that unit onto the site, and then draws one hidden spell. A unit occupying the site is not adjacent. Earth sites are not offered.",
+      "plainLanguage": "Pull-adjacent-aboveground-unit-to-target-water-site then draw-spell Magic offers a Water site and an aboveground unit bordering that site, pulls that unit onto the site, and then draws one hidden card from the chosen deck. A unit occupying the site is not adjacent. Earth sites are not offered.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell"
@@ -12627,7 +12626,7 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "Pull-adjacent-aboveground-unit-to-target-water-site then draw-spell Magic still draws one hidden spell when no aboveground unit borders a Water site. No unit is moved.",
+      "plainLanguage": "Pull-adjacent-aboveground-unit-to-target-water-site then draw-spell Magic still targets a Water site and draws one hidden card when no aboveground unit borders it. No unit is moved. Without a Water site it cannot be cast.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell"

@@ -152,9 +152,7 @@ impl Game {
                 region: subject.region,
                 cells: subject.cells,
                 facts,
-                warded: facts.damage_prevention == Some(crate::facts::DamagePrevention::Ward)
-                    && !silenced
-                    && !disabled,
+                warded: Self::facts_start_warded(facts) && !silenced && !disabled,
                 abilities_lost: silenced || disabled,
             });
         }

@@ -77,3 +77,64 @@ fn a_lure_cannot_pick_a_minion_with_stealth() {
     assert_eq!(after["location"], "C3");
     checkpoint(&mut session);
 }
+
+#[test]
+fn a_disabled_minion_may_be_picked_but_takes_no_step() {
+    let (mut session, target) = lured(&json!({"genesisDisableSelfUntilDamaged":true}));
+    act(&mut session, |d| {
+        d["lureTargetInstanceId"] == target && d["lureDestination"]["cell"] == "C3"
+    });
+    assert_eq!(unit(&session, &target).unwrap()["location"], "C3");
+    checkpoint(&mut session);
+}
+
+#[test]
+fn a_large_minion_over_the_lure_stays_or_steps_to_bring_one_of_its_squares_closer() {
+    let mut session = opened(
+        &["siren", "siren", "siren"],
+        &json!({
+            "plain":minion(&json!({"occupiesSquareArea":2})),
+            "siren":minion(&json!({"atStartOfControllerTurnLureNearbyEnemyMinion":true})),
+        }),
+    );
+    let next_turn = |session: &mut Session| {
+        end_turn(session);
+        act(session, |d| d["kind"] == "draw" && d["zone"] == "atlas");
+    };
+    for (index, cell) in ["C3", "B4", "B3", "D4", "D3"].into_iter().enumerate() {
+        next_turn(&mut session);
+        if index == 0 {
+            act(&mut session, |d| d["kind"] == "play-site");
+        }
+        next_turn(&mut session);
+        act(&mut session, |d| {
+            d["kind"] == "play-site" && d["cell"] == cell
+        });
+    }
+    act(&mut session, |d| {
+        d["kind"] == "summon-minion" && d["cell"] == "C4"
+    });
+    next_turn(&mut session);
+    let target = act(&mut session, |d| {
+        d["kind"] == "summon-minion" && d["cells"] == json!(["C3", "C4", "D3", "D4"])
+    })
+    .0["cardInstanceId"]
+        .clone();
+    end_turn(&mut session);
+    let mut offered: Vec<_> = session
+        .legal_actions()
+        .unwrap()
+        .iter()
+        .map(|action| action.descriptor["lureDestination"]["cell"].clone())
+        .collect();
+    offered.sort_by_key(ToString::to_string);
+    offered.dedup();
+    // C4 is already on the lure, so picking it moves nothing. D4 comes closer by a step west.
+    assert_eq!(offered, [json!("B3"), json!("C3")]);
+    act(&mut session, |d| d["lureDestination"]["cell"] == "B3");
+    assert_eq!(
+        unit(&session, &target).unwrap()["occupiedCells"],
+        json!(["B3", "B4", "C3", "C4"])
+    );
+    checkpoint(&mut session);
+}

@@ -643,15 +643,45 @@ impl Game {
             effect,
             MagicEffect::LeapAttackAlly | MagicEffect::AllyStrikesEachEnemyAtItsLocation
         );
-        let blink = effect == MagicEffect::TeleportNearbyAllyThenDrawCard;
+        // Both draw, and only then resolve, once the move's own Deathrites are settled.
+        let draws_after_move = matches!(
+            effect,
+            MagicEffect::TeleportNearbyAllyThenDrawCard
+                | MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
+        );
         // A raised minion resolves its Magic from the free placement it still owes.
         let mut raising = false;
         match effect {
-            // The draw does not depend on the site.
-            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
-                if site_ward_stops =>
-            {
-                self.apply_genesis_draws(seat, card_instance_id, DeckZone::Spellbook, 1, outcomes);
+            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell => {
+                let zone = draw_zone.ok_or(GameError::IllegalAction)?;
+                let location = target_location.ok_or(GameError::IllegalAction)?;
+                // The draw does not depend on the site, so its Ward stops only the pull.
+                if let Some(pulled) = target.as_ref().filter(|_| !site_ward_stops) {
+                    if !self.unit_may_be_pulled_to_water_site(pulled, location)? {
+                        return Err(GameError::IllegalAction);
+                    }
+                    self.apply_ally_teleport(
+                        pulled,
+                        Location {
+                            region: Region::Surface,
+                            ..location
+                        },
+                        None,
+                        target_site_instance_id.as_ref(),
+                        card_instance_id,
+                        outcomes,
+                    )?;
+                }
+                self.draw_after_move(
+                    BlinkContinuation {
+                        card_id: card_id.clone(),
+                        instance_id: card_instance_id.clone(),
+                        owner,
+                        seat,
+                        zone,
+                    },
+                    outcomes,
+                );
             }
             _ if site_ward_stops => {}
             MagicEffect::HealTargetMinion(amount) => {
@@ -757,11 +787,9 @@ impl Game {
                 }
             }
             MagicEffect::WardEachAlliedMinionAtTargetWaterSite => {
-                let Some(Location {
-                    cell,
-                    region: Region::Surface,
-                }) = target_location
-                else {
+                // The site is the target, so its allies count above and below, wherever the
+                // caster is.
+                let Some(Location { cell, .. }) = target_location else {
                     return Err(GameError::IllegalAction);
                 };
                 if !self.is_water_site(*cell) {
@@ -771,42 +799,13 @@ impl Game {
                     .position
                     .units
                     .iter()
-                    .filter(|unit| {
-                        unit.controller == seat
-                            && unit.region == Region::Surface
-                            && Self::unit_occupies_cell(unit, *cell)
-                    })
+                    .filter(|unit| unit.controller == seat && Self::unit_occupies_cell(unit, *cell))
                     .map(|unit| unit.card.instance_id.clone())
                     .collect::<Vec<_>>();
                 allies.sort_unstable();
                 for instance_id in &allies {
                     self.apply_grant_ward_minion(instance_id, seat, card_instance_id, outcomes)?;
                 }
-            }
-            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell => {
-                if let (Some(pulled), Some(location), Some(site_instance_id)) = (
-                    target.as_ref(),
-                    target_location.as_ref(),
-                    target_site_instance_id.as_ref(),
-                ) {
-                    if !self.unit_may_be_pulled_to_water_site(pulled, *location)? {
-                        return Err(GameError::IllegalAction);
-                    }
-                    self.apply_ally_teleport(
-                        pulled,
-                        *location,
-                        None,
-                        Some(site_instance_id),
-                        card_instance_id,
-                        outcomes,
-                    )?;
-                } else if target.is_some()
-                    || target_location.is_some()
-                    || target_site_instance_id.is_some()
-                {
-                    return Err(GameError::IllegalAction);
-                }
-                self.apply_genesis_draws(seat, card_instance_id, DeckZone::Spellbook, 1, outcomes);
             }
             MagicEffect::SilenceAndTapNearbyMinionThenMayDrawSpell => {
                 let Some(UnitTarget::Minion {
@@ -1208,20 +1207,16 @@ impl Game {
                     card_instance_id,
                     outcomes,
                 )?;
-                let continuation = BlinkContinuation {
-                    card_id: card_id.clone(),
-                    instance_id: card_instance_id.clone(),
-                    owner,
-                    seat,
-                    zone,
-                };
-                if let Some(pending) = &mut self.position.pending_deathrites {
-                    pending.continuation = Some(ResolutionContinuation::Blink(continuation));
-                    pending.return_decision_seat = seat;
-                    pending.return_phase = Phase::Main;
-                } else {
-                    self.finish_blink(&continuation, outcomes);
-                }
+                self.draw_after_move(
+                    BlinkContinuation {
+                        card_id: card_id.clone(),
+                        instance_id: card_instance_id.clone(),
+                        owner,
+                        seat,
+                        zone,
+                    },
+                    outcomes,
+                );
             }
             MagicEffect::TeleportTargetMinionArtifactOrAuraOneDiagonal => {
                 let destination = target_location.ok_or(GameError::IllegalAction)?;
@@ -1334,15 +1329,18 @@ impl Game {
                 else {
                     return Err(GameError::IllegalAction);
                 };
-                // Every surface occupant of the land cell is burrowed. A 2x2 that also
-                // covers Water is still at this site; occupancy then kills the illegal
-                // underground footprint instead of leaving the minion unharmed.
+                // Every surface occupant that fits underground is burrowed. A 2x2 that also
+                // covers Water does not fit, so it stays where it is.
                 let mut minions = self
                     .position
                     .units
                     .iter()
                     .filter(|unit| {
-                        unit.region == Region::Surface && Self::unit_occupies_cell(unit, *cell)
+                        unit.region == Region::Surface
+                            && Self::unit_occupies_cell(unit, *cell)
+                            && Self::unit_occupied_cells(unit).iter().all(|occupied| {
+                                self.location_exists_in_region(*occupied, Region::Underground)
+                            })
                     })
                     .map(|unit| (unit.card.instance_id.clone(), unit.controller))
                     .collect::<Vec<_>>();
@@ -2076,7 +2074,7 @@ impl Game {
             self.position.state_version += 1;
             return Ok(());
         }
-        if !leap_attack && !blink && !raising {
+        if !leap_attack && !draws_after_move && !raising {
             if let Some(pending) = &mut self.position.pending_deathrites {
                 pending.deferred_magic_resolved = Some(DeferredMagicResolved {
                     card_id: compact_card_id,
@@ -2470,6 +2468,17 @@ impl Game {
         );
         enemies.sort_unstable_by(|left, right| left.instance_id().cmp(right.instance_id()));
         enemies
+    }
+
+    /// Draws after a Magic moved a unit, waiting for any Deathrites the move caused.
+    fn draw_after_move(&mut self, continuation: BlinkContinuation, outcomes: &mut OutcomeLog<'_>) {
+        if let Some(pending) = &mut self.position.pending_deathrites {
+            pending.return_decision_seat = continuation.seat;
+            pending.return_phase = Phase::Main;
+            pending.continuation = Some(ResolutionContinuation::Blink(continuation));
+        } else {
+            self.finish_blink(&continuation, outcomes);
+        }
     }
 
     /// Pays Blink's private draw once the teleport and any interrupting Deathrites are settled.
