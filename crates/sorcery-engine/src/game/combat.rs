@@ -334,30 +334,34 @@ impl Game {
                     && unit.card.instance_id == pending.attacker_instance_id
             }),
         };
-        let target_exists = pending
-            .original_target
-            .as_ref()
-            .is_none_or(|target| match target {
-                CombatTarget::Avatar { instance_id, seat } => {
-                    self.position.players[seat_index(*seat)]
-                        .avatar
-                        .card
-                        .instance_id
-                        == *instance_id
-                }
-                CombatTarget::Minion { instance_id, seat } => {
-                    self.position.units.iter().any(|unit| {
-                        unit.controller == *seat && unit.card.instance_id == *instance_id
-                    })
-                }
-                CombatTarget::Site { instance_id, seat } => {
-                    self.position.sites.iter().any(|site| {
-                        site.as_ref().is_some_and(|site| {
-                            site.controller == *seat && site.card.instance_id == *instance_id
+        // Only a declaration needs its target. Once the fight has begun it tracks its own fighters,
+        // and the survivors still strike when the target is gone or has changed sides.
+        let fighting = !pending.combatants.is_empty();
+        let target_exists = fighting
+            || pending
+                .original_target
+                .as_ref()
+                .is_none_or(|target| match target {
+                    CombatTarget::Avatar { instance_id, seat } => {
+                        self.position.players[seat_index(*seat)]
+                            .avatar
+                            .card
+                            .instance_id
+                            == *instance_id
+                    }
+                    CombatTarget::Minion { instance_id, seat } => {
+                        self.position.units.iter().any(|unit| {
+                            unit.controller == *seat && unit.card.instance_id == *instance_id
                         })
-                    })
-                }
-            });
+                    }
+                    CombatTarget::Site { instance_id, seat } => {
+                        self.position.sites.iter().any(|site| {
+                            site.as_ref().is_some_and(|site| {
+                                site.controller == *seat && site.card.instance_id == *instance_id
+                            })
+                        })
+                    }
+                });
         if !attacker_exists || !target_exists {
             return;
         }

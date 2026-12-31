@@ -364,7 +364,7 @@ fn silenced_printed_first_strike_trades_simultaneously_on_either_side_of_a_fight
                 };
                 let cell = first.location;
                 let card = game.position.players[0].hand_atlas.remove(0);
-                // On a site the survivor stays; in the void it would be banished after its strike.
+                // Without a site there the survivor would die between the two strike windows.
                 game.position.sites[cell.index()] = Some(crate::game::SitePosition {
                     card,
                     controller: Seat::North,

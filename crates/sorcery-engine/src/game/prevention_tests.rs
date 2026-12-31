@@ -1938,7 +1938,13 @@ fn start_fight(
         combatants: Vec::new(),
         defenders: Vec::new(),
         origin,
-        original_target: None,
+        original_target: targets
+            .get(1)
+            .filter(|_| origin == FightOrigin::Attack)
+            .map(|id| CombatTarget::Minion {
+                instance_id: id.clone(),
+                seat: Seat::South,
+            }),
         region: Region::Surface,
         struck_first: Vec::new(),
         target_removed: false,
@@ -1998,6 +2004,8 @@ fn a_division_after_first_strikes_sees_every_borrowed_fighter_go_home() {
     // What every action settles at its end finds nothing left to change.
     game.settle_nearby_enemy_stealth(&mut OutcomeLog::Ignore)
         .unwrap();
+    // The attacked minion is the second one, which has changed sides. The fight goes on.
+    game.reconcile_projectile_continuations().unwrap();
     let pending = game.position.pending_combat.as_ref().unwrap();
     assert_eq!(pending.struck_first, fighters[..1]);
     for (id, seat) in fighters.iter().zip([Seat::North, Seat::North, Seat::South]) {
