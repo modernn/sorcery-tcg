@@ -149,7 +149,8 @@ impl Game {
 
     pub(super) fn site_accepts_start_turn_destroy_aura(&self, cell: Cell) -> bool {
         let Some(site) = self.position.sites[cell.index()].as_ref() else {
-            return false;
+            // Rubble is an Ordinary site.
+            return self.position.rubble[cell.index()].is_some();
         };
         let CardFacts::Site(facts) = &self.rules.cards[usize::from(site.card.card_id.0)].facts
         else {
