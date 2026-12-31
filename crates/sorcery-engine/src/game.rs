@@ -2809,6 +2809,60 @@ fn validate_manifest(
     Ok(facts)
 }
 
+/// Whether `program` can give Stealth to `source`, itself or through the Genesis of a token it
+/// summons. `own` says that `source` is the minion the program belongs to.
+fn may_give_stealth(
+    program: &crate::ability::AbilityProgram,
+    source: &MinionFacts,
+    own: bool,
+    facts: &BTreeMap<String, CardFacts>,
+) -> bool {
+    use crate::ability::{Effect, SelectionSpec, UnitCohort, UnitKind, UnitSet};
+    let query_includes = |query: &UnitCohort| {
+        // An unlisted subtype is unknown, never absent.
+        let other_subtype = query.subtype.is_some_and(|subtype| {
+            source.subtypes.as_deref().is_some_and(|printed| {
+                !printed.iter().any(|name| {
+                    name == subtype.as_str()
+                        || query.or_subtype.is_some_and(|other| name == other.as_str())
+                })
+            })
+        });
+        !(own && query.exclude_source || query.kind == Some(UnitKind::Avatar) || other_subtype)
+    };
+    let includes = |recipients: &UnitSet| {
+        match recipients {
+        UnitSet::Query(query) => query_includes(query),
+        UnitSet::Bound(set) => program.effects.iter().any(|effect| {
+            matches!(effect, Effect::BindUnitSet { id, query } if id == set && query_includes(query))
+        }),
+        // Which choice stands can depend on a condition, so every one must leave it out.
+        UnitSet::Chosen => program.effects.iter().any(|effect| {
+            matches!(effect, Effect::ChooseUnit(spec)
+                if !(own && spec.exclude_source || spec.kind == Some(UnitKind::Avatar)))
+        }),
+        UnitSet::Target => !matches!(
+            program.selection,
+            Some(SelectionSpec::Unit {
+                kind: Some(UnitKind::Avatar),
+                ..
+            })
+        ),
+        UnitSet::Bearer => true,
+    }
+    };
+    program.effects.iter().any(|effect| match effect {
+        Effect::GiveStealth { recipients } => includes(recipients),
+        Effect::SummonToken { token, .. } => matches!(
+            facts.get(token),
+            Some(CardFacts::Minion(token)) if token.genesis_program.as_ref().is_some_and(
+                |genesis| may_give_stealth(genesis, source, false, facts)
+            )
+        ),
+        _ => false,
+    })
+}
+
 fn referenced_manifest_cards<'a>(
     decks: &'a Decks,
     facts: &'a BTreeMap<String, CardFacts>,
@@ -2826,8 +2880,6 @@ fn referenced_manifest_cards<'a>(
     let mut depths = BTreeMap::<&str, usize>::new();
     // Cards whose Genesis destroys something, itself or through a token it summons.
     let mut genesis_destroys = BTreeSet::<&str>::new();
-    // The same for a Genesis that gives Stealth.
-    let mut genesis_gives_stealth = BTreeSet::<&str>::new();
     let mut visiting = BTreeSet::new();
     let mut pending = Vec::new();
     for deck in [&decks.north, &decks.south] {
@@ -2854,40 +2906,20 @@ fn referenced_manifest_cards<'a>(
                     .check_source_location_after(destroys)
                     .map_err(|problem| invalid(format!("cards.{card_id}: {problem}")))?;
             }
-            let gives_stealth = |effect: &crate::ability::Effect| match effect {
-                crate::ability::Effect::GiveStealth { .. } => true,
-                crate::ability::Effect::SummonToken { token, .. } => {
-                    genesis_gives_stealth.contains(token.as_str())
-                }
-                _ => false,
-            };
             if let CardFacts::Minion(minion) = &facts[card_id] {
                 // Activating ends the source's Stealth. Whether a mark it gains meanwhile
                 // survives is unsettled, so only a group without the source may gain one.
-                let source_may_gain = |effect: &crate::ability::Effect| {
-                    !matches!(effect, crate::ability::Effect::GiveStealth {
-                        recipients: crate::ability::UnitSet::Query(query),
-                    } if query.exclude_source)
-                        && gives_stealth(effect)
-                };
                 if let Some(ability) = &minion.activated_program
-                    && ability.program.effects.iter().any(source_may_gain)
+                    && may_give_stealth(&ability.program, minion, true, facts)
                 {
                     return Err(invalid(format!(
                         "cards.{card_id}: an activated ability that may give its own minion Stealth is unsupported"
                     )));
                 }
-                if let Some(program) = &minion.genesis_program {
-                    let (destroys, gives_stealth) = (
-                        program.effects.iter().any(destroys),
-                        program.effects.iter().any(gives_stealth),
-                    );
-                    if destroys {
-                        genesis_destroys.insert(card_id);
-                    }
-                    if gives_stealth {
-                        genesis_gives_stealth.insert(card_id);
-                    }
+                if let Some(program) = &minion.genesis_program
+                    && program.effects.iter().any(destroys)
+                {
+                    genesis_destroys.insert(card_id);
                 }
             }
             let depth = token_references(&facts[card_id])

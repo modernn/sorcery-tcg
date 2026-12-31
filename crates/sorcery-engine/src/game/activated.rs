@@ -92,9 +92,21 @@ impl Game {
             "stealth-lost",
             || json!({ "instanceId": instance_id, "seat": controller }),
         );
-        self.revert_matching_temporary_controls_without_settlement(outcomes, |effect, stealthed| {
-            effect.expiry == TemporaryControlExpiry::UntilStealthLost && !stealthed
-        })
+        let moved_control = self.revert_matching_temporary_controls_without_settlement(
+            outcomes,
+            |effect, stealthed| {
+                effect.expiry == TemporaryControlExpiry::UntilStealthLost && !stealthed
+            },
+        )?;
+        // A minion that goes home can strip others, and every one of them is home before
+        // anything else resolves.
+        let mut settled = !moved_control;
+        while !settled {
+            let marks = self.settle_lost_ability_marks_without_settlement(outcomes)?;
+            let stealth = self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+            settled = !marks && !stealth;
+        }
+        Ok(moved_control)
     }
 
     /// Pays every cost at once, then runs the program like any other source's.

@@ -152,7 +152,7 @@ type EffectProgram = Readonly<{
 
 type ActivatedProgram = Readonly<{
   cost?: readonly (Readonly<{ cost: 'tap' }> | Readonly<{ amount: number; cost: 'mana' }>)[];
-  limit?: 'once-per-turn';
+  limit?: 'once-per-turn' | null;
   program: EffectProgram;
 }>;
 
@@ -1894,11 +1894,36 @@ function rejectUnknownCardFields(card: GameCardDefinition, path: string): void {
   if (unknown) throw new RangeError(`${path}.${unknown} is unsupported`);
 }
 
+const EFFECT_FIELDS = {
+  'banish': ['recipients'],
+  'bind-unit-set': ['id', 'query'],
+  'choose-location': ['relation'],
+  'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
+  'conjure-token': ['count', 'destination', 'placement', 'token'],
+  'damage': ['amount', 'recipients'],
+  'destroy': ['recipients'],
+  'disable': ['duration', 'recipients'],
+  'draw': ['count', 'zone'],
+  'draw-card': [],
+  'give-stealth': ['recipients'],
+  'grant': ['amount', 'duration', 'modifier', 'recipients'],
+  'heal': ['amount', 'who'],
+  'if': ['condition', 'then'],
+  'lose-life': ['amount', 'who'],
+  'mill': ['count', 'who', 'zone'],
+  'summon-token': ['controller', 'count', 'destination', 'token'],
+  'tap': ['recipients'],
+  'untap': ['recipients'],
+} satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
+
 function validateEffectProgram(program: unknown, path: string): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
   }
   const candidate = program as Record<string, unknown>;
+  const unknownProgramField = Object.keys(candidate)
+    .find((key) => key !== 'effects' && key !== 'optionalSelection' && key !== 'selection');
+  if (unknownProgramField) throw new RangeError(`${path}.${unknownProgramField} is unsupported`);
   if (!Array.isArray(candidate.effects)) throw new RangeError(`${path}.effects must be an array`);
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
@@ -1934,6 +1959,13 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
     }
     const value = effect as Record<string, unknown>;
     if (typeof value.op !== 'string') throw new RangeError(`${effectPath}.op must be a string`);
+    const fields = EFFECT_FIELDS[value.op as keyof typeof EFFECT_FIELDS] as readonly string[] | undefined;
+    if (!fields || !Object.hasOwn(EFFECT_FIELDS, value.op)) {
+      if (value.op === 'grant-this-turn') {
+        throw new RangeError(`${effectPath}.op grant-this-turn is obsolete; use grant`);
+      }
+      throw new RangeError(`${effectPath}.op is unsupported`);
+    }
     if (value.op === 'bind-unit-set') {
       validateBindingId(value.id, `${effectPath}.id`);
       if (value.query === null || typeof value.query !== 'object' || Array.isArray(value.query)) {
@@ -1980,9 +2012,8 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath}.destination chosen-location requires a preceding choose-location`);
     }
 
-    if (value.op === 'grant-this-turn') {
-      throw new RangeError(`${effectPath}.op grant-this-turn is obsolete; use grant`);
-    }
+    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
+    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
     if (value.op === 'grant'
       && value.duration !== 'this-turn'
       && value.duration !== 'until-your-next-turn') {
@@ -2002,10 +2033,11 @@ function validateActivatedProgram(value: unknown, path: string): asserts value i
   if (Object.keys(ability).some((field) => !['cost', 'limit', 'program'].includes(field))) {
     throw new RangeError(`${path} contains an unknown field`);
   }
-  if (ability.limit !== undefined && ability.limit !== 'once-per-turn') {
+  const limited = ability.limit !== undefined && ability.limit !== null;
+  if (limited && ability.limit !== 'once-per-turn') {
     throw new RangeError(`${path}.limit must be once-per-turn`);
   }
-  const costs: unknown = ability.cost ?? [];
+  const costs: unknown = ability.cost === undefined ? [] : ability.cost;
   if (!Array.isArray(costs)) throw new RangeError(`${path}.cost must be an array`);
   const paid = new Set<unknown>();
   for (const [index, entry] of (costs as readonly unknown[]).entries()) {
@@ -2025,12 +2057,15 @@ function validateActivatedProgram(value: unknown, path: string): asserts value i
     if (paid.has(cost)) throw new RangeError(`${at} repeats a cost`);
     paid.add(cost);
   }
-  if (paid.size === 0 && ability.limit === undefined) {
+  if (paid.size === 0 && !limited) {
     throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
   }
   validateEffectProgram(ability.program, `${path}.program`);
   if (ability.program.optionalSelection) {
     throw new RangeError(`${path}.program optional target declaration is unsupported`);
+  }
+  if (ability.program.effects.some((effect) => 'recipients' in effect && effect.recipients === 'bearer')) {
+    throw new RangeError(`${path}.program recipients bearer requires an artifact source`);
   }
 }
 

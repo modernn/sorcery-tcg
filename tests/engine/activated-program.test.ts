@@ -92,10 +92,18 @@ test('activated programs refuse what Rust refuses', () => {
     [{ cost: [{ cost: 'tap' }, { cost: 'tap' }], program }, /repeats a cost/],
     [{ cost: [{ amount: -1, cost: 'mana' }], program }, /from 1 to 20/],
     [{ cost: [{ amount: 1, cost: 'tap' }], program }, /unknown field/],
+    [{ cost: null, limit: 'once-per-turn', program }, /cost must be an array/],
+    [{ limit: null, program }, /needs a cost/],
+    [{ limit: 'once-per-turn', program: { ...program, note: 'x' } }, /note is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'win' }] } }, /op is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'toString' }] } }, /op is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'draw-card', count: 2 }] } }, /count is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'tap', recipients: 'bearer' }] } }, /artifact source/],
     [{ limit: 'twice', program }, /must be once-per-turn/],
     [{ condition: 'x', limit: 'once-per-turn', program }, /unknown field/],
   ];
   for (const [ability, reason] of refused) {
     assert.throws(() => createGameManifest(input(ability as Parameters<typeof input>[0])), reason);
   }
+  createGameManifest(input({ cost: [{ cost: 'tap' }], limit: null, program: { effects: [{ op: 'draw-card' }] } }));
 });
