@@ -11,7 +11,7 @@ import { normalizeCards } from '../../src/authority/normalize-cards.ts';
 import { createCanonicalArtifact } from '../../src/authority/schemas.ts';
 import { readBoundedWithinAuthorityRoot, sameBoundedFileIdentity } from '../../src/authority/validate-bundle.ts';
 import { auditCardReadiness } from '../../src/catalog/card-readiness.ts';
-import { assertExactSourceHash, CARD_TRACKER_SCHEMA, engineSourceHash, expireStaleCardValidationAnnotations } from '../../src/catalog/card-tracker.ts';
+import { acceptedReviewState, assertExactSourceHash, assertNoAcceptedReviewLost, CARD_TRACKER_SCHEMA, engineSourceHash, expireStaleCardValidationAnnotations } from '../../src/catalog/card-tracker.ts';
 
 const sourceBytes = Buffer.from(JSON.stringify({ cards: [{
   sourceCardId: 'candidate-a', name: 'Synthetic Candidate', cardType: 'minion', elements: ['fire'], rarity: 'ordinary',
@@ -520,6 +520,43 @@ test('tracker expires stale acceptance annotations but preserves historical evid
     assert.deepEqual(db.prepare('SELECT * FROM cards ORDER BY card_id').all(), bindingsBefore);
     expireStaleCardValidationAnnotations(db, 'engine-current');
     assert.deepEqual(db.prepare('SELECT * FROM proof_metadata ORDER BY proof_key').all(), evidenceBefore);
+  } finally {
+    db.close();
+  }
+});
+
+test('tracker refuses to replace accepted results with older ones, unless the card itself changed', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(CARD_TRACKER_SCHEMA);
+    const [text, facts, otherFacts] = ['text', 'facts', 'other'].map((value) => sha256(Buffer.from(value)));
+    db.prepare("INSERT INTO cards VALUES ('a',NULL,'A','minion','[]','{}','',?,?,'r','admitted-current',?,'{}',1)").run(text!, text!, facts!);
+    db.prepare(`INSERT INTO card_status VALUES
+      ('a','admitted','complete-context-reviewed','current-native-validation-accepted',0,'source-reviewed',?,'[]','[]',NULL,'{}')`).run(text!);
+    db.prepare("INSERT INTO source_reviews VALUES ('a',?,?)").run(text!, '["one","two"]');
+    const before = acceptedReviewState(db);
+    const check = () => { assertNoAcceptedReviewLost(before, acceptedReviewState(db)); };
+    check();
+    db.exec("UPDATE card_status SET validation_status='awaiting-current-engine-revalidation'");
+    db.exec(`UPDATE source_reviews SET proofs_json='["two","three","one"]'`);
+    check();
+    for (const [change, undo, lost] of [
+      ["UPDATE card_status SET validation_status='not-revalidated'",
+        "UPDATE card_status SET validation_status='current-native-validation-accepted'", '"validations":1'],
+      ["UPDATE card_status SET source_review_status='pending'",
+        "UPDATE card_status SET source_review_status='source-reviewed'", '"sourceReviews":1'],
+      ["UPDATE card_status SET review_status='reviewed'",
+        "UPDATE card_status SET review_status='complete-context-reviewed'", '"contextReviews":1'],
+      [`UPDATE source_reviews SET proofs_json='["one"]'`, `UPDATE source_reviews SET proofs_json='["one","two"]'`, '"proofLists":1'],
+    ] as const) {
+      db.exec(change);
+      assert.throws(check, (error: unknown) => error instanceof Error && error.message.includes(lost));
+      db.exec(undo);
+      check();
+    }
+    db.exec("UPDATE card_status SET validation_status='not-revalidated'");
+    db.prepare('UPDATE cards SET facts_hash=?').run(otherFacts!);
+    check();
   } finally {
     db.close();
   }

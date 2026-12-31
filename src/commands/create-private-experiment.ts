@@ -7,9 +7,9 @@ import { canonicalJson, parseJsonWithDuplicateKeyCheck, type JsonValue } from '.
 import { loadPrivateCardSnapshot } from '../authority/private-cards.ts';
 import { readBoundedWithinAuthorityRoot, resolveWithinAuthorityRoot } from '../authority/validate-bundle.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
-import { buildPresetCardPool, prepareBoundExperiment, presetCardCatalog } from '../ingestion/preset-card-pool.ts';
-import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
-import { loadPrivateScenarioCatalog, loadPrivateStarterCatalog } from './run-private-game-check.ts';
+import { loadBoundCardPool } from '../catalog/bindings-catalog.ts';
+import { prepareBoundExperiment, presetCardCatalog } from '../ingestion/preset-card-pool.ts';
+import { loadPrivateStarterCatalog } from './run-private-game-check.ts';
 
 /** Writes an experiment from existing, explicitly bound private preset facts. */
 export async function createPrivateExperiment(argv: readonly string[]): Promise<string> {
@@ -42,8 +42,7 @@ export async function createPrivateExperiment(argv: readonly string[]): Promise<
   let document: unknown;
   if (values.catalog || deckInput !== undefined) {
     const authority = await loadPrivateCardSnapshot(resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), root);
-    const pool = await loadReviewedCardBindings(authorityRoot, authority,
-      buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
+    const pool = await loadBoundCardPool(authorityRoot, authority);
     if (values.catalog) {
       document = presetCardCatalog(authority, pool);
     } else {
