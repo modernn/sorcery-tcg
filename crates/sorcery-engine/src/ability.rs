@@ -577,7 +577,30 @@ impl AbilityProgram {
         self.check_undeclared_target()?;
         self.check_source_location_after(|effect| {
             matches!(effect, Effect::Destroy { .. } | Effect::Strike { .. })
-        })
+        })?;
+        self.check_source_location_after_surface()
+    }
+
+    /// A source that surfaces can lose what kept it alive below. Its own strike then finds no
+    /// striker and does nothing; any other step around the source would have nowhere to look.
+    fn check_source_location_after_surface(&self) -> Result<(), String> {
+        let mut surfaced = false;
+        for (index, effect) in self.effects.iter().enumerate() {
+            let own_strike = matches!(
+                effect,
+                Effect::Strike {
+                    striker: Striker::Source,
+                    ..
+                }
+            );
+            if surfaced && !own_strike && effect.needs_source_location() {
+                return Err(format!(
+                    "effects[{index}] needs the source's location after a surface"
+                ));
+            }
+            surfaced |= matches!(effect, Effect::Surface { .. });
+        }
+        Ok(())
     }
 
     fn pulls(&self, destination: PullToward) -> bool {

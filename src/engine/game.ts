@@ -2389,6 +2389,10 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
     }
     if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
+    if (effects.slice(0, index).some((earlier) => (earlier as Record<string, unknown>).op === 'surface')
+      && needsSourceLocation(value) && !(value.op === 'strike' && value.striker === 'source')) {
+      throw new RangeError(`${effectPath} needs the source's location after a surface`);
+    }
     if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
       const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
       if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life' && value.op !== 'projectile')) {
@@ -2459,10 +2463,10 @@ function validateEffectProgram(
     if ((value.op === 'if' || value.op === 'may') && typeof value.then === 'number') {
       guardedUntil = index + 1 + value.then;
     }
-    if (value.op === 'may') {
-      if (entry === 'site-genesis') {
-        throw new RangeError(`${effectPath} may is unsupported for site Genesis programs`);
-      }
+    if (value.op === 'may' && entry === 'site-genesis') {
+      throw new RangeError(`${effectPath} may is unsupported for site Genesis programs`);
+    }
+    if (value.op === 'if' || value.op === 'may') {
       if (typeof value.then !== 'number' || !Number.isInteger(value.then) || value.then < 1
         || index + value.then >= effects.length) {
         throw new RangeError(`${effectPath}.then must cover 1 or more following operations`);
@@ -2488,6 +2492,17 @@ function validateEffectProgram(
       if (entry === 'site-genesis') throw new RangeError(`${effectPath} requires a unit source`);
     }
     const condition = record(value.condition);
+    if (value.op === 'if') {
+      const [key, ...others] = Object.keys(condition);
+      const exists = record(condition.exists);
+      if (others.length > 0
+        || (key !== 'exists' && key !== 'target-declared' && key !== 'source-surfaced')
+        || (key === 'exists' && (Object.keys(exists).some((field) => field !== 'atLeast' && field !== 'query')
+          || !Number.isInteger(exists.atLeast) || Number(exists.atLeast) < 1 || Number(exists.atLeast) > 255
+          || exists.query === null || typeof exists.query !== 'object' || Array.isArray(exists.query)))) {
+        throw new RangeError(`${effectPath}.condition is unsupported`);
+      }
+    }
     if (value.op === 'if' && 'target-declared' in condition) {
       if (typeof condition['target-declared'] !== 'boolean' || Object.keys(condition).length !== 1) {
         throw new RangeError(`${effectPath}.condition is unsupported`);

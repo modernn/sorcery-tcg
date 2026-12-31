@@ -63,6 +63,13 @@ test('surface is refused as strictly as in Rust', () => {
     [input({ effects: [{ ...surface, cell: 'C4' }] }), /cell is unsupported/],
     [input({ effects: [surface, { ...ifSurfaced, condition: { 'source-surfaced': null } }, strike] }),
       /condition is unsupported/],
+    ...[{ 'source-surfacd': true }, 'source-surfaced', null, {}, { exists: { atLeast: 0, query: { area: { realm: {} } } } }]
+      .map((condition) =>
+        [input({ effects: [surface, { ...ifSurfaced, condition }, strike] }), /condition is unsupported/] as const),
+    ...[undefined, 0, 2, '1'].map((then) =>
+      [input({ effects: [surface, { ...ifSurfaced, then }, strike] }), /then must cover/] as const),
+    [input({ effects: [surface, { amount: 1, op: 'damage', recipients: strike.recipients }] }),
+      /location after a surface/],
     ...['genesisProgram', 'atEndOfControllerTurnProgram', 'atStartOfControllerTurnProgram', 'deathriteProgram']
       .map((field) => [input(only, { ...plain, [field]: only }), /surface is supported only/] as const),
   ];
