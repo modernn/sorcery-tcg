@@ -2254,7 +2254,8 @@ impl Game {
         }
         let mut descriptors = Vec::new();
         for unit in &self.position.units {
-            if unit.controller == seat || unit.region != avatar_region {
+            // Its present controller may do it too, so that borrowed control lasts.
+            if unit.region != avatar_region {
                 continue;
             }
             let CardFacts::Minion(facts) =
@@ -2417,7 +2418,8 @@ impl Game {
                     || self.minion_abilities_lost(shooter))
             || self.minion_is_disabled(shooter)
             || shooter.tapped && !allow_tapped
-            || shooter.summoning_sickness && !self.minion_has_active_charge(shooter)
+            // Readiness counted when the movement began.
+            || main && shooter.summoning_sickness && !self.minion_has_active_charge(shooter)
         {
             return Ok(Vec::new());
         }
