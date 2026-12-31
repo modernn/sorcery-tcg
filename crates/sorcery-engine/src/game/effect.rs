@@ -90,6 +90,14 @@ impl RealmReference {
         }
     }
 
+    /// A source that never enters the realm, such as a spell; it matches no card there.
+    pub(super) fn outside(instance_id: &IdentityHash) -> Self {
+        Self {
+            instance_id: instance_id.clone(),
+            realm_entry: 0,
+        }
+    }
+
     pub(super) fn matches(&self, card: &CardInstance) -> bool {
         self.instance_id == card.instance_id && self.realm_entry == card.realm_entry
     }
@@ -1358,6 +1366,21 @@ impl Game {
                 } => {
                     let source = frame.source.realm.clone().ok_or(GameError::IllegalAction)?;
                     if self.flood_site(frame.chosen_site.as_ref(), &source, duration, outcomes) {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
+                Effect::FloodSites { sites, duration } => {
+                    let sites = self
+                        .site_destination_cells(sites.query, frame.source.controller)
+                        .into_iter()
+                        .filter_map(|cell| self.capture_site_destination(cell).transpose())
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let source = frame
+                        .source
+                        .realm
+                        .clone()
+                        .unwrap_or_else(|| RealmReference::outside(&frame.source.instance_id));
+                    if self.flood_sites(sites, &source, duration, outcomes) {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }

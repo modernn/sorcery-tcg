@@ -234,6 +234,12 @@ that exact site or Rubble, moves with it and ends when it leaves. `this-turn` en
 flood and the Flood, Drought and Atlantean Fate effects, the newer one wins. The realm settles
 before the next step.
 
+`flood-sites` floods every matching site in one step, for a spell only and only until the turn
+ends: `{"op": "flood-sites", "sites": {"query": {"area": "realm", "controller": "any",
+"adjacentTo": "water"}}, "duration": "this-turn"}`. It takes every water site and every site
+sharing an edge with one, Rubble included. The sites are read once, before any is flooded, so it
+does not spread. Nothing is targeted, and a site that cannot be modified stays dry.
+
 In a unit query `"area": "chosen-site"` covers every region of that site. All three are admitted
 only in activated abilities.
 

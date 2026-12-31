@@ -239,20 +239,32 @@ impl Game {
         duration: FloodDuration,
         outcomes: &mut OutcomeLog<'_>,
     ) -> bool {
-        let Some((site, cell)) =
-            site.and_then(|site| Some((site, self.site_destination_cell(site)?)))
-        else {
-            return false;
-        };
-        let protected = self.position.sites[cell.index()]
-            .as_ref()
-            .is_some_and(|site| {
-                matches!(
-                    &self.rules.cards[usize::from(site.card.card_id.0)].facts,
-                    CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
-                )
-            });
-        if protected {
+        self.flood_sites(
+            site.into_iter().cloned().collect(),
+            source,
+            duration,
+            outcomes,
+        )
+    }
+
+    /// Floods the sites all at once, ending the older floods of the same ability in the same
+    /// moment. Sites that have left or cannot be modified stay as they are. Returns whether the
+    /// realm has to settle.
+    pub(super) fn flood_sites(
+        &mut self,
+        sites: Vec<SiteDestinationReference>,
+        source: &RealmReference,
+        duration: FloodDuration,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> bool {
+        let sites: Vec<_> = sites
+            .into_iter()
+            .filter_map(|site| {
+                let cell = self.site_destination_cell(&site)?;
+                (!self.site_cannot_be_modified(cell)).then_some((site, cell))
+            })
+            .collect();
+        if sites.is_empty() {
             return false;
         }
         let ended = match duration {
@@ -262,25 +274,38 @@ impl Game {
             FloodDuration::ThisTurn => Vec::new(),
         };
         let older_auras = self.terrain_aura_references();
-        self.position.site_floods.push(SiteFlood {
-            site: site.clone(),
-            source: source.clone(),
-            duration,
-            older_auras,
-        });
-        outcomes.push("site-flooded", || {
-            json!({
-                "cell": cell,
-                "duration": duration,
-                "endedFloodCells": ended,
-                "instanceId": site.instance_id(),
-                "sourceInstanceId": source.instance_id(),
-            })
-        });
-        let mut changed = ended;
-        changed.push(cell);
+        let mut changed = ended.clone();
+        for (site, cell) in sites {
+            outcomes.push("site-flooded", || {
+                json!({
+                    "cell": cell,
+                    "duration": duration,
+                    "endedFloodCells": ended,
+                    "instanceId": site.instance_id(),
+                    "sourceInstanceId": source.instance_id(),
+                })
+            });
+            self.position.site_floods.push(SiteFlood {
+                site,
+                source: source.clone(),
+                duration,
+                older_auras: older_auras.clone(),
+            });
+            changed.push(cell);
+        }
         self.settle_overlay_layers(&changed);
         true
+    }
+
+    fn site_cannot_be_modified(&self, cell: Cell) -> bool {
+        self.position.sites[cell.index()]
+            .as_ref()
+            .is_some_and(|site| {
+                matches!(
+                    &self.rules.cards[usize::from(site.card.card_id.0)].facts,
+                    CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
+                )
+            })
     }
 
     /// Ends every flood that lasts for the turn. Returns whether the caller has to settle.

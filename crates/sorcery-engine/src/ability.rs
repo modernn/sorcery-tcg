@@ -570,6 +570,20 @@ impl AbilityProgram {
                     }
                 }
                 Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
+                Effect::FloodSites { sites, duration } => {
+                    let query = sites.query;
+                    if query.area != SiteDestinationArea::Realm
+                        || query.controller != ControllerRelation::Any
+                        || query.adjacent_to.is_none()
+                    {
+                        return Err(format!(
+                            "{path}.sites must be every site in the realm next to water"
+                        ));
+                    }
+                    if *duration != FloodDuration::ThisTurn {
+                        return Err(format!("{path}.duration must be this-turn"));
+                    }
+                }
                 Effect::Submerge { recipients } => self.validate_cards(*recipients, &path)?,
                 Effect::Surface { .. } => {}
                 Effect::ChooseLocation { relation } => {
@@ -1039,6 +1053,7 @@ impl AbilityProgram {
             | Effect::DrawCard { .. }
             | Effect::May { .. }
             | Effect::FloodSite { .. }
+            | Effect::FloodSites { .. }
             | Effect::Submerge { .. }
             | Effect::Surface { .. }
             | Effect::Heal { .. }
@@ -1089,6 +1104,7 @@ impl AbilityProgram {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::FloodSites { .. }
             | Effect::Submerge { .. }
             | Effect::Surface { .. }
             | Effect::ChooseDirection {}
@@ -1295,6 +1311,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::ChooseSite { .. })),
+                Need::FloodSites => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::FloodSites { .. })),
                 Need::UnitsAtNearbySites => self
                     .cohorts()
                     .any(|cohort| cohort.area == UnitArea::SitesNearSource),
@@ -1836,6 +1856,7 @@ impl Effect {
             | Self::DamageGrid { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
+            | Self::FloodSites { .. }
             | Self::Surface { .. } => false,
             Self::ChooseUnit(spec) => spec.from == ChoiceAnchor::Target,
         }
@@ -1887,6 +1908,7 @@ impl Effect {
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
             Self::Teleport { .. } => true,
             Self::FloodSite { .. }
+            | Self::FloodSites { .. }
             | Self::Submerge { .. }
             | Self::Surface { .. }
             | Self::May { .. }
@@ -2223,6 +2245,14 @@ pub struct SiteDestinationQuery {
     pub adjacent_to: Option<SiteTerrain>,
 }
 
+/// Every site matching a query, written `{"query": ...}`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiteSet {
+    /// The sites to find.
+    pub query: SiteDestinationQuery,
+}
+
 // Keep all query-bearing operations here; new variants require an admission decision.
 #[derive(Clone, Copy)]
 enum QueryOperation<'a> {
@@ -2271,6 +2301,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::FloodSites { .. }
             | Effect::Submerge { .. }
             | Effect::Surface { .. }
             | Effect::ChooseUnit(_)
@@ -2303,7 +2334,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
         },
     };
     if query.is_some_and(|query| query.adjacent_to.is_some()) {
-        return Err("adjacentTo is not admitted by any operation".to_owned());
+        return Err("adjacentTo is not admitted by this operation".to_owned());
     }
     Ok(())
 }
@@ -2593,6 +2624,7 @@ enum Need {
     SitesNearSource,
     AdjacentToSource,
     SiteChoice,
+    FloodSites,
     Submerge,
     Surface,
     UnitsAtNearbySites,
@@ -2732,6 +2764,12 @@ const ADMISSION: &[Admission] = {
             need: Need::SiteChoice,
             allowed: &[Activated, SiteActivated],
             refusal: "choose-site is unsupported for {entry} programs",
+        },
+        // Only a cast has been worked out; a source of its own could leave or be flooded with them.
+        Admission {
+            need: Need::FloodSites,
+            allowed: &[Magic],
+            refusal: "flood-sites is unsupported for {entry} programs",
         },
         // Only a cast can declare an artifact so far.
         Admission {
@@ -3761,6 +3799,14 @@ pub enum Effect {
         /// The site flooded.
         site: ChosenSite,
         /// When the flood ends.
+        duration: FloodDuration,
+    },
+    /// Floods every matching site at once, Rubble included. Which sites match is read once, before
+    /// any of them is water, so the flood does not spread. Nothing is chosen or targeted.
+    FloodSites {
+        /// The sites flooded.
+        sites: SiteSet,
+        /// When the floods end.
         duration: FloodDuration,
     },
     /// Moves minions and artifacts from the surface of water sites to underwater, all at once.

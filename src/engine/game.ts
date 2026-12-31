@@ -247,6 +247,12 @@ type EffectProgramEffect =
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
   | Readonly<{ op: 'choose-site'; area: 'adjacent-to-source' | 'near-source-body-of-water' }>
   | Readonly<{ op: 'flood-site'; site: 'chosen'; duration: 'this-turn' | 'until-used-again' }>
+  | Readonly<{
+    /** Every matching site at once, read before any of them is water. */
+    op: 'flood-sites';
+    sites: Readonly<{ query: Readonly<{ area: 'realm'; controller: 'any'; adjacentTo: 'water' }> }>;
+    duration: 'this-turn';
+  }>
   | Readonly<{ op: 'submerge'; recipients: EffectProgramCards }>
   | Readonly<{
     alliedOnly?: boolean;
@@ -2110,6 +2116,7 @@ const EFFECT_FIELDS = {
   'draw': ['count', 'from', 'zone'],
   'draw-card': ['count'],
   'flood-site': ['duration', 'site'],
+  'flood-sites': ['duration', 'sites'],
   'give-stealth': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
   'heal': ['amount', 'who'],
@@ -2283,7 +2290,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'untap': case 'tap': case 'skip-next-untap': case 'heal': case 'heal-units':
     case 'mill': case 'banish': case 'destroy': case 'draw': case 'choose-direction':
     case 'strike': case 'pull': case 'damage-grid': case 'choose-location': case 'choose-site':
-    case 'flood-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
+    case 'flood-site': case 'flood-sites': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth':
     case 'disable': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'step': return;
@@ -2302,7 +2309,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     }
     if (Object.hasOwn(query, 'adjacentTo')) {
       if (query.adjacentTo !== 'water') throw new RangeError(`${path}.adjacentTo must be water`);
-      throw new RangeError(`${path}.adjacentTo is not admitted by any operation`);
+      throw new RangeError(`${path}.adjacentTo is not admitted by this operation`);
     }
   }
 }
@@ -2776,6 +2783,20 @@ function validateEffectProgram(
       if (value.site !== 'chosen') throw new RangeError(`${effectPath}.site is unsupported`);
       if (value.duration !== 'this-turn' && value.duration !== 'until-used-again') {
         throw new RangeError(`${effectPath}.duration is unsupported`);
+      }
+    }
+    if (value.op === 'flood-sites') {
+      if (entry !== 'magic') {
+        throw new RangeError(`${effectPath} flood-sites is supported only for Magic programs`);
+      }
+      const { query, ...unknown } = record(value.sites);
+      const { area, controller, adjacentTo, ...unknownQuery } = record(query);
+      if (Object.keys(unknown).length > 0 || Object.keys(unknownQuery).length > 0
+        || area !== 'realm' || controller !== 'any' || adjacentTo !== 'water') {
+        throw new RangeError(`${effectPath}.sites must be every site in the realm next to water`);
+      }
+      if (value.duration !== 'this-turn') {
+        throw new RangeError(`${effectPath}.duration must be this-turn`);
       }
     }
     const selected = record(candidate.selection).kind;
