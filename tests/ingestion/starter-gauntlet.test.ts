@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { PrivateCardSnapshot } from '../../src/authority/private-cards.ts';
+import {
+  classifyStop,
+  playIsolated,
+  resolveStarterDeck,
+  runStarterGauntlet,
+  rustBatchRunner,
+  type BatchOutcome,
+  type GameJob,
+  type GameReport,
+} from '../../src/commands/run-starter-gauntlet.ts';
+import { STARTER_DECK_LISTS } from '../../src/commands/starter-deck-presets.ts';
+import type { GameCardDefinition } from '../../src/engine/game.ts';
+
+const thresholds = { air: 0, earth: 0, fire: 0, water: 0 };
+const facts: Record<string, GameCardDefinition> = {
+  avatar: { cardType: 'avatar', attack: 1, defense: 1, life: 20, drawSpell: false },
+  site: { cardType: 'site', elements: ['earth'] },
+  small: { cardType: 'minion', attack: 1, defense: 1, manaCost: 0, thresholds },
+  large: { cardType: 'minion', attack: 2, defense: 2, manaCost: 0, thresholds },
+  token: { cardType: 'minion', attack: 1, defense: 1, manaCost: 0, thresholds, token: true },
+  caller: { cardType: 'magic', manaCost: 0, thresholds, summonTokenToAlliedMinionThenDrawSpell: 'token' },
+};
+const authority: PrivateCardSnapshot = {
+  authorityHash: `sha256:${'0'.repeat(64)}`,
+  revisionId: 'synthetic-starters',
+  format: { atlasMinimum: 30, spellbookMinimum: 60, avatarCount: 1,
+    copyLimits: { ordinary: 4, exceptional: 3, elite: 2, unique: 1 },
+    name: 'Constructed', effectiveDate: '2026-01-01', parentFormatStableId: null, scope: null },
+  cards: [...Object.entries(facts), ['unbound', facts.small!] as const].map(([stableId, definition]) => ({
+    stableId, name: `Synthetic ${stableId}`, cardType: definition.cardType, rulesText: '',
+    attack: null, defense: null, manaCost: null, life: null, elements: [], rarity: 'ordinary',
+    thresholds, subtypes: [], printingSlugs: [], officialSourceId: null,
+  })),
+};
+const pool = new Map(Object.entries(facts).map(([id, definition]) => [id, { definition, presetIds: ['synthetic'] }]));
+const deck = (spells: Record<string, number>, label = 'Synthetic') => ({
+  atlas: { 'Synthetic site': 16 }, avatar: 'Synthetic avatar', label, spellbook: spells,
+});
+const report: GameReport = {
+  acceptedActionCount: 10, replayVerified: true, terminal: { winner: 'north' }, turnCount: 5,
+};
+
+test('every published starter list has the printed deck size', () => {
+  const total = (zone: Readonly<Record<string, number>>) => Object.values(zone).reduce((sum, n) => sum + n, 0);
+  for (const [id, list] of Object.entries(STARTER_DECK_LISTS)) {
+    assert.deepEqual([total(list.atlas), total(list.spellbook)], id.startsWith('beta-') ? [16, 36] : [30, 60], id);
+  }
+});
+
+test('a deck with any unbound card or token is named and never playable', () => {
+  const list = deck({ 'Synthetic small': 34, 'Synthetic unbound': 1, 'Synthetic absent': 1 });
+  const resolved = resolveStarterDeck('one', list, authority, pool, { 'Synthetic unbound': ['effect/example'] });
+  assert.equal(resolved.spec, null);
+  assert.deepEqual(resolved.missing, [
+    { copies: 1, name: 'Synthetic unbound', pieces: ['effect/example'], reason: 'no-binding' },
+    { copies: 1, name: 'Synthetic absent', pieces: [], reason: 'not-in-card-snapshot' },
+  ]);
+  const noToken = new Map([...pool].filter(([id]) => id !== 'token'));
+  const caller = resolveStarterDeck('two', deck({ 'Synthetic caller': 36 }), authority, noToken);
+  assert.equal(caller.spec, null);
+  assert.deepEqual(caller.missing.map(({ name, reason }) => [name, reason]),
+    [['Synthetic token', 'token-without-binding']]);
+});
+
+test('a stopped game is isolated with its cause and the other games still count', async () => {
+  const jobs = Array.from({ length: 9 }, (_, seed) => ({ north: 'a', seed, south: 'b' }) as GameJob);
+  const played = await playIsolated(jobs, async (batch): Promise<BatchOutcome> => {
+    const index = batch.findIndex(({ seed }) => seed === 4 || seed === 7);
+    if (index < 0) return { ok: true, reports: batch.map(() => report) };
+    return { ok: false, error: batch[index]!.seed === 7 ? `batch job ${index} did not terminate`
+      : `batch job ${index} failed: exercised rule mechanic is not yet supported: example order\n` };
+  });
+  assert.deepEqual(played.finished.map(({ job }) => job.seed), [0, 1, 2, 3, 5, 6, 8]);
+  assert.deepEqual(played.stops.map(({ kind, reason, seed }) => [kind, reason, seed]), [
+    ['unsupported-mechanic', 'example order', 4],
+    ['action-limit', 'no result within the action limit', 7],
+  ]);
+  assert.equal(classifyStop('manifest fact is not yet supported by Rust: x.y').kind, 'unsupported-card-fact');
+  assert.equal(classifyStop('native batch worker panicked').kind, 'engine-error');
+});
+
+test('unverified replays are refused', async () => {
+  await assert.rejects(playIsolated([{} as GameJob], async () =>
+    ({ ok: true, reports: [{ ...report, replayVerified: false }] })), /do not match/);
+});
+
+test('playable pairings run natively from both seats while a blocked deck is only reported', async () => {
+  const result = await runStarterGauntlet({
+    authority,
+    decks: {
+      small: deck({ 'Synthetic small': 36 }),
+      large: deck({ 'Synthetic large': 36 }),
+      blocked: deck({ 'Synthetic unbound': 36 }),
+    },
+    missingPieces: { 'Synthetic unbound': ['effect/example'] },
+    pool,
+    runBatch: rustBatchRunner(2, 2),
+    seeds: [1, 2],
+  });
+  assert.deepEqual(result.pairings.map(({ decks, status }) => [...decks, status]), [
+    ['small', 'large', 'played'], ['small', 'blocked', 'blocked'], ['large', 'blocked', 'blocked'],
+  ]);
+  const [played] = result.pairings;
+  assert.ok(played?.status === 'played');
+  assert.equal(played.started, 4);
+  assert.equal(played.finished + played.stops.length, 4);
+  assert.deepEqual(played.stops, []);
+  const wins = Object.values(played.wins).reduce((sum, { first, second }) => sum + first + second, 0);
+  assert.equal(wins + played.draws, 4);
+  assert.deepEqual(result.missingPieces, [{ cards: ['Synthetic unbound'], piece: 'effect/example' }]);
+});

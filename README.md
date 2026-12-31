@@ -120,6 +120,20 @@ See [shared rule behaviors](docs/shared-rule-behaviors.md) for the implementatio
 deck-variation cycle. Review references record evidence; they do not grant ranked
 eligibility or establish that every card interaction has been verified.
 
+### Play the starter decks against each other
+
+```sh
+pnpm game:starter-gauntlet --seeds 20
+```
+
+Every pairing of the four Beta starter decks is played from both seats, using the exact
+printed lists in `src/commands/starter-deck-presets.ts`. A deck with an unbound card is
+reported as blocked, with that card named, and is never played without it. A game that
+exercises an unsupported rule stops and is listed with its cause and seed. `--decks`
+selects decks (Frost Mage and Lavamancer are listed too), `--policy 3` uses the
+movement-progress player, `--pieces` names a private JSON map of card to missing engine
+pieces, and `--output-id` saves the report under `.local/authority/reports/`.
+
 ### CPU worker budget
 
 Batch and experiment interfaces accept 1–64 native Rust workers, bounded by the
