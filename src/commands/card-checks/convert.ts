@@ -9,7 +9,8 @@ export type Conversion = Readonly<{ card: string }> & (
   | Readonly<{ status: 'refused'; reasons: readonly string[] }>
 );
 
-const STATS = new Set(['attack', 'cost', 'defense', 'elements', 'life', 'rarity', 'subtypes', 'threshold']);
+/** `defenseInferred` says where a defense was read, not what it is. */
+const STATS = new Set(['attack', 'cost', 'defense', 'defenseInferred', 'elements', 'life', 'rarity', 'subtypes', 'threshold']);
 const ELEMENTS = ['earth', 'fire', 'water', 'air'];
 const NONE = { air: 0, earth: 0, fire: 0, water: 0 };
 
@@ -302,7 +303,7 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   return undefined;
 }
 
-const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'lethal', 'stealth', 'submerge', 'voidwalk', 'ward']);
+const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'lethal', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
 
 function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   const found: Record<string, JsonValue> = {};
@@ -314,11 +315,22 @@ function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   return no(`keyword ${label(keyword)} on a ${card.type}`);
 }
 
+/** A shot always needs a direction, picked as it is shot. A supplied shape may leave that unsaid. */
+function aimed(facts: Json): Json {
+  const activated = facts.activatedProgram;
+  if (!isObject(activated) || !isObject(activated.program) || !Array.isArray(activated.program.effects)) return facts;
+  const effects = (activated.program.effects as readonly JsonValue[]).slice();
+  const first = effects.findIndex((effect) => isObject(effect) && effect.op === 'projectile');
+  if (first < 0 || effects.some((effect) => isObject(effect) && effect.op === 'choose-direction')) return facts;
+  effects.splice(first, 0, { op: 'choose-direction' });
+  return { ...facts, activatedProgram: { ...activated, program: { ...activated.program, effects } } };
+}
+
 function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions): Json {
   if (!isObject(ability)) return no('unreadable ability');
   if (ability.kind === 'extension') {
     only(ability, 'extension', 'kind', 'shape', 'file');
-    return extensions[String(ability.shape)] ?? no(`extension ${String(ability.shape)}`);
+    return aimed(extensions[String(ability.shape)] ?? no(`extension ${String(ability.shape)}`));
   }
   const whole = named(card, ability);
   if (whole) return whole;

@@ -82,6 +82,13 @@ const good: readonly (readonly [Row, Json])[] = [
     genesisProgram: { effects: [{ op: 'draw-card' }, { op: 'draw-card' }] },
     activatedProgram: { cost: [{ cost: 'tap' }], program: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 1 }] } },
   }],
+  [row('pond dweller', 'minion', [], {
+    keywords: [{ keyword: 'waterbound' }],
+    stats: { attack: 1, cost: 2, defense: 3, defenseInferred: true, elements: ['Water'], rarity: 'Elite', subtypes: ['Beast'] },
+  }), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['water'], manaCost: 2, subtypes: ['Beast'],
+    thresholds: { air: 0, earth: 0, fire: 0, water: 0 }, waterbound: true,
+  }],
   [row('rich lake', 'site', [], { stats: { elements: ['Water'], rarity: 'Elite', threshold: { water: 2 } } }), {
     cardType: 'site', elements: ['water'], siteAffinity: { air: 0, earth: 0, fire: 0, water: 2 },
   }],
@@ -171,5 +178,14 @@ void describe('converting checked translations to engine data', () => {
     const result = convertCard(card, extensions);
     assert.ok(result.status === 'converted');
     assert.deepEqual(result.facts.activatedProgram, shape.activatedProgram);
+  });
+
+  void it('adds the direction that a supplied shot leaves unsaid', async () => {
+    const shape = (effects: readonly Json[]): Json => ({ activatedProgram: { cost: [{ cost: 'tap' }], program: { effects } } });
+    const shoot = { op: 'projectile', amount: 1, element: 'air' };
+    const card = row('x', 'avatar', [{ kind: 'extension', shape: 'aim', file: 'f' }]);
+    const { cards } = await convertCards(client, [card], { aim: shape([{ op: 'draw-card' }, shoot]) });
+    assert.deepEqual(cards[0]?.facts.activatedProgram,
+      shape([{ op: 'draw-card' }, { op: 'choose-direction' }, shoot]).activatedProgram);
   });
 });
