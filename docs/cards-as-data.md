@@ -171,6 +171,16 @@ Prevented damage is no damage, so it is never Lethal and triggers nothing. A car
 a site subtype loads only if every site in the game lists its subtypes. A Ward or a second
 kind of prevention on the same damage is refused as unsupported.
 
+`{"op": "replace-damage", "recipients": "self", "from": {"element": "fire"}, "with": {"gain":
+"power", "amount": 1, "duration": "this-turn"}}` gives the minion that power for each source of
+fire damage, however much it would have dealt. Such damage is never dealt: no Lethal, nothing
+that follows from being damaged, and a Ward stays unless other damage is left. The power counts
+before deaths from the same moment, but not for a strike already being made. Damage is of an
+element when the card dealing it has that element or threshold, or when the ability names it
+(`"element"` on the step); who cast or carries the card doesn't matter, and an Avatar has no
+element. Such a game loads only if every minion, Magic, artifact and Aura without a fire
+threshold lists its `elements`, even as `[]`.
+
 `{"op": "cannot", "act": "strike-back", "recipients": "self"}` leaves the source out of every
 strike window of a fight it entered by being attacked or by defending. Its attacker still
 strikes it. It strikes as usual when it attacks or intercepts, and in a fight an effect made.
