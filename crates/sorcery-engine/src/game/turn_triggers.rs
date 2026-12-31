@@ -1124,6 +1124,7 @@ impl Game {
                 &aura,
                 &remaining_aura_instance_ids,
                 outcomes,
+                random_draws,
             );
         }
         outcomes.push("aura-end-turn-triggered", || {
@@ -1316,6 +1317,7 @@ impl Game {
         &mut self,
         action: &IssuedAction,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         let ActionDescriptor::ResolveEndTurnAuraMove {
             aura_instance_id,
@@ -1412,7 +1414,7 @@ impl Game {
             pending.ending_seat,
             &pending.remaining_aura_instance_ids,
             outcomes,
-            None,
+            random_draws,
         )
     }
 
@@ -1452,6 +1454,7 @@ impl Game {
         aura: &AuraPosition,
         remaining_aura_instance_ids: &[IdentityHash],
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         let aura_instance_id = aura.card.instance_id.clone();
         let controller = aura.controller;
@@ -1497,7 +1500,7 @@ impl Game {
                     outcomes,
                 )
             } else {
-                self.finish_wildfire_dead_end(&continuation, outcomes, None)
+                self.finish_wildfire_dead_end(&continuation, outcomes, random_draws)
             };
         }
         self.await_end_turn_aura(controller);
