@@ -493,6 +493,7 @@ impl Game {
                     kind,
                     relation,
                     power,
+                    exclude_source,
                 }) => self
                     .selected_units(
                         UnitQuery {
@@ -500,7 +501,7 @@ impl Game {
                             cells: Some(&frame.source.cells),
                             kind,
                             controller: None,
-                            exclude: None,
+                            exclude: exclude_source.then_some(&frame.source.instance_id),
                         },
                         relation,
                         Some(frame.source.controller),
