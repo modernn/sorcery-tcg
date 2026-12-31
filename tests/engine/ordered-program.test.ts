@@ -505,3 +505,14 @@ test('cannot-be-intercepted lasts this turn and has no strength', () => {
   assert.throws(() => load({ amount: 2 }), RangeError);
   assert.throws(() => load({ duration: 'until-your-next-turn' }), RangeError);
 });
+
+test('draw-card takes a count from 1 to 32', () => {
+  const load = (step: object) => createGameManifest(input(
+    { effects: [{ op: 'draw-card', ...step }] } as Parameters<typeof input>[0],
+  ));
+  load({});
+  load({ count: 2 });
+  for (const step of [{ count: 0 }, { count: 33 }, { count: 1.5 }, { count: '2' }, { count: null }, { n: 2 }]) {
+    assert.throws(() => load(step), RangeError);
+  }
+});
