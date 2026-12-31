@@ -338,6 +338,49 @@ export function expireStaleCardValidationAnnotations(database: DatabaseSync, eng
   `).run(engineHash);
 }
 
+type ReviewState = Readonly<{
+  context: boolean; proofs: ReadonlySet<string>; sourceReviewed: boolean; validated: boolean;
+}>;
+
+/** What reviewers have accepted, per card, for the exact source text and facts it was accepted against. */
+export function acceptedReviewState(database: DatabaseSync): ReadonlyMap<string, ReviewState> {
+  const rows = database.prepare(`
+    SELECT c.card_id AS cardId,c.source_hash AS sourceHash,c.facts_hash AS factsHash,s.validation_status AS validation,
+      s.review_status AS review,s.source_review_status AS sourceReview,r.proofs_json AS proofs
+    FROM cards c JOIN card_status s USING(card_id)
+    LEFT JOIN source_reviews r ON r.card_id=c.card_id AND r.source_hash=c.source_hash
+    WHERE c.is_current=1
+  `).all();
+  return new Map(rows.map((row) => [JSON.stringify([row.cardId, row.sourceHash, row.factsHash]), {
+    context: row.review === 'complete-context-reviewed',
+    proofs: new Set(typeof row.proofs === 'string' ? (JSON.parse(row.proofs) as unknown[]).map((proof) => JSON.stringify(proof)) : []),
+    sourceReviewed: row.sourceReview === 'source-reviewed',
+    // A new engine moves an acceptance to awaiting revalidation, which keeps the record that it was accepted.
+    validated: row.validation === 'current-native-validation-accepted'
+      || row.validation === 'awaiting-current-engine-revalidation',
+  }]));
+}
+
+/** The database can hold accepted results that never reached the feed. A sync must not replace them with older ones. */
+export function assertNoAcceptedReviewLost(
+  before: ReadonlyMap<string, ReviewState>,
+  after: ReadonlyMap<string, ReviewState>,
+): void {
+  const lost = { validations: 0, sourceReviews: 0, contextReviews: 0, proofLists: 0 };
+  for (const [key, was] of before) {
+    const now = after.get(key);
+    // The card's text or facts changed, or it left the snapshot, so its old acceptance no longer applies.
+    if (now === undefined) continue;
+    if (was.validated && !now.validated) lost.validations += 1;
+    if (was.sourceReviewed && !now.sourceReviewed) lost.sourceReviews += 1;
+    if (was.context && !now.context) lost.contextReviews += 1;
+    if ([...was.proofs].some((proof) => !now.proofs.has(proof))) lost.proofLists += 1;
+  }
+  if (Object.values(lost).some((count) => count > 0)) {
+    throw new Error(`sync would drop accepted results missing from the feed or reviewed data: ${JSON.stringify(lost)}`);
+  }
+}
+
 function upsertRows(database: DatabaseSync, rows: Readonly<{
   authorityHash: string;
   revisionId: string;
@@ -353,6 +396,7 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
   database.exec(CARD_TRACKER_SCHEMA);
   database.exec('BEGIN IMMEDIATE');
   try {
+    const acceptedBefore = acceptedReviewState(database);
     const putMeta = database.prepare('INSERT INTO tracker_meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     const cardMap = new Map(array(rows.catalog.cards!, 'Catalog cards').map((value) => {
       const card = record(value, 'Catalog card');
@@ -536,6 +580,7 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
       engineHash: rows.engineHash, codexSnapshotHash: rows.codexSnapshotHash,
     })) putMeta.run(key, value);
     expireStaleCardValidationAnnotations(database, rows.engineHash);
+    assertNoAcceptedReviewLost(acceptedBefore, acceptedReviewState(database));
     database.exec('COMMIT');
     return { boundCount, sourceReviewedCount, sourceReviewCandidateCount, requirementCount: requirements };
   } catch (error) {

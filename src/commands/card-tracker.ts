@@ -28,7 +28,7 @@ if (mode === 'audit') {
   const state = await (check ? checkBindingsCatalog() : rebuildBindingsCatalog());
   console.log(JSON.stringify(state));
   if (!state.catalogCurrent || !state.feedPinsCatalog) {
-    console.error('The binding catalog is out of date with the reviewed data. Run pnpm cards:bindings-catalog.');
+    console.error(`${state.catalogCurrent ? 'The tracker feed names an older catalog' : 'The binding catalog is out of date with the reviewed data'}. Run pnpm cards:bindings-catalog.`);
     process.exitCode = 1;
   }
 } else if (mode === 'export-json' || mode === 'export-csv') {

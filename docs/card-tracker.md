@@ -14,6 +14,8 @@ Sync reads the current binding catalog at `.local/authority/catalog/current-bind
 
 The rebuild also points the feed at the new catalog, changing nothing else in it. Each replaced file is kept under `.local/authority/catalog/previous/`, named by its own hash. If the feed admits different cards than the reviewed data binds, or describes another snapshot, the rebuild stops without writing; update the feed first. Sync refuses a catalog that differs from the reviewed data.
 
+Sync also stops, changing nothing, if it would drop accepted results that the database holds but the feed or reviewed data doesn't: accepted validations, source reviews, complete context reviews or proof references. It prints counts for each. Add those results to the feed and `reviewed.json` first. A card whose text or facts changed is exempt, because its old acceptance no longer applies.
+
 The tracker keeps separate meanings for three kinds of status. `bindingStatus` reflects whether the current private catalog has a binding. `sourceReviewStatus` is `source-reviewed` only when a guarded reviewed-binding row covers the exact current card source hash and attests to reviewing the complete printed rules text; `source-review-required` marks remaining feed rows, and is not a review result. `status`, `reviewStatus`, `validationStatus`, and `feedValidationReadyAnnotation` are imported feed annotations, not admission or proof. Manual review status defaults to `pending` and survives syncs.
 
 Imported native proof references are stored as `referenced-unverified`. A reference, Codex link, admission, or feed annotation does not count as an exercised Rust proof. The read-only audit reports evidence-based readiness; it does not create or lease automatic validation jobs.
