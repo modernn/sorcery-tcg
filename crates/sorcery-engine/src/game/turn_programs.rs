@@ -13,6 +13,7 @@ impl Game {
         boundary: TurnBoundary,
         seat: Seat,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<bool, GameError> {
         if !self
             .rules
@@ -23,7 +24,17 @@ impl Game {
             return Ok(false);
         }
         let sources = self.turn_program_sources(boundary, seat);
-        let batch = TriggerBatch::new(self.turn_program_triggers(boundary, seat, &sources)?, seat);
+        let triggers = self.turn_program_triggers(boundary, seat, &sources)?;
+        let fixed_slots = boundary == TurnBoundary::End
+            && !triggers.is_empty()
+            && triggers
+                .iter()
+                .all(|trigger| self.is_older_end_turn_trigger(trigger.card_id()));
+        // Without an authored program in the game, a turn no older trigger is due in opens nothing.
+        if triggers.is_empty() && !self.has_authored_turn_program(boundary) {
+            return Ok(false);
+        }
+        let batch = TriggerBatch::new(triggers, seat);
         self.position.turn_programs = Some(TurnPrograms {
             boundary,
             sources: sources
@@ -31,21 +42,30 @@ impl Game {
                 .map(|(_, reference)| reference)
                 .collect(),
             batched: batch.is_some(),
+            fixed_slots,
         });
         let Some(batch) = batch else {
             return Ok(false);
         };
-        if self.has_uncompiled_turn_trigger(boundary, seat)? {
+        if fixed_slots {
+            self.resolve_end_of_each_turn_site_controller_life_loss(seat, outcomes)?;
+        } else if self.has_uncompiled_turn_trigger(boundary, seat)? {
             let boundary = boundary.as_str();
             return Err(GameError::UnsupportedMechanic(format!(
                 "ordering an authored {boundary}-of-turn program with an uncompiled \
                  {boundary}-of-turn trigger"
             )));
         }
-        self.continue_resolution(
+        self.continue_resolution_with_draws(
             ResolutionContinuation::TriggerBatch(Box::new(PendingTriggerOrder {
                 batch,
                 continuation: Some(match boundary {
+                    TurnBoundary::End if fixed_slots => {
+                        ResolutionContinuation::EndTurn(EndTurnContinuation {
+                            remaining_instance_ids: self.end_turn_death_ids(seat),
+                            seat,
+                        })
+                    }
                     TurnBoundary::End => ResolutionContinuation::EndTurnProgramsComplete { seat },
                     TurnBoundary::Start => ResolutionContinuation::StartTurnProgramsComplete,
                 }),
@@ -53,8 +73,27 @@ impl Game {
                 return_decision_seat: self.position.decision_seat,
             })),
             outcomes,
+            random_draws,
         )?;
         Ok(true)
+    }
+
+    /// Whether any card in the game has an authored program for this boundary.
+    fn has_authored_turn_program(&self, boundary: TurnBoundary) -> bool {
+        self.rules.cards.iter().any(|card| {
+            matches!(&card.facts, CardFacts::Minion(facts) if match boundary {
+                TurnBoundary::Start => facts.at_start_of_controller_turn_program.is_some(),
+                TurnBoundary::End => facts.at_end_of_controller_turn_program.is_some(),
+            })
+        })
+    }
+
+    /// Whether the card's end-of-turn program comes from older facts rather than an authored one.
+    fn is_older_end_turn_trigger(&self, card_id: CardId) -> bool {
+        matches!(
+            &self.rules.cards[usize::from(card_id.0)].facts,
+            CardFacts::Minion(facts) if facts.at_end_of_controller_turn_program.is_none()
+        )
     }
 
     /// Minions whose authored program triggers at this boundary of `seat`'s turn.
@@ -145,6 +184,29 @@ impl Game {
         Ok(())
     }
 
+    /// Ends a batch of older end-of-turn triggers before the fixed steps behind it.
+    ///
+    /// Those steps then resolve, and are saved, as in a turn where none of them was due.
+    pub(super) fn finish_older_turn_programs(&mut self) -> Result<(), GameError> {
+        if self
+            .position
+            .turn_programs
+            .as_ref()
+            .is_some_and(|programs| programs.fixed_slots)
+        {
+            self.reject_late_turn_triggers()?;
+            if self.has_authored_turn_program(TurnBoundary::End) {
+                if let Some(programs) = &mut self.position.turn_programs {
+                    programs.batched = false;
+                    programs.fixed_slots = false;
+                }
+            } else {
+                self.position.turn_programs = None;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether an authored turn batch is resolving.
     pub(super) fn turn_programs_resolving(&self) -> bool {
         self.position
@@ -212,7 +274,7 @@ impl Game {
         late.retain(|(_, reference)| !programs.sources.contains(reference));
         if !self.turn_program_triggers(programs.boundary, seat, &late)?.is_empty()
             // An authored batch starts only when no uncompiled trigger is due.
-            || (programs.batched && self.has_uncompiled_turn_trigger(programs.boundary, seat)?)
+            || (programs.batched && !programs.fixed_slots && self.has_uncompiled_turn_trigger(programs.boundary, seat)?)
         {
             return Err(GameError::UnsupportedMechanic(format!(
                 "{0}-of-turn trigger gained during the {0} phase is unresolved",

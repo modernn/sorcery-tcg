@@ -2790,6 +2790,23 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         path,
     )?
     .map(compact_u8);
+    if [
+        at_end_of_controller_turn_controller_gains_life,
+        at_end_of_controller_turn_controller_loses_life,
+        at_end_of_controller_turn_damage_each_other_unit_here,
+    ]
+    .into_iter()
+    .flatten()
+    .count()
+        > 1
+    {
+        // One printed ability resolves as one trigger; separate ones are ordered separately.
+        return Err(FactError::new(
+            path,
+            "end-of-turn life and damage facts cannot be combined: write one ability as \
+             atEndOfControllerTurnProgram",
+        ));
+    }
     let at_start_of_controller_turn_controller_gains_life = optional_bounded_integer(
         object,
         "atStartOfControllerTurnControllerGainsLife",

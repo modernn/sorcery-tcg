@@ -93,6 +93,12 @@ its own minion Stealth, because the rules do not say whether the minion would ke
 the source leaves partway through, the remaining steps still happen, but the engine reports
 an unsupported mechanic for a step that needs the source's location.
 
+The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
+each compiles into a program and joins the batch. A card cannot combine them, because
+they would not say whether they are one ability or several: write one combined ability as
+a program. When no authored program is due, the facts still outside the batch keep fixed
+places: site life loss before it, then deaths, Auras, untapping and Stealth after it.
+
 ## Continuous effects
 
 `staticProgram` on a minion lists effects that never resolve. The engine reads them each
