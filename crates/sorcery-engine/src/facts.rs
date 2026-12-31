@@ -484,6 +484,8 @@ pub struct MinionFacts {
     /// Ordered program triggered at the end of its controller's turn.
     pub at_end_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     /// Ordered program triggered at the start of its controller's turn.
+    /// What the minion does whenever it survives a group of damage.
+    pub after_surviving_damage_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub at_start_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub at_start_of_controller_turn_controller_gains_life: Option<u8>,
     pub at_start_of_controller_turn_controller_gains_mana: Option<u8>,
@@ -1186,6 +1188,7 @@ const MAGIC_FIELDS: &[&str] = &[
 
 const MINION_FIELDS: &[&str] = &[
     "disabledUnlessAdjacentAlliedSpellcaster",
+    "afterSurvivingDamageProgram",
     "airborne",
     "atEndOfControllerTurnControllerGainsLife",
     "atEndOfControllerTurnControllerLosesLife",
@@ -2857,6 +2860,19 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         crate::ability::EntryContext::TurnStart,
         |field| field.starts_with("atStartOf") && field != "atStartOfControllerTurnProgram",
     )?;
+    let after_surviving_damage_program = parse_turn_program(
+        object,
+        path,
+        "afterSurvivingDamageProgram",
+        "after-surviving-damage",
+        crate::ability::EntryContext::SurvivedDamage,
+        |_| false,
+    )?;
+    if let Some(program) = &after_surviving_damage_program {
+        program.validate_after_surviving_damage().map_err(|error| {
+            FactError::new(format!("{path}.afterSurvivingDamageProgram"), error)
+        })?;
+    }
     let airborne = optional_bool(object, "airborne", path)?;
     let alternative_summon_payment = parse_alternative_summon_payment(object, path)?;
     let at_end_of_controller_turn_controller_gains_life = optional_bounded_integer(
@@ -3105,6 +3121,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         at_end_of_controller_turn_controller_loses_life,
         at_end_of_controller_turn_damage_each_other_unit_here,
         at_end_of_controller_turn_program,
+        after_surviving_damage_program,
         at_start_of_controller_turn_program,
         at_start_of_controller_turn_controller_gains_life,
         at_start_of_controller_turn_controller_gains_mana,
