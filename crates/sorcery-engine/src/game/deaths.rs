@@ -348,8 +348,17 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         self.enter_token_group(entries, outcomes)?;
-        // An arrival can switch on a dying minion's ongoing effect, which acts before it leaves.
-        self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+        // Ongoing effects act on the arrival, and an arrival can switch on those of a dying
+        // minion, before anything else resolves or leaves. A control change can reveal more.
+        loop {
+            let marks_moved_control =
+                self.settle_lost_ability_marks_without_settlement(outcomes)?;
+            let stealth_moved_control =
+                self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+            if !marks_moved_control && !stealth_moved_control {
+                break;
+            }
+        }
         let (mut deaths, mut banishments) = self.region_settlement_removals();
         let marked = |id: &IdentityHash| {
             self.position

@@ -1533,3 +1533,42 @@ fn arriving_token_switches_on_a_dying_minions_stealth_removal_before_it_leaves()
         },
     );
 }
+
+#[test]
+fn token_that_arrives_disabled_loses_its_ward_before_a_waiting_deathrite() {
+    for (extra, survives) in [
+        (json!({"ward":true,"waterbound":true}), false),
+        (json!({"ward":true}), true),
+    ] {
+        scenario(
+            &[
+                ("maker", token_maker(&json!({}))),
+                ("token", token(&extra)),
+                ("dying", minion(&json!({"deathriteDamageEachUnitHere":1}))),
+                ("area", area()),
+            ],
+            &["maker", "dying", "area"],
+            &["dying", "dying", "dying"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                let maker = summon(session, "maker", "C4")?;
+                summon(session, "dying", "C4")?;
+                cast(session, "area")?;
+                let (_, events) = act(session, |d| {
+                    d["kind"] == "order-triggers" && d.to_string().contains(maker.as_str().unwrap())
+                })?;
+                if survives {
+                    assert_order(&events, &["minion-summoned", "damage-dealt", "ward-broken"]);
+                } else {
+                    assert_order(&events, &["minion-summoned", "ward-lost", "damage-dealt"]);
+                    assert!(!has(&events, "ward-broken"));
+                }
+                assert_eq!(units(session, "token").len(), usize::from(survives));
+                assert_settled(session);
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
