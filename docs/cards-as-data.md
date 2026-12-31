@@ -202,3 +202,26 @@ unit that cast the Magic, by identity: another unit on the same square still mat
 caster that left the realm and came back is a different unit. It works for recipients, bound
 sets, counts and conditions. Entries without a spellcaster refuse it, as does a query that
 also sets `excludeSource`. The default is false and is omitted from the manifest.
+
+## Locations near the caster or an ally
+
+A Magic location selection with `"relation": "nearby"` may add
+`"orNear": {"kind": "minion", "controller": "allied", "subtype": "Dragon"}`.
+It reaches locations in the caster's region near either the caster or the whole
+footprint of a matching minion in that region, controlled by the spell's controller.
+Tokens, silenced minions and disabled minions count. Every reachable minion definition,
+including opposing cards and referenced tokens, must supply a subtype list (empty is
+valid); legacy flags are insufficient. Unknown subtype membership is an error.
+
+Each location is offered once in square order; the action records no anchor.
+At resolution, any currently qualifying anchor suffices, including a replacement.
+This replacement/recheck interpretation is inferred, not settled by text. Losing all
+reach invalidates the location. Caster departure stops the spell; caster movement
+remains unsupported. A caster controller change is unsupported only for `orNear`.
+Existing location identity and Ward handling apply.
+
+The filter has exactly the three required fields above. Null, arrays, other kinds or
+controllers, other relations, unit/site selections and all non-Magic entries refuse it.
+An Avatar anchor cannot be expressed yet: data needing one must be refused, not narrowed
+to minions. Omitting `orNear` preserves existing program bytes and manifest identities.
+`excludeCaster` remains an independent recipient-query option and may be combined with it.

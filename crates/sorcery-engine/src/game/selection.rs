@@ -4,6 +4,7 @@ use super::ability::{SelectionSpec, SpatialRelation};
 use super::{
     Cell, Game, GameError, Location, MagicChoice, Region, Seat, UnitKind, UnitQuery, UnitTarget,
 };
+use crate::ability::UnitFilter;
 
 impl Game {
     pub(super) fn selection_cells(
@@ -50,6 +51,29 @@ impl Game {
             .filter(|cell| self.location_exists_in_region(*cell, region))
             .map(|cell| Location { cell, region })
             .collect()
+    }
+
+    /// Shared declaration/resolution reach, in square order with no anchor in the action.
+    pub(super) fn anchored_locations(
+        &self,
+        controller: Seat,
+        region: Region,
+        caster_cells: &[Cell],
+        relation: SpatialRelation,
+        or_near: Option<UnitFilter>,
+    ) -> Result<Vec<Location>, GameError> {
+        let mut cells = caster_cells.to_vec();
+        if let Some(filter) = or_near {
+            for unit in &self.position.units {
+                if unit.controller == controller
+                    && unit.region == region
+                    && self.minion_subtype_membership(unit, filter.subtype.as_str(), false)?
+                {
+                    cells.extend_from_slice(Self::unit_occupied_cells(unit));
+                }
+            }
+        }
+        Ok(self.selected_locations(region, &cells, relation))
     }
 
     pub(super) fn selected_units(
@@ -103,7 +127,7 @@ impl Game {
                     ..MagicChoice::default()
                 })
                 .collect(),
-            Some(SelectionSpec::Location { relation }) => self
+            Some(SelectionSpec::Location { relation, .. }) => self
                 .selected_locations(region, anchor, relation)
                 .into_iter()
                 .map(|target_location| MagicChoice {
@@ -129,6 +153,19 @@ impl Game {
         selection: Option<SelectionSpec>,
     ) -> Result<Vec<MagicChoice>, GameError> {
         let (origin, cells) = self.spellcaster_occupied_cells(seat, caster)?;
+        if let Some(SelectionSpec::Location { relation, or_near }) = selection {
+            return Ok(self
+                .anchored_locations(seat, origin.region, cells, relation, or_near)?
+                .into_iter()
+                .map(|target_location| MagicChoice {
+                    target_location: Some(target_location),
+                    ..MagicChoice::default()
+                })
+                .collect());
+        }
         Ok(self.selection_choices(seat, origin.region, cells, selection))
     }
 }
+
+#[cfg(test)]
+mod tests;
