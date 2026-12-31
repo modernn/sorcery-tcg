@@ -3645,7 +3645,13 @@ mod site_token_proofs {
         token: &str,
         controller: crate::ability::PlayerRef,
     ) -> Vec<(String, serde_json::Value)> {
-        let mut unit = minion(game, "syn:genesis-site-summoner", seat, "adjacent-source", false);
+        let mut unit = minion(
+            game,
+            "syn:genesis-site-summoner",
+            seat,
+            "adjacent-source",
+            false,
+        );
         unit.location = cell(seat, at);
         unit.region = region;
         let mut effect_source =
