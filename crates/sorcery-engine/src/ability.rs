@@ -956,13 +956,34 @@ pub struct StaticProgram {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum StaticEffect {
-    /// Each matching unit has this much more power.
+    /// Each matching unit has this much more power, once or for each thing counted.
     ModPower {
         /// The units affected, relative to the source.
-        recipients: UnitCohort,
-        /// The power added.
+        recipients: StaticRecipients,
+        /// The power added, or added per counted thing.
         amount: u8,
+        /// What multiplies `amount`, counted afresh each time the power is read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per: Option<Quantity>,
     },
+}
+
+/// Who a continuous effect applies to.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StaticRecipients {
+    /// The source itself, written `"self"`.
+    Source(StaticSelf),
+    /// The units matching a query relative to the source.
+    Query(UnitCohort),
+}
+
+/// The spelling of [`StaticRecipients::Source`].
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum StaticSelf {
+    /// The source itself.
+    #[serde(rename = "self")]
+    Source,
 }
 
 impl StaticProgram {
@@ -977,12 +998,28 @@ impl StaticProgram {
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
             match effect {
-                StaticEffect::ModPower { recipients, amount } => {
+                StaticEffect::ModPower {
+                    recipients,
+                    amount,
+                    per,
+                } => {
                     if *amount == 0 || *amount > 100 {
                         return Err(format!("{path}.amount must be 1-100"));
                     }
-                    validate_static_cohort(recipients)
-                        .map_err(|error| format!("{path}.recipients {error}"))?;
+                    if let StaticRecipients::Query(cohort) = recipients {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                    }
+                    match per {
+                        None => {}
+                        Some(Quantity::Fixed(_)) => {
+                            return Err(format!("{path}.per must count units or sites"));
+                        }
+                        Some(Quantity::Count { count }) => validate_static_cohort(count)
+                            .map_err(|error| format!("{path}.per.count {error}"))?,
+                        // Every site area can be read at any time from a realm source.
+                        Some(Quantity::Sites { .. }) => {}
+                    }
                 }
             }
         }

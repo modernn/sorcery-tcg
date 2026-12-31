@@ -3591,6 +3591,145 @@ fn authored_continuous_power_matches_the_legacy_facts_it_replaces() {
 }
 
 #[test]
+fn counted_continuous_power_on_the_source_follows_what_it_counts() {
+    let mut game = fixture_game();
+    let mut source = minion(
+        &game,
+        "south-spell-3",
+        Seat::North,
+        "counting-source",
+        false,
+    );
+    source.location = Cell::parse("C3").unwrap();
+    let mut ally = minion(&game, "south-spell-1", Seat::North, "near-ally", false);
+    ally.location = Cell::parse("C2").unwrap();
+    let mut far = minion(&game, "south-spell-1", Seat::North, "far-ally", false);
+    far.location = Cell::parse("A1").unwrap();
+    let ids = [
+        source.card.instance_id.clone(),
+        ally.card.instance_id.clone(),
+    ];
+    game.position.units = vec![source, ally, far];
+    let power = |game: &Game, id: &crate::canonical::IdentityHash| {
+        let unit = game
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *id)
+            .unwrap();
+        game.minion_current_stats(unit).unwrap().0
+    };
+    let base = [power(&game, &ids[0]), power(&game, &ids[1])];
+    minion_facts_mut(&mut game, "south-spell-3").static_program =
+        static_program(json!({"effects": [
+            {"op": "mod-power", "amount": 2, "recipients": "self",
+                "per": {"count": {"area": "source", "relation": "nearby", "kind": "minion",
+                    "controller": "allied", "excludeSource": true}}},
+        ]}));
+    // One other allied minion is nearby; the far one and the source are not counted, and
+    // only the source gets the power.
+    assert_eq!(power(&game, &ids[0]), base[0] + 2);
+    assert_eq!(power(&game, &ids[1]), base[1]);
+    // The count is read afresh: a second nearby ally raises it, a departed one lowers it.
+    game.position.units[2].location = Cell::parse("B3").unwrap();
+    assert_eq!(power(&game, &ids[0]), base[0] + 4);
+    game.position.units.truncate(1);
+    assert_eq!(power(&game, &ids[0]), base[0]);
+
+    // Sites near the source are counted in every region, and only site cards.
+    for (cell, seat, label) in [
+        ("C3", Seat::North, "static-site-a"),
+        ("B2", Seat::South, "static-site-b"),
+        ("A1", Seat::North, "static-site-far"),
+    ] {
+        let mut site = card(&game, "south-site-1", seat, label);
+        site.enter_realm().unwrap();
+        game.position.sites[Cell::parse(cell).unwrap().index()] =
+            Some(super::super::SitePosition {
+                card: site,
+                controller: seat,
+                last_flight_turn: None,
+                warded: false,
+            });
+    }
+    game.position.rubble[Cell::parse("D3").unwrap().index()] =
+        Some(identity_hash(&json!({"effect-test": "static-rubble"})).unwrap());
+    minion_facts_mut(&mut game, "south-spell-3").static_program =
+        static_program(json!({"effects": [
+            {"op": "mod-power", "amount": 1, "recipients": "self",
+                "per": {"sites": {"area": "near-source", "controller": "any"}}},
+        ]}));
+    assert_eq!(power(&game, &ids[0]), base[0] + 2);
+    game.position.units[0].region = Region::Underground;
+    assert_eq!(power(&game, &ids[0]), base[0] + 2);
+    // A minion with such an effect has no answerable power before it is in the realm.
+    let crate::facts::CardFacts::Minion(entering) = game.rules.cards
+        [usize::from(card_id(&game, "south-spell-3").0)]
+    .facts
+    .clone() else {
+        panic!("minion facts")
+    };
+    assert_eq!(
+        game.prospective_minion_entry_bonus(
+            Seat::North,
+            &entering,
+            &[Cell::parse("B3").unwrap()],
+            Region::Surface,
+            None,
+        ),
+        u16::MAX
+    );
+    // A silenced source loses its own counted power.
+    let id = ids[0].clone();
+    game.position.units[0].temporary_modifiers.grant(
+        crate::ability::TemporaryModifierKind::Silence,
+        1,
+        id,
+    );
+    assert_eq!(power(&game, &ids[0]), base[0]);
+}
+
+#[test]
+fn counted_continuous_power_admits_only_counts_it_can_read() {
+    for (program, ok) in [
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self"}),
+            true,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "source"}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self", "per": 2}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self",
+            "per": {"count": {"area": "location"}}}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self",
+            "per": {"count": {"area": {"realm": {}}, "kind": "minion", "subtype": "Beast"}}}),
+            true,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self",
+            "per": {"sites": {"area": "near-source", "controller": "allied"}, "x": 1}}),
+            false,
+        ),
+    ] {
+        let parsed = serde_json::from_value::<crate::ability::StaticProgram>(
+            json!({"effects": [program.clone()]}),
+        )
+        .map_err(|error| error.to_string())
+        .and_then(|parsed| parsed.validate());
+        assert_eq!(parsed.is_ok(), ok, "{program}: {parsed:?}");
+    }
+}
+
+#[test]
 fn authored_continuous_power_follows_amount_controller_and_the_sources_abilities() {
     let mut game = fixture_game();
     let mut source = minion(&game, "south-spell-3", Seat::North, "aura-source", false);

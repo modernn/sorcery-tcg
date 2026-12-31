@@ -84,7 +84,9 @@ type EffectDuration = 'this-turn' | 'until-your-next-turn';
 type StaticEffect = Readonly<{
   amount: number;
   op: 'mod-power';
-  recipients: EffectProgramUnitCohort;
+  per?: Readonly<{ count: EffectProgramUnitCohort }>
+    | Readonly<{ sites: Readonly<{ area: string; controller: string }> }>;
+  recipients: 'self' | EffectProgramUnitCohort;
 }>;
 type StaticProgram = Readonly<{ effects: readonly StaticEffect[] }>;
 type SummonTokenEffect = Readonly<{
@@ -2001,28 +2003,45 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     }
     const value = effect as Record<string, unknown>;
     if (value.op !== 'mod-power') throw new RangeError(`${effectPath}.op is unsupported`);
-    const unknown = Object.keys(value).find((key) => !['op', 'recipients', 'amount'].includes(key));
+    const unknown = Object.keys(value)
+      .find((key) => !['op', 'recipients', 'amount', 'per'].includes(key));
     if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
     if (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
       || value.amount < 1 || value.amount > 100) {
       throw new RangeError(`${effectPath}.amount must be 1-100`);
     }
-    const cohort = value.recipients;
-    if (cohort === null || typeof cohort !== 'object' || Array.isArray(cohort)) {
-      throw new RangeError(`${effectPath}.recipients must be an object`);
-    }
-    const query = cohort as Record<string, unknown>;
-    const nearSource = query.area === 'source' && query.relation === 'nearby';
-    const acrossRealm = query.area !== null && typeof query.area === 'object'
-      && 'realm' in (query.area as object) && (query.relation === undefined || query.relation === null);
-    if (!nearSource && !acrossRealm) {
-      throw new RangeError(`${effectPath}.recipients must be nearby the source or across the realm`);
-    }
-    if (query.orSubtype != null && query.subtype == null) {
-      throw new RangeError(`${effectPath}.recipients.orSubtype requires subtype`);
-    }
-    if (query.subtype != null && query.kind !== 'minion') {
-      throw new RangeError(`${effectPath}.recipients.subtype requires kind minion`);
+    const validateCohort = (cohort: unknown, cohortPath: string): void => {
+      if (cohort === null || typeof cohort !== 'object' || Array.isArray(cohort)) {
+        throw new RangeError(`${cohortPath} must be an object`);
+      }
+      const query = cohort as Record<string, unknown>;
+      const nearSource = query.area === 'source' && query.relation === 'nearby';
+      const acrossRealm = query.area !== null && typeof query.area === 'object'
+        && 'realm' in (query.area as object)
+        && (query.relation === undefined || query.relation === null);
+      if (!nearSource && !acrossRealm) {
+        throw new RangeError(`${cohortPath} must be nearby the source or across the realm`);
+      }
+      if (query.orSubtype != null && query.subtype == null) {
+        throw new RangeError(`${cohortPath}.orSubtype requires subtype`);
+      }
+      if (query.subtype != null && query.kind !== 'minion') {
+        throw new RangeError(`${cohortPath}.subtype requires kind minion`);
+      }
+    };
+    if (value.recipients !== 'self') validateCohort(value.recipients, `${effectPath}.recipients`);
+    if (value.per !== undefined) {
+      const per = value.per;
+      if (per === null || typeof per !== 'object' || Array.isArray(per)) {
+        throw new RangeError(`${effectPath}.per must count units or sites`);
+      }
+      const keys = Object.keys(per as object);
+      if (keys.length !== 1 || (keys[0] !== 'count' && keys[0] !== 'sites')) {
+        throw new RangeError(`${effectPath}.per must count units or sites`);
+      }
+      if (keys[0] === 'count') {
+        validateCohort((per as Record<string, unknown>).count, `${effectPath}.per.count`);
+      }
     }
   });
 }

@@ -85,7 +85,10 @@ Lifting those legacy facts removes the last case.
 `staticProgram` on a minion lists effects that never resolve. The engine reads them each
 time it computes the value they change, from every source in the realm that still has
 its printed abilities. The first effect is `mod-power`: each unit matching `recipients`
-has `amount` more power. A continuous effect has no declared location, so `recipients`
+has `amount` more power. `"recipients": "self"` means the source alone. With `per`
+(`{"count": <units>}` or `{"sites": <sites>}`) the amount is multiplied by what is counted
+at that moment. A minion whose own effect targets `"self"` has no answerable power before
+it is in the realm, so power checks on its entry fail closed. A continuous effect has no declared location, so `recipients`
 is either near the source (`"area": "source", "relation": "nearby"`, the source's own
 region) or across the realm (`"area": {"realm": {...}}`).
 

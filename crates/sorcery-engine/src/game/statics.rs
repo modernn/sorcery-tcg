@@ -7,7 +7,8 @@
 
 use super::{Game, GameError, IdentityHash, Seat, UnitKind, UnitPosition};
 use crate::ability::{
-    ControllerRelation, SpatialRelation, StaticEffect, SubtypeName, UnitArea, UnitCohort,
+    ControllerRelation, Quantity, SiteDestinationArea, SpatialRelation, StaticEffect,
+    StaticRecipients, SubtypeName, UnitArea, UnitCohort,
 };
 use crate::board::{Cell, Region};
 use crate::facts::{CardFacts, MinionFacts};
@@ -29,7 +30,8 @@ pub(super) struct StaticSubject<'a> {
 /// legacy subtype semantics.
 fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
     let allies = |area, relation, kind, subtype: Option<&str>| StaticEffect::ModPower {
-        recipients: UnitCohort {
+        per: None,
+        recipients: StaticRecipients::Query(UnitCohort {
             area,
             relation,
             kind,
@@ -38,7 +40,7 @@ fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
             subtype: subtype.map(|name| SubtypeName::new(name).expect("short subtype name")),
             or_subtype: None,
             legacy_subtype_flags: subtype.is_some(),
-        },
+        }),
         amount: 1,
     };
     [
@@ -60,6 +62,26 @@ impl Game {
     /// The power continuous effects add to `subject`.
     pub(super) fn static_power_bonus(&self, subject: StaticSubject<'_>) -> Result<u16, GameError> {
         let mut bonus = 0_u16;
+        // A minion that is not in the realm yet cannot be asked what its own effects count
+        // from where it will stand, so its power there is unanswerable.
+        if subject.instance_id.is_none()
+            && subject
+                .minion
+                .and_then(|facts| facts.static_program.as_deref())
+                .is_some_and(|program| {
+                    program.effects.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            StaticEffect::ModPower {
+                                recipients: StaticRecipients::Source(_),
+                                ..
+                            }
+                        )
+                    })
+                })
+        {
+            return Err(GameError::IllegalAction);
+        }
         for source in &self.position.units {
             let CardFacts::Minion(facts) =
                 &self.rules.cards[usize::from(source.card.card_id.0)].facts
@@ -78,15 +100,88 @@ impl Game {
                 continue;
             }
             for effect in authored.iter().chain(lowered.iter().flatten()) {
-                let StaticEffect::ModPower { recipients, amount } = effect;
-                if self.static_cohort_contains(source, recipients, subject)? {
-                    bonus = bonus
-                        .checked_add(u16::from(*amount))
+                let StaticEffect::ModPower {
+                    recipients,
+                    amount,
+                    per,
+                } = effect;
+                let affected = match recipients {
+                    StaticRecipients::Source(_) => {
+                        subject.instance_id == Some(&source.card.instance_id)
+                    }
+                    StaticRecipients::Query(cohort) => {
+                        self.static_cohort_contains(source, cohort, subject)?
+                    }
+                };
+                if affected {
+                    let times = per.map_or(Ok(1), |per| self.static_count(source, per))?;
+                    bonus = u16::from(*amount)
+                        .checked_mul(times)
+                        .and_then(|added| bonus.checked_add(added))
                         .ok_or(GameError::IllegalAction)?;
                 }
             }
         }
         Ok(bonus)
+    }
+
+    /// What a counted continuous amount counts right now, relative to its source.
+    fn static_count(&self, source: &UnitPosition, per: Quantity) -> Result<u16, GameError> {
+        let count = match per {
+            Quantity::Fixed(_) => return Err(GameError::IllegalAction),
+            Quantity::Count { count } => {
+                let mut matching = 0_usize;
+                for unit in &self.position.units {
+                    let CardFacts::Minion(facts) =
+                        &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+                    else {
+                        return Err(GameError::IllegalAction);
+                    };
+                    matching += usize::from(self.static_cohort_contains(
+                        source,
+                        &count,
+                        StaticSubject {
+                            instance_id: Some(&unit.card.instance_id),
+                            kind: UnitKind::Minion,
+                            controller: unit.controller,
+                            region: unit.region,
+                            cells: Self::unit_occupied_cells(unit),
+                            minion: Some(facts),
+                        },
+                    )?);
+                }
+                for (seat, player) in [Seat::North, Seat::South]
+                    .into_iter()
+                    .zip(&self.position.players)
+                {
+                    matching += usize::from(self.static_cohort_contains(
+                        source,
+                        &count,
+                        StaticSubject {
+                            instance_id: Some(&player.avatar.card.instance_id),
+                            kind: UnitKind::Avatar,
+                            controller: seat,
+                            region: Region::Surface,
+                            cells: std::slice::from_ref(&player.avatar.location),
+                            minion: None,
+                        },
+                    )?);
+                }
+                matching
+            }
+            Quantity::Sites { sites } if sites.area == SiteDestinationArea::NearSource => self
+                .sites_near_cells(
+                    Self::unit_occupied_cells(source),
+                    sites.controller,
+                    source.controller,
+                ),
+            Quantity::Sites { sites } => self
+                .site_destination_cells(sites, source.controller)
+                .into_iter()
+                .filter(|cell| self.position.sites[cell.index()].is_some())
+                .count(),
+        };
+        u16::try_from(count).map_err(|_| GameError::IllegalAction)
     }
 
     fn static_cohort_contains(

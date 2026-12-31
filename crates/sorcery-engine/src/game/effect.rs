@@ -1298,6 +1298,34 @@ impl Game {
         Ok(())
     }
 
+    /// The number of site cards at or near any of `cells`, in every region, that stand in
+    /// `controller` relation to `side`. Rubble is not a site.
+    pub(super) fn sites_near_cells(
+        &self,
+        cells: &[Cell],
+        controller: ControllerRelation,
+        side: Seat,
+    ) -> usize {
+        let mut nearby = std::collections::BTreeSet::new();
+        for cell in cells {
+            nearby.insert(*cell);
+            nearby.extend(cell.bordering(false));
+            nearby.extend(cell.diagonals(false));
+        }
+        nearby
+            .into_iter()
+            .filter(|cell| {
+                self.position.sites[cell.index()]
+                    .as_ref()
+                    .is_some_and(|site| match controller {
+                        ControllerRelation::Any => true,
+                        ControllerRelation::Allied => site.controller == side,
+                        ControllerRelation::Enemy => site.controller != side,
+                    })
+            })
+            .count()
+    }
+
     /// Reads an amount. Sites are counted from `side`: its allied sites are the ones that
     /// player controls. Units are always counted from the source controller's side.
     fn effect_quantity(
@@ -1316,24 +1344,7 @@ impl Game {
             {
                 // A site is counted wherever it is nearby, whatever region the source is in.
                 let (_, cells) = self.effect_anchor(&frame.source)?;
-                let mut nearby = std::collections::BTreeSet::new();
-                for cell in cells {
-                    nearby.insert(cell);
-                    nearby.extend(cell.bordering(false));
-                    nearby.extend(cell.diagonals(false));
-                }
-                nearby
-                    .into_iter()
-                    .filter(|cell| {
-                        self.position.sites[cell.index()]
-                            .as_ref()
-                            .is_some_and(|site| match sites.controller {
-                                ControllerRelation::Any => true,
-                                ControllerRelation::Allied => site.controller == side,
-                                ControllerRelation::Enemy => site.controller != side,
-                            })
-                    })
-                    .count()
+                self.sites_near_cells(&cells, sites.controller, side)
             }
             crate::ability::Quantity::Sites { sites } => self
                 .site_destination_cells(sites, side)
@@ -1579,7 +1590,11 @@ impl Game {
         Ok(())
     }
 
-    fn site_destination_cells(&self, query: SiteDestinationQuery, controller: Seat) -> Vec<Cell> {
+    pub(super) fn site_destination_cells(
+        &self,
+        query: SiteDestinationQuery,
+        controller: Seat,
+    ) -> Vec<Cell> {
         let anchor = self.position.players[seat_index(controller)]
             .avatar
             .location;
