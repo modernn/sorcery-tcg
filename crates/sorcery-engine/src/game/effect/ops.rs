@@ -2,6 +2,7 @@
 
 mod damage_grid;
 mod projectile;
+mod strike;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};
 
