@@ -453,6 +453,10 @@ fn only_groups_that_can_hold_the_source_may_not_gain_stealth() {
     let bound = |exclude| json!([{"op":"bind-unit-set","id":0,"query":group(exclude)}, give(json!({"bound":0}))]);
     let enemies = give(json!({"query":{
         "area":{"realm":{"region":null}},"kind":"minion","controller":"enemy"}}));
+    // Targeting can break a Ward, and that can send a stolen source home before the first step.
+    let mut aimed = one(json!([enemies]));
+    aimed["source"]["activatedProgram"]["program"]["selection"] =
+        json!({"kind":"unit","unitKind":"minion","relation":"nearby"});
     let cases = [
         (one(bound(true)), true),
         (one(bound(false)), false),
@@ -474,6 +478,7 @@ fn only_groups_that_can_hold_the_source_may_not_gain_stealth() {
         (one(json!([enemies])), true),
         // The first step may have changed who controls the source.
         (one(json!([draw_spell(), enemies])), false),
+        (aimed, false),
         (undead(&json!({"subtypes":["Beast"]})), true),
         (undead(&json!({"subtypes":["Undead"]})), false),
         (undead(&json!({})), false),

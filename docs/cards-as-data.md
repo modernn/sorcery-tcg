@@ -80,6 +80,12 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
+each compiles into a program and joins the batch. A card cannot combine them, because
+they would not say whether they are one ability or several: write one combined ability as
+a program. When no authored program is due, the facts still outside the batch keep fixed
+places: site life loss before it, then deaths, Auras, untapping and Stealth after it.
+
 ## Activated abilities
 
 `activatedProgram` on a minion lists a `cost` (tap the minion, pay mana), an optional
@@ -97,12 +103,6 @@ A site can carry `activatedProgram` too, for now only a free `once-per-turn` abi
 chooses and floods a site. A site has nothing to tap, and it cannot use the ability while its
 abilities are lost. The turn's use belongs to that exact site: it stays used if the site moves
 or changes controller, and a site that leaves and comes back starts fresh.
-
-The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
-each compiles into a program and joins the batch. A card cannot combine them, because
-they would not say whether they are one ability or several: write one combined ability as
-a program. When no authored program is due, the facts still outside the batch keep fixed
-places: site life loss before it, then deaths, Auras, untapping and Stealth after it.
 
 ## Continuous effects
 
