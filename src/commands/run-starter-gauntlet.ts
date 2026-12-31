@@ -61,6 +61,8 @@ export type ResolvedStarterDeck = Readonly<{
   distinctCards: number;
   missing: readonly MissingCard[];
   /** Absent whenever any card is missing: a deck is never played with cards left out. */
+  /** Every card and token that has a binding, whether or not the whole deck does. */
+  loaded: ReadonlySet<string>;
   spec: GameDeckSpec | null;
 }>;
 
@@ -143,6 +145,7 @@ export function resolveStarterDeck(
     id,
     label: list.label,
     distinctCards: 1 + Object.keys(list.atlas).length + Object.keys(list.spellbook).length,
+    loaded: tokenClosure([...(avatar === undefined ? [] : [avatar]), ...atlas, ...spellbook], pool).bound,
     missing,
     spec: missing.length > 0 || avatar === undefined ? null : { atlas, avatar, spellbook },
   };
@@ -436,18 +439,17 @@ export async function runStarterGauntlet(input: Readonly<{
           [nameOf(cardId), Object.fromEntries(uses.get(cardId) ?? [])])),
       };
     });
-  const cardsIn = (spec: GameDeckSpec | null, marked: ReadonlySet<string> | undefined): readonly string[] => spec === null ? []
-    : [...tokenClosure([spec.avatar, ...spec.atlas, ...spec.spellbook], input.pool).bound]
-      .filter((cardId) => marked?.has(cardId)).map(nameOf).sort();
+  const cardsIn = (loaded: ReadonlySet<string>, marked: ReadonlySet<string> | undefined): readonly string[] =>
+    [...loaded].filter((cardId) => marked?.has(cardId)).map(nameOf).sort();
   return {
-    cardData: decks.some(({ spec }) => cardsIn(spec, input.unreviewed).length > 0 || cardsIn(spec, input.kept).length > 0)
+    cardData: decks.some(({ loaded }) => cardsIn(loaded, input.unreviewed).length > 0 || cardsIn(loaded, input.kept).length > 0)
       ? 'includes-unreviewed-cards' as const : 'reviewed-cards-only' as const,
     classification: 'unranked_partial_rules_unverified_authority' as const,
     ...(coverage === undefined ? {} : { coverage }),
-    decks: decks.map(({ distinctCards, id, label, missing, spec }) => ({
+    decks: decks.map(({ distinctCards, id, label, loaded, missing }) => ({
       allCardsBound: missing.length === 0, distinctCards, id, label, missing,
-      ...(input.notInFile === undefined ? {} : { notInConvertedFile: cardsIn(spec, input.notInFile) }),
-      refusedButKept: cardsIn(spec, input.kept), unreviewedCards: cardsIn(spec, input.unreviewed),
+      ...(input.notInFile === undefined ? {} : { notInConvertedFile: cardsIn(loaded, input.notInFile) }),
+      refusedButKept: cardsIn(loaded, input.kept), unreviewedCards: cardsIn(loaded, input.unreviewed),
     })),
     missingPieces: [...byPiece].map(([piece, cards]) => ({ cards: [...cards].sort(), piece }))
       .sort((a, b) => b.cards.length - a.cards.length || (a.piece < b.piece ? -1 : 1)),

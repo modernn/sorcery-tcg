@@ -91,6 +91,13 @@ test('converted cards make a deck playable and are named as unreviewed', async (
   assert.deepEqual(result.decks.map(({ unreviewedCards }) => unreviewedCards), [[], ['Synthetic unbound']]);
   assert.ok(result.decks[0]!.notInConvertedFile!.includes('Synthetic small'));
   assert.ok(!result.decks[1]!.notInConvertedFile!.includes('Synthetic unbound'));
+
+  // A blocked deck names the unreviewed cards that do load.
+  const partly = await runStarterGauntlet({
+    authority, ...merged, seeds: [1], decks: { partly: deck({ 'Synthetic unbound': 35, 'Synthetic absent': 1 }) },
+  });
+  assert.deepEqual([partly.cardData, partly.decks[0]!.allCardsBound, partly.decks[0]!.unreviewedCards],
+    ['includes-unreviewed-cards', false, ['Synthetic unbound']]);
   assert.throws(() => mergeConvertedCards(converted({ ...facts.small!, invented: true }), authority, pool));
   assert.throws(() => mergeConvertedCards(converted(facts.small!, 'Synthetic other'), authority, pool), /under that name/);
   assert.throws(() => mergeConvertedCards({ ...converted(facts.small!), status: 'reviewed' }, authority, pool));
