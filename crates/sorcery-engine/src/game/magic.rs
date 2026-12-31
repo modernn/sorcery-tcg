@@ -628,8 +628,10 @@ impl Game {
         let protects_location = matches!(
             &effect,
             MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
+                | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
                 | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
                 | MagicEffect::DamageRandomUnitAtLocation(_)
+                | MagicEffect::ReturnTargetSiteToOwnerHand
         ) && self.protect_warded_location(
             target_location.ok_or(GameError::IllegalAction)?,
             seat,
@@ -645,7 +647,9 @@ impl Game {
         match effect {
             MagicEffect::DamageRandomUnitAtLocation(_)
             | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
+            | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
             | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
+            | MagicEffect::ReturnTargetSiteToOwnerHand
                 if protects_location => {}
             MagicEffect::HealTargetMinion(amount) => {
                 let Some(UnitTarget::Minion {
@@ -1594,8 +1598,8 @@ impl Game {
                         unit.card.instance_id == *instance_id && unit.controller == *target_seat
                     })
                     .ok_or(GameError::IllegalAction)?;
-                // A Ward absorbs the bounce outright, even when its own controller casts the Magic.
-                if self.position.units[index].warded {
+                // Ward answers an opponent's targeting, not its own controller's.
+                if self.position.units[index].warded && *target_seat != seat {
                     self.position.units[index].warded = false;
                     outcomes.push(
                         "ward-broken",
