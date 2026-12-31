@@ -363,7 +363,7 @@ impl Game {
 
     /// Ends the Stealth of a source that dealt damage. Minions that go home then take their power
     /// bonuses with them before the group's dead are named.
-    pub(super) fn end_stealth_after_damage(
+    pub(in crate::game) fn end_stealth_after_damage(
         &mut self,
         frame: &mut EffectFrame,
         outcomes: &mut OutcomeLog<'_>,
