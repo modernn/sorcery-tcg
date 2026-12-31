@@ -78,6 +78,8 @@ mod trigger_tests;
 )]
 mod triggers;
 mod turn_end;
+#[cfg(test)]
+mod turn_program_tests;
 mod turn_programs;
 mod turn_triggers;
 mod units;
