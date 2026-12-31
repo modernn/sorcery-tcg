@@ -2829,7 +2829,7 @@ fn may_give_stealth<'a>(
                 ..
             })
         ),
-        UnitSet::Bearer => true,
+        UnitSet::Bearer | UnitSet::Source => true,
     }
     };
     program
@@ -2917,7 +2917,9 @@ fn referenced_manifest_cards<'a>(
         if finished {
             visiting.remove(card_id);
             let destroys = |effect: &crate::ability::Effect| match effect {
-                crate::ability::Effect::Destroy { .. } => true,
+                crate::ability::Effect::Destroy { .. } | crate::ability::Effect::Strike { .. } => {
+                    true
+                }
                 crate::ability::Effect::SummonToken { token, .. } => {
                     genesis_destroys.contains(token.as_str())
                 }

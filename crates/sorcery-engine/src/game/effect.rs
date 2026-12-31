@@ -575,6 +575,16 @@ impl Game {
                     Vec::new()
                 })
             }
+            UnitSet::Source => Ok(frame
+                .source
+                .realm
+                .as_ref()
+                .and_then(|reference| {
+                    self.referenced_unit(reference)
+                        .map(|(kind, seat)| (reference.instance_id.clone(), kind, seat))
+                })
+                .into_iter()
+                .collect()),
             UnitSet::Bearer => Ok(frame
                 .source
                 .realm
@@ -1263,6 +1273,18 @@ impl Game {
                     }
                     ProjectileStep::Landed(_) => {}
                 },
+                Effect::Strike {
+                    striker,
+                    recipients,
+                } => {
+                    if self.op_strike(&mut frame, striker, recipients, outcomes)? {
+                        // A damage-order choice or deaths may be open; the program follows them.
+                        return self.continue_resolution(
+                            ResolutionContinuation::Effect(Box::new(frame)),
+                            outcomes,
+                        );
+                    }
+                }
                 Effect::DamageGrid {
                     anchor,
                     ref squares,
@@ -1434,10 +1456,16 @@ impl Game {
                     return Ok(());
                 }
                 Effect::If { condition, then } => {
-                    let crate::ability::Condition::Exists { query, at_least } = condition;
-                    if self.effect_recipients(&frame, UnitSet::Query(query))?.len()
-                        < usize::from(at_least)
-                    {
+                    let met = match condition {
+                        crate::ability::Condition::Exists { query, at_least } => {
+                            self.effect_recipients(&frame, UnitSet::Query(query))?.len()
+                                >= usize::from(at_least)
+                        }
+                        crate::ability::Condition::TargetDeclared(declared) => {
+                            frame.target.is_some() == declared
+                        }
+                    };
+                    if !met {
                         frame.cursor += usize::from(then);
                     }
                 }
@@ -1762,7 +1790,7 @@ impl Game {
                 })
             })
             .transpose()?;
-        if target.is_none() {
+        if target.is_none() && !ability.asks_whether_declared() {
             frame.cursor = ability.effects.len();
         }
         frame.declaration_pending = false;
