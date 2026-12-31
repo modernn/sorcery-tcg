@@ -65,7 +65,8 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
       }
       return {
         cardType: type, elements: inOrder, ...ordinary, subtypes,
-        ...(String(stats.rarity).toLowerCase() === 'unique' ? { uniqueOrLegendary: true } : {}),
+        // The engine only asks this of a site when something may lie on ordinary and exceptional ones alone.
+        ...(['elite', 'unique'].includes(String(stats.rarity).toLowerCase()) ? { uniqueOrLegendary: true } : {}),
         ...(given.some(([, count]) => count > 1) ? { siteAffinity: threshold } : {}),
       };
     }
@@ -76,7 +77,12 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
         attack: number('attack'), cardType: type, defense: number('defense'), drawSpell: false, life: number('life'),
       };
     case 'magic': case 'aura': return { cardType: type, elements: inOrder, manaCost: number('cost'), thresholds: threshold };
-    case 'artifact': fail('artifacts have no converter yet'); return {};
+    case 'artifact': {
+      if (stats.subtypes === undefined) fail('its subtypes are not listed');
+      const rarity = String(stats.rarity).toLowerCase();
+      if (!['ordinary', 'exceptional', 'elite', 'unique'].includes(rarity)) fail('its rarity is not listed');
+      return { cardType: type, elements: inOrder, manaCost: number('cost'), rarity, subtypes, thresholds: threshold };
+    }
     default: fail(`unknown card type ${type}`); return {};
   }
 }
@@ -350,7 +356,8 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
         },
         {
           op: 'grant', recipients: 'chosen', modifier: effect.kw, duration: 'this-turn',
-          ...(effect.n === undefined ? {} : { amount: amount(effect.n, 'grant') }),
+          // A keyword is had or not, which the engine writes as an amount of one.
+          amount: effect.n === undefined ? 1 : amount(effect.n, 'grant'),
         },
       ];
     }
@@ -359,7 +366,7 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
 }
 
 /** A declared target. */
-function selection(target: JsonValue): Json {
+function selection(target: JsonValue, magic = false): Json {
   if (!Array.isArray(target) || target.length !== 1) return no('target: more than one choice of kinds');
   if (is([THINGS], target[0])) return { kind: 'minion-or-artifact', relation: 'anywhere' };
   const found: Record<string, JsonValue> = {};
@@ -370,6 +377,8 @@ function selection(target: JsonValue): Json {
     return { kind: 'location', relation: 'nearby', orNear: { kind: 'minion', controller: 'allied', subtype } };
   }
   const wanted = terms(target[0], 'target');
+  // Without "of" the notation measures from the card itself. A spell is measured from its caster.
+  if (magic && is([{ term: 'nearby', of: [{ term: 'caster' }] }, { term: 'unit' }], wanted)) return { kind: 'unit', relation: 'nearby' };
   if (matches([{ term: 'within', n: '$n', of: [{ term: 'caster' }] }, { term: 'location' }], wanted, found)) {
     return { kind: 'location', relation: { measured: amount(found.n, 'target distance') } };
   }
@@ -471,6 +480,7 @@ const EACH_TURN = { limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf'
 
 /** What using an activated ability takes, or nothing when the engine can't say it. */
 function activation(card: VerifiedCard, shell: Json): Json | undefined {
+  if (card.type === 'minion' && is({ kind: 'activated', ...EACH_TURN }, shell)) return { limit: 'once-per-turn' };
   if (card.type === 'minion' || card.type === 'avatar') return is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) ? { cost: [{ cost: 'tap' }] } : undefined;
   if (card.type !== 'site') return undefined;
   if (is({ kind: 'activated', ...EACH_TURN }, shell)) return { limit: 'once-per-turn' };
@@ -503,6 +513,31 @@ function entry(card: VerifiedCard, shell: Json): string {
 const SITE_SUBTYPES: Readonly<Record<string, string>> = { desert: 'Desert', river: 'River', tower: 'Tower' };
 const prevention = (which: Json): Json => ({ staticProgram: { effects: [{ op: 'prevent-damage', recipients: 'self', ...which }] } });
 
+/** Spells the engine has as one named fact. A fact with a number in its name fits only that number. */
+function ownSpell(shell: Json, target: JsonValue | undefined, effects: readonly JsonValue[]): Json | undefined {
+  if (!is({ kind: 'spell' }, shell)) return undefined;
+  const found: Record<string, JsonValue> = {};
+  const at = { term: 'at', of: [{ term: 'target' }] };
+  const nearCaster = { term: 'within', n: 2, of: [{ term: 'caster' }] };
+  if (target === undefined) {
+    const land = [{ term: 'n', n: 1 }, { term: 'land' }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }];
+    return is([{ op: 'draw', deck: 'atlas' }, { control: 'may', effects: [{ op: 'playSite', recipients: land }] }], effects as JsonValue[])
+      ? { drawSiteThenMayPlayLandSite: true } : undefined;
+  }
+  if (is([[nearCaster, { term: 'site' }, { term: 'water' }]], target)
+    && is([{ op: 'destroy', recipients: [at, { term: 'minion' }] }], effects as JsonValue[])) return { destroyMinionsAtWaterSiteWithinTwoSteps: true };
+  if (is([[THINGS]], target) && is([{ op: 'burrow', recipients: [{ term: 'target' }] }], effects as JsonValue[])) return { burrowTargetMinionOrArtifact: true };
+  if (is([[nearCaster, { term: 'location' }]], target)
+    && is([{ op: 'destroy', recipients: [{ anyOf: [{ term: 'artifact' }, { term: 'aura' }] }, at] }], effects as JsonValue[])) {
+    return { destroyArtifactsAndAurasAtLocationWithinTwoSteps: true };
+  }
+  if (is([[{ term: 'location' }]], target)
+    && matches([{ op: 'damage', n: '$n', recipients: [{ term: 'n', n: 1 }, at, { term: 'random' }, { term: 'unit' }] }], effects as JsonValue[], found)) {
+    return { damageRandomUnitAtLocation: amount(found.n, 'damage') };
+  }
+  return undefined;
+}
+
 /** Abilities the engine has as one named fact, because their parts have no operations yet. */
 function named(card: VerifiedCard, ability: Json): Json | undefined {
   const { effects, target, ...shell } = ability;
@@ -531,6 +566,18 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
       if (subtype !== undefined) return prevention({ from: { site: { subtype } } });
     }
   }
+  const spell = card.type === 'magic' ? ownSpell(shell, target, list) : undefined;
+  if (spell) return spell;
+  if (card.type === 'minion' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell) && is([{
+    op: 'disable', duration: { until: 'untilEvent', ability: { kind: 'triggered', trigger: [{ event: 'damaged', who: [{ term: 'self' }] }], effects: [] } },
+  }], list)) return { genesisDisableSelfUntilDamaged: true };
+  if (card.type === 'site' && target === undefined
+    && is({ kind: 'static', condition: { cond: 'exists', of: [{ term: 'atop' }, { term: 'minion' }] } }, shell)
+    && is([{ op: 'cant', act: 'enter', at: [{ term: 'here' }], recipients: [{ term: 'grounded' }, { term: 'minion' }] }], list)) {
+    return { blocksGroundMinionEntryWhileMinionAtop: true };
+  }
+  if (card.type === 'site' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'sacrifice' }] }, shell)
+    && is([{ op: 'destroy', recipients: [{ term: 'n', n: 1 }, { term: 'nearby' }, { term: 'site' }] }], list)) return { sacrificeToDestroyNearbySite: true };
   const burnt: Record<string, JsonValue> = {};
   if (card.type === 'minion' && target === undefined
     && matches({ kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: 'self' }], by: [{ term: 'element', e: '$e' }] }] }, shell, burnt)
@@ -546,21 +593,53 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   return undefined;
 }
 
-/** An aura that burns where it lies and moves on every turn. The engine has it as one fact, its casting limit included. */
-function wandering(card: VerifiedCard): Json | undefined {
-  const unvisited = [{ term: 'visited', not: true }, { term: 'adjacent' }];
-  const abilities: readonly JsonValue[] = [
-    { kind: 'triggered', trigger: [{ event: 'endTurn', who: [{ term: 'player' }] }], effects: [
-      { op: 'damage', n: 3, recipients: [{ term: 'here' }, { term: 'unit' }] },
-      {
-        control: 'if', condition: { cond: 'exists', of: [...unvisited, { term: 'location' }] },
-        effects: [{ op: 'move', to: unvisited }], else: [{ op: 'destroy' }],
-      },
-    ] },
-    { kind: 'static', effects: [{ op: 'restrictCast', to: [{ term: 'n', n: 1 }, { term: 'nearby', of: [{ term: 'caster' }] }, { term: 'site' }] }] },
-  ];
-  return card.type === 'aura' && card.abilities.length === abilities.length && abilities.every((ability) => card.abilities.some((own) => is(ability, own)))
-    ? { atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent: 3 } : undefined;
+/** Cards whose abilities the engine has together as one fact, any limit on where they are cast included. */
+const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; facts: Json }>[] = [
+  {
+    // It burns where it lies and moves on every turn.
+    type: 'aura', facts: { atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent: 3 }, abilities: [
+      { kind: 'triggered', trigger: [{ event: 'endTurn', who: [{ term: 'player' }] }], effects: [
+        { op: 'damage', n: 3, recipients: [{ term: 'here' }, { term: 'unit' }] },
+        {
+          control: 'if', condition: { cond: 'exists', of: [{ term: 'visited', not: true }, { term: 'adjacent' }, { term: 'location' }] },
+          effects: [{ op: 'move', to: [{ term: 'visited', not: true }, { term: 'adjacent' }] }], else: [{ op: 'destroy' }],
+        },
+      ] },
+      { kind: 'static', effects: [{ op: 'restrictCast', to: [{ term: 'n', n: 1 }, { term: 'nearby', of: [{ term: 'caster' }] }, { term: 'site' }] }] },
+    ],
+  },
+  {
+    // It takes its site and the minions on it along.
+    type: 'aura', facts: { atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf: true }, abilities: [
+      { kind: 'triggered', trigger: [{ event: 'startTurn', who: [{ term: 'you' }] }], effects: [
+        { op: 'destroy', recipients: [{ term: 'atop', of: [{ term: 'here' }, { term: 'site' }] }, { term: 'minion' }] },
+        { op: 'destroy', recipients: [{ term: 'here' }, { term: 'site' }] }, { op: 'destroy' },
+      ] },
+      { kind: 'static', effects: [{
+        op: 'restrictPlacement', to: [{ anyOf: [{ term: 'rarity', r: 'exceptional' }, { term: 'rarity', r: 'ordinary' }] }, { term: 'site' }],
+      }] },
+    ],
+  },
+  {
+    // A unit there rolls it away over whoever is in its path.
+    type: 'artifact', facts: { tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath: 4 }, abilities: [
+      { kind: 'static', effects: [{ op: 'select', as: 'r1' }] },
+      { kind: 'static', effects: [{
+        op: 'grantAbility', recipients: [{ term: 'here' }, { term: 'unit' }], ability: { kind: 'activated', cost: [{ cost: 'tap' }], effects: [
+          { op: 'push', n: 99, dir: 'cardinal', recipients: [{ term: 'ref', label: 'r1' }] },
+          {
+            op: 'damage', n: 4, by: [{ term: 'ref', label: 'r1' }],
+            recipients: [{ term: 'path', of: [{ term: 'ref', label: 'r1' }] }, { term: 'other' }, { term: 'unit' }],
+          },
+        ] },
+      }] },
+    ],
+  },
+];
+
+function whole(card: VerifiedCard): Json | undefined {
+  return WHOLE.find(({ abilities, type }) => card.type === type && card.abilities.length === abilities.length
+    && abilities.every((ability) => card.abilities.some((own) => is(ability, own))))?.facts;
 }
 
 const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
@@ -569,8 +648,12 @@ function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   const found: Record<string, JsonValue> = {};
   if (card.type === 'minion' && matches({ keyword: '$name' }, keyword, found) && FLAGS.has(String(found.name))) return { [String(found.name)]: true };
   if (card.type === 'minion' && is({ keyword: 'spellcaster' }, keyword)) return { spellcaster: true };
-  if (card.type === 'minion' && matches({ keyword: 'spellcaster', e: '$e' }, keyword, found) && ELEMENTS.includes(String(found.e))) {
-    return { spellcaster: true, spellcasterElements: [found.e!] };
+  if (card.type === 'minion' && matches({ keyword: 'spellcaster', e: '$e' }, keyword, found)) {
+    // Several elements are written with a stroke between them.
+    const given = String(found.e).split('/');
+    if (new Set(given).size === given.length && given.every((element) => ELEMENTS.includes(element))) {
+      return { spellcaster: true, spellcasterElements: ELEMENTS.filter((element) => given.includes(element)) };
+    }
   }
   if (card.type === 'minion' && matches({ keyword: 'movement', n: '$n' }, keyword, found)) return { movementBonus: amount(found.n, 'movement') };
   return no(`keyword ${label(keyword)} on a ${card.type}`);
@@ -615,8 +698,8 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
     only(ability, 'extension', 'kind', 'shape', 'file');
     return aimed(extensions[String(ability.shape)] ?? no(`extension ${String(ability.shape)}`));
   }
-  const whole = named(card, ability);
-  if (whole) return whole;
+  const fact = named(card, ability);
+  if (fact) return fact;
   const { effects, target, ...shell } = ability;
   const list = Array.isArray(effects) && effects.length > 0 ? effects : no('an ability with no effects');
   if (shell.kind === 'static') {
@@ -635,7 +718,7 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   const place = attempt(() => entry(card, shell));
   const strikes = attempt(() => strikeOrSelf(card, target, list));
   if (strikes && place !== undefined && place !== 'activatedProgram') return { [place]: strikes };
-  const selected = target === undefined ? undefined : attempt(() => selection(target));
+  const selected = target === undefined ? undefined : attempt(() => selection(target, card.type === 'magic'));
   const before: Before = {};
   const ops = attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected && String(selected.kind), before, place === 'effectProgram')) ?? []);
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
@@ -647,7 +730,8 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   return { [place!]: place === 'activatedProgram' ? { ...activation(card, shell), program } : program };
 }
 
-const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'keywords', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
+/** `mainCopies` and `defenseFrom` say how many the decks play and where a blank number was read. Neither is about the rules. */
+const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'defenseFrom', 'keywords', 'mainCopies', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
 
 /** What a person found a card's note to say: something the converter acts on, or nothing that its abilities don't say. */
 export type NoteMeaning = 'nothing-more' | 'squares-at-once';
@@ -689,7 +773,7 @@ export function convertCard(card: VerifiedCard, extensions: Extensions = {}, not
   if (!extended && isObject(card.provenance)
     && ['newShapes', 'openPoints', 'unsettledClauses'].some((key) => said((card.provenance as Json)[key]))) fail('its translation has open points');
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
-  const together = wandering(card);
+  const together = whole(card);
   if (together) add('its abilities', () => together);
   else card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
   if (note === 'squares-at-once' && !JSON.stringify(facts).includes('"damage-grid"')) fail('its note is about damage squares it does not have');
