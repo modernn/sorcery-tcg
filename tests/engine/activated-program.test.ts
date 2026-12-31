@@ -139,3 +139,46 @@ test('an Avatar cannot heal all of its damage, which is life', () => {
   load({ damage: 'recipient' }, minion);
   assert.throws(() => load({ damage: 'recipient' }, avatar), /requires a minion source/);
 });
+
+test('an ability may need several elements, disable any unit and ask who is disabled, as in Rust', () => {
+  const avatar = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
+  const spell = { manaCost: 0, thresholds: { air: 0, earth: 0, fire: 0, water: 0 } };
+  const load = (card: object) => validateCardDefinition(card as unknown as GameCardDefinition, 'fixture');
+  const need = (affinity: string, atLeast = 2) => ({ affinity, atLeast });
+  const using = (requires: unknown) => load({
+    ...avatar, activatedProgram: { limit: 'once-per-turn', program: { effects: [{ op: 'draw-card' }] }, requires },
+  });
+  using(need('air'));
+  using([need('air'), need('water')]);
+  for (const [requires, reason] of [
+    [[], /at least two/], [[need('air')], /at least two/], [[need('air'), need('air')], /once/],
+    [[need('air'), need('ice')], /an element/], [[need('air'), need('fire', 0)], /1-20/],
+    [[need('air'), ['fire', 2]], /list of objects/], ['air', /object/],
+  ] as const) assert.throws(() => using(requires), reason, JSON.stringify(requires));
+
+  const casting = (selection: unknown, effect: object) => load({
+    ...spell, cardType: 'magic', effectProgram: { effects: [effect], ...(selection ? { selection } : {}) },
+  });
+  const disable = (recipients: unknown) => ({ duration: 'until-your-next-turn', op: 'disable', recipients });
+  const unit = (extra: object = {}) => ({ kind: 'unit', relation: 'nearby', ...extra });
+  const group = (extra: object) => ({ query: { area: { realm: {} }, ...extra } });
+  const submerge = { op: 'submerge', recipients: 'target' };
+  casting(unit(), disable('target'));
+  casting(null, disable(group({})));
+  casting(unit({ disabled: true, unitKind: 'minion' }), { op: 'destroy', recipients: 'target' });
+  casting({ disabled: true, kind: 'minion-or-artifact', relation: 'nearby' }, submerge);
+  casting(null, { op: 'tap', recipients: group({ disabled: true, kind: 'minion' }) });
+  for (const [selection, effect] of [
+    [unit({ unitKind: 'avatar' }), disable('target')],
+    [null, disable(group({ kind: 'avatar' }))],
+    [unit({ disabled: false, unitKind: 'minion' }), disable('target')],
+    [unit({ disabled: true }), disable('target')],
+    [{ disabled: true, kind: 'location', relation: 'nearby' }, { op: 'draw-card' }],
+    [null, { op: 'tap', recipients: group({ disabled: true }) }],
+    [null, { op: 'tap', recipients: group({ disabled: false, kind: 'minion' }) }],
+  ] as const) assert.throws(() => casting(selection, effect), RangeError, JSON.stringify([selection, effect]));
+  assert.throws(() => load({
+    ...spell, attack: 1, cardType: 'minion', defense: 1,
+    staticProgram: { effects: [{ amount: 1, op: 'mod-power', recipients: group({ disabled: true, kind: 'minion' }).query }] },
+  }), /disabled/);
+});

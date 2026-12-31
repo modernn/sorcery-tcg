@@ -116,6 +116,15 @@ impl AbilityProgram {
             {
                 return Err("selection.power requires unitKind minion".to_owned());
             }
+            if let SelectionSpec::Unit {
+                kind,
+                disabled: true,
+                ..
+            } = selection
+                && kind != Some(UnitKind::Minion)
+            {
+                return Err("selection.disabled requires unitKind minion".to_owned());
+            }
             if let SelectionSpec::Location {
                 relation,
                 or_near: Some(filter),
@@ -612,14 +621,18 @@ impl AbilityProgram {
                         ));
                     }
                 }
+                // The recipients may include Avatars, who are then left as they are. No
+                // card names Avatars alone, so that is not settled.
                 Effect::Disable {
                     recipients,
                     duration,
                 } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
-                    if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
+                    if only_kind(*recipients, self.selection, previous_choice, &bound_sets)
+                        == Some(UnitKind::Avatar)
+                    {
                         return Err(format!(
-                            "{path}.recipients requires a minion-only recipient"
+                            "{path}.recipients requires units that can be disabled"
                         ));
                     }
                     if *duration != EffectDuration::UntilYourNextTurn {
@@ -834,6 +847,11 @@ impl AbilityProgram {
                 if cohort.without_keyword.is_some() && cohort.kind != Some(UnitKind::Minion) {
                     return Err(format!(
                         "{path}.recipients query withoutKeyword requires minion kind"
+                    ));
+                }
+                if cohort.disabled && cohort.kind != Some(UnitKind::Minion) {
+                    return Err(format!(
+                        "{path}.recipients query disabled requires minion kind"
                     ));
                 }
                 if matches!(cohort.area, UnitArea::Location)
@@ -1382,23 +1400,26 @@ fn minion_only(
     previous_choice: Option<UnitChoiceSpec>,
     bound_sets: &std::collections::BTreeMap<u8, UnitCohort>,
 ) -> bool {
+    only_kind(recipients, selection, previous_choice, bound_sets) == Some(UnitKind::Minion)
+}
+
+/// The one kind of unit the recipients are limited to, if any.
+fn only_kind(
+    recipients: UnitSet,
+    selection: Option<SelectionSpec>,
+    previous_choice: Option<UnitChoiceSpec>,
+    bound_sets: &std::collections::BTreeMap<u8, UnitCohort>,
+) -> Option<UnitKind> {
     match recipients {
-        UnitSet::Chosen => {
-            previous_choice.is_some_and(|choice| choice.kind == Some(UnitKind::Minion))
-        }
-        UnitSet::Target => matches!(
-            selection,
-            Some(SelectionSpec::Unit {
-                kind: Some(UnitKind::Minion),
-                ..
-            })
-        ),
-        UnitSet::Bound(id) => bound_sets
-            .get(&id)
-            .is_some_and(|cohort| cohort.kind == Some(UnitKind::Minion)),
-        UnitSet::Query(cohort) => cohort.kind == Some(UnitKind::Minion),
+        UnitSet::Chosen => previous_choice.and_then(|choice| choice.kind),
+        UnitSet::Target => match selection {
+            Some(SelectionSpec::Unit { kind, .. }) => kind,
+            _ => None,
+        },
+        UnitSet::Bound(id) => bound_sets.get(&id).and_then(|cohort| cohort.kind),
+        UnitSet::Query(cohort) => cohort.kind,
         // A bearer may be an Avatar.
-        UnitSet::Bearer | UnitSet::Source => false,
+        UnitSet::Bearer | UnitSet::Source => None,
     }
 }
 
@@ -1444,6 +1465,13 @@ pub enum SelectionSpec {
             skip_serializing_if = "std::ops::Not::not"
         )]
         exclude_source: bool,
+        /// Restricts the target to a minion that is disabled now, when set.
+        #[serde(
+            default,
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        disabled: bool,
     },
     /// A location target.
     Location {
@@ -1472,6 +1500,13 @@ pub enum SelectionSpec {
     MinionOrArtifact {
         /// Restricts the target's distance.
         relation: SpatialRelation,
+        /// Restricts a minion, but no artifact, to one that is disabled now, when set.
+        #[serde(
+            default,
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        disabled: bool,
     },
 }
 
@@ -1529,7 +1564,7 @@ impl SelectionSpec {
             Self::Unit { relation, .. }
             | Self::Location { relation, .. }
             | Self::Site { relation, .. }
-            | Self::MinionOrArtifact { relation } => relation,
+            | Self::MinionOrArtifact { relation, .. } => relation,
         }
     }
 }
@@ -1714,6 +1749,10 @@ pub enum QueryKeyword {
 /// A bounded query describing a recipient cohort.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate field of the card data"
+)]
 pub struct UnitCohort {
     /// The area from which units are selected.
     pub area: UnitArea,
@@ -1742,6 +1781,13 @@ pub struct UnitCohort {
     /// lost a printed keyword to Silence or Disable does not have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub without_keyword: Option<QueryKeyword>,
+    /// Restricts the query to minions that are disabled now, when set.
+    #[serde(
+        default,
+        deserialize_with = "only_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub disabled: bool,
     /// Set only by the lowering of a legacy fact, never by card data: a minion without a
     /// subtype list then answers Demon, Mortal and Undead from its legacy flags, where an
     /// absent flag means no. An authored query always requires the subtype list.
@@ -3334,6 +3380,10 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
     if cohort.without_keyword.is_some() {
         return Err("cannot use withoutKeyword".to_owned());
     }
+    // Asking who is disabled while working out what is in effect would go in a circle.
+    if cohort.disabled {
+        return Err("cannot use disabled".to_owned());
+    }
     Ok(())
 }
 
@@ -3385,6 +3435,15 @@ pub struct GridSquare {
     pub side: i8,
     /// The damage dealt there.
     pub amount: u8,
+}
+
+/// A flag is written `true` or left out, so each shape has one spelling.
+fn only_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("a flag must be true or left out"))
+    }
 }
 
 /// Accepts an optional field that is left out, but not one that is null.
@@ -4180,6 +4239,7 @@ mod tests {
                 relation: SpatialRelation::Anywhere,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -4214,6 +4274,7 @@ mod tests {
                 relation: SpatialRelation::Anywhere,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -4232,6 +4293,7 @@ mod tests {
                 relation: SpatialRelation::Anywhere,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -4259,6 +4321,7 @@ mod tests {
                     or_subtype: None,
                     legacy_subtype_flags: false,
                     without_keyword: None,
+                    disabled: false,
                 }),
                 modifier: TemporaryModifierKind::Silence,
                 amount: 1,
@@ -4311,6 +4374,7 @@ mod tests {
             or_subtype: None,
             legacy_subtype_flags: false,
             without_keyword: None,
+            disabled: false,
         };
         let damage = |id| Effect::Damage {
             recipients: UnitSet::Bound(id),
@@ -4351,7 +4415,7 @@ mod tests {
         };
         assert!(duplicate.validate().unwrap_err().contains("duplicates"));
 
-        let non_minion = AbilityProgram {
+        let anyone = AbilityProgram {
             effects: vec![
                 Effect::BindUnitSet {
                     id: 3,
@@ -4369,7 +4433,7 @@ mod tests {
             selection: None,
             optional_selection: false,
         };
-        assert!(non_minion.validate().unwrap_err().contains("minion-only"));
+        anyone.validate().expect("Avatars in the group are skipped");
     }
 
     #[test]
@@ -4385,6 +4449,7 @@ mod tests {
             or_subtype: None,
             legacy_subtype_flags: false,
             without_keyword: None,
+            disabled: false,
         });
         let program = AbilityProgram {
             selection: None,
@@ -4412,6 +4477,7 @@ mod tests {
             or_subtype: None,
             legacy_subtype_flags: false,
             without_keyword: None,
+            disabled: false,
         });
         let valid = AbilityProgram {
             selection: None,
@@ -4439,6 +4505,7 @@ mod tests {
                     or_subtype: None,
                     legacy_subtype_flags: false,
                     without_keyword: None,
+                    disabled: false,
                 }),
             };
             assert!(invalid.validate().is_err());
@@ -4453,6 +4520,7 @@ mod tests {
                 relation: SpatialRelation::Anywhere,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             }),
             optional_selection: false,
             effects: vec![Effect::GiveStealth {
@@ -4477,6 +4545,7 @@ mod tests {
                     or_subtype: None,
                     legacy_subtype_flags: false,
                     without_keyword: None,
+                    disabled: false,
                 }),
             }]
             .into_boxed_slice(),
@@ -4487,13 +4556,14 @@ mod tests {
     }
 
     #[test]
-    fn disable_requires_minions_and_until_next_turn() {
+    fn disable_requires_until_next_turn_and_more_than_avatars() {
         let mut program = AbilityProgram {
             selection: Some(SelectionSpec::Unit {
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Nearby,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Disable {
@@ -4520,11 +4590,12 @@ mod tests {
             relation: SpatialRelation::Nearby,
             power: None,
             exclude_source: false,
+            disabled: false,
         });
         program.effects[0] = Effect::Disable {
             recipients: UnitSet::Target,
             duration: EffectDuration::UntilYourNextTurn,
         };
-        assert!(program.validate().unwrap_err().contains("minion-only"));
+        assert!(program.validate().unwrap_err().contains("can be disabled"));
     }
 }

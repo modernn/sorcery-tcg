@@ -190,6 +190,14 @@ impl Game {
             .is_some_and(|(source, target)| target < source)
     }
 
+    /// Whether this is a minion in the realm that is disabled now, for any reason.
+    pub(super) fn is_disabled_minion(&self, instance_id: &IdentityHash) -> bool {
+        self.position
+            .units
+            .iter()
+            .any(|unit| unit.card.instance_id == *instance_id && self.minion_is_disabled(unit))
+    }
+
     /// Every way to declare the selection for an ability whose source stands on `anchor`.
     pub(super) fn selection_choices(
         &self,
@@ -205,6 +213,7 @@ impl Game {
                 relation,
                 power,
                 exclude_source,
+                disabled,
             }) => self
                 .selected_units(
                     UnitQuery {
@@ -218,13 +227,16 @@ impl Game {
                     Some(seat),
                 )
                 .into_iter()
-                .filter(|target| self.target_power_matches(target, power, source))
+                .filter(|target| {
+                    self.target_power_matches(target, power, source)
+                        && (!disabled || self.is_disabled_minion(target.instance_id()))
+                })
                 .map(|target| MagicChoice {
                     target: Some(target),
                     ..MagicChoice::default()
                 })
                 .collect(),
-            Some(SelectionSpec::MinionOrArtifact { relation }) => {
+            Some(SelectionSpec::MinionOrArtifact { relation, disabled }) => {
                 let mut choices = self.selection_choices(
                     seat,
                     source,
@@ -234,6 +246,7 @@ impl Game {
                         relation,
                         power: None,
                         exclude_source: false,
+                        disabled,
                     }),
                 );
                 choices.extend(

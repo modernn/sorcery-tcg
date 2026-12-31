@@ -28,6 +28,7 @@ const OTHER_UNITS_HERE: UnitSet = UnitSet::Query(UnitCohort {
     or_subtype: None,
     legacy_subtype_flags: false,
     without_keyword: None,
+    disabled: false,
 });
 const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     area: UnitArea::Location,
@@ -40,6 +41,7 @@ const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
     or_subtype: None,
     legacy_subtype_flags: false,
     without_keyword: None,
+    disabled: false,
 });
 
 fn fixture_game() -> Game {
@@ -190,6 +192,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
                 relation: SpatialRelation::Anywhere,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             }),
             UnitSet::Query(UnitCohort {
                 area: UnitArea::Location,
@@ -476,6 +479,7 @@ fn selection_is_revalidated_before_protection_but_not_after_an_effect_starts() {
         relation: SpatialRelation::Nearby,
         power: None,
         exclude_source: false,
+        disabled: false,
     });
     let frame = game
         .effect_frame(
@@ -515,6 +519,61 @@ fn selection_is_revalidated_before_protection_but_not_after_an_effect_starts() {
         !game.position.units[0].tapped,
         "a started ability keeps its valid target binding"
     );
+}
+
+/// A target's limit is asked again as the ability starts, and not after that.
+#[test]
+fn a_target_must_still_be_disabled_when_the_ability_starts() {
+    let mut game = fixture_game();
+    let mut sleeper = minion(&game, "south-spell-3", Seat::South, "sleeper", true);
+    sleeper.disabled_until_damaged = true;
+    let target = UnitTarget::Minion {
+        seat: Seat::South,
+        instance_id: sleeper.card.instance_id.clone(),
+    };
+    game.position.units.push(sleeper);
+    let untap = Effect::Untap {
+        recipients: UnitSet::Target,
+    };
+    let magic = install(&mut game, vec![untap]);
+    Arc::make_mut(
+        Arc::get_mut(&mut game.rules).unwrap().cards[usize::from(magic.0)]
+            .abilities
+            .magic
+            .as_mut()
+            .unwrap(),
+    )
+    .selection = Some(SelectionSpec::Unit {
+        kind: Some(super::super::UnitKind::Minion),
+        relation: SpatialRelation::Anywhere,
+        power: None,
+        exclude_source: false,
+        disabled: true,
+    });
+    for (awake_at_start, started_first, tapped) in [
+        (true, false, true),
+        (false, false, false),
+        (true, true, false),
+    ] {
+        let mut game = game.clone();
+        let mut frame = game
+            .effect_frame(
+                magic,
+                AbilityEntry::Magic,
+                source("limit", Seat::North, 0, None),
+                Some(&target),
+                None,
+                None,
+            )
+            .unwrap();
+        if started_first {
+            game.start_effect_frame(&mut frame, &mut OutcomeLog::Ignore);
+        }
+        game.position.units[0].disabled_until_damaged = !awake_at_start;
+        game.run_effect_frame(frame, &mut OutcomeLog::Ignore)
+            .unwrap();
+        assert_eq!(game.position.units[0].tapped, tapped);
+    }
 }
 
 #[test]
@@ -722,6 +781,7 @@ fn magic_moved_caster_with_spatial_selection_returns_explicit_unsupported_error(
         relation: SpatialRelation::Nearby,
         power: None,
         exclude_source: false,
+        disabled: false,
     });
     let mut effect_source = source("moved-source", Seat::North, 0, None);
     effect_source.instance_id = magic_id.clone();
@@ -1154,6 +1214,7 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
                     or_subtype: None,
                     legacy_subtype_flags: false,
                     without_keyword: None,
+                    disabled: false,
                 },
             },
             Effect::Damage {
@@ -1388,6 +1449,7 @@ fn departed_source_cannot_anchor_a_query_but_its_new_incarnation_can_join_realm_
                 or_subtype: None,
                 legacy_subtype_flags: false,
                 without_keyword: None,
+                disabled: false,
             }),
         )
         .unwrap();
@@ -1463,6 +1525,7 @@ fn counted_damage_uses_the_number_of_matching_units_at_execution_and_skips_zero(
         or_subtype: None,
         legacy_subtype_flags: false,
         without_keyword: None,
+        disabled: false,
     };
     let run = |allies: usize| {
         let mut game = fixture_game();
@@ -2187,6 +2250,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
                 relation: SpatialRelation::Anywhere,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             })
         )
         .is_empty()
@@ -2303,6 +2367,7 @@ fn condition_skips_only_its_guarded_operations_when_too_few_units_match() {
         or_subtype: None,
         legacy_subtype_flags: false,
         without_keyword: None,
+        disabled: false,
     };
     let drawn = |enemy_count: usize| {
         let mut game = fixture_game();
@@ -2385,6 +2450,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
         or_subtype: None,
         legacy_subtype_flags: false,
         without_keyword: None,
+        disabled: false,
     };
     let mut game = fixture_game();
     let first = minion(&game, "north-spell-48", Seat::North, "pause-first", true);
@@ -2673,6 +2739,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
         or_subtype: None,
         legacy_subtype_flags: false,
         without_keyword: None,
+        disabled: false,
     });
     let magic = install(
         &mut game,
@@ -2697,6 +2764,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 or_subtype: None,
                 legacy_subtype_flags: false,
                 without_keyword: None,
+                disabled: false,
             }),
             vec![avatar_id, ids[4].clone()],
         ),
@@ -2712,6 +2780,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 or_subtype: None,
                 legacy_subtype_flags: false,
                 without_keyword: None,
+                disabled: false,
             }),
             vec![ids[4].clone()],
         ),
@@ -2729,6 +2798,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
                 or_subtype: None,
                 legacy_subtype_flags: false,
                 without_keyword: None,
+                disabled: false,
             }),
             vec![ids[0].clone(), ids[3].clone(), ids[4].clone()],
         ),
@@ -2803,6 +2873,7 @@ fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metad
             or_subtype: None,
             legacy_subtype_flags: false,
             without_keyword: None,
+            disabled: false,
         })
     };
     let magic = install(
@@ -2891,6 +2962,7 @@ fn either_subtype_banish_removes_the_union_as_one_group_in_instance_order() {
                 or_subtype: name("Undead"),
                 legacy_subtype_flags: true,
                 without_keyword: None,
+                disabled: false,
             }),
         }],
     );
@@ -3026,6 +3098,7 @@ fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
                     or_subtype: None,
                     legacy_subtype_flags: true,
                     without_keyword: None,
+                    disabled: false,
                 }),
             },
             Effect::Banish {
@@ -3040,6 +3113,7 @@ fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
                     or_subtype: None,
                     legacy_subtype_flags: true,
                     without_keyword: None,
+                    disabled: false,
                 }),
             },
         ],
@@ -3105,6 +3179,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
         or_subtype: None,
         legacy_subtype_flags: false,
         without_keyword: None,
+        disabled: false,
     });
     let query_magic = install(
         &mut game,
@@ -3228,6 +3303,7 @@ fn disable_settles_before_an_ordered_draw_tail() {
                     or_subtype: None,
                     legacy_subtype_flags: false,
                     without_keyword: None,
+                    disabled: false,
                 }),
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
             },
@@ -4017,6 +4093,7 @@ fn breaking_a_ward_that_held_up_power_settles_before_the_first_operation() {
         or_subtype: None,
         legacy_subtype_flags: false,
         without_keyword: None,
+        disabled: false,
     };
     let magic = install(
         &mut game,
@@ -6293,6 +6370,7 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
             or_subtype: None,
             legacy_subtype_flags: false,
             without_keyword: None,
+            disabled: false,
         });
         let magic = install(
             &mut game,

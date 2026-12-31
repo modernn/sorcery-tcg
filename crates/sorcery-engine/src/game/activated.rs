@@ -32,9 +32,12 @@ impl Game {
             && self.position.decision_seat == seat
             && !source.abilities_lost
             && !(ability.taps && source.cannot_tap)
-            && ability.requires_affinity.is_none_or(|(element, amount)| {
-                self.elemental_affinities(seat)[element.index()] >= u64::from(amount)
-            })
+            && ability
+                .requires_affinity
+                .canonical()
+                .iter()
+                .zip(self.elemental_affinities(seat))
+                .all(|(required, has)| has >= *required)
             && u16::from(ability.mana) <= self.position.players[seat_index(seat)].mana
             && !(ability.once_per_turn
                 && source.last_activated_turn == Some(self.position.turn_number)))

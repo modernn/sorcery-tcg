@@ -50,6 +50,8 @@ export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell]
 type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | Readonly<{ measured: number }>;
 type EffectProgramUnitSelection = Readonly<{
   kind: 'unit';
+  /** Only a minion that is disabled now. */
+  disabled?: true;
   /** Leaves the source itself out, for "another" unit; needs a source in the realm. */
   excludeSource?: boolean;
   /** Only for a minion target of a minion's own ability. */
@@ -73,6 +75,8 @@ type EffectProgramSiteSelection = Readonly<{
 /** A carried artifact is a target of its own. Only `submerge` can act on such a target. */
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
+  /** Limits the minions, but no artifact, to those that are disabled now. */
+  disabled?: true;
   relation: EffectProgramRelation;
 }>;
 type EffectProgramSelection =
@@ -98,6 +102,8 @@ type EffectProgramUnitCohort = Readonly<{
   subtype?: string | null;
   orSubtype?: string | null;
   withoutKeyword?: 'submerge' | null;
+  /** Only minions that are disabled now. */
+  disabled?: true;
 }>;
 type EffectProgramSiteQuery = Readonly<{
   area: 'realm' | 'near-controller-avatar' | 'near-source';
@@ -273,6 +279,7 @@ type EffectProgram = Readonly<{
   selection?: EffectProgramSelection | null;
 }>;
 
+type RequiredAffinity = Readonly<{ affinity: GameElement; atLeast: number }>;
 type ActivatedProgram = Readonly<{
   cost?: readonly (
     | Readonly<{ cost: 'tap' }>
@@ -282,7 +289,8 @@ type ActivatedProgram = Readonly<{
   )[];
   limit?: 'once-per-turn' | null;
   program: EffectProgram;
-  requires?: Readonly<{ affinity: GameElement; atLeast: number }> | null;
+  /** One element as an object; two or more, all needed at once, as a list. */
+  requires?: RequiredAffinity | readonly RequiredAffinity[] | null;
 }>;
 
 type BearerUnitStrike = Readonly<{
@@ -2176,7 +2184,7 @@ function validateUnitQuery(value: unknown, path: string): void {
   const refuse = (field: string): never => {
     throw new RangeError(`${path}.${field} is unsupported`);
   };
-  const extra = Object.keys(query).find((key) => !['area', 'controller', 'excludeCaster', 'excludeSource',
+  const extra = Object.keys(query).find((key) => !['area', 'controller', 'disabled', 'excludeCaster', 'excludeSource',
     'kind', 'orSubtype', 'relation', 'subtype', 'withoutKeyword'].includes(key));
   if (extra !== undefined) refuse(extra);
   const onlyField = (part: unknown, field: string): part is Record<string, unknown> =>
@@ -2197,6 +2205,7 @@ function validateUnitQuery(value: unknown, path: string): void {
     refuse('controller');
   }
   if (excludeSource !== undefined && typeof excludeSource !== 'boolean') refuse('excludeSource');
+  if (query.disabled !== undefined && (query.disabled !== true || kind !== 'minion')) refuse('disabled');
   if (relation != null && !['anywhere', 'nearby', 'adjacent'].includes(relation as string)
     && !(onlyField(relation, 'measured') && Number.isInteger(relation.measured)
       && (relation.measured as number) >= 1 && (relation.measured as number) <= 255)) {
@@ -2329,6 +2338,7 @@ function validateEffectProgram(
     const unknownSelectionField = Object.keys(value).find((key) =>
       key !== 'kind' && key !== 'relation'
       && !((key === 'unitKind' || key === 'power' || key === 'excludeSource') && value.kind === 'unit')
+      && !(key === 'disabled' && (value.kind === 'unit' || value.kind === 'minion-or-artifact'))
       && !(key === 'terrain' && value.kind === 'site')
       && !(key === 'orNear' && value.kind === 'location'));
     if (unknownSelectionField) {
@@ -2340,6 +2350,12 @@ function validateEffectProgram(
       }
       if (value.excludeSource && (hasSpellcaster || entry === 'site-genesis')) {
         throw new RangeError(`${path}.selection.excludeSource requires a realm unit source`);
+      }
+    }
+    if (value.disabled !== undefined) {
+      if (value.disabled !== true) throw new RangeError(`${path}.selection.disabled must be true when defined`);
+      if (value.kind === 'unit' && value.unitKind !== 'minion') {
+        throw new RangeError(`${path}.selection.disabled requires unitKind minion`);
       }
     }
     if (value.power !== undefined) {
@@ -2824,6 +2840,16 @@ function validateEffectProgram(
     if (value.op === 'disable' && value.duration !== 'until-your-next-turn') {
       throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
     }
+    if (value.op === 'disable') {
+      // The group may include Avatars, who are left as they are; Avatars alone are not settled.
+      const named = record(value.recipients);
+      const kind = value.recipients === 'target' ? record(candidate.selection).unitKind
+        : value.recipients === 'chosen' ? chosenKind
+          : 'bound' in named ? boundKinds.get(named.bound) : record(named.query).kind;
+      if (value.recipients === 'source' || value.recipients === 'bearer' || kind === 'avatar') {
+        throw new RangeError(`${effectPath}.recipients requires units that can be disabled`);
+      }
+    }
     const bound = record(value.recipients).bound;
     if (bound !== undefined && !boundKinds.has(bound)) {
       throw new RangeError(`${effectPath}.recipients requires an earlier bind-unit-set of that id`);
@@ -2899,20 +2925,29 @@ function validateActivatedProgram(
   }
   const { requires } = ability;
   if (requires !== undefined && requires !== null) {
-    if (typeof requires !== 'object' || Array.isArray(requires)) {
-      throw new RangeError(`${path}.requires must be an object`);
+    if (typeof requires !== 'object') throw new RangeError(`${path}.requires must be an object`);
+    if (Array.isArray(requires) && requires.length < 2) {
+      throw new RangeError(`${path}.requires must list at least two elements`);
     }
-    const { affinity, atLeast, ...rest } = requires as Record<string, unknown>;
-    if (Object.keys(rest).length > 0) throw new RangeError(`${path}.requires contains an unknown field`);
-    if (affinity !== 'earth' && affinity !== 'fire' && affinity !== 'water' && affinity !== 'air') {
-      throw new RangeError(`${path}.requires.affinity must be an element`);
-    }
-    if (typeof atLeast !== 'number' || !Number.isInteger(atLeast) || atLeast < 1 || atLeast > 20) {
-      throw new RangeError(`${path}.requires.atLeast must be 1-20`);
+    const named = new Set<unknown>();
+    for (const requirement of (Array.isArray(requires) ? requires : [requires]) as readonly unknown[]) {
+      if (requirement === null || typeof requirement !== 'object' || Array.isArray(requirement)) {
+        throw new RangeError(`${path}.requires must be an object or a list of objects`);
+      }
+      const { affinity, atLeast, ...rest } = requirement as Record<string, unknown>;
+      if (Object.keys(rest).length > 0) throw new RangeError(`${path}.requires contains an unknown field`);
+      if (affinity !== 'earth' && affinity !== 'fire' && affinity !== 'water' && affinity !== 'air') {
+        throw new RangeError(`${path}.requires.affinity must be an element`);
+      }
+      if (typeof atLeast !== 'number' || !Number.isInteger(atLeast) || atLeast < 1 || atLeast > 20) {
+        throw new RangeError(`${path}.requires.atLeast must be 1-20`);
+      }
+      if (named.has(affinity)) throw new RangeError(`${path}.requires must name each element once`);
+      named.add(affinity);
     }
   }
-  if (!onSite && (paid.has('sacrifice-self') || (requires !== undefined && requires !== null))) {
-    throw new RangeError(`${path} sacrifice-self and requires are supported only on sites`);
+  if (!onSite && paid.has('sacrifice-self')) {
+    throw new RangeError(`${path} sacrifice-self is supported only on sites`);
   }
   validateEffectProgram(
     ability.program, `${path}.program`, banished, onSite ? 'site-activated' : 'activated');
@@ -3227,7 +3262,7 @@ function validateSiteActivatedProgram(value: unknown, path: string): void {
       && typeof effect.recipients === 'object' && 'query' in effect.recipients) {
       const { query } = effect.recipients;
       settled = query.area === 'sites-near-source' && query.subtype == null
-        && query.withoutKeyword == null && query.excludeSource !== true;
+        && query.withoutKeyword == null && query.disabled === undefined && query.excludeSource !== true;
     }
     if (!settled) {
       throw new RangeError(`${path}.effects[${index}] is unsupported for site activated programs`);

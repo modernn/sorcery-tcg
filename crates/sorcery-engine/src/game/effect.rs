@@ -507,6 +507,7 @@ impl Game {
                     relation,
                     power,
                     exclude_source,
+                    disabled,
                 }) => self
                     .selected_units(
                         UnitQuery {
@@ -527,6 +528,7 @@ impl Game {
                                 power,
                                 Some(&frame.source.instance_id),
                             )
+                            && (!disabled || self.is_disabled_minion(target.instance_id()))
                     }),
                 Some(SelectionSpec::MinionOrArtifact { .. }) => self
                     .selection_choices(
@@ -809,6 +811,9 @@ impl Game {
                 let mut units = units;
                 if let Some(keyword) = cohort.without_keyword {
                     units.retain(|(id, _, _)| !self.minion_answers_keyword(id, keyword));
+                }
+                if cohort.disabled {
+                    units.retain(|(id, _, _)| self.is_disabled_minion(id));
                 }
                 let Some(subtype) = cohort.subtype else {
                     return Ok(units);
@@ -1660,13 +1665,10 @@ impl Game {
                     if duration != EffectDuration::UntilYourNextTurn {
                         return Err(GameError::IllegalAction);
                     }
-                    let recipients = self.effect_recipients(&frame, recipients)?;
-                    if recipients
-                        .iter()
-                        .any(|(_, kind, _)| *kind != UnitKind::Minion)
-                    {
-                        return Err(GameError::IllegalAction);
-                    }
+                    // An effect never disables an Avatar unless it names Avatars, and none
+                    // does (Codex 30561063).
+                    let mut recipients = self.effect_recipients(&frame, recipients)?;
+                    recipients.retain(|(_, kind, _)| *kind == UnitKind::Minion);
                     self.apply_disable_minions_until_next_turn(
                         &recipients,
                         frame.source.controller,

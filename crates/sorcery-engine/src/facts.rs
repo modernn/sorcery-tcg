@@ -1566,6 +1566,7 @@ fn parse_site_genesis_program(
                 && cohort.relation.is_none()
                 && cohort.subtype.is_none()
                 && cohort.without_keyword.is_none()
+                && !cohort.disabled
                 && !cohort.exclude_source
         );
         if !settled {
@@ -2575,8 +2576,8 @@ pub struct ActivatedAbility {
     pub banishes_dead: Option<Element>,
     /// Sacrifices the source itself, which stays in the realm until the ability has resolved.
     pub sacrifices_self: bool,
-    /// Affinity its controller must have to use it, without spending any.
-    pub requires_affinity: Option<(Element, u8)>,
+    /// Affinity its controller must have, all of it at once, to use it, without spending any.
+    pub requires_affinity: Thresholds,
     pub program: std::sync::Arc<crate::ability::AbilityProgram>,
 }
 
@@ -2588,7 +2589,7 @@ struct RawActivatedAbility {
     #[serde(default)]
     limit: Option<RawActivationLimit>,
     #[serde(default)]
-    requires: Option<RawActivationRequirement>,
+    requires: Option<Value>,
     program: crate::ability::AbilityProgram,
 }
 
@@ -2625,6 +2626,34 @@ enum RawActivationLimit {
     OncePerTurn,
 }
 
+/// One element is written as an object, and two or more as a list of them.
+fn parse_required_affinity(value: Value) -> Result<Thresholds, String> {
+    let several = value.is_array();
+    let entries = match value {
+        Value::Array(entries) => entries,
+        one => vec![one],
+    };
+    if several && entries.len() < 2 {
+        return Err("requires must list at least two elements".to_owned());
+    }
+    let mut required = Thresholds::default();
+    for entry in entries {
+        if !entry.is_object() {
+            return Err("requires must be an object or a list of objects".to_owned());
+        }
+        let RawActivationRequirement { affinity, at_least } =
+            serde_json::from_value(entry).map_err(|cause| cause.to_string())?;
+        if !(1..=20).contains(&at_least) {
+            return Err("requires.atLeast must be 1-20".to_owned());
+        }
+        if required.get(affinity) > 0 {
+            return Err("requires must name each element once".to_owned());
+        }
+        required.0[affinity.index()] = u64::from(at_least);
+    }
+    Ok(required)
+}
+
 fn parse_activated_program(
     object: &Map<String, Value>,
     path: &str,
@@ -2650,7 +2679,8 @@ fn parse_activated_program(
         sacrifices_self: false,
         requires_affinity: raw
             .requires
-            .map(|requirement| (requirement.affinity, requirement.at_least)),
+            .map_or_else(|| Ok(Thresholds::default()), parse_required_affinity)
+            .map_err(error)?,
         program: std::sync::Arc::new(raw.program),
     };
     for cost in raw.cost {
@@ -2683,15 +2713,9 @@ fn parse_activated_program(
     {
         return Err(error("needs a cost or a once-per-turn limit".to_owned()));
     }
-    if ability
-        .requires_affinity
-        .is_some_and(|(_, amount)| !(1..=20).contains(&amount))
-    {
-        return Err(error("requires.atLeast must be 1-20".to_owned()));
-    }
-    if !on_site && (ability.sacrifices_self || ability.requires_affinity.is_some()) {
+    if !on_site && ability.sacrifices_self {
         return Err(error(
-            "sacrifice-self and requires are supported only on sites".to_owned(),
+            "sacrifice-self is supported only on sites".to_owned(),
         ));
     }
     ability
@@ -2742,6 +2766,7 @@ fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
                 cohort.area == UnitArea::SitesNearSource
                     && cohort.subtype.is_none()
                     && cohort.without_keyword.is_none()
+                    && !cohort.disabled
                     && !cohort.exclude_source
             }
             _ => false,

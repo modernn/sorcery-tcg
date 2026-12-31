@@ -80,6 +80,7 @@ fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
             or_subtype: None,
             legacy_subtype_flags: subtype.is_some(),
             without_keyword: None,
+            disabled: false,
         }),
         amount: 1,
     };

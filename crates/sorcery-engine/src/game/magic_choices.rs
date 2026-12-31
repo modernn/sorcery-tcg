@@ -25,6 +25,7 @@ impl Game {
                 },
                 power: None,
                 exclude_source: false,
+                disabled: false,
             }),
         ))
     }

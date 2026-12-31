@@ -101,6 +101,10 @@ turn while nothing else is waiting. Only a tap cost waits for summoning sickness
 Charge lifts that. The minion's Stealth ends once the whole ability has resolved, or as
 soon as it damages something, even if all of that damage is prevented.
 
+`requires` names the affinity its controller must have when the ability is used:
+`{"affinity": "fire", "atLeast": 3}`, or a list of two or more such objects that must all hold at
+once. It is asked once, spends nothing, and works for a minion, an Avatar and a site.
+
 An ability with neither a cost nor a limit is refused at load, and so is one that may give
 its own minion Stealth, because the rules do not say whether the minion would keep it. If
 the source leaves partway through, the remaining steps still happen, but the engine reports
@@ -110,10 +114,21 @@ A site can carry `activatedProgram` too, for now only to choose and flood a site
 to damage every unit at the sites near it (`"area": "sites-near-source"`, every region, its
 own square and Rubble included). For the damage it may pay `sacrifice-self`: the site stays
 until the ability and the deaths it caused have resolved, then becomes Rubble and its square
-settles. `"requires": {"affinity": "fire", "atLeast": 3}` only has to hold when the ability
-is used, and spends nothing. A site has nothing to tap, and it cannot use the ability while its
+settles. A site has nothing to tap, and it cannot use the ability while its
 abilities are lost. The turn's use belongs to that exact site: it stays used if the site moves
 or changes controller, and a site that leaves and comes back starts fresh.
+
+## Disabled units
+
+`disable` may name any unit, or a group with Avatars in it. An Avatar is never disabled by an
+effect that does not name Avatars, so it is left as it is and the other steps still reach it. A
+program that disables Avatars alone is refused.
+
+`"disabled": true` limits a declared `unit` target, or a query with `kind` `minion`, to minions
+that are disabled now, whatever disables them. On a `minion-or-artifact` target it limits the
+minions and leaves every artifact in. A target's limit is asked again when the ability starts; a
+query is read when its step runs. A continuous effect cannot ask it, because its answer could
+change what it asks about.
 
 ## Continuous effects
 

@@ -80,6 +80,7 @@ impl CompiledAbilities {
                                 relation: SpatialRelation::Measured(2),
                                 power: None,
                                 exclude_source: false,
+                                disabled: false,
                             }),
                             [Effect::Damage {
                                 recipients: UnitSet::Target,
@@ -214,6 +215,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         or_subtype: subtype("Undead"),
                         legacy_subtype_flags: true,
                         without_keyword: None,
+                        disabled: false,
                     }),
                 }],
             ));
@@ -238,6 +240,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         or_subtype: None,
                         legacy_subtype_flags: true,
                         without_keyword: None,
+                        disabled: false,
                     }),
                 }],
             ));
@@ -249,6 +252,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     relation: SpatialRelation::Anywhere,
                     power: None,
                     exclude_source: false,
+                    disabled: false,
                 }),
                 [Effect::Destroy {
                     recipients: UnitSet::Target,
@@ -321,6 +325,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 },
                 power: None,
                 exclude_source: false,
+                disabled: false,
             });
             return Some(if *untap_target_minion_after_damage {
                 ability_with_selection(
@@ -343,6 +348,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     relation: SpatialRelation::Anywhere,
                     power: None,
                     exclude_source: false,
+                    disabled: false,
                 }),
                 [Effect::GiveStealth {
                     recipients: UnitSet::Target,
@@ -363,6 +369,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         or_subtype: None,
                         legacy_subtype_flags: false,
                         without_keyword: None,
+                        disabled: false,
                     }),
                 },
                 Effect::Draw {
@@ -379,6 +386,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     relation: SpatialRelation::Anywhere,
                     power: None,
                     exclude_source: false,
+                    disabled: false,
                 }),
                 [Effect::Tap {
                     recipients: UnitSet::Target,
@@ -390,6 +398,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 // The card behind it also names artifacts.
                 Some(SelectionSpec::MinionOrArtifact {
                     relation: SpatialRelation::Anywhere,
+                    disabled: false,
                 }),
                 [Effect::Submerge {
                     recipients: CardSet::Target(TargetWord::Target),
@@ -403,6 +412,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     relation: SpatialRelation::Anywhere,
                     power: None,
                     exclude_source: false,
+                    disabled: false,
                 }),
                 [Effect::Untap {
                     recipients: UnitSet::Target,
@@ -416,6 +426,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     relation: SpatialRelation::Nearby,
                     power: None,
                     exclude_source: false,
+                    disabled: false,
                 }),
                 [Effect::Disable {
                     recipients: UnitSet::Target,
@@ -451,6 +462,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 or_subtype: None,
                 legacy_subtype_flags: false,
                 without_keyword: None,
+                disabled: false,
             }),
             amount: Quantity::Fixed(1),
         },
@@ -466,6 +478,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 or_subtype: None,
                 legacy_subtype_flags: false,
                 without_keyword: None,
+                disabled: false,
             }),
             amount: Quantity::Fixed(u16::from(*amount)),
         },
@@ -505,6 +518,7 @@ fn compile_end_of_turn(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 subtype: None,
                 or_subtype: None,
                 without_keyword: None,
+                disabled: false,
                 legacy_subtype_flags: false,
             }),
             amount: Quantity::Fixed(u16::from(
@@ -541,6 +555,7 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
                     or_subtype: None,
                     legacy_subtype_flags: false,
                     without_keyword: None,
+                    disabled: false,
                 }),
                 amount: Quantity::Fixed(2),
             }],
@@ -597,6 +612,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 or_subtype: None,
                 legacy_subtype_flags: false,
                 without_keyword: None,
+                disabled: false,
             }),
             amount: Quantity::Fixed(1),
         }]));
@@ -608,6 +624,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 relation: SpatialRelation::Adjacent,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             }),
             true,
             [Effect::Damage {
@@ -654,6 +671,7 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 or_subtype: None,
                 legacy_subtype_flags: false,
                 without_keyword: None,
+                disabled: false,
             }),
             amount: Quantity::Fixed(u16::from(amount)),
         });
@@ -808,6 +826,7 @@ mod tests {
                 relation: SpatialRelation::Anywhere,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             })
         );
     }
@@ -828,6 +847,7 @@ mod tests {
                 relation: SpatialRelation::Nearby,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             })
         );
 
@@ -866,6 +886,7 @@ mod tests {
                 relation: SpatialRelation::Measured(2),
                 power: None,
                 exclude_source: false,
+                disabled: false,
             })
         );
 
@@ -925,6 +946,7 @@ mod tests {
                 relation: SpatialRelation::Adjacent,
                 power: None,
                 exclude_source: false,
+                disabled: false,
             })
         );
         assert_eq!(
