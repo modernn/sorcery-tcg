@@ -11,7 +11,7 @@ import {
   DEFAULT_AUTHORITY_JSON_LIMITS,
   createCanonicalArtifact,
   parseAuthorityJson,
-  sortDiagnostics,
+  publicDiagnostics,
   validateFormatArtifact,
   validateSourceRecord,
   type CanonicalArtifact,
@@ -31,7 +31,7 @@ const MAX_INPUT_BYTES = 32_000_000;
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const REVISION_PATTERN = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 const REQUIRED_INPUTS = ['cards.raw.json', 'formats.json', 'sources.json'] as const;
-const OFFICIAL_CARD_API_URL = 'https://api.sorcerytcg.com/api/cards';
+export const OFFICIAL_CARD_API_URL = 'https://api.sorcerytcg.com/api/cards';
 
 type LockedFile = Readonly<{
   byteHash: Hash;
@@ -244,14 +244,7 @@ function parseFormats(
       fail(path + '/sourceId', 'format_source_mismatch', 'format must reference the exact locked format input');
     }
     try {
-      return validateFormatArtifact(createCanonicalArtifact({
-        artifactKind: 'format',
-        stableId: row.stableId,
-        schemaVersion: 1,
-        parentRefs: [],
-        sourceRefs: [sourceRef(source)],
-        payload: row.definition!,
-      }));
+      return validateFormatArtifact(importedFormat(row.stableId, source, row.definition!));
     } catch (error: unknown) {
       prefixValidation(error, path);
     }
@@ -267,6 +260,53 @@ function effectiveDate(sources: readonly SourceRecord[]): string {
     .map((source) => source.effectiveDate ?? source.retrievedAt.slice(0, 10))
     .sort(compareText)
     .at(-1)!;
+}
+
+/** A format record as an import writes it. */
+export function importedFormat<Payload extends JsonValue>(stableId: string, source: SourceRecord, payload: Payload): CanonicalArtifact<Payload> {
+  return createCanonicalArtifact({
+    artifactKind: 'format', stableId, schemaVersion: 1, parentRefs: [], sourceRefs: [sourceRef(source)], payload,
+  });
+}
+
+/** Everything an import writes follows from these values, so a revision that differs holds something more. */
+export function importedBundle(revision: Readonly<{
+  revisionId: string;
+  inputRootHash: Hash;
+  sources: readonly SourceRecord[];
+  cards: CanonicalArtifact<JsonValue>;
+  formats: readonly CanonicalArtifact<JsonValue>[];
+}>) {
+  const { cards, formats, sources } = revision;
+  const sourceManifest = createCanonicalArtifact({
+    artifactKind: 'source-manifest',
+    stableId: `source-manifest:${revision.revisionId}`,
+    schemaVersion: 1,
+    parentRefs: [],
+    sourceRefs: sources.map(sourceRef),
+    payload: { sources },
+  });
+  const artifacts = ([sourceManifest, cards, ...formats] as CanonicalArtifact<JsonValue>[])
+    .sort((left, right) => compareText(left.identity.stableId, right.identity.stableId));
+  const bundle = createCanonicalArtifact({
+    artifactKind: 'bundle',
+    stableId: `bundle:${revision.revisionId}`,
+    schemaVersion: 1,
+    parentRefs: artifacts.map((artifact) => ({
+      artifactKind: artifact.identity.artifactKind,
+      stableId: artifact.identity.stableId,
+      contentHash: artifact.contentHash,
+    })),
+    sourceRefs: sources.map(sourceRef),
+    payload: {
+      effectiveDate: effectiveDate(sources),
+      precedencePolicyVersion: 1,
+      inputRootHash: revision.inputRootHash,
+      sources,
+      artifacts,
+    },
+  });
+  return { bundle, sourceManifest };
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -351,33 +391,8 @@ export async function importAuthority(
 
   const cards = normalizeCards(cardsBytes, cardSource);
   const formats = parseFormats(formatsBytes, sources, lock.files[1]!.byteHash);
-  const sourceManifest = createCanonicalArtifact({
-    artifactKind: 'source-manifest',
-    stableId: `source-manifest:${args.revisionId}`,
-    schemaVersion: 1,
-    parentRefs: [],
-    sourceRefs: sources.map(sourceRef),
-    payload: { sources },
-  });
-  const artifacts: CanonicalArtifact<JsonValue>[] = [sourceManifest, cards, ...formats]
-    .sort((left, right) => compareText(left.identity.stableId, right.identity.stableId));
-  const bundle = createCanonicalArtifact({
-    artifactKind: 'bundle',
-    stableId: `bundle:${args.revisionId}`,
-    schemaVersion: 1,
-    parentRefs: artifacts.map((artifact) => ({
-      artifactKind: artifact.identity.artifactKind,
-      stableId: artifact.identity.stableId,
-      contentHash: artifact.contentHash,
-    })),
-    sourceRefs: sources.map(sourceRef),
-    payload: {
-      effectiveDate: effectiveDate(sources),
-      precedencePolicyVersion: 1,
-      inputRootHash: lock.inputRootHash,
-      sources,
-      artifacts,
-    },
+  const { bundle, sourceManifest } = importedBundle({
+    revisionId: args.revisionId, inputRootHash: lock.inputRootHash, sources, cards, formats,
   });
 
   await mkdir(args.outputRoot, { recursive: true });
@@ -479,7 +494,7 @@ export async function runImportAuthorityCommand(
     const diagnostics: readonly Diagnostic[] = error instanceof AuthorityValidationError
       ? error.diagnostics
       : [{ path: '', code: 'internal_error', message: 'authority import failed' }];
-    for (const diagnostic of sortDiagnostics(diagnostics)) io.stderr(canonicalJson(diagnostic));
+    for (const diagnostic of publicDiagnostics(diagnostics)) io.stderr(canonicalJson(diagnostic));
     return 1;
   }
 }

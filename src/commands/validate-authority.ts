@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { canonicalJson } from '../authority/canonical-json.ts';
 import {
   AuthorityValidationError,
-  sortDiagnostics,
+  publicDiagnostics,
   type Diagnostic,
   type Hash,
 } from '../authority/schemas.ts';
@@ -119,7 +119,7 @@ export async function runValidateAuthorityCommand(
     const diagnostics: readonly Diagnostic[] = error instanceof AuthorityValidationError
       ? error.diagnostics
       : [{ path: '', code: 'internal_error', message: 'authority validation failed' }];
-    for (const diagnostic of sortDiagnostics(diagnostics)) io.stderr(canonicalJson(diagnostic));
+    for (const diagnostic of publicDiagnostics(diagnostics)) io.stderr(canonicalJson(diagnostic));
     return 1;
   }
 }
