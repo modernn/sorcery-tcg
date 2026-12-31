@@ -152,6 +152,7 @@ fn source(
         region: Region::Surface,
         cells: vec![Cell::parse("C3").expect("fixture cell")],
         damage: UnitDamageSource {
+            card: CardId(0),
             origin: crate::game::DamageOrigin::Other,
             current_power: power,
             lethal: false,
@@ -193,6 +194,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
                 area: UnitArea::Location,
                 ..
             }) => Some(SelectionSpec::Location {
+                or_near: None,
                 relation: SpatialRelation::Anywhere,
             }),
             UnitSet::Query(_)

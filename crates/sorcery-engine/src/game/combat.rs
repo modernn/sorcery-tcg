@@ -141,6 +141,7 @@ impl Game {
             target.instance_id(),
             amount,
             UnitDamageSource {
+                card: strike.card,
                 origin: DamageOrigin::RangedStrike,
                 current_power: strike.current_power,
                 lethal: strike.lethal,
@@ -1791,6 +1792,7 @@ impl Game {
                 Ok((
                     attack,
                     UnitDamageSource {
+                        card: avatar.card.card_id,
                         origin: DamageOrigin::Other,
                         current_power: attack.midpoint(defense),
                         lethal: self.carried_lethal(UnitKind::Avatar, seat, instance_id)?,
@@ -1819,6 +1821,7 @@ impl Game {
         Ok((
             attack,
             UnitDamageSource {
+                card: unit.card.card_id,
                 origin: DamageOrigin::Other,
                 current_power: attack.midpoint(defense),
                 lethal,
@@ -1894,6 +1897,7 @@ impl Game {
             .try_fold(amount, |damage, _| damage.checked_mul(2))
             .ok_or(GameError::IllegalAction)?;
         Ok(StrikeStats {
+            card: damage_source.card,
             amount,
             additive_bonus,
             consumed_artifacts,
@@ -2571,6 +2575,7 @@ impl Game {
                 Ok((
                     amount,
                     UnitDamageSource {
+                        card: strike.card,
                         origin: DamageOrigin::Other,
                         current_power: strike.current_power,
                         lethal: strike.lethal,
@@ -2603,6 +2608,7 @@ impl Game {
                     target.instance_id(),
                     amount,
                     UnitDamageSource {
+                        card: attacker.card,
                         origin: DamageOrigin::Other,
                         current_power: attacker.current_power,
                         lethal: attacker.lethal,

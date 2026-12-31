@@ -1265,6 +1265,7 @@ impl Game {
             &(target_instance_id, target_kind, target_seat),
             3,
             UnitDamageSource {
+                card: aura.card.card_id,
                 origin: DamageOrigin::Other,
                 current_power: 0,
                 lethal: false,
@@ -1498,7 +1499,11 @@ impl Game {
         let Some(cell) = aura.cells.first().copied() else {
             return Err(GameError::IllegalAction);
         };
-        self.damage_each_unit_here_for_wildfire(&aura_instance_id, cell, outcomes)?;
+        self.damage_each_unit_here_for_wildfire(
+            (&aura_instance_id, aura.card.card_id),
+            cell,
+            outcomes,
+        )?;
         if self.position.terminal.is_some() {
             self.position.phase = Phase::Terminal;
             self.position.state_version += 1;
@@ -1559,7 +1564,7 @@ impl Game {
 
     pub(super) fn damage_each_unit_here_for_wildfire(
         &mut self,
-        source_instance_id: &IdentityHash,
+        (source_instance_id, card): (&IdentityHash, CardId),
         cell: Cell,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
@@ -1571,6 +1576,7 @@ impl Game {
             targets,
             3,
             UnitDamageSource {
+                card,
                 origin: DamageOrigin::Other,
                 current_power: 0,
                 lethal: false,

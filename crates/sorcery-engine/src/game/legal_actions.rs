@@ -2165,7 +2165,7 @@ impl Game {
             {
                 continue;
             }
-            let Some(SelectionSpec::Location { relation }) = self.rules.cards
+            let Some(SelectionSpec::Location { relation, .. }) = self.rules.cards
                 [usize::from(unit.card.card_id.0)]
             .abilities
             .activated
