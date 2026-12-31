@@ -2693,16 +2693,28 @@ function validateSiteGenesisProgram(
   if (program.optionalSelection === true) {
     throw new RangeError(`${path}.optionalSelection is unsupported for site Genesis programs`);
   }
+  const { relation } = program.selection;
+  if (typeof relation === 'object' && (Object.keys(relation).length !== 1
+    || !Number.isInteger(relation.measured) || relation.measured < 1 || relation.measured > 255)) {
+    throw new RangeError(`${path}.selection.relation must measure 1-255`);
+  }
+  if (program.effects.length < 1 || program.effects.length > 64) {
+    throw new RangeError(`${path}.effects must contain 1-64 operations`);
+  }
   program.effects.forEach((effect, index) => {
     const query = effect.op === 'damage' && typeof effect.amount === 'number'
       && Number.isInteger(effect.amount) && effect.amount >= 1 && effect.amount <= 255
       && typeof effect.recipients === 'object' && 'query' in effect.recipients
       ? effect.recipients.query : undefined;
     const extra = Object.keys(query ?? {}).find((key) =>
-      !['area', 'controller', 'excludeSource', 'excludeCaster', 'kind', 'relation', 'subtype'].includes(key));
+      !['area', 'controller', 'excludeCaster', 'excludeSource', 'kind', 'orSubtype', 'relation', 'subtype',
+        'withoutKeyword'].includes(key));
     if (extra) throw new RangeError(`${path}.effects[${index}].recipients.query.${extra} is unsupported`);
     if (query?.area !== 'location' || query.kind !== 'minion' || query.relation != null
-      || query.subtype != null || query.excludeSource === true) {
+      || query.subtype != null || query.orSubtype != null || query.withoutKeyword != null
+      || (query.excludeSource !== undefined && query.excludeSource !== false)
+      || (query.controller !== undefined
+        && !['any', 'allied', 'enemy'].includes(query.controller))) {
       throw new RangeError(`${path}.effects[${index}] is unsupported for site Genesis programs`);
     }
   });

@@ -2386,21 +2386,25 @@ impl Game {
                     if site.warded {
                         site_value["warded"] = json!(true);
                     }
+                    if let Some(floods) = self.site_floods_public_value(cell) {
+                        site_value["floods"] = floods;
+                    }
                     return Some(Ok((cell.to_string(), site_value)));
                 }
                 self.position.rubble[cell.index()]
                     .as_ref()
                     .map(|instance_id| {
-                        Ok((
-                            cell.to_string(),
-                            json!({
-                                "cardId": "rubble",
-                                "controller": Value::Null,
-                                "elements": [],
-                                "instanceId": instance_id,
-                                "rubble": true,
-                            }),
-                        ))
+                        let mut rubble = json!({
+                            "cardId": "rubble",
+                            "controller": Value::Null,
+                            "elements": [],
+                            "instanceId": instance_id,
+                            "rubble": true,
+                        });
+                        if let Some(floods) = self.site_floods_public_value(cell) {
+                            rubble["floods"] = floods;
+                        }
+                        Ok((cell.to_string(), rubble))
                     })
             })
             .collect::<Result<_, _>>()?;
