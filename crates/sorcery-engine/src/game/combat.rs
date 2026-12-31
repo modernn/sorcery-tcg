@@ -437,8 +437,14 @@ impl Game {
                 "shooterInstanceId": shooter_instance_id,
             })
         });
-        self.record_unit_interaction(UnitKind::Minion, action.seat, shooter_instance_id, outcomes)?;
+        let shooter = RealmReference::from_card(&self.position.units[shooter_index].card);
         let Some(target) = hit else {
+            self.record_unit_interaction(
+                UnitKind::Minion,
+                action.seat,
+                shooter_instance_id,
+                outcomes,
+            )?;
             self.position.state_version += 1;
             return Ok(());
         };
@@ -462,6 +468,8 @@ impl Game {
             damage_source,
             outcomes,
         )?;
+        // The damage ends the shooter's Stealth before any Deathrite, even when it is prevented.
+        self.end_source_stealth(&shooter, outcomes)?;
         let casualties = self.finish_damage_group(
             damage
                 .lethal_damage_dealt

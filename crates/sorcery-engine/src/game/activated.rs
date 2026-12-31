@@ -208,7 +208,7 @@ impl Game {
         }
     }
 
-    fn end_source_stealth(
+    pub(super) fn end_source_stealth(
         &mut self,
         source: &RealmReference,
         outcomes: &mut OutcomeLog<'_>,
