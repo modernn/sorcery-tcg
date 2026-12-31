@@ -1535,7 +1535,7 @@ fn arriving_token_switches_on_a_dying_minions_stealth_removal_before_it_leaves()
 }
 
 #[test]
-fn token_that_arrives_disabled_loses_its_ward_before_a_waiting_deathrite() {
+fn token_that_arrives_disabled_has_no_ward_before_a_waiting_deathrite() {
     for (extra, survives) in [
         (json!({"ward":true,"waterbound":true}), false),
         (json!({"ward":true}), true),
@@ -1561,8 +1561,10 @@ fn token_that_arrives_disabled_loses_its_ward_before_a_waiting_deathrite() {
                 if survives {
                     assert_order(&events, &["minion-summoned", "damage-dealt", "ward-broken"]);
                 } else {
-                    assert_order(&events, &["minion-summoned", "ward-lost", "damage-dealt"]);
-                    assert!(!has(&events, "ward-broken"));
+                    // A minion that enters already disabled never gets the Ward its own
+                    // keyword would give (October 2026 Codex), so there is none to lose.
+                    assert_order(&events, &["minion-summoned", "damage-dealt"]);
+                    assert!(!has(&events, "ward-lost") && !has(&events, "ward-broken"));
                 }
                 assert_eq!(units(session, "token").len(), usize::from(survives));
                 assert_settled(session);
