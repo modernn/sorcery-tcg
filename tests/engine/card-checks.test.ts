@@ -138,6 +138,31 @@ describe('card checks against the engine', () => {
     for (const problem of problems) assert.match(problem, /expected 2, got 3.*Changed by: subject's .*step 1 \(damage\)$/u);
   });
 
+  it('should give a one-mana board its element, and pick a direction by name', async () => {
+    const shot: Json = {
+      cardType: 'magic', manaCost: 1, thresholds: { ...NONE, fire: 1 },
+      effectProgram: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 2 }] },
+    };
+    const result = await runScenario(client, scenarioSchema.parse({
+      version: 1, id: 'aimed', pieces: ['aimed'], variant: 'works', provenance: source, subject: 'subject', mana: 1, affinity: { fire: 1 },
+      cards: { foe: minion({ defense: 9 }) }, realm: [{ name: 'foe', seat: 'south', at: 'C1' }], hand: ['subject'],
+      when: [{ act: 'play', card: 'subject', picks: ['direction:north'] }],
+      then: { 'north.mana': { by: -1 }, 'north.hand-spells': { by: -1 }, 'north.cemetery': { by: 1 }, 'subject.zone': { to: 'cemetery' } },
+    }), shot);
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
+  it('should bring in a card last when it acts at the end of the turn', async () => {
+    const result = await runScenario(client, scenarioSchema.parse({
+      version: 1, id: 'late', pieces: ['late'], variant: 'works', provenance: source, subject: 'subject', mana: 2,
+      cards: { foe: minion({ defense: 9 }) }, realm: [{ name: 'foe', seat: 'south', at: 'C4' }, { name: 'subject', seat: 'north', at: 'C4' }],
+      // Damage on minions heals as the turn ends, so the avatar here shows the hit.
+      when: [{ act: 'end-turn' }],
+      then: { 'north.life': { by: -1 }, 'north.mana': { to: 0 }, 'south.mana': { to: 1 }, 'game.turn': { to: 'south' } },
+    }), minion({ atEndOfControllerTurnProgram: { effects: [{ op: 'damage', amount: 1, recipients: { query: { area: 'source', excludeSource: true } } }] } }));
+    assert.deepEqual([result.status, result.problems], ['pass', []]);
+  });
+
   it('should call missing or refused engine data unsupported', async () => {
     assert.equal((await checkCard(start, spell, templates, undefined)).status, 'unsupported');
     assert.equal((await checkCard(start, spell, templates, { ...spark(2), inventedRule: true })).status, 'unsupported');

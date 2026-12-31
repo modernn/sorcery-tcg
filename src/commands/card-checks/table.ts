@@ -189,7 +189,7 @@ export class Table {
       if (name !== undefined) found.add(name);
       else if (/^[A-E][1-4]$/u.test(value)) found.add(value);
       else if (key === 'zone' || key === 'drawZone') found.add(`zone:${value}`);
-      else if (key === 'direction') found.add(`direction:${value}`);
+      else if (key === 'direction' || key === 'shotDirection') found.add(`direction:${value}`);
       else if (key === 'choice') found.add(`choice:${value}`);
     };
     for (const [key, value] of Object.entries(action.descriptor)) {
@@ -354,7 +354,11 @@ export class Table {
 
   /** Reaches the starting board through legal play only, then waits a full round so everything is ready. */
   async setUp(): Promise<void> {
-    const { realm, hand, mana } = this.scenario;
+    const { realm, hand, mana, subject, when } = this.scenario;
+    // A card tested at the end of the turn comes in last. Waiting a round would set it off during setup.
+    const last = when.length > 0 && when.every(({ act }) => act === 'end-turn') && realm.some(({ name, seat }) => name === subject && seat === 'north')
+      ? subject : undefined;
+    const richTotal = Math.max(0, ...Object.values(this.scenario.affinity).map((count) => count ?? 0));
     const waiting = new Map(realm.map((entry) => [entry.name, entry]));
     let turns = 0;
     let busy = true;
@@ -398,10 +402,12 @@ export class Table {
         .filter(([, site]) => record(site).controller === seat).map(([at]) => at);
       const richPlaced = Object.values(record(record(state.realm).sites))
         .filter((site) => seat === 'north' && this.isAffinityLand(String(record(site).cardId))).length;
-      const ready = waiting.size === 0 && mine.length === mana && hand.every((name) => held.includes(name));
-      if (seat === 'north' && ready && !busy) return;
+      const placed = mine.length === mana && richPlaced === Math.min(richTotal, mana) && hand.every((name) => held.includes(name));
+      const ready = waiting.size === 0 && placed;
+      if (seat === 'north' && ready && (!busy || last !== undefined)) return;
       if (seat === 'north') busy = false;
-      const next = this.setupAction(actions, seat, waiting, mine, richPlaced);
+      const early = last === undefined || (placed && waiting.size === 1) ? waiting : new Map([...waiting].filter(([name]) => name !== last));
+      const next = this.setupAction(actions, seat, early, mine, richPlaced);
       if (next) {
         const name = String(next.descriptor.cardId);
         waiting.delete(name);
@@ -416,6 +422,9 @@ export class Table {
         const land = actions.filter(({ descriptor }) => /-land-/u.test(String(descriptor.cardId)))
           .sort((a, b) => Number(this.isAffinityLand(String(b.descriptor.cardId))) - Number(this.isAffinityLand(String(a.descriptor.cardId))))[0];
         if (!land) throw new SetupError('the opening site is one the check needs elsewhere');
+        if (seat === 'north' && !this.isAffinityLand(String(land.descriptor.cardId)) && mana - mine.length <= richTotal - richPlaced) {
+          throw new OpeningHandError('no site with the needed element was in the opening hand');
+        }
         await this.take(land);
         busy = true;
         continue;

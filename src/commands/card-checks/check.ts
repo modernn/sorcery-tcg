@@ -137,6 +137,8 @@ export function checkPrintedNumbers(id: string, stats: Json, definition: Json): 
     const absent = printed === undefined || printed === null;
     // Sites have no cost or threshold of their own, so the engine leaves them out.
     if (absent || (held === undefined && definition.cardType === 'site')) continue;
+    // Avatars have no threshold. The card data writes that as all zeros.
+    if (held === undefined && typeof printed === 'object' && Object.values(printed).every((count) => count === 0)) continue;
     if (!same(printed, held)) problems.push(`${name}: the card says ${show(printed)}, the engine has ${show(held)}`);
   }
   return { id, pieces: ['printed numbers'], problems, status: problems.length === 0 ? 'pass' : 'fail', variant: 'numbers' };
