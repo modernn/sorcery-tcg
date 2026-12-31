@@ -2375,8 +2375,8 @@ function validateEffectProgram(
         && !effects.slice(0, index).some((earlier) => record(earlier).op === 'choose-unit')) {
         throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
       }
-    } else if (value.recipients === 'source' && value.op !== 'heal-units') {
-      throw new RangeError(`${effectPath}.recipients source is only for a strike or a heal`);
+    } else if (value.recipients === 'source' && value.op !== 'heal-units' && value.op !== 'surface') {
+      throw new RangeError(`${effectPath}.recipients source is only for a strike, a heal or a surfacing`);
     }
     if (value.op === 'heal-units') {
       if (entry === 'site-genesis') {
