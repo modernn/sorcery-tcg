@@ -813,6 +813,8 @@ impl TriggerSource for PendingDeathriteSource {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PendingDeathrites {
+    /// Source of the one Deathrite program now resolving, which may be paused on a choice.
+    resolving: Option<RealmReference>,
     batches: Vec<PendingDeathriteBatch>,
     continuation: Option<ResolutionContinuation>,
     marked: Vec<RealmReference>,
@@ -879,6 +881,14 @@ struct EndTurnContinuation {
     seat: Seat,
 }
 
+/// A wandering Aura with nowhere left to go, dispelled once the deaths it caused finish.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct EndTurnAuraDispel {
+    aura_instance_id: IdentityHash,
+    ending_seat: Seat,
+    remaining_aura_instance_ids: Vec<IdentityHash>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct EndTurnStartContinuation {
     expired_disable_effects: Vec<(IdentityHash, Seat, IdentityHash)>,
@@ -913,6 +923,7 @@ enum ResolutionContinuation {
     Blink(BlinkContinuation),
     DragProjectile(DragProjectileContinuation),
     EndTurn(EndTurnContinuation),
+    EndTurnAuraDispel(EndTurnAuraDispel),
     EndTurnStart(EndTurnStartContinuation),
     Effect(Box<EffectFrame>),
     FirstStrike(FirstStrikeContinuation),
@@ -1817,6 +1828,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         deathrite_lose_life_per_nearby_site_controlled: _,
         deathrite_mill_sites: _,
         deathrite_mill_spells: _,
+        deathrite_program: _,
         defense: _,
         demon: _,
         elements: _,

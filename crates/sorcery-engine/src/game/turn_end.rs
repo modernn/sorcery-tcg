@@ -182,7 +182,7 @@ impl Game {
         remaining_pulse_ids: &[IdentityHash],
         remaining_death_ids: &[IdentityHash],
         outcomes: &mut OutcomeLog<'_>,
-        random_draws: Option<&mut Vec<EngineRandomDraw>>,
+        mut random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         for (index, instance_id) in remaining_pulse_ids.iter().enumerate() {
             let Some(amount) = self.end_turn_here_damage_amount(seat, instance_id) else {
@@ -199,6 +199,7 @@ impl Game {
                 })),
                 outcomes,
                 false,
+                random_draws.as_deref_mut(),
             )?;
             if began_deaths || self.position.terminal.is_some() {
                 return Ok(());
@@ -253,6 +254,7 @@ impl Game {
                     seat,
                 })),
                 outcomes,
+                random_draws,
             );
         }
         self.begin_end_turn_aura_sequence(seat, outcomes, random_draws)

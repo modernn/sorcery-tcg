@@ -288,6 +288,7 @@ impl Game {
                 seat,
                 Some(ResolutionContinuation::PaidSummon(continuation)),
                 outcomes,
+                None,
             );
         }
         self.finish_paid_summon(continuation, outcomes)
@@ -740,6 +741,7 @@ impl Game {
                 None,
                 outcomes,
                 true,
+                None,
             )?;
             return Ok(());
         }
@@ -779,6 +781,10 @@ impl Game {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one death wave carries its return point, later work and both receipts"
+    )]
     pub(super) fn apply_here_area_damage(
         &mut self,
         source_instance_id: &IdentityHash,
@@ -787,6 +793,7 @@ impl Game {
         continuation: Option<ResolutionContinuation>,
         outcomes: &mut OutcomeLog<'_>,
         ignore_source_disabled: bool,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<bool, GameError> {
         let source = self
             .position
@@ -816,6 +823,7 @@ impl Game {
                 self.position.active_seat,
                 continuation,
                 outcomes,
+                random_draws,
             )?;
             return Ok(true);
         }

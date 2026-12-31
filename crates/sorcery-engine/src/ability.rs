@@ -324,6 +324,40 @@ impl AbilityProgram {
         Ok(())
     }
 
+    /// Whether any selector is measured from where the ability's source stands.
+    pub(crate) fn uses_source_geometry(&self) -> bool {
+        let anchored = |set: &UnitSet| matches!(set, UnitSet::Query(cohort) if cohort.area == UnitArea::Source);
+        self.effects.iter().any(|effect| match effect {
+            Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
+            Effect::BindUnitSet { query, .. }
+            | Effect::If {
+                condition: Condition::Exists { query, .. },
+                ..
+            } => query.area == UnitArea::Source,
+            Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
+                *destination == TokenDestination::Source
+            }
+            Effect::Damage { recipients, amount } => {
+                anchored(recipients)
+                    || match amount {
+                        Quantity::Fixed(_) => false,
+                        Quantity::Count { count } => count.area == UnitArea::Source,
+                        Quantity::Sites { .. } => true,
+                    }
+            }
+            Effect::Untap { recipients }
+            | Effect::Tap { recipients }
+            | Effect::Banish { recipients }
+            | Effect::Grant { recipients, .. }
+            | Effect::GiveStealth { recipients }
+            | Effect::Disable { recipients, .. } => anchored(recipients),
+            Effect::Draw { .. } | Effect::DrawCard | Effect::Heal { .. } | Effect::Mill { .. } => {
+                false
+            }
+        })
+    }
+
     /// Whether any operation acts on the unit carrying the source. Only an artifact source
     /// has a bearer, so every other admission path must reject such a program.
     #[must_use]
