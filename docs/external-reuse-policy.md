@@ -38,6 +38,16 @@ The importer has no HTTP client, web request, URL override, scheduler, polling, 
 
 The new lock records acquisitionMethod user-provided-manual-download and authorizationReference phase-01-20260827-manual-provision-1. That reference is workflow provenance only: it is not a network authorization, is not consumed, and grants no transport, redistribution, or legal permission. Its retrieval timestamp records when the offline import attempt began, not when the browser downloaded the files.
 
+### Card-only refresh
+
+The seven-file intake above, with its exact 1,100-card count and December 2025 rulebook, describes the historical v3 evidence and stays fixed to it. A later card file does not go through it. When the user has downloaded a new card file by hand, build a new revision from it and the existing one, offline:
+
+    pnpm authority:refresh-cards --cards <file> --retrieved-at <UTC time> --expected-card-count <n> --base-revision .local/authority/revisions/<base> --expected-base-root-hash <hash> --input-root .local/authority/build-inputs/<new> --output-root .local/authority/revisions --revision-id <new>
+
+It reads the base revision and never changes it. It keeps the base revision's format definitions and other sources, and stops if the card count differs from the expected one or any existing card would lose its identity. It prints counts and field names only, including how many existing values the new file leaves blank and how many cards have an attack but no defense. Blanks are stored as blanks and need a sourced decision before use. Format definitions are carried over, not rechecked against newer rules.
+
+To record newer rule documents, add `--added-sources <file>`: a JSON array whose entries each hold `path`, `sourceId`, `url`, `retrievedAt`, `effectiveDate` and `mediaType`. Only their hashes and provenance enter the revision. All paths must stay under `.local/authority/`; the card file itself may be read from where the user saved it.
+
 ## Private source-set lock and backup
 
 The v3 importer writes a seven-entry ignored lock containing the exact manual method/reference identity, absolute private roots, fixed source URLs, intake timestamp, published effective dates, media types, byte lengths, SHA-256 hashes, and canonical source-set root hash. The lock records private/local/noncommercial operation, no redistribution/release/hosting/upload/artwork, acceptance of the identified private-use risk, no legal-permission claim, and no retry or evasion.

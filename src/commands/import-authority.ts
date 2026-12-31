@@ -31,7 +31,7 @@ const MAX_INPUT_BYTES = 32_000_000;
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const REVISION_PATTERN = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 const REQUIRED_INPUTS = ['cards.raw.json', 'formats.json', 'sources.json'] as const;
-const OFFICIAL_CARD_API_URL = 'https://api.sorcerytcg.com/api/cards';
+export const OFFICIAL_CARD_API_URL = 'https://api.sorcerytcg.com/api/cards';
 
 type LockedFile = Readonly<{
   byteHash: Hash;
