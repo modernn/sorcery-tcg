@@ -1,4 +1,4 @@
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -214,6 +214,21 @@ async function realDestination(path: string): Promise<string> {
   }
 }
 
+/** Revisions and locked inputs may live anywhere under the private root. Each has an exact file set. */
+async function refuseInsideFinishedDirectory(path: string, destination: string, privateRoot: string): Promise<void> {
+  for (let directory = destination; directory !== privateRoot; directory = dirname(directory)) {
+    for (const marker of ['bundle.json', 'input-lock.json']) {
+      try {
+        await lstat(join(directory, marker));
+      } catch (error: unknown) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
+        fail(path, 'path_unreadable', 'destination cannot be inspected');
+      }
+      fail(path, 'invalid_destination', 'destination is inside an existing revision or locked input');
+    }
+  }
+}
+
 /** Every byte written must stay under `.local/authority`, clear of existing revisions. */
 async function privateDestinations(
   args: RefreshCardSnapshotArguments,
@@ -238,6 +253,9 @@ async function privateDestinations(
   if (!isWithin(privateRoot, outputRoot) || (outputRoot !== revisions && isWithin(revisions, outputRoot))
     || outputRoot === privateRoot) {
     fail('/outputRoot', 'invalid_destination', 'output root must be the private revisions directory or separate from it');
+  }
+  for (const [path, destination] of [['/inputRoot', inputRoot], ['/outputRoot', outputRoot]] as const) {
+    await refuseInsideFinishedDirectory(path, destination, privateRoot);
   }
   if (isWithin(inputRoot, outputRoot) || isWithin(outputRoot, inputRoot)) {
     fail('/outputRoot', 'invalid_destination', 'input and output roots may not overlap');
@@ -264,11 +282,17 @@ export function compareCardSnapshots(
   before: readonly NormalizedCard[],
   after: readonly NormalizedCard[],
 ): CardSnapshotChanges {
+  const afterById = new Map(after.map((card) => [card.stableId, card]));
   const beforeById = new Map(before.map((card) => [card.stableId, card]));
-  const afterIds = new Set(after.map(({ stableId }) => stableId));
-  const lost = before.filter(({ stableId }) => !afterIds.has(stableId)).length;
+  const lost = before.filter(({ stableId }) => !afterById.has(stableId)).length;
   if (lost > 0) {
     fail('/cards', 'card_identity_lost', `${lost} existing card identities are missing from the new card file`);
+  }
+  // Older card files lack these details, so going back to one would drop them.
+  const detailsLost = before.filter(({ stableId, officialDetails }) =>
+    officialDetails !== undefined && afterById.get(stableId)?.officialDetails === undefined).length;
+  if (detailsLost > 0) {
+    fail('/cards', 'official_details_lost', `${detailsLost} cards would lose their official details`);
   }
   const added: string[] = [];
   const changed: CardSnapshotChanges['changed'][number][] = [];

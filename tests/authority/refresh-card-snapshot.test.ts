@@ -7,8 +7,9 @@ import test, { type TestContext } from 'node:test';
 import { canonicalJson, type JsonValue } from '../../src/authority/canonical-json.ts';
 import { identityHash, sha256 } from '../../src/authority/hash.ts';
 import { adaptOfficialCardApiSnapshot } from '../../src/authority/official-card-api-adapter.ts';
-import { AuthorityValidationError, type AuthorityBundle, type NormalizedCard } from '../../src/authority/schemas.ts';
+import { AuthorityValidationError, publicDiagnostics, type AuthorityBundle, type NormalizedCard } from '../../src/authority/schemas.ts';
 import { importAuthority } from '../../src/commands/import-authority.ts';
+import { baselineGameDefinition } from '../../src/commands/run-private-game-check.ts';
 import { assertPrintedCardFacts } from '../../src/ingestion/preset-card-pool.ts';
 import {
   refreshCardSnapshot,
@@ -302,16 +303,25 @@ test('DATA-02 the current API shape keeps the card identities of the older shape
     () => assertPrintedCardFacts({ stableId, ...added } as unknown as NormalizedCard, { cardType: 'minion' } as never, 'test'),
     /unsupported second face/,
   );
+  assert.throws(() => baselineGameDefinition({ stableId, ...added, defense: 3 } as unknown as NormalizedCard), /second face/);
 
   // A later refresh sees a change that touches only the back face.
   const changedBack = structuredClone(next);
   (changedBack[0]!.engine as unknown as { back: { rules: string } }).back.rules = 'Different';
   await writeFile(args.cardsPath, JSON.stringify(changedBack));
+  const secondBase = (await readBundle(revisionPath)).contentHash;
   const second = await refreshCardSnapshot({
-    ...args, baseRevisionPath: revisionPath, expectedBaseRootHash: (await readBundle(revisionPath)).contentHash,
+    ...args, baseRevisionPath: revisionPath, expectedBaseRootHash: secondBase,
     retrievedAt: '2027-01-01T00:00:00Z', revisionId: 'second', inputRoot: `${args.inputRoot}-second`,
   });
   assert.deepEqual(second.changes.changed, [{ name: 'Synthetic Card 1', fields: ['officialDetails'], lostFields: [] }]);
+
+  // Going back to the older shape would drop the details, so it is refused.
+  await writeFile(args.cardsPath, JSON.stringify([old, card(1, '', '008-synthetic_card_1-b-s')]));
+  await rejectsWith(() => refreshCardSnapshot({
+    ...args, baseRevisionPath: revisionPath, expectedBaseRootHash: secondBase,
+    revisionId: 'third', inputRoot: `${args.inputRoot}-third`,
+  }), 'official_details_lost');
 });
 
 test('DATA-02 the current API shape fails closed on anything unreviewed', () => {
@@ -359,6 +369,19 @@ test('DATA-02 a refresh writes only inside the private root and never inside a r
   ]) {
     await rejectsWith(() => refreshCardSnapshot({ ...args, ...destinations }), 'invalid_destination');
   }
+  // Revisions and locked inputs elsewhere in the private root are protected too.
+  for (const marker of ['bundle.json', 'input-lock.json']) {
+    const finished = join(privateRoot, 'archive', marker);
+    await mkdir(finished, { recursive: true });
+    for (const destinations of [
+      { inputRoot: join(privateRoot, 'archive', 'inputs') },
+      { outputRoot: join(privateRoot, 'archive') },
+      { outputRoot: join(privateRoot, 'archive', 'deep', 'out') },
+    ]) {
+      await rejectsWith(() => refreshCardSnapshot({ ...args, ...destinations }), 'invalid_destination');
+    }
+    await rm(join(privateRoot, 'archive'), { recursive: true });
+  }
   await assertNothingPublished(args, baseBefore);
   assert.deepEqual(await readdir(join(root, 'public')), []);
   assert.deepEqual((await readdir(privateRoot)).sort(), ['link', 'revisions']);
@@ -397,6 +420,13 @@ test('DATA-02 the commands never print text from the input in diagnostics', asyn
   assert.equal((await run(`[{"${secret}": {"deep": oops}}]`))[0]?.code, 'invalid_json');
   const [known] = await run(JSON.stringify([currentCard(0, [['001', EARLY]], { cost: secret })]));
   assert.deepEqual([known?.path, known?.code], ['/0/engine/cost', 'invalid_type']);
+});
+
+test('DATA-02 public diagnostics never repeat a validator message that could quote the input', () => {
+  assert.deepEqual(
+    publicDiagnostics([{ path: '/identity/payload/artifacts', code: 'unsupported_precedence', message: 'topic Private words' }]),
+    [{ path: '/identity/payload/artifacts', code: 'unsupported_precedence', message: 'unsupported precedence' }],
+  );
 });
 
 test('DATA-02 a refresh refuses a wrong count, wrong base and existing revision', async (t) => {

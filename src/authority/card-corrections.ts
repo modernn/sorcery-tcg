@@ -1,8 +1,16 @@
 import { z } from 'zod';
 
-import { parseJsonWithDuplicateKeyCheck, type JsonValue } from './canonical-json.ts';
+import type { JsonValue } from './canonical-json.ts';
 import { identityHash } from './hash.ts';
-import { AuthorityValidationError, type Hash, type NormalizedCard } from './schemas.ts';
+import {
+  AuthorityValidationError,
+  DEFAULT_AUTHORITY_JSON_LIMITS,
+  parseAuthorityJson,
+  publicDiagnostics,
+  raiseZodValidationError,
+  type Hash,
+  type NormalizedCard,
+} from './schemas.ts';
 import { readBoundedWithinAuthorityRoot } from './validate-bundle.ts';
 
 const MAX_CORRECTIONS_BYTES = 1_048_576;
@@ -42,6 +50,22 @@ export type CorrectedCards = Readonly<{
   corrections: Readonly<{ contentHash: Hash; count: number; officialAuthorityHash: Hash }> | null;
 }>;
 
+function fail(path: string, code: string): never {
+  throw new AuthorityValidationError([{ path, code, message: code.replaceAll('_', ' ') }]);
+}
+
+/** These errors can reach a terminal uncaught, so they never carry text from the private file. */
+function withPublicErrors<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (error: unknown) {
+    if (error instanceof AuthorityValidationError) {
+      throw new AuthorityValidationError(publicDiagnostics(error.diagnostics));
+    }
+    throw error;
+  }
+}
+
 /**
  * Applies reviewed corrections to an official snapshot in memory. The stored snapshot never changes.
  * A correction may fill a blank defense or add a missing subtype. It can't replace an official value.
@@ -50,27 +74,37 @@ export function applyCardCorrections(
   input: unknown,
   official: Readonly<{ authorityHash: Hash; revisionId: string; cards: readonly NormalizedCard[] }>,
 ): CorrectedCards {
-  const file = correctionsSchema.parse(input);
+  return withPublicErrors(() => correctCards(input, official));
+}
+
+function correctCards(
+  input: unknown,
+  official: Readonly<{ authorityHash: Hash; revisionId: string; cards: readonly NormalizedCard[] }>,
+): CorrectedCards {
+  const parsed = correctionsSchema.safeParse(input);
+  if (!parsed.success) raiseZodValidationError(parsed.error);
+  const file = parsed.data;
   if (file.revisionId !== official.revisionId || file.authorityHash !== official.authorityHash) {
-    throw new Error('card corrections were written for a different official snapshot');
+    fail('', 'corrections_for_other_snapshot');
   }
   const corrected = new Map(official.cards.map((card) => [card.stableId, card]));
   const seen = new Set<string>();
-  for (const correction of file.corrections) {
+  for (const [index, correction] of file.corrections.entries()) {
+    const at = `/corrections/${index}`;
     const { cardId, defense, addSubtypes = [] } = correction;
     const card = corrected.get(cardId);
-    if (seen.has(cardId)) throw new Error(`duplicate card correction: ${cardId}`);
+    if (seen.has(cardId)) fail(at, 'duplicate_correction');
     seen.add(cardId);
     if (!card || card.name !== correction.name
       || identityHash(card as unknown as JsonValue) !== correction.sourceCardHash) {
-      throw new Error(`corrected card changed or is absent: ${cardId}`);
+      fail(at, 'corrected_card_changed_or_absent');
     }
     if (defense !== undefined && (card.defense !== null || card.attack === null)) {
-      throw new Error(`defense may only fill a blank beside an attack: ${cardId}`);
+      fail(at + '/defense', 'defense_not_blank_beside_attack');
     }
     const subtypes = [...card.subtypes, ...addSubtypes];
     if (new Set(subtypes).size !== subtypes.length) {
-      throw new Error(`added subtype is already present: ${cardId}`);
+      fail(at + '/addSubtypes', 'subtype_already_present');
     }
     corrected.set(cardId, {
       ...card,
@@ -106,7 +140,7 @@ export async function loadCorrectedCards(
     }
     throw error;
   }
-  if (read.status !== 'ok') throw new Error('card corrections must be a private JSON file of at most 1 MiB');
-  return applyCardCorrections(
-    parseJsonWithDuplicateKeyCheck(new TextDecoder('utf-8', { fatal: true }).decode(read.bytes)), official);
+  if (read.status !== 'ok') fail('', 'corrections_unreadable');
+  const { bytes } = read;
+  return withPublicErrors(() => correctCards(parseAuthorityJson(bytes, DEFAULT_AUTHORITY_JSON_LIMITS), official));
 }

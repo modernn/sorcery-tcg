@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { inspect } from 'node:util';
 
 import { applyCardCorrections, loadCorrectedCards } from '../../src/authority/card-corrections.ts';
 import type { JsonValue } from '../../src/authority/canonical-json.ts';
 import { identityHash } from '../../src/authority/hash.ts';
-import type { NormalizedCard } from '../../src/authority/schemas.ts';
+import { AuthorityValidationError, type NormalizedCard } from '../../src/authority/schemas.ts';
 
 function card(id: string, overrides: Partial<NormalizedCard> = {}): NormalizedCard {
   return {
@@ -36,6 +37,16 @@ function file(...corrections: unknown[]) {
   return { schemaVersion: 1, revisionId: official.revisionId, authorityHash: official.authorityHash, corrections };
 }
 
+function codes(run: () => unknown): readonly string[] {
+  try {
+    run();
+  } catch (error: unknown) {
+    if (error instanceof AuthorityValidationError) return error.diagnostics.map(({ code }) => code);
+    throw error;
+  }
+  return [];
+}
+
 test('corrections fill gaps in memory and mark the result as not purely official', () => {
   const before = structuredClone(official);
   const result = applyCardCorrections(file(fillDefense, addTower), official);
@@ -48,23 +59,23 @@ test('corrections fill gaps in memory and mark the result as not purely official
 });
 
 test('corrections cannot replace an official value, skip evidence or outlive the record they fix', () => {
-  const invalid: readonly [unknown, RegExp][] = [
-    [file({ ...fillDefense, cardId: 'complete', name: complete.name, sourceCardHash: hashOf(complete) }), /only fill a blank/],
-    [file({ ...addTower, addSubtypes: undefined, defense: 1 }), /only fill a blank/],
-    [file({ ...fillDefense, addSubtypes: ['Spirit'] }), /already present/],
-    [file({ ...fillDefense, sourceCardHash: hashOf(complete) }), /changed or is absent/],
-    [file({ ...fillDefense, name: 'Someone Else' }), /changed or is absent/],
-    [file({ ...fillDefense, cardId: 'missing' }), /changed or is absent/],
-    [file(fillDefense, fillDefense), /duplicate/],
-    [{ ...file(fillDefense), revisionId: 'other' }, /different official snapshot/],
-    [{ ...file(fillDefense), authorityHash: hashOf(blank) }, /different official snapshot/],
-    [file({ ...fillDefense, defense: undefined }), /must supply/],
-    [file({ ...fillDefense, attack: 9 }), /attack/],
-    [file({ ...fillDefense, sources: [] }), /sources/],
-    [file({ ...addTower, sources: [{ ...addTower.sources[0], contentHash: null }] }), /named by its hash/],
-    [file(), /corrections/],
+  const invalid: readonly [unknown, string][] = [
+    [file({ ...fillDefense, cardId: 'complete', name: complete.name, sourceCardHash: hashOf(complete) }), 'defense_not_blank_beside_attack'],
+    [file({ ...addTower, addSubtypes: undefined, defense: 1 }), 'defense_not_blank_beside_attack'],
+    [file({ ...fillDefense, addSubtypes: ['Spirit'] }), 'subtype_already_present'],
+    [file({ ...fillDefense, sourceCardHash: hashOf(complete) }), 'corrected_card_changed_or_absent'],
+    [file({ ...fillDefense, name: 'Someone Else' }), 'corrected_card_changed_or_absent'],
+    [file({ ...fillDefense, cardId: 'missing' }), 'corrected_card_changed_or_absent'],
+    [file(fillDefense, fillDefense), 'duplicate_correction'],
+    [{ ...file(fillDefense), revisionId: 'other' }, 'corrections_for_other_snapshot'],
+    [{ ...file(fillDefense), authorityHash: hashOf(blank) }, 'corrections_for_other_snapshot'],
+    [file({ ...fillDefense, defense: undefined }), 'custom'],
+    [file({ ...fillDefense, attack: 9 }), 'unrecognized_key'],
+    [file({ ...fillDefense, sources: [] }), 'too_small'],
+    [file({ ...addTower, sources: [{ ...addTower.sources[0], contentHash: null }] }), 'custom'],
+    [file(), 'too_small'],
   ];
-  for (const [input, message] of invalid) assert.throws(() => applyCardCorrections(input, official), message);
+  for (const [input, expected] of invalid) assert.deepEqual(codes(() => applyCardCorrections(input, official)), [expected]);
 });
 
 test('corrections load by revision, and no file leaves the official snapshot as it is', async (t) => {
@@ -76,6 +87,17 @@ test('corrections load by revision, and no file leaves the official snapshot as 
   await mkdir(join(root, 'corrections'));
   await writeFile(join(root, 'corrections', 'synthetic.json'), JSON.stringify(file(fillDefense)));
   assert.equal((await loadCorrectedCards(root, official)).cards[0]?.defense, 4);
-  await writeFile(join(root, 'corrections', 'synthetic.json'), '{');
-  await assert.rejects(loadCorrectedCards(root, official));
+  for (const contents of [
+    '{', '{"Private words":1,"Private words":2}', '{"Private words": oops}',
+    JSON.stringify({ ...file(fillDefense), 'Private words': 1 }),
+    JSON.stringify(file({ ...fillDefense, cardId: 'Private words' })),
+    JSON.stringify(file({ ...fillDefense, 'Private words': 1 })),
+  ]) {
+    await writeFile(join(root, 'corrections', 'synthetic.json'), contents);
+    await assert.rejects(loadCorrectedCards(root, official), (error: unknown) => {
+      assert.ok(error instanceof AuthorityValidationError);
+      assert.doesNotMatch(inspect(error), /Private/);
+      return true;
+    });
+  }
 });

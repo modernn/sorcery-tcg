@@ -32,6 +32,11 @@ function revisionIdFromScenario(value: JsonValue): string {
   return value.revisionId;
 }
 
+/** The engine has no second face, so using only the front would silently drop printed rules. */
+export function assertSingleFace(card: Pick<NormalizedCard, 'officialDetails' | 'stableId'>, context: string): void {
+  if (card.officialDetails?.back) throw new Error(`${context} needs an unsupported second face: ${card.stableId}`);
+}
+
 export type PrivateCardSnapshot = Readonly<{
   authorityHash: Hash;
   cards: readonly NormalizedCard[];

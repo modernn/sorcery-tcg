@@ -713,30 +713,32 @@ export function sortDiagnostics(diagnostics: readonly Diagnostic[]): readonly Di
 
 /** Field names that may appear in printed diagnostics. Anything else in a path came from the input. */
 const PUBLIC_PATH_FIELDS = new Set(`
-  acquisitionProcedureHash addedSources arguments artifactKind artifacts artist atlasMinimum attack
+  acquisitionProcedureHash addSubtypes addedSources arguments artifactKind artifacts artist atlasMinimum attack
   attestation authorityClass avatarCount back baseRevision bundle byteHash candidate cards category
-  code contentHash copyLimits cost defence defense definition derivation durableLocator effectiveDate
+  cardId code contentHash copyLimits corrections cost defence defense definition derivation durableLocator effectiveDate
   elements elite engine exceptional expected expectedBaseRootHash expectedInputRootHash files finish
   flavor flavorText formats guardian id identity input inputLock inputLockPath inputRoot inputRootHash
-  keywords licenseStatus life mediaType meta metadata method name notes ordinary outputRoot
+  keywords kind licenseStatus life locator mediaType meta metadata method name notes ordinary outputRoot
   parentByteHashes parentFormatStableId parentRefs path payload precedence precedencePolicyVersion
-  printedAt printingSlugs printings product rarity relativePath releasedAt retrievedAt revisionId rules
-  rulesText schemaVersion scope set sets slot slug sourceId sourceRefs sources spellbookMinimum stableId
+  printedAt printingSlugs printings product rarity relativePath releasedAt reason retrievedAt revisionId rules
+  rulesText schemaVersion scope set sets slot slug sourceCardHash sourceId sourceRefs sources spellbookMinimum stableId
   storageMode storagePolicy subTypes subtypes supersedes thresholds topic type typeText typeline
   umbrellas unique url variants air earth fire water
 `.trim().split(/\s+/));
 
-/** Diagnostics safe to print: no text from the input, only positions, known field names and codes. */
+/**
+ * Diagnostics safe to print: no text from the input, only positions, known field names and codes.
+ * Messages are rendered from the code, because a validator may have quoted the input in its own.
+ */
 export function publicDiagnostics(diagnostics: readonly Diagnostic[]): readonly Diagnostic[] {
   return sortDiagnostics(diagnostics.map((diagnostic) => {
     const segments = diagnostic.path.split('/').slice(1);
     const shown = segments.map((segment) =>
       /^\d+$/.test(segment) || PUBLIC_PATH_FIELDS.has(segment) ? segment : '[redacted]');
-    const redacted = shown.some((segment, index) => segment !== segments[index]);
     return {
       path: shown.map((segment) => '/' + segment).join(''),
       code: diagnostic.code,
-      message: redacted ? 'input is not valid here' : diagnostic.message,
+      message: diagnostic.code.replaceAll('_', ' '),
     };
   }));
 }
