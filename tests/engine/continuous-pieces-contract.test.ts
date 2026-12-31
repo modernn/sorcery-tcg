@@ -99,6 +99,19 @@ test('continuous control loads only where arrival order settles it', () => {
   })), /another card that changes control/u);
 });
 
+test('a minion may be unable to strike back, written one way', () => {
+  const program = (effect: object) => ({ staticProgram: { effects: [effect] } });
+  const effect = { act: 'strike-back', op: 'cannot', recipients: 'self' };
+  createGameManifest(input(program(effect)));
+  for (const refused of [
+    { ...effect, act: 'strike' }, { ...effect, act: { 'strike-back': null } },
+    { ...effect, duration: 'this-turn' }, { act: 'strike-back', op: 'cannot' },
+    { ...effect, recipients: { area: 'source', kind: 'minion', relation: 'nearby' } },
+  ]) {
+    assert.throws(() => createGameManifest(input(program(refused))), /staticProgram/u);
+  }
+});
+
 test('a minion may prevent damage to itself, from Deserts or once each turn', () => {
   const program = (effect: object, extra: object = {}) => ({
     staticProgram: {

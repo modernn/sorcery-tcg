@@ -450,7 +450,7 @@ export function createGamePrototypeServer(
   let selectedPreset = presets[0]!;
   let opponent = initialOpponent;
   let manifest = reseedManifest(selectedPreset.manifest, initialSeed ?? selectedPreset.manifest.seed);
-  const clientPromise = RustSessionClient.start();
+  let clientPromise = RustSessionClient.start();
   let binding: 'uninitialized' | 'bound' | 'unknown' = 'uninitialized';
   let integrity: 'coherent' | 'unsupported' | 'unknown' = 'coherent';
   let blocked = false;
@@ -579,10 +579,26 @@ export function createGamePrototypeServer(
     }
   }
 
-  async function replace(client: RustSessionClient, preset: GamePreset, nextOpponent: GameOpponent,
+  /** A failed session refuses every later request, so only a new one can hold the replacement match. */
+  async function restart(failed: RustSessionClient): Promise<RustSessionClient> {
+    clientPromise = RustSessionClient.start();
+    try {
+      const started = await clientPromise;
+      void failed.close();
+      return started;
+    } catch (error) {
+      clientPromise = Promise.resolve(failed);
+      throw error;
+    }
+  }
+
+  /** May move to a new client, so callers read `clientPromise` again afterwards. */
+  async function replace(current: RustSessionClient, preset: GamePreset, nextOpponent: GameOpponent,
     candidate: GameManifest, checkpoint?: ReturnType<typeof parseGameCheckpoint>): Promise<{ status: number; data: JsonRecord }> {
     const method = checkpoint ? 'resume' : 'new';
+    const restarting = current.failure !== undefined;
     try {
+      const client = restarting ? await restart(current) : current;
       const receipt: JsonRecord = checkpoint
         ? await client.resume(checkpoint as unknown as JsonValue)
         : await client.newSession(canonicalJson(candidate as unknown as JsonValue));
@@ -599,7 +615,8 @@ export function createGamePrototypeServer(
       blocked = false;
       return { status: 200, data: { replacement: { status: 'confirmed', receipt } } };
     } catch (error) {
-      if (error instanceof RustSessionRpcError && error.method === method && error.sessionEffect === 'unchanged') {
+      // After a restart the previous match is gone, so a refusal can't leave it unchanged.
+      if (!restarting && error instanceof RustSessionRpcError && error.method === method && error.sessionEffect === 'unchanged') {
         return { status: 400, data: { error: 'Replacement failed; the previous match is unchanged',
           replacement: { status: 'unchanged' }, recovery: recovery('replacement',
             'Replacement failed; the previous match is unchanged', binding === 'bound' && integrity !== 'unknown' ? 'unavailable' : 'untrusted') } };
@@ -645,6 +662,7 @@ export function createGamePrototypeServer(
             return sendJson(response, 400, { error: 'opponent must be manual or south' });
           }
           const result = await replace(client, preset, requestedOpponent, reseedManifest(preset.manifest, body.seed as number));
+          client = await clientPromise;
           return sendJson(response, result.status, { ...(result.status === 200 ? await snapshot(client, 'north') : {}), ...result.data });
         }
         if (request.method === 'POST' && url.pathname === '/api/resume' && checkpoint) {
@@ -657,11 +675,13 @@ export function createGamePrototypeServer(
           const preset = presets.find(({ manifest }) => reseedManifest(manifest, checkpoint.manifest.seed).manifestId === checkpoint.manifest.manifestId);
           if (!preset) return sendJson(response, 400, { error: 'saved position preset is unavailable' });
           const result = await replace(client, preset, requestedOpponent, checkpoint.manifest, checkpoint);
+          client = await clientPromise;
           return sendJson(response, result.status, { ...(result.status === 200 ? await snapshot(client, seat) : {}), ...result.data });
         }
         if (!['/api/view', '/api/action', '/api/checkpoint', '/api/replay', '/api/replay/steps'].includes(url.pathname)) return sendJson(response, 404, { error: 'not found' });
         const initialized = await ensureSession(client);
         if (initialized) return sendJson(response, initialized.status, initialized.data);
+        client = await clientPromise;
         if (binding !== 'bound' || integrity === 'unknown') return sendJson(response, 503, {
           error: 'Current session is untrusted', recovery: recovery('snapshot', 'Explicitly replace the match to recover', 'untrusted') });
         if (request.method === 'GET' && url.pathname === '/api/view') {

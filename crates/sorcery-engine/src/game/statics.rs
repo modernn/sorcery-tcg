@@ -7,8 +7,8 @@
 
 use super::{Game, GameError, IdentityHash, Seat, UnitKind, UnitPosition};
 use crate::ability::{
-    ControllerRelation, SiteDestinationArea, SpatialRelation, StaticCondition, StaticCount,
-    StaticEffect, StaticKeyword, StaticRecipients, SubtypeName, UnitArea, UnitCohort,
+    ControllerRelation, SiteDestinationArea, SpatialRelation, StaticAct, StaticCondition,
+    StaticCount, StaticEffect, StaticKeyword, StaticRecipients, SubtypeName, UnitArea, UnitCohort,
 };
 use crate::board::{Cell, Region};
 use crate::facts::{CardFacts, MinionFacts};
@@ -236,6 +236,39 @@ impl Game {
         unit: &UnitPosition,
         keyword: StaticKeyword,
     ) -> Result<bool, GameError> {
+        self.any_static_effect(unit, |source, effect, subject| match effect {
+            StaticEffect::GrantKeyword {
+                recipients,
+                keyword: granted,
+            } if *granted == keyword => Self::static_recipient(source, recipients, subject),
+            _ => Ok(false),
+        })
+    }
+
+    /// Whether a continuous effect currently forbids the minion `unit` from doing `act`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the unit is not a minion.
+    pub(super) fn static_forbids(
+        &self,
+        unit: &UnitPosition,
+        act: StaticAct,
+    ) -> Result<bool, GameError> {
+        self.any_static_effect(unit, |source, effect, subject| {
+            Ok(
+                matches!(effect, StaticEffect::Cannot { act: forbidden, .. } if *forbidden == act)
+                    && source.is(subject),
+            )
+        })
+    }
+
+    /// Whether any continuous effect in the realm satisfies `matches` for the minion `unit`.
+    fn any_static_effect(
+        &self,
+        unit: &UnitPosition,
+        matches: impl Fn(StaticSource<'_>, &StaticEffect, StaticSubject<'_>) -> Result<bool, GameError>,
+    ) -> Result<bool, GameError> {
         let CardFacts::Minion(unit_facts) =
             &self.rules.cards[usize::from(unit.card.card_id.0)].facts
         else {
@@ -252,13 +285,7 @@ impl Game {
         };
         for source in self.static_sources(subject)? {
             for effect in source.effects() {
-                if let StaticEffect::GrantKeyword {
-                    recipients,
-                    keyword: granted,
-                } = effect
-                    && granted == keyword
-                    && Self::static_recipient(source, &recipients, subject)?
-                {
+                if matches(source, &effect, subject)? {
                     return Ok(true);
                 }
             }

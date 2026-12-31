@@ -451,6 +451,7 @@ impl AbilityProgram {
                     }
                 }
                 Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
+                Effect::Submerge { recipients } => self.validate_cards(*recipients, &path)?,
                 Effect::ChooseLocation { relation } => {
                     validate_relation(*relation)?;
                     location_chosen = true;
@@ -661,6 +662,44 @@ impl AbilityProgram {
         Ok(())
     }
 
+    /// Whether the declared selection can answer for a set of minions and artifacts.
+    fn validate_cards(&self, cards: CardSet, path: &str) -> Result<(), String> {
+        match cards {
+            CardSet::Target(_)
+                if !matches!(
+                    self.selection,
+                    Some(
+                        SelectionSpec::MinionOrArtifact { .. }
+                            | SelectionSpec::Unit {
+                                kind: Some(UnitKind::Minion),
+                                ..
+                            }
+                    )
+                ) =>
+            {
+                Err(format!(
+                    "{path}.recipients target requires minion or artifact selection"
+                ))
+            }
+            CardSet::Query {
+                query:
+                    CardQuery {
+                        area: CardArea::Location,
+                        ..
+                    },
+            } if !matches!(
+                self.selection,
+                Some(SelectionSpec::Location { .. } | SelectionSpec::Site { .. })
+            ) =>
+            {
+                Err(format!(
+                    "{path}.recipients query location requires location selection"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Every unit query of one operation.
     fn queries(effect: &Effect) -> impl Iterator<Item = &UnitCohort> {
         let recipients = match effect {
@@ -785,6 +824,7 @@ impl AbilityProgram {
             Effect::Draw { .. }
             | Effect::DrawCard
             | Effect::FloodSite { .. }
+            | Effect::Submerge { .. }
             | Effect::Heal { .. }
             | Effect::Mill { .. } => false,
         })
@@ -829,6 +869,7 @@ impl AbilityProgram {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::Submerge { .. }
             | Effect::ChooseDirection {}
             | Effect::Projectile { .. }
             | Effect::DamageGrid { .. }
@@ -940,6 +981,13 @@ impl AbilityProgram {
                 Need::SiteSelection => {
                     matches!(self.selection, Some(SelectionSpec::Site { .. }))
                 }
+                Need::CardSelection => {
+                    matches!(self.selection, Some(SelectionSpec::MinionOrArtifact { .. }))
+                }
+                Need::Submerge => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Submerge { .. })),
                 Need::ExcludeSource => self.excludes_source(),
                 Need::ExcludeCaster => self.cohorts().any(|cohort| cohort.exclude_caster),
                 Need::Bearer => self.uses_bearer(),
@@ -1121,14 +1169,21 @@ pub enum SelectionSpec {
         /// Restricts the target site's distance.
         relation: SpatialRelation,
     },
+    /// A target minion or artifact. A carried artifact is a target of its own, apart from its
+    /// bearer. Only an operation on cards can use it, because an artifact is not a unit.
+    MinionOrArtifact {
+        /// Restricts the target's distance.
+        relation: SpatialRelation,
+    },
 }
 
 impl SelectionSpec {
     const fn relation(self) -> SpatialRelation {
         match self {
-            Self::Unit { relation, .. } | Self::Location { relation } | Self::Site { relation } => {
-                relation
-            }
+            Self::Unit { relation, .. }
+            | Self::Location { relation }
+            | Self::Site { relation }
+            | Self::MinionOrArtifact { relation } => relation,
         }
     }
 }
@@ -1295,6 +1350,7 @@ impl Effect {
             Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
                 *destination == TokenDestination::Target
             }
+            Self::Submerge { recipients } => matches!(recipients, CardSet::Target(_)),
             Self::Draw { .. }
             | Self::DrawCard
             | Self::Heal { .. }
@@ -1355,6 +1411,7 @@ impl Effect {
             Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
             Self::FloodSite { .. }
+            | Self::Submerge { .. }
             | Self::Heal { .. }
             | Self::Mill { .. }
             | Self::LoseLife { .. }
@@ -1682,6 +1739,56 @@ pub enum ChosenSite {
     Chosen,
 }
 
+/// Minions and artifacts an operation moves together. Artifacts are not units, so this is
+/// kept apart from [`UnitSet`].
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CardSet {
+    /// The declared minion or artifact, written `"target"`.
+    Target(TargetWord),
+    /// Every matching card when the operation runs. Nothing here is targeted.
+    Query {
+        /// The cards to find.
+        query: CardQuery,
+    },
+}
+
+/// A query over minions and artifacts together.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardQuery {
+    /// Where the cards are.
+    pub area: CardArea,
+    /// Which cards count.
+    pub kind: CardKind,
+}
+
+/// The one word a [`CardSet`] can be.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum TargetWord {
+    /// The declared target.
+    Target,
+}
+
+/// Where a [`CardQuery`] looks.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum CardArea {
+    /// Everywhere in the realm.
+    Realm,
+    /// The active declared location or site. A large minion counts if any part of it is there.
+    Location,
+}
+
+/// Which cards a [`CardQuery`] finds.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum CardKind {
+    /// Minions and artifacts, whoever controls them.
+    MinionOrArtifact,
+}
+
 /// How long a flood lasts.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String", into = "&'static str")]
@@ -1722,6 +1829,16 @@ strict_words!(ChoiceSiteArea {
 });
 strict_words!(ChosenSite {
     Chosen = "chosen"
+});
+strict_words!(TargetWord {
+    Target = "target"
+});
+strict_words!(CardArea {
+    Realm = "realm",
+    Location = "location",
+});
+strict_words!(CardKind {
+    MinionOrArtifact = "minion-or-artifact",
 });
 strict_words!(FloodDuration {
     ThisTurn = "this-turn",
@@ -1815,6 +1932,7 @@ enum Need {
     DeclaredSelection,
     LocationSelection,
     SiteSelection,
+    CardSelection,
     ExcludeSource,
     ExcludeCaster,
     Bearer,
@@ -1824,6 +1942,7 @@ enum Need {
     SitesNearSource,
     AdjacentToSource,
     SiteChoice,
+    Submerge,
 }
 
 /// One row of the admission table.
@@ -1919,6 +2038,18 @@ const ADMISSION: &[Admission] = {
             allowed: &[Activated, SiteActivated],
             refusal: "choose-site is unsupported for {entry} programs",
         },
+        // Only a cast can declare an artifact so far.
+        Admission {
+            need: Need::CardSelection,
+            allowed: &[Magic],
+            refusal: "minion-or-artifact selection is unsupported for {entry} programs",
+        },
+        // How minions that drown order against waiting Deathrites is not settled.
+        Admission {
+            need: Need::Submerge,
+            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            refusal: "submerge is unsupported for {entry} programs",
+        },
     ]
 };
 
@@ -1940,6 +2071,15 @@ pub enum StaticKeyword {
     Charge,
     /// Lethal.
     Lethal,
+}
+
+/// Something a continuous effect can forbid.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticAct {
+    /// Striking in a fight in which the unit was attacked or defended. It still strikes when
+    /// it attacks or intercepts, and in a fight an effect made.
+    StrikeBack,
 }
 
 /// What a counted continuous amount counts, afresh each time it is read.
@@ -2018,6 +2158,13 @@ pub enum StaticEffect {
         /// How often it is prevented, or always when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<PreventionLimit>,
+    },
+    /// The source may not do this.
+    Cannot {
+        /// What is forbidden.
+        act: StaticAct,
+        /// Always the source itself.
+        recipients: StaticSelf,
     },
 }
 
@@ -2214,6 +2361,7 @@ impl StaticProgram {
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
+            StaticEffect::Cannot { .. } => false,
             StaticEffect::PreventDamage { .. } => false,
         })
     }
@@ -2349,6 +2497,7 @@ impl StaticProgram {
                         return Err(format!("{path} cannot depend on a condition"));
                     }
                 }
+                StaticEffect::Cannot { .. } => {}
             }
         }
         let preventions = self
@@ -2732,6 +2881,14 @@ pub enum Effect {
         site: ChosenSite,
         /// When the flood ends.
         duration: FloodDuration,
+    },
+    /// Moves minions and artifacts from the surface of water sites to underwater, all at once.
+    /// Avatars, cards that are not on the surface, and minions partly on land stay. A minion
+    /// takes what it carries along; an artifact that sinks without its bearer is dropped. A
+    /// minion that cannot live there then dies, which is not damage.
+    Submerge {
+        /// The cards moved.
+        recipients: CardSet,
     },
     /// Performs an ordinary unit choice.
     ChooseUnit(UnitChoiceSpec),

@@ -303,6 +303,62 @@ test('unknown computer effect retains player and received prefix, never trusts l
   } finally { mocked.mock.restore(); server.emit('close'); }
 });
 
+test('reset and resume recover from a failed engine session with a new one', async () => {
+  const server = createGamePrototypeServer(31);
+  const clients: RustSessionClient[] = [];
+  const original = RustSessionClient.prototype.publicView;
+  const mocked = test.mock.method(RustSessionClient.prototype, 'publicView', function(this: RustSessionClient, seat: 'north' | 'south') {
+    if (clients.at(-1) !== this) clients.push(this);
+    return original.call(this, seat);
+  });
+  type Internals = { child: { kill(signal: string): void; once(event: string, done: () => void): void; stdout: { emit(event: string, chunk: Buffer): void } } };
+  const internals = () => (clients.at(-1) as unknown as Internals).child;
+  const breaks = {
+    'malformed line': async () => {
+      internals().stdout.emit('data', Buffer.from('{broken\n'));
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+    'ended process': () => new Promise<void>((resolve) => {
+      internals().once('exit', resolve);
+      internals().kill('SIGKILL');
+    }),
+  };
+  try {
+    const initial = await http(server, 'GET', '/api/view?seat=north');
+    const saved = await http(server, 'POST', '/api/checkpoint');
+    assert.equal(saved.status, 200);
+    let expected = 1;
+    for (const [name, breakSession] of Object.entries(breaks)) for (const path of ['/api/reset', '/api/resume?seat=north&opponent=manual']) {
+      await breakSession();
+      assert.ok(clients.at(-1)!.failure, name);
+      assert.equal((await http(server, 'GET', '/api/view?seat=north')).status, 503);
+      assert.equal(clients.length, expected, 'only an explicit replacement starts a new session');
+      const replaced = await http(server, 'POST', path, path === '/api/reset' ? { seed: 31 } : saved.body.checkpoint);
+      assert.equal(replaced.status, 200, `${name} ${path} ${JSON.stringify(replaced.body)}`);
+      assert.equal((replaced.body.replacement as JsonObject).status, 'confirmed');
+      assert.equal(replaced.body.stateHash, initial.body.stateHash);
+      assert.equal(clients.length, expected += 1);
+      assert.equal((await http(server, 'GET', '/api/view?seat=north')).status, 200);
+    }
+
+    // A replacement the new session refuses can't claim that the lost match is unchanged.
+    await breaks['malformed line']();
+    const refuse = test.mock.method(RustSessionClient.prototype, 'newSession', async () => { throw new RustSessionRpcError('refused', 'new', 'unchanged'); });
+    const refused = await http(server, 'POST', '/api/reset', { seed: 31 });
+    refuse.mock.restore();
+    assert.equal(refused.status, 503);
+    assert.equal((refused.body.replacement as JsonObject).status, 'unknown');
+    assert.equal((await http(server, 'POST', '/api/reset', { seed: 31, presetId: 'synthetic', opponent: 'manual' })).status, 200);
+
+    // A new session that can't start leaves the next replacement free to try again.
+    await breaks['ended process']();
+    const start = test.mock.method(RustSessionClient, 'start', async () => { throw new Error('no process'); });
+    assert.equal((await http(server, 'POST', '/api/reset', { seed: 31 })).status, 503);
+    start.mock.restore();
+    assert.equal((await http(server, 'POST', '/api/reset', { seed: 31, presetId: 'synthetic', opponent: 'manual' })).status, 200);
+  } finally { mocked.mock.restore(); server.emit('close'); }
+});
+
 test('new/resume replacement metadata is paired only with confirmed acknowledgements, conclusive failures retain the old binding', async () => {
   const oldManifest = createSyntheticDemoManifest(31);
   const candidate = southFirstManifest();

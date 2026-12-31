@@ -1177,8 +1177,10 @@ fn fight_healing_keeps_multiple_return_sources_attributed_independently() {
             },
         ],
         defenders: Vec::new(),
+        origin: FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     };
     let mut events = Vec::new();
@@ -1731,8 +1733,10 @@ fn close_intercept_allocate_preflight_matches_borrowed_recorded_and_owned() {
                 seat: Seat::North,
             },
         ],
+        origin: FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     });
     assert!(matches!(
@@ -7712,6 +7716,8 @@ fn rubble_terrain_overlay_and_site_destruction_keep_actual_region() {
                 &json!({"cardType":"magic","submergeTargetMinion":true,"manaCost":0,"thresholds":{"air":0,"earth":0,"fire":0,"water":0}}),
             )
             .unwrap();
+    let submerge = &mut Arc::get_mut(&mut flooded.rules).unwrap().cards[submerge_index];
+    submerge.abilities = ability::CompiledAbilities::from_facts(&submerge.facts);
     let site_id = flooded.position.sites[cell.index()]
         .as_ref()
         .unwrap()

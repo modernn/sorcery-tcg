@@ -472,8 +472,10 @@ impl Game {
                     cell,
                     combatants: vec![target.clone()],
                     defenders: Vec::new(),
+                    origin: FightOrigin::Effect,
                     original_target: Some(original_target),
                     region,
+                    struck_first: Vec::new(),
                     target_removed: false,
                 },
                 warded_target_index,
@@ -603,14 +605,18 @@ impl Game {
                 current_power: 0,
                 lethal: false,
             };
-            Some(self.effect_frame(
+            let mut frame = self.effect_frame(
                 compact_card_id,
                 AbilityEntry::Magic,
                 source,
                 target.as_ref(),
                 *target_location,
                 held_magic.take(),
-            )?)
+            )?;
+            if let Some(artifact) = target_artifact_instance_id {
+                self.declare_effect_artifact(&mut frame, artifact)?;
+            }
+            Some(frame)
         } else {
             None
         };
@@ -625,18 +631,20 @@ impl Game {
             self.position.state_version += 1;
             return Ok(());
         }
-        let protects_location = matches!(
+        // These target the site or a location on it, so an opposing Ward stops what they do there.
+        // A location that is only chosen, as for destroying Undead and artifacts, passes the Ward.
+        let site_ward_stops = matches!(
             &effect,
-            MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
-                | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
-                | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
+            MagicEffect::BurrowAllMinionsAndArtifactsAtTargetLandSite
                 | MagicEffect::DamageRandomUnitAtLocation(_)
+                | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
+                | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
+                | MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
                 | MagicEffect::ReturnTargetSiteToOwnerHand
-        ) && self.protect_warded_location(
-            target_location.ok_or(GameError::IllegalAction)?,
-            seat,
-            outcomes,
-        );
+                | MagicEffect::TeleportAllyToTargetSite
+                | MagicEffect::WardEachAlliedMinionAtTargetWaterSite
+        ) && target_location
+            .is_some_and(|location| self.protect_warded_location(location, seat, outcomes));
         let leap_attack = matches!(
             effect,
             MagicEffect::LeapAttackAlly | MagicEffect::AllyStrikesEachEnemyAtItsLocation
@@ -645,12 +653,13 @@ impl Game {
         // A raised minion resolves its Magic from the free placement it still owes.
         let mut raising = false;
         match effect {
-            MagicEffect::DamageRandomUnitAtLocation(_)
-            | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
-            | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
-            | MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
-            | MagicEffect::ReturnTargetSiteToOwnerHand
-                if protects_location => {}
+            // The draw does not depend on the site.
+            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
+                if site_ward_stops =>
+            {
+                self.apply_genesis_draws(seat, card_instance_id, DeckZone::Spellbook, 1, outcomes);
+            }
+            _ if site_ward_stops => {}
             MagicEffect::HealTargetMinion(amount) => {
                 let Some(UnitTarget::Minion {
                     instance_id,
@@ -813,14 +822,15 @@ impl Game {
                 else {
                     return Err(GameError::IllegalAction);
                 };
-                let absorbed = self.apply_silence_and_tap_minion(
+                self.apply_silence_and_tap_minion(
                     instance_id,
                     *target_seat,
                     seat,
                     card_instance_id,
                     outcomes,
                 )?;
-                if !absorbed && *draw_zone == Some(DeckZone::Spellbook) {
+                // The draw does not depend on the minion, so its Ward does not stop it.
+                if *draw_zone == Some(DeckZone::Spellbook) {
                     self.apply_genesis_draws(
                         seat,
                         card_instance_id,
@@ -1480,14 +1490,6 @@ impl Game {
                     outcomes,
                 )?;
             }
-            MagicEffect::SubmergeTargetMinion => {
-                self.apply_submerge_from_magic_target(
-                    target.as_ref(),
-                    seat,
-                    card_instance_id,
-                    outcomes,
-                )?;
-            }
             MagicEffect::AllySubmergesTargetNearbyMinion => {
                 if ally.is_none() {
                     return Err(GameError::IllegalAction);
@@ -2054,6 +2056,7 @@ impl Game {
             | MagicEffect::DamageTargetUnit { .. }
             | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
+            | MagicEffect::SubmergeTargetMinion
             | MagicEffect::HealController(_)
             | MagicEffect::BanishDemonAndUndeadMinionsAtLocationWithinTwoSteps
             | MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps

@@ -348,7 +348,7 @@ fn source_gate_covers_ongoing_and_strike_capture_without_gating_characteristics(
                 UnitKind::Minion,
                 Seat::North,
                 &bearer.card.instance_id,
-                true
+                Some(crate::game::combat::FightRole::Attacker)
             )
             .unwrap()
     );

@@ -155,7 +155,7 @@ impl Game {
                     facts.effect,
                     AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
                 ) {
-                    for cell in Self::wildfire_unvisited_adjacent(aura) {
+                    for cell in self.wildfire_unvisited_adjacent(aura) {
                         self.push_action(
                             actions,
                             ActionDescriptor::ResolveEndTurnAuraMove {
@@ -1380,7 +1380,7 @@ impl Game {
         );
         let legal_move = if is_wildfire {
             cells.as_ref().is_some_and(|destination| {
-                matches!(destination.as_slice(), [cell] if Self::wildfire_unvisited_adjacent(&aura)
+                matches!(destination.as_slice(), [cell] if self.wildfire_unvisited_adjacent(&aura)
                     .contains(cell))
             })
         } else {
@@ -1461,13 +1461,17 @@ impl Game {
             .collect()
     }
 
-    pub(super) fn wildfire_unvisited_adjacent(aura: &AuraPosition) -> Vec<Cell> {
+    /// Squares with a site or Rubble beside the Aura that it has not been to. It stays on the
+    /// surface, so it never enters the void.
+    pub(super) fn wildfire_unvisited_adjacent(&self, aura: &AuraPosition) -> Vec<Cell> {
         let Some(current) = aura.cells.first().copied() else {
             return Vec::new();
         };
         current
             .bordering(false)
-            .filter(|cell| !aura.visited_cells.contains(cell))
+            .filter(|cell| {
+                !aura.visited_cells.contains(cell) && self.surface_location_exists(*cell)
+            })
             .collect()
     }
 
@@ -1492,52 +1496,57 @@ impl Game {
         let Some(cell) = aura.cells.first().copied() else {
             return Err(GameError::IllegalAction);
         };
-        let destinations = Self::wildfire_unvisited_adjacent(aura);
-        if !destinations.is_empty() {
-            self.position.pending_end_turn_aura = Some(PendingEndTurnAura {
-                aura_instance_id: aura_instance_id.clone(),
-                ending_seat,
-                outcome_instance_ids: None,
-                remaining_aura_instance_ids: remaining_aura_instance_ids.to_vec(),
-                seat: controller,
-                stage: EndTurnAuraStage::Move,
-            });
-            self.position.decision_seat = controller;
-        }
         self.damage_each_unit_here_for_wildfire(&aura_instance_id, cell, outcomes)?;
         if self.position.terminal.is_some() {
-            self.position.pending_end_turn_aura = None;
             self.position.phase = Phase::Terminal;
             self.position.state_version += 1;
             return Ok(());
         }
-        if destinations.is_empty() {
-            let continuation = EndTurnAuraDispel {
-                aura_instance_id,
-                ending_seat,
-                remaining_aura_instance_ids: remaining_aura_instance_ids.to_vec(),
-            };
-            return if self.position.pending_deathrites.is_some() {
-                self.continue_resolution(
-                    ResolutionContinuation::EndTurnAuraDispel(continuation),
-                    outcomes,
-                )
-            } else {
-                self.finish_wildfire_dead_end(&continuation, outcomes, random_draws)
-            };
+        let continuation = EndTurnAuraDispel {
+            aura_instance_id,
+            ending_seat,
+            remaining_aura_instance_ids: remaining_aura_instance_ids.to_vec(),
+        };
+        if self.position.pending_deathrites.is_some() {
+            self.continue_resolution(
+                ResolutionContinuation::EndTurnAuraDispel(continuation),
+                outcomes,
+            )
+        } else {
+            self.finish_wildfire_damage(continuation, outcomes, random_draws)
         }
-        self.await_end_turn_aura(controller);
-        self.position.state_version += 1;
-        Ok(())
     }
 
-    pub(super) fn finish_wildfire_dead_end(
+    /// Asks for the move once the deaths have settled, because they can make or unmake sites.
+    /// With nowhere to go the Aura leaves play.
+    pub(super) fn finish_wildfire_damage(
         &mut self,
-        continuation: &EndTurnAuraDispel,
+        continuation: EndTurnAuraDispel,
         outcomes: &mut OutcomeLog<'_>,
         random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
-        self.dispel_aura(&continuation.aura_instance_id, outcomes)?;
+        let aura = self
+            .position
+            .auras
+            .iter()
+            .find(|aura| aura.card.instance_id == continuation.aura_instance_id);
+        if let Some(aura) = aura {
+            let controller = aura.controller;
+            if !self.wildfire_unvisited_adjacent(aura).is_empty() {
+                self.position.pending_end_turn_aura = Some(PendingEndTurnAura {
+                    aura_instance_id: continuation.aura_instance_id,
+                    ending_seat: continuation.ending_seat,
+                    outcome_instance_ids: None,
+                    remaining_aura_instance_ids: continuation.remaining_aura_instance_ids,
+                    seat: controller,
+                    stage: EndTurnAuraStage::Move,
+                });
+                self.await_end_turn_aura(controller);
+                self.position.state_version += 1;
+                return Ok(());
+            }
+            self.dispel_aura(&continuation.aura_instance_id, outcomes)?;
+        }
         self.begin_end_turn_aura(
             continuation.ending_seat,
             &continuation.remaining_aura_instance_ids,
