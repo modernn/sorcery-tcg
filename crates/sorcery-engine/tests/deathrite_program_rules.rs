@@ -493,8 +493,9 @@ fn unsettled_shapes_fail_closed_at_load() {
         (program(json!([damage, damage])), "repeats damage"),
         (program(json!([damage, draw, draw])), "draws several cards"),
         (
-            program(json!([{"op":"summon-token","token":"token","count":1,
-                "destination":"source"}])),
+            program(json!([{"op":"choose-location","relation":"nearby"},
+                {"op":"summon-token","token":"token","count":1,
+                "destination":"chosen-location"}])),
             "effects[0] is unsupported",
         ),
         (
