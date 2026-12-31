@@ -30,6 +30,8 @@ import {
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..', '..');
 const MAX_BATCH_JOBS = 256;
 const MAX_SEEDS = 10_000;
+/** A full batch reports well under 1 MiB, so more than this means a broken child process. */
+const MAX_PROCESS_OUTPUT_BYTES = 64 * 1_048_576;
 /** The native session refuses its thousandth request. */
 const COVERAGE_ACTION_LIMIT = 900;
 
@@ -77,7 +79,13 @@ export type GameStop = Readonly<{
 }>;
 
 type Finished = Readonly<{ job: GameJob; report: Pick<GameReport, 'acceptedActionCount' | 'terminal'> & { turnCount?: number } }>;
-type Played = Readonly<{ finished: readonly Finished[]; stops: readonly GameStop[] }>;
+/** A batch that failed for a reason none of its games showed when played again, so no game can be blamed. */
+export type BatchFailure = Readonly<{ games: number; kind: GameStop['kind']; reason: string }>;
+type Played = Readonly<{
+  batchFailures: readonly BatchFailure[];
+  finished: readonly Finished[];
+  stops: readonly GameStop[];
+}>;
 
 export function resolveStarterDeck(
   id: string,
@@ -171,30 +179,54 @@ export function classifyStop(error: string): Pick<GameStop, 'kind' | 'reason'> {
   const fact = /manifest fact is not yet supported by Rust: (.+)/u.exec(error)?.[1];
   if (fact) return { kind: 'unsupported-card-fact', reason: fact.trim() };
   if (/did not terminate/u.test(error)) return { kind: 'action-limit', reason: 'no result within the action limit' };
-  return { kind: 'engine-error', reason: error.trim() || 'the engine failed without a message' };
+  return { kind: 'engine-error', reason: error.replace(/batch job \d+ /u, 'batch job ').trim() || 'the engine failed without a message' };
 }
 
-/** The native batch is all or nothing, so split a failing batch until each stopped game stands alone. */
+const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+/**
+ * The native batch is all or nothing, so split a failing batch until each stopped game stands alone.
+ * Every job ends as a finished game or a stop, and nothing thrown here loses earlier results.
+ */
 export async function playIsolated(
   jobs: readonly GameJob[],
   runBatch: (jobs: readonly GameJob[]) => Promise<BatchOutcome>,
 ): Promise<Played> {
-  if (jobs.length === 0) return { finished: [], stops: [] };
-  const outcome = await runBatch(jobs);
-  if (outcome.ok) {
-    if (outcome.reports.length !== jobs.length || outcome.reports.some((report) => !report.replayVerified)) {
-      throw new Error('starter gauntlet results do not match the declared games');
+  if (jobs.length === 0) return { batchFailures: [], finished: [], stops: [] };
+  const stop = ({ north, seed, south }: GameJob, error: string): GameStop =>
+    ({ ...classifyStop(error), north, seed, south });
+  let outcome: BatchOutcome;
+  try {
+    outcome = await runBatch(jobs);
+    if (outcome.ok && outcome.reports.length !== jobs.length) {
+      throw new Error('the engine did not report every game in the batch');
     }
-    return { finished: jobs.map((job, index) => ({ job, report: outcome.reports[index]! })), stops: [] };
+  } catch (error) {
+    // The process or its output is broken, not one game, so splitting would only repeat the failure.
+    return { batchFailures: [], finished: [], stops: jobs.map((job) => stop(job, message(error))) };
   }
-  if (jobs.length === 1) {
-    const { north, seed, south } = jobs[0]!;
-    return { finished: [], stops: [{ ...classifyStop(outcome.error), north, seed, south }] };
+  if (outcome.ok) {
+    const finished: Finished[] = [];
+    const stops: GameStop[] = [];
+    for (const [index, job] of jobs.entries()) {
+      const report = outcome.reports[index]!;
+      if (report.replayVerified) finished.push({ job, report });
+      else stops.push(stop(job, 'the game did not replay identically'));
+    }
+    return { batchFailures: [], finished, stops };
   }
+  if (jobs.length === 1) return { batchFailures: [], finished: [], stops: [stop(jobs[0]!, outcome.error)] };
   const middle = Math.ceil(jobs.length / 2);
   const left = await playIsolated(jobs.slice(0, middle), runBatch);
   const right = await playIsolated(jobs.slice(middle), runBatch);
-  return { finished: [...left.finished, ...right.finished], stops: [...left.stops, ...right.stops] };
+  const stops = [...left.stops, ...right.stops];
+  const batchFailures = [...left.batchFailures, ...right.batchFailures];
+  const cause = classifyStop(outcome.error);
+  // A failure that did not come back on replay must stay visible, or a flaky engine would pass.
+  if (![...stops, ...batchFailures].some(({ kind, reason }) => kind === cause.kind && reason === cause.reason)) {
+    batchFailures.push({ ...cause, games: jobs.length });
+  }
+  return { batchFailures, finished: [...left.finished, ...right.finished], stops };
 }
 
 /** Plays for breadth instead of strength, sharing one tally so later games seek what earlier ones missed. */
@@ -227,7 +259,7 @@ export async function playForCoverage(
         await client?.close();
         client = undefined;
         stops.push({
-          ...classifyStop(error instanceof Error ? error.message : String(error)), north, seed, south,
+          ...classifyStop(message(error)), north, seed, south,
         });
         continue;
       }
@@ -248,7 +280,7 @@ export async function playForCoverage(
   } finally {
     await client?.close();
   }
-  return { finished, stops };
+  return { batchFailures: [], finished, stops };
 }
 
 function summarize(ids: readonly [string, string], finished: readonly Finished[]) {
@@ -283,6 +315,7 @@ export async function runStarterGauntlet(input: Readonly<{
   runBatch?: (jobs: readonly GameJob[]) => Promise<BatchOutcome>;
   seeds: readonly number[];
 }>) {
+  if (input.seeds.length === 0) throw new RangeError('a starter gauntlet needs at least one seed');
   const names = new Map(input.authority.cards.map((card) => [card.stableId, card.name]));
   const nameOf = (cardId: string): string => names.get(cardId) ?? cardId;
   const chosen: CoverageTally = new Map();
@@ -301,6 +334,7 @@ export async function runStarterGauntlet(input: Readonly<{
       const jobs = pairingJobs(left, right, input.authority, input.pool, input.seeds);
       const finished: Finished[] = [];
       const stops: GameStop[] = [];
+      const batchFailures: BatchFailure[] = [];
       for (let start = 0; start < jobs.length; start += MAX_BATCH_JOBS) {
         const batch = jobs.slice(start, start + MAX_BATCH_JOBS);
         const played = input.runBatch === undefined
@@ -308,9 +342,11 @@ export async function runStarterGauntlet(input: Readonly<{
           : await playIsolated(batch, input.runBatch);
         finished.push(...played.finished);
         stops.push(...played.stops);
+        batchFailures.push(...played.batchFailures);
       }
       pairings.push({
         ...base,
+        batchFailures,
         finished: finished.length,
         /** Every scheduled game is either finished or listed as a stop, including one refused at setup. */
         scheduled: jobs.length,
@@ -347,7 +383,8 @@ export async function runStarterGauntlet(input: Readonly<{
     pairings,
     /** Every pairing ran, every scheduled game finished and replayed, and coverage play used every card. */
     passed: pairings.length > 0
-      && pairings.every((row) => row.status === 'attempted' && row.finished === row.scheduled)
+      && pairings.every((row) => row.status === 'attempted' && row.finished === row.scheduled
+        && row.batchFailures.length === 0)
       && (coverage ?? []).every(({ neverPlayed }) => neverPlayed.length === 0),
     schemaVersion: 1 as const,
     seedCount: input.seeds.length,
@@ -384,18 +421,35 @@ function deckIdentity(deck: GameDeckSpec): string {
   } as unknown as JsonValue);
 }
 
-async function runProcess(command: string, args: readonly string[], input: string) {
+export async function runProcess(
+  command: string,
+  args: readonly string[],
+  input: string,
+  maxOutputBytes = MAX_PROCESS_OUTPUT_BYTES,
+) {
   const child = spawn(command, [...args], { cwd: REPOSITORY_ROOT, stdio: ['pipe', 'pipe', 'pipe'] });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
-  child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
-  child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
+  let bytes = 0;
+  const collect = (chunks: Buffer[]) => (chunk: Buffer): void => {
+    bytes += chunk.length;
+    if (bytes <= maxOutputBytes) {
+      chunks.push(chunk);
+      return;
+    }
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.kill('SIGKILL');
+  };
+  child.stdout.on('data', collect(stdout));
+  child.stderr.on('data', collect(stderr));
   child.stdin.on('error', () => { /* The exit code and stderr carry the failure. */ });
   child.stdin.end(input);
   const code = await new Promise<number | null>((done, fail) => {
     child.once('error', fail);
     child.once('close', done);
   });
+  if (bytes > maxOutputBytes) throw new Error(`${command} wrote more than ${maxOutputBytes} bytes`);
   return { code, stderr: Buffer.concat(stderr).toString('utf8'), stdout: Buffer.concat(stdout).toString('utf8') };
 }
 

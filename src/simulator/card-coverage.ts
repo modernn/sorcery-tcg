@@ -32,7 +32,9 @@ const PLAY_EVENTS = new Set([
   'artifact-conjured', 'aura-conjured', 'magic-cast', 'minion-summoned', 'site-played',
 ]);
 /** Decisions that name no card and do not continue anyone's effect. */
-const TURN_KINDS = new Set(['discard-card', 'draw', 'draw-site', 'draw-spell', 'end-turn', 'mulligan']);
+const TURN_KINDS = new Set([
+  'discard-card', 'draw', 'draw-site', 'draw-spell', 'end-turn', 'mulligan', 'replace-rubble-with-top-atlas-site',
+]);
 
 type Json = Readonly<Record<string, JsonValue>>;
 
@@ -48,7 +50,9 @@ export function actionCard(descriptor: Json, cardByInstance: ReadonlyMap<string,
     const instance = descriptor[key];
     if (typeof instance === 'string') return cardByInstance.get(instance) ?? null;
   }
-  return null;
+  // Picking up and dropping artifacts names the unit doing it as a nested reference.
+  const { instanceId } = record(descriptor.unit);
+  return typeof instanceId === 'string' ? cardByInstance.get(instanceId) ?? null : null;
 }
 
 /** Small seeded generator so that a campaign replays exactly. */

@@ -8,6 +8,7 @@ import {
   playIsolated,
   resolveStarterDeck,
   runStarterGauntlet,
+  runProcess,
   rustBatchRunner,
   type BatchOutcome,
   type GameJob,
@@ -93,9 +94,56 @@ test('a stopped game is isolated with its cause and the other games still count'
   assert.equal(classifyStop('native batch worker panicked').kind, 'engine-error');
 });
 
-test('unverified replays are refused', async () => {
-  await assert.rejects(playIsolated([{} as GameJob], async () =>
-    ({ ok: true, reports: [{ ...report, replayVerified: false }] })), /do not match/);
+test('an unverified replay is a stop, not a finished game', async () => {
+  const jobs = [1, 2].map((seed) => ({ north: 'a', seed, south: 'b' }) as GameJob);
+  const played = await playIsolated(jobs, async () =>
+    ({ ok: true, reports: [report, { ...report, replayVerified: false }] }));
+  assert.deepEqual(played.finished.map(({ job }) => job.seed), [1]);
+  assert.deepEqual(played.stops.map(({ reason, seed }) => [reason, seed]), [['the game did not replay identically', 2]]);
+});
+
+test('a batch failure that does not come back is still reported', async () => {
+  const jobs = Array.from({ length: 4 }, (_, seed) => ({ north: 'a', seed, south: 'b' }) as GameJob);
+  const played = await playIsolated(jobs, async (batch): Promise<BatchOutcome> =>
+    batch.length === 4 ? { ok: false, error: 'killed' } : { ok: true, reports: batch.map(() => report) });
+  assert.deepEqual([played.finished.length, played.stops], [4, []]);
+  assert.deepEqual(played.batchFailures, [{ games: 4, kind: 'engine-error', reason: 'killed' }]);
+  // The same cause found in one game explains every larger batch that held it, whatever its position was.
+  const explained = await playIsolated(jobs, async (batch): Promise<BatchOutcome> => {
+    const index = batch.findIndex(({ seed }) => seed === 3);
+    return index < 0 ? { ok: true, reports: batch.map(() => report) }
+      : { ok: false, error: `batch job ${index} failed: broken` };
+  });
+  assert.deepEqual([explained.stops.length, explained.batchFailures], [1, []]);
+});
+
+test('a process failure lists its games and keeps the batches before it', async () => {
+  let batches = 0;
+  const result = await runStarterGauntlet({
+    authority,
+    decks: { small: deck({ 'Synthetic small': 36 }), large: deck({ 'Synthetic large': 36 }) },
+    pool,
+    runBatch: async (jobs) => {
+      batches += 1;
+      if (batches === 2) throw new Error('spawn cargo EAGAIN');
+      return { ok: true, reports: jobs.map(() => report) };
+    },
+    seeds: Array.from({ length: 130 }, (_, index) => index + 1),
+  });
+  const [played] = result.pairings;
+  assert.ok(played?.status === 'attempted');
+  assert.deepEqual([played.scheduled, played.finished, played.stops.length, batches], [260, 256, 4, 2]);
+  assert.deepEqual(played.stops[0], {
+    kind: 'engine-error', north: 'small', reason: 'spawn cargo EAGAIN', seed: 129, south: 'large',
+  });
+  assert.equal(result.passed, false);
+});
+
+test('a run needs seeds, and runaway process output is cut off', async () => {
+  await assert.rejects(runStarterGauntlet({ authority, decks: {}, pool, seeds: [] }), /at least one seed/);
+  await assert.rejects(
+    runProcess(process.execPath, ['-e', "setInterval(()=>process.stdout.write('x'.repeat(65536)),1)"], '', 1_000_000),
+    /more than 1000000 bytes/);
 });
 
 test('playable pairings run natively from both seats while a blocked deck is only reported', async () => {
@@ -233,4 +281,6 @@ test('only a card that left its owner\'s hand counts as played, and only for tha
   assert.equal(timesPlayed(tallies.south, 'raised'), 0);
   assert.equal(timesPlayed(tallies.north, 'deferred'), 0);
   assert.equal(actionCard({ kind: 'move-aura', auraInstanceId: 'x' }, new Map([['x', 'storm']])), 'storm');
+  assert.equal(actionCard({ kind: 'drop-artifacts', artifactInstanceIds: ['r'], unit: { instanceId: 'u' } },
+    new Map([['r', 'relic'], ['u', 'bearer']])), 'bearer');
 });

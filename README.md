@@ -139,7 +139,8 @@ The report's `passed` is true only when all of these hold:
 
 - no pairing is blocked, so every card in every selected deck has a binding;
 - every scheduled game finished with a win or draw, with no stop of any kind;
-- every finished game replayed identically (a replay mismatch is a stop or an error);
+- every finished game replayed identically (a replay mismatch is a stop);
+- no batch failed for a reason that did not come back when its games were played again (`batchFailures`);
 - with `--player coverage`, every spell and site in each deck was played at least once.
 
 Passing means the decks can be played to the end. It does not prove that each card's effect is
