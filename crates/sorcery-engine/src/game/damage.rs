@@ -81,6 +81,61 @@ impl Game {
         Ok((total, lethal_dealt, dealt_by_source))
     }
 
+    /// Takes out what the minion's own continuous effect prevents, and records that it was dealt
+    /// damage or would have been. That counts while the effect is suppressed too.
+    fn after_own_prevention<'a>(
+        &mut self,
+        index: usize,
+        sources: &'a [(u16, UnitDamageSource)],
+        prevention: DamagePreventionSnapshot,
+    ) -> Result<std::borrow::Cow<'a, [(u16, UnitDamageSource)]>, GameError> {
+        let mut remaining = std::borrow::Cow::Borrowed(sources);
+        if let Some(subtype) = prevention.site_subtype {
+            for (amount, source) in remaining.to_mut() {
+                let DamageOrigin::Site(card_id) = source.origin else {
+                    continue;
+                };
+                let CardFacts::Site(facts) = &self.rules.cards[usize::from(card_id.0)].facts else {
+                    return Err(GameError::IllegalAction);
+                };
+                let printed = facts.subtypes.as_deref().ok_or(GameError::IllegalAction)?;
+                if printed.iter().any(|name| name == subtype.as_str()) {
+                    *amount = 0;
+                }
+            }
+        }
+        if sources.iter().all(|(amount, _)| *amount == 0) {
+            return Ok(remaining);
+        }
+        if prevention.everything {
+            // Whether damage that something else already prevented uses up the first time is
+            // not settled. A Ward is refused with the other orderings.
+            let (_, _, dealt) = Self::damage_after_prevention(sources, prevention)?;
+            if dealt
+                .iter()
+                .zip(sources)
+                .any(|(left, (amount, _))| left != amount)
+            {
+                return Err(GameError::UnsupportedMechanic(
+                    "ordering the first damage each turn and other damage prevention".to_owned(),
+                ));
+            }
+            for (amount, _) in remaining.to_mut() {
+                *amount = 0;
+            }
+        }
+        let turn = self.position.turn_number;
+        let unit = &mut self.position.units[index];
+        if matches!(&self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+            CardFacts::Minion(facts) if facts.static_program.as_ref()
+                .and_then(|program| program.damage_prevention())
+                .is_some_and(|(_, limit)| limit.is_some()))
+        {
+            unit.last_damaged_turn = Some(turn);
+        }
+        Ok(remaining)
+    }
+
     /// Applies one recipient's snapshotted incoming damage. Prevention applies to each source;
     /// one Ward protects against all simultaneous sources, and only dealt damage can be Lethal.
     /// The caller finalizes power casualties after every recipient and concurrent mutation.
@@ -112,8 +167,9 @@ impl Game {
                 {
                     return Err(GameError::IllegalAction);
                 }
+                let remaining = self.after_own_prevention(index, sources, status.prevention)?;
                 let (unwarded, lethal_dealt, mut dealt_by_source) =
-                    Self::damage_after_prevention(sources, status.prevention)?;
+                    Self::damage_after_prevention(&remaining, status.prevention)?;
                 // Codex Damage lets the controller order prevention. If innate prevention
                 // can save the Ward but Ward-first would consume it, no fixed order is valid
                 // for every player choice. Reject this interaction until that choice is issued.
@@ -383,6 +439,19 @@ impl Game {
         let mut prevention = DamagePreventionSnapshot::default();
         if let Some(printed) = printed {
             prevention.add(printed)?;
+        }
+        if let Some(unit) = minion.map(|index| &self.position.units[index])
+            && let CardFacts::Minion(facts) =
+                &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+            && let Some((from, limit)) = facts
+                .static_program
+                .as_ref()
+                .and_then(|program| program.damage_prevention())
+            && !self.minion_abilities_lost(unit)
+        {
+            prevention.site_subtype = from.map(|from| from.site.subtype);
+            prevention.everything = from.is_none()
+                && (limit.is_none() || unit.last_damaged_turn != Some(self.position.turn_number));
         }
         if self.rules.has_nearby_damage_prevention {
             for source in &self.position.units {

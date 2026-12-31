@@ -56,6 +56,8 @@ mod magic_choices;
 mod modifiers;
 mod movement;
 mod outcome_log;
+#[cfg(test)]
+mod own_prevention_tests;
 mod placement;
 #[cfg(test)]
 mod prevention_tests;
@@ -570,6 +572,8 @@ struct UnitPosition {
     disable_effects: Vec<DisableEffect>,
     disabled_until_damaged: bool,
     last_activated_turn: Option<u64>,
+    /// The last turn this was dealt damage or would have been, if its card asks.
+    last_damaged_turn: Option<u64>,
     last_dropped_artifacts_turn: Option<u64>,
     last_interacted_turn: Option<u64>,
     last_picked_up_artifacts_turn: Option<u64>,
@@ -620,6 +624,7 @@ impl SummonPlacement {
             disable_effects: Vec::new(),
             disabled_until_damaged: false,
             last_activated_turn: None,
+            last_damaged_turn: None,
             last_dropped_artifacts_turn: None,
             last_interacted_turn: None,
             last_picked_up_artifacts_turn: None,
@@ -1336,6 +1341,10 @@ struct DamagePreventionSnapshot {
     ranged: bool,
     magic: bool,
     magic_elements: ElementSet,
+    /// Damage dealt by sites that print this subtype.
+    site_subtype: Option<crate::ability::SubtypeName>,
+    /// All damage of this one moment.
+    everything: bool,
 }
 
 impl DamagePreventionSnapshot {
@@ -1372,7 +1381,8 @@ impl DamagePreventionSnapshot {
             .is_some_and(|power| source.current_power >= u16::from(power))
             || match source.origin {
                 // Only Magic of an element is ever prevented by element.
-                DamageOrigin::Other | DamageOrigin::Ability(_) => false,
+                // The transaction asks about sites, whose subtypes only the rules know.
+                DamageOrigin::Other | DamageOrigin::Ability(_) | DamageOrigin::Site(_) => false,
                 DamageOrigin::RangedStrike => self.ranged,
                 DamageOrigin::Magic(elements) => {
                     self.magic || self.magic_elements.intersects(elements)
@@ -1394,6 +1404,8 @@ enum DamageOrigin {
     Magic(ElementSet),
     /// An ability that is not Magic but names the element of its damage.
     Ability(ElementSet),
+    /// A site itself, through its Genesis or another ability.
+    Site(CardId),
 }
 
 impl DamageOrigin {
@@ -1410,6 +1422,7 @@ impl DamageOrigin {
         match self {
             Self::Other => json!({"kind":"other"}),
             Self::RangedStrike => json!({"kind":"ranged-strike"}),
+            Self::Site(_) => json!({"kind":"site"}),
             Self::Magic(elements) | Self::Ability(elements) => json!({
                 "kind": if matches!(self, Self::Magic(_)) { "magic" } else { "ability" }, "elements": (
                 [(Element::Earth,"earth"),(Element::Fire,"fire"),(Element::Water,"water"),(Element::Air,"air")]
@@ -2459,6 +2472,9 @@ impl Game {
                 if let Some(turn) = unit.last_activated_turn {
                     value["lastActivatedTurn"] = json!(turn);
                 }
+                if let Some(turn) = unit.last_damaged_turn {
+                    value["lastDamagedTurn"] = json!(turn);
+                }
                 if unit.skips_next_untap {
                     value["skipsNextUntap"] = json!(true);
                 }
@@ -2908,6 +2924,18 @@ fn static_programs_answerable<'a>(
         let Some(program) = minion.static_program.as_deref() else {
             continue;
         };
+        // An unlisted site subtype is unknown, never absent.
+        if program
+            .damage_prevention()
+            .is_some_and(|(from, _)| from.is_some())
+            && facts
+                .values()
+                .any(|card| matches!(card, CardFacts::Site(site) if site.subtypes.is_none()))
+        {
+            return Err(invalid(
+                "preventing damage from sites requires subtype metadata on every site",
+            ));
+        }
         if program.reads_subtypes() && !complete_subtypes {
             return Err(invalid(
                 "a continuous effect that reads subtypes requires subtype metadata on every minion",

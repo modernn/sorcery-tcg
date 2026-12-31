@@ -112,6 +112,11 @@ type StaticEffect = Readonly<{
 }> | Readonly<{
   op: 'gain-control';
   recipients: EffectProgramUnitCohort;
+}> | Readonly<{
+  from?: Readonly<{ site: Readonly<{ subtype: string }> }>;
+  limit?: 'first-each-turn';
+  op: 'prevent-damage';
+  recipients: 'self';
 }>;
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward';
@@ -2523,13 +2528,18 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
     throw new RangeError(`${path}.effects must contain 1-8 continuous effects`);
   }
+  if (candidate.effects.filter((effect: unknown) =>
+    (effect as { op?: unknown } | null)?.op === 'prevent-damage').length > 1) {
+    throw new RangeError(`${path}.effects can prevent damage only once`);
+  }
   candidate.effects.forEach((effect: unknown, index: number) => {
     const effectPath = `${path}.effects[${index}]`;
     if (effect === null || typeof effect !== 'object' || Array.isArray(effect)) {
       throw new RangeError(`${effectPath} must be an object`);
     }
     const value = effect as Record<string, unknown>;
-    if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control') {
+    if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
+      && value.op !== 'prevent-damage') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
@@ -2603,6 +2613,27 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       if ((candidate.effects as readonly unknown[]).slice(0, index).some((earlier) =>
         isRecord(earlier) && earlier.op === 'gain-control')) {
         throw new RangeError(`${path}.effects can gain control once`);
+      }
+      return;
+    }
+    if (value.op === 'prevent-damage') {
+      onlyKeys(value, ['op', 'recipients', 'from', 'limit'], effectPath);
+      if (value.recipients !== 'self') throw new RangeError(`${effectPath}.recipients must be self`);
+      if (value.limit !== undefined && value.limit !== 'first-each-turn') {
+        throw new RangeError(`${effectPath}.limit must be first-each-turn`);
+      }
+      if (value.from !== undefined) {
+        if (!isRecord(value.from) || !isRecord(value.from.site)
+          || typeof value.from.site.subtype !== 'string') {
+          throw new RangeError(`${effectPath}.from must name a site subtype`);
+        }
+        onlyKeys(value.from, ['site'], `${effectPath}.from`);
+        onlyKeys(value.from.site, ['subtype'], `${effectPath}.from.site`);
+        subtypeName(value.from.site.subtype, `${effectPath}.from.site.subtype`);
+        if (value.limit !== undefined) throw new RangeError(`${effectPath} cannot use both from and limit`);
+      }
+      if (candidate.condition != null) {
+        throw new RangeError(`${effectPath} cannot depend on a condition`);
       }
       return;
     }

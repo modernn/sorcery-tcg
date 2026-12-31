@@ -911,6 +911,7 @@ impl Game {
             disable_effects: Vec::new(),
             disabled_until_damaged: false,
             last_activated_turn: None,
+            last_damaged_turn: None,
             last_dropped_artifacts_turn: None,
             last_interacted_turn: None,
             last_picked_up_artifacts_turn: None,
