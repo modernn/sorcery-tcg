@@ -153,6 +153,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         exclude_source: false,
                         subtype: subtype("Demon"),
                         or_subtype: subtype("Undead"),
+                        legacy_subtype_flags: true,
                     }),
                 }],
             ));
@@ -255,6 +256,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                         exclude_source: false,
                         subtype: None,
                         or_subtype: None,
+                        legacy_subtype_flags: false,
                     }),
                 },
                 Effect::Draw {
@@ -316,6 +318,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 exclude_source: false,
                 subtype: None,
                 or_subtype: None,
+                legacy_subtype_flags: false,
             }),
             amount: crate::ability::Quantity::Fixed(1),
         },
@@ -328,6 +331,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 exclude_source: false,
                 subtype: None,
                 or_subtype: None,
+                legacy_subtype_flags: false,
             }),
             amount: crate::ability::Quantity::Fixed(u16::from(*amount)),
         },
@@ -357,6 +361,7 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
                     exclude_source: false,
                     subtype: None,
                     or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
                 amount: crate::ability::Quantity::Fixed(2),
             }],
@@ -408,6 +413,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 exclude_source: true,
                 subtype: None,
                 or_subtype: None,
+                legacy_subtype_flags: false,
             }),
             amount: crate::ability::Quantity::Fixed(1),
         }]));

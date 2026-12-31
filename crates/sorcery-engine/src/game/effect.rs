@@ -600,9 +600,12 @@ impl Game {
                         .find(|unit| unit.card.instance_id == id)
                         .ok_or(GameError::IllegalAction)?;
                     // Both memberships are read, so unknown metadata is never short-circuited.
-                    let first = self.minion_has_subtype(unit, subtype.as_str())?;
+                    let legacy = cohort.legacy_subtype_flags;
+                    let first = self.minion_subtype_membership(unit, subtype.as_str(), legacy)?;
                     let second = match cohort.or_subtype {
-                        Some(other) => self.minion_has_subtype(unit, other.as_str())?,
+                        Some(other) => {
+                            self.minion_subtype_membership(unit, other.as_str(), legacy)?
+                        }
                         None => false,
                     };
                     if first || second {

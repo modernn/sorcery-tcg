@@ -275,13 +275,23 @@ impl Game {
     }
 
     /// Current admitted minion subtype membership. Subtype-changing effects must extend
-    /// this shared query when admitted. A minion without a subtype list is unknown, except
-    /// that legacy facts state Demon, Mortal and Undead as flags whose absence means no.
-    /// A minion carrying an authored program is never legacy and must list its subtypes.
+    /// this shared query when admitted; missing legacy metadata is not a negative match.
     pub(super) fn minion_has_subtype(
         &self,
         unit: &UnitPosition,
         required: &str,
+    ) -> Result<bool, GameError> {
+        self.minion_subtype_membership(unit, required, false)
+    }
+
+    /// As [`Self::minion_has_subtype`], except that with `legacy_flags` a minion without a
+    /// subtype list answers Demon, Mortal and Undead from its legacy flags, where an absent
+    /// flag means no. Only the lowering of a legacy fact may ask this way.
+    pub(super) fn minion_subtype_membership(
+        &self,
+        unit: &UnitPosition,
+        required: &str,
+        legacy_flags: bool,
     ) -> Result<bool, GameError> {
         let CardFacts::Minion(facts) = &self.rules.cards[usize::from(unit.card.card_id.0)].facts
         else {
@@ -289,12 +299,9 @@ impl Game {
         };
         let Some(subtypes) = facts.subtypes.as_deref() else {
             return match required {
-                _ if facts.genesis_program.is_some() => Err(GameError::UnsupportedMechanic(
-                    "authored minion data requires complete subtype metadata".to_owned(),
-                )),
-                "Demon" => Ok(facts.demon),
-                "Mortal" => Ok(facts.mortal),
-                "Undead" => Ok(facts.undead),
+                "Demon" if legacy_flags => Ok(facts.demon),
+                "Mortal" if legacy_flags => Ok(facts.mortal),
+                "Undead" if legacy_flags => Ok(facts.undead),
                 _ => Err(GameError::UnsupportedMechanic(
                     "subtype predicate requires complete minion subtype metadata".to_owned(),
                 )),

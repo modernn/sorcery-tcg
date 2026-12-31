@@ -57,8 +57,16 @@ impl AbilityProgram {
                     }
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
-                Effect::Untap { recipients } | Effect::Tap { recipients } => {
+                Effect::Untap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                }
+                Effect::Tap { recipients } => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
+                        return Err(format!(
+                            "{path}.recipients requires a minion-only recipient"
+                        ));
+                    }
                 }
                 Effect::Banish { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
@@ -551,6 +559,11 @@ pub struct UnitCohort {
     /// Widens `subtype` to minions with either printed subtype ("Demon or Undead").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub or_subtype: Option<SubtypeName>,
+    /// Set only by the lowering of a legacy fact, never by card data: a minion without a
+    /// subtype list then answers Demon, Mortal and Undead from its legacy flags, where an
+    /// absent flag means no. An authored query always requires the subtype list.
+    #[serde(skip)]
+    pub legacy_subtype_flags: bool,
 }
 
 /// A printed subtype name carried inline so that selectors stay `Copy`.
@@ -976,6 +989,11 @@ mod tests {
                 recipients: UnitSet::Target
             }
         ));
+        let avatar = serde_json::from_str::<AbilityProgram>(
+            r#"{"selection":{"kind":"unit","unitKind":"avatar","relation":"anywhere"},"effects":[{"op":"tap","recipients":"target"}]}"#,
+        )
+        .expect("parse");
+        assert!(avatar.validate().is_err());
     }
 
     #[test]
@@ -1172,6 +1190,7 @@ mod tests {
                     exclude_source: false,
                     subtype: None,
                     or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
                 modifier: TemporaryModifierKind::Silence,
                 amount: 1,
@@ -1221,6 +1240,7 @@ mod tests {
             exclude_source: false,
             subtype: None,
             or_subtype: None,
+            legacy_subtype_flags: false,
         };
         let damage = |id| Effect::Damage {
             recipients: UnitSet::Bound(id),
@@ -1292,6 +1312,7 @@ mod tests {
             exclude_source: false,
             subtype: None,
             or_subtype: None,
+            legacy_subtype_flags: false,
         });
         let program = AbilityProgram {
             selection: None,
@@ -1316,6 +1337,7 @@ mod tests {
             exclude_source: false,
             subtype: None,
             or_subtype: None,
+            legacy_subtype_flags: false,
         });
         let valid = AbilityProgram {
             selection: None,
@@ -1340,6 +1362,7 @@ mod tests {
                     exclude_source: false,
                     subtype: None,
                     or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
             };
             assert!(invalid.validate().is_err());
@@ -1373,6 +1396,7 @@ mod tests {
                     exclude_source: true,
                     subtype: None,
                     or_subtype: None,
+                    legacy_subtype_flags: false,
                 }),
             }]
             .into_boxed_slice(),
