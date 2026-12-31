@@ -161,6 +161,7 @@ impl AbilityProgram {
                     token,
                     count,
                     destination,
+                    ..
                 }
                 | Effect::ConjureToken {
                     token,
@@ -197,6 +198,25 @@ impl AbilityProgram {
                         && query.area == SiteDestinationArea::NearSource
                     {
                         return Err(format!("{path}.destination cannot use near-source sites"));
+                    }
+                    if *destination == TokenDestination::EachAdjacentToSource {
+                        if matches!(effect, Effect::ConjureToken { .. }) {
+                            return Err(format!(
+                                "{path}.destination each-adjacent-to-source requires summon-token"
+                            ));
+                        }
+                        if *count != 1 {
+                            return Err(format!(
+                                "{path}.count must be 1 for each-adjacent-to-source"
+                            ));
+                        }
+                        // As for a near-source count: the source is only known to be in
+                        // the realm when the program starts.
+                        if index > 0 {
+                            return Err(format!(
+                                "{path}.destination each-adjacent-to-source must be the first operation"
+                            ));
+                        }
                     }
                     if token.is_empty() || token.len() > 256 {
                         return Err(format!("{path}.token must be a card reference"));
@@ -359,7 +379,10 @@ impl AbilityProgram {
                 ..
             } => query.area == UnitArea::Source,
             Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
-                *destination == TokenDestination::Source
+                matches!(
+                    destination,
+                    TokenDestination::Source | TokenDestination::EachAdjacentToSource
+                )
             }
             Effect::Damage { recipients, amount } => anchored(recipients) || measured(amount),
             Effect::LoseLife { amount, .. } => measured(amount),
@@ -398,6 +421,21 @@ impl AbilityProgram {
             | Effect::ChooseUnit(_)
             | Effect::SummonToken { .. }
             | Effect::ConjureToken { .. } => false,
+        })
+    }
+
+    /// Whether any token enters around the source. Only a source in the realm has a
+    /// footprint, so Magic admission must reject such a program.
+    #[must_use]
+    pub fn summons_around_source(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::SummonToken {
+                    destination: TokenDestination::EachAdjacentToSource,
+                    ..
+                }
+            )
         })
     }
 
@@ -659,13 +697,24 @@ pub struct UnitCohort {
 }
 
 /// A player named relative to the source's controller, without targeting.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Default, Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlayerRef {
     /// The source's controller.
+    #[default]
     Controller,
     /// The source controller's opponent.
     Opponent,
+}
+
+impl PlayerRef {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde skip predicate signature"
+    )]
+    fn is_controller(&self) -> bool {
+        *self == Self::Controller
+    }
 }
 
 /// The players an untargeted effect applies to.
@@ -838,6 +887,9 @@ pub enum TokenDestination {
     ChooseSite(SiteDestinationQuery),
     /// Summon at every matching site as one entry group.
     EachSite(SiteDestinationQuery),
+    /// Summon one token at every location the source occupies or borders, in the source's
+    /// region, as one entry group. Locations the token cannot enter are skipped.
+    EachAdjacentToSource,
 }
 
 /// The bounded geometry of a token site destination.
@@ -848,7 +900,7 @@ pub enum SiteDestinationArea {
     Realm,
     /// Sites near the captured controller's Avatar, across regions.
     NearControllerAvatar,
-    /// Sites at or near any cell the source occupies, in the source's region. Only a
+    /// Sites at or near any cell the source occupies, across regions. Only a
     /// counted amount may use this; a token destination may not.
     NearSource,
 }
@@ -914,6 +966,9 @@ pub enum Effect {
         count: u8,
         /// Location binding used for the entry.
         destination: TokenDestination,
+        /// The player who owns and controls the tokens.
+        #[serde(default, skip_serializing_if = "PlayerRef::is_controller")]
+        controller: PlayerRef,
     },
     /// Deals damage to a recipient cohort.
     Damage {
@@ -1151,6 +1206,43 @@ mod tests {
         let alone = json.replace(r#""subtype":"Demon","#, "");
         let program = serde_json::from_str::<AbilityProgram>(&alone).expect("parse");
         assert!(program.validate().is_err());
+    }
+
+    #[test]
+    fn summon_token_names_a_controller_and_can_fill_the_sources_adjacent_locations() {
+        let plain =
+            r#"{"effects":[{"op":"summon-token","token":"t","count":1,"destination":"source"}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(plain).expect("parse");
+        program.validate().expect("valid");
+        // The default controller is not written, so existing programs keep their bytes.
+        let written = serde_json::to_string(&program).expect("write");
+        assert!(written.ends_with(&plain[1..]), "{written}");
+        assert!(!written.contains("controller"), "{written}");
+        assert!(!program.summons_around_source());
+        let around = r#"{"effects":[{"op":"summon-token","token":"t","count":1,"destination":"each-adjacent-to-source","controller":"opponent"},{"op":"draw-card"}]}"#;
+        let program = serde_json::from_str::<AbilityProgram>(around).expect("parse");
+        program.validate().expect("valid");
+        let written = serde_json::to_string(&program).expect("write");
+        assert!(written.ends_with(&around[1..]), "{written}");
+        assert!(program.summons_around_source());
+        assert!(program.uses_source_geometry());
+        for invalid in [
+            r#"{"effects":[{"op":"summon-token","token":"t","count":2,"destination":"each-adjacent-to-source"}]}"#,
+            r#"{"effects":[{"op":"draw-card"},{"op":"summon-token","token":"t","count":1,"destination":"each-adjacent-to-source"}]}"#,
+            r#"{"effects":[{"op":"conjure-token","token":"t","count":1,"destination":"each-adjacent-to-source"}]}"#,
+        ] {
+            let program = serde_json::from_str::<AbilityProgram>(invalid).expect(invalid);
+            assert!(program.validate().is_err(), "{invalid}");
+        }
+        for unparsed in [
+            r#"{"effects":[{"op":"summon-token","token":"t","count":1,"destination":"source","controller":"each"}]}"#,
+            r#"{"effects":[{"op":"conjure-token","token":"t","count":1,"destination":"source","controller":"opponent"}]}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<AbilityProgram>(unparsed).is_err(),
+                "{unparsed}"
+            );
+        }
     }
 
     #[test]
