@@ -988,6 +988,13 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::Submerge { .. })),
+                Need::SiteTerrain => matches!(
+                    self.selection,
+                    Some(SelectionSpec::Site {
+                        terrain: Some(_),
+                        ..
+                    })
+                ),
                 Need::ExcludeSource => self.excludes_source(),
                 Need::ExcludeCaster => self.cohorts().any(|cohort| cohort.exclude_caster),
                 Need::Bearer => self.uses_bearer(),
@@ -1168,6 +1175,9 @@ pub enum SelectionSpec {
     Site {
         /// Restricts the target site's distance.
         relation: SpatialRelation,
+        /// Restricts the target to sites with this terrain now, flooded ones included.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terrain: Option<SiteTerrain>,
     },
     /// A target minion or artifact. A carried artifact is a target of its own, apart from its
     /// bearer. Only an operation on cards can use it, because an artifact is not a unit.
@@ -1177,12 +1187,20 @@ pub enum SelectionSpec {
     },
 }
 
+/// Terrain a target site must have.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum SiteTerrain {
+    /// A water site.
+    Water,
+}
+
 impl SelectionSpec {
     const fn relation(self) -> SpatialRelation {
         match self {
             Self::Unit { relation, .. }
             | Self::Location { relation }
-            | Self::Site { relation }
+            | Self::Site { relation, .. }
             | Self::MinionOrArtifact { relation } => relation,
         }
     }
@@ -1827,6 +1845,7 @@ strict_words!(ChoiceSiteArea {
     AdjacentToSource = "adjacent-to-source",
     NearSourceBodyOfWater = "near-source-body-of-water",
 });
+strict_words!(SiteTerrain { Water = "water" });
 strict_words!(ChosenSite {
     Chosen = "chosen"
 });
@@ -1933,6 +1952,7 @@ enum Need {
     LocationSelection,
     SiteSelection,
     CardSelection,
+    SiteTerrain,
     ExcludeSource,
     ExcludeCaster,
     Bearer,
@@ -2030,8 +2050,14 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::SiteSelection,
-            allowed: &[SiteGenesis],
+            allowed: &[SiteGenesis, Magic],
             refusal: "site selection is unsupported for {entry} programs",
+        },
+        // A trigger without a legal target is not settled, and only its own site is always there.
+        Admission {
+            need: Need::SiteTerrain,
+            allowed: &[Magic],
+            refusal: "site terrain is unsupported for {entry} programs",
         },
         Admission {
             need: Need::SiteChoice,

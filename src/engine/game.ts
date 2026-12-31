@@ -61,6 +61,8 @@ type EffectProgramLocationSelection = Readonly<{
 type EffectProgramSiteSelection = Readonly<{
   kind: 'site';
   relation: EffectProgramRelation;
+  /** Only sites that are water now, flooded ones included; Magic only. */
+  terrain?: 'water' | null;
 }>;
 /** A carried artifact is a target of its own. Only `submerge` can act on such a target. */
 type EffectProgramCardSelection = Readonly<{
@@ -2131,8 +2133,12 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection must be an object`);
     }
     const value = selection as Record<string, unknown>;
-    if (value.kind === 'site' && entry !== 'site-genesis') {
-      throw new RangeError(`${path}.selection site is supported only for site Genesis programs`);
+    if (value.kind === 'site' && entry !== 'site-genesis' && !hasSpellcaster) {
+      throw new RangeError(`${path}.selection site is supported only for site Genesis and Magic programs`);
+    }
+    if (value.kind === 'site' && value.terrain != null
+      && (value.terrain !== 'water' || !hasSpellcaster)) {
+      throw new RangeError(`${path}.selection.terrain is unsupported`);
     }
     if (value.kind === 'minion-or-artifact' && entry !== 'magic') {
       throw new RangeError(`${path}.selection minion-or-artifact is supported only for Magic programs`);
@@ -2142,7 +2148,8 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection.kind is unsupported`);
     }
     const unknownSelectionField = Object.keys(value).find((key) =>
-      key !== 'kind' && key !== 'relation' && !(key === 'unitKind' && value.kind === 'unit'));
+      key !== 'kind' && key !== 'relation' && !(key === 'unitKind' && value.kind === 'unit')
+      && !(key === 'terrain' && value.kind === 'site'));
     if (unknownSelectionField) {
       throw new RangeError(`${path}.selection.${unknownSelectionField} is unsupported`);
     }

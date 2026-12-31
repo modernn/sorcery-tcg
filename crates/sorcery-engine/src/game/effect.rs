@@ -555,8 +555,8 @@ impl Game {
                 Some(SelectionSpec::Location { relation }) => self
                     .selected_locations(frame.source.region, &frame.source.cells, relation)
                     .contains(&binding.location),
-                Some(SelectionSpec::Site { relation }) => self
-                    .selected_locations(Region::Surface, &frame.source.cells, relation)
+                Some(SelectionSpec::Site { relation, terrain }) => self
+                    .selected_sites(frame.source.region, &frame.source.cells, relation, terrain)
                     .contains(&binding.location),
                 _ => false,
             };

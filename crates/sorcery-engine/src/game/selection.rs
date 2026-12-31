@@ -1,5 +1,7 @@
 //! Shared spatial selection for ability declarations and resolution checks.
 
+use crate::ability::SiteTerrain;
+
 use super::ability::{SelectionSpec, SpatialRelation};
 use super::{
     Cell, Game, GameError, IdentityHash, Location, MagicChoice, Region, Seat, UnitKind, UnitQuery,
@@ -51,6 +53,29 @@ impl Game {
             .filter(|cell| self.location_exists_in_region(*cell, region))
             .map(|cell| Location { cell, region })
             .collect()
+    }
+
+    /// The sites and Rubble a source in `region` can target, each as its surface. A source below
+    /// the surface reaches only sites with its own layer, and one in the void reaches none.
+    pub(super) fn selected_sites(
+        &self,
+        region: Region,
+        anchor: &[Cell],
+        relation: SpatialRelation,
+        terrain: Option<SiteTerrain>,
+    ) -> Vec<Location> {
+        if region == Region::Void {
+            return Vec::new();
+        }
+        let mut sites = self.selected_locations(Region::Surface, anchor, relation);
+        sites.retain(|site| {
+            self.location_exists_in_region(site.cell, region)
+                && match terrain {
+                    None => true,
+                    Some(SiteTerrain::Water) => self.is_water_site(site.cell),
+                }
+        });
+        sites
     }
 
     pub(super) fn selected_units(
@@ -156,8 +181,8 @@ impl Game {
                     ..MagicChoice::default()
                 })
                 .collect(),
-            Some(SelectionSpec::Site { relation }) => self
-                .selected_locations(Region::Surface, anchor, relation)
+            Some(SelectionSpec::Site { relation, terrain }) => self
+                .selected_sites(region, anchor, relation, terrain)
                 .into_iter()
                 .map(|target_location| MagicChoice {
                     target_location: Some(target_location),
