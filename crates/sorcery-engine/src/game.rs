@@ -2821,12 +2821,12 @@ fn static_programs_answerable<'a>(
                 "a continuous effect that reads subtypes requires subtype metadata on every minion",
             ));
         }
-        if program
-            .cemetery_card_ids()
-            .any(|card_id| !facts.contains_key(card_id))
-        {
+        // A card that is not in this game has no copies; one that is must print subtypes.
+        if program.cemetery_subtyped_card_ids().any(|card_id| {
+            matches!(facts.get(card_id), Some(CardFacts::Minion(counted)) if counted.subtypes.is_none())
+        }) {
             return Err(invalid(
-                "a continuous effect counts cemetery copies of an unknown card",
+                "a continuous effect that reads subtypes requires subtype metadata on the counted card",
             ));
         }
     }

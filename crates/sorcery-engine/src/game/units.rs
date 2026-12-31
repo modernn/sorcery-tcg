@@ -1224,6 +1224,7 @@ impl Game {
                 region: Region::Surface,
                 cells: std::slice::from_ref(&location),
                 minion: None,
+                incoming_site: None,
             })?)
             .ok_or(GameError::IllegalAction)?;
         Ok((
@@ -1256,6 +1257,7 @@ impl Game {
                 region: unit.region,
                 cells: Self::unit_occupied_cells(unit),
                 minion: Some(facts),
+                incoming_site: None,
             })?)
             .ok_or(GameError::IllegalAction)?;
         if self.minion_atop_tower(unit) {

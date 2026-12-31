@@ -93,9 +93,12 @@ or `lethal` as a granted ability: the recipient's Silence leaves it, the source'
 ends it. A program-level `"condition": "source-has-ward"` switches every effect of the
 program on only while the source holds a Ward mark. Amounts are positive; lowering power
 waits for a rule on when a minion that falls to its damage dies. A minion about to enter is asked as if it already stood there: it is its own source and
-every count includes it. The manifest must make every query answerable: an effect that
-reads subtypes needs subtype metadata on every minion in the game, and a cemetery `cardId`
-must name a defined card. A continuous effect has no declared location, so `recipients`
+every count includes it. A minion that will arrive disabled or under Silence brings no effects, and
+one being summoned from a cemetery is no longer counted there. The manifest must make
+every query answerable: an effect that reads subtypes needs subtype metadata on every
+minion in the game, or only on the named card when a cemetery count gives a `cardId`. A
+`cardId` that is not in the game counts zero. Each shape has one spelling: no arrays in
+place of objects, no objects in place of words. A continuous effect has no declared location, so `recipients`
 is either near the source (`"area": "source", "relation": "nearby"`, the source's own
 region) or across the realm (`"area": {"realm": {...}}`).
 

@@ -2641,10 +2641,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
                 "cannot be mixed with legacy continuous power effects",
             ));
         }
-        let program: crate::ability::StaticProgram = serde_json::from_value(value.clone())
-            .map_err(|error| FactError::new(format!("{path}.staticProgram"), error.to_string()))?;
-        program
-            .validate()
+        let program = crate::ability::StaticProgram::from_json(value)
             .map_err(|error| FactError::new(format!("{path}.staticProgram"), error))?;
         Some(std::sync::Arc::new(program))
     } else {

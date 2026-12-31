@@ -3492,9 +3492,9 @@ fn source_anchor_tracks_the_live_unit_and_rejects_unresolved_departure_geometry(
     reason = "assigned straight to the optional fact"
 )]
 fn static_program(json: serde_json::Value) -> Option<Arc<crate::ability::StaticProgram>> {
-    let program: crate::ability::StaticProgram = serde_json::from_value(json).expect("parse");
-    program.validate().expect("valid");
-    Some(Arc::new(program))
+    Some(Arc::new(
+        crate::ability::StaticProgram::from_json(&json).expect("valid"),
+    ))
 }
 
 /// Power of every unit in instance order, then both Avatars.
@@ -3973,6 +3973,82 @@ fn breaking_a_ward_that_held_up_power_settles_before_the_first_operation() {
 }
 
 #[test]
+fn a_program_condition_is_one_exact_word() {
+    for (condition, ok) in [
+        (json!("source-has-ward"), true),
+        (json!(null), true),
+        (json!({"source-has-ward": null}), false),
+        (json!(["source-has-ward"]), false),
+        (json!("source-has-stealth"), false),
+    ] {
+        let parsed = crate::ability::StaticProgram::from_json(&json!({
+            "condition": condition.clone(),
+            "effects": [{"op": "mod-power", "amount": 1, "recipients": "self"}],
+        }));
+        assert_eq!(parsed.is_ok(), ok, "{condition}: {parsed:?}");
+    }
+    assert!(crate::ability::StaticProgram::from_json(&json!([[]])).is_err());
+}
+
+#[test]
+fn a_minion_about_to_enter_disabled_or_from_the_cemetery_is_asked_as_it_will_stand() {
+    let mut game = fixture_game();
+    place_static_sites(&mut game, &[("C3", Seat::North, "arrive-site")]);
+    let entry = |game: &Game| {
+        let crate::facts::CardFacts::Minion(entering) = game.rules.cards
+            [usize::from(card_id(game, "north-spell-48").0)]
+        .facts
+        .clone() else {
+            panic!("minion facts")
+        };
+        game.prospective_minion_entry_bonus(
+            Seat::North,
+            &entering,
+            &[Cell::parse("C3").unwrap()],
+            Region::Surface,
+            None,
+        )
+    };
+    minion_facts_mut(&mut game, "north-spell-48").static_program =
+        static_program(json!({"effects": [
+            {"op": "mod-power", "amount": 5, "recipients": "self"},
+        ]}));
+    assert_eq!(entry(&game), 5);
+    // Bound to water and arriving on land, it arrives disabled with no abilities.
+    assert!(!game.is_water_site(Cell::parse("C3").unwrap()));
+    minion_facts_mut(&mut game, "north-spell-48").waterbound = true;
+    assert_eq!(entry(&game), 0);
+    minion_facts_mut(&mut game, "north-spell-48").waterbound = false;
+
+    // Counting Beasts in its controller's cemetery: two copies of it lie there.
+    minion_facts_mut(&mut game, "north-spell-48").static_program =
+        static_program(json!({"effects": [
+            {"op": "mod-power", "amount": 1, "recipients": "self",
+                "per": {"cemetery": {"subtype": "Beast"}}},
+        ]}));
+    let dead = [
+        card(&game, "north-spell-48", Seat::North, "dead-a"),
+        card(&game, "north-spell-48", Seat::North, "dead-b"),
+    ];
+    let raised = dead[0].instance_id.clone();
+    game.position.players[super::super::seat_index(Seat::North)]
+        .cemetery
+        .extend(dead);
+    assert_eq!(entry(&game), 2);
+    // While one of them is being summoned out of the cemetery, it is no longer counted.
+    game.position.pending_cemetery_summon = Some(super::super::PendingCemeterySummon {
+        card_instance_id: raised.clone(),
+        card_owner: Seat::North,
+        caster_instance_id: raised.clone(),
+        seat: Seat::North,
+        source_magic_card_id: card_id(&game, "north-spell-49"),
+        source_magic_instance_id: raised,
+        source_magic_owner: Seat::North,
+    });
+    assert_eq!(entry(&game), 1);
+}
+
+#[test]
 fn counted_continuous_power_admits_only_counts_it_can_read() {
     for (program, ok) in [
         (
@@ -3990,6 +4066,28 @@ fn counted_continuous_power_admits_only_counts_it_can_read() {
         (
             json!({"op": "mod-power", "amount": 1, "recipients": ["self"]}),
             false,
+        ),
+        (
+            json!({"op": "grant-keyword", "keyword": {"charge": null}, "recipients": "self"}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": {"area": {"source": null},
+            "relation": "nearby"}}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": [{"realm": {}}]}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self",
+            "per": {"sites": ["near-source", "any"]}}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self", "per": null}),
+            true,
         ),
         (
             json!({"op": "mod-power", "amount": 1, "recipients": "self", "per": 2}),
@@ -4038,11 +4136,8 @@ fn counted_continuous_power_admits_only_counts_it_can_read() {
             false,
         ),
     ] {
-        let parsed = serde_json::from_value::<crate::ability::StaticProgram>(
-            json!({"effects": [program.clone()]}),
-        )
-        .map_err(|error| error.to_string())
-        .and_then(|parsed| parsed.validate());
+        let parsed =
+            crate::ability::StaticProgram::from_json(&json!({"effects": [program.clone()]}));
         assert_eq!(parsed.is_ok(), ok, "{program}: {parsed:?}");
     }
 }

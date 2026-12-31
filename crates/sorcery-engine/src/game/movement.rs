@@ -539,6 +539,7 @@ impl Game {
                 region,
                 cells,
                 minion: Some(facts),
+                incoming_site: incoming_site.map(|(cell, _)| cell),
             })
             .unwrap_or(u16::MAX);
         if region == Region::Surface

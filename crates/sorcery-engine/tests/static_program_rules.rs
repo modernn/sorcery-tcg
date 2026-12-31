@@ -64,16 +64,27 @@ fn a_continuous_effect_that_reads_subtypes_needs_them_on_every_minion_in_the_gam
 }
 
 #[test]
-fn a_cemetery_count_must_name_a_card_the_manifest_defines() {
-    let count = |card_id: &str| {
+fn a_cemetery_count_by_card_asks_only_that_card_for_subtypes() {
+    let count = |card_id: &str, subtype: bool| {
+        let mut cemetery = json!({"cardId": card_id});
+        if subtype {
+            cemetery["subtype"] = json!("Beast");
+        }
         program(json!([{"op":"mod-power","amount":1,"recipients":"self",
-            "per":{"cemetery":{"cardId":card_id}}}]))
+            "per":{"cemetery":cemetery}}]))
     };
-    let other = minion(&json!({"subtypes":[]}));
-    load(&count("other"), &other).unwrap();
-    let error = load(&count("no-such-card"), &other).unwrap_err();
+    let listed = minion(&json!({"subtypes":[]}));
+    let unlisted = minion(&json!({}));
+    // A card that is not in this game has no copies to count, so any id loads.
+    load(&count("other", false), &unlisted).unwrap();
+    load(&count("pruned-from-this-game", false), &unlisted).unwrap();
+    load(&count("pruned-from-this-game", true), &unlisted).unwrap();
+    // With a subtype, the named card must be able to answer; unrelated cards need not.
+    load(&count("other", true), &listed).unwrap();
+    load(&count("source", true), &unlisted).unwrap();
+    let error = load(&count("other", true), &unlisted).unwrap_err();
     assert!(
-        error.contains("cemetery copies of an unknown card"),
+        error.contains("subtype metadata on the counted card"),
         "{error}"
     );
 }

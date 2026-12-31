@@ -24,6 +24,8 @@ pub(super) struct StaticSubject<'a> {
     pub(super) cells: &'a [Cell],
     /// Printed minion facts, absent for an Avatar.
     pub(super) minion: Option<&'a MinionFacts>,
+    /// The cell of a site entering together with a minion that is about to enter.
+    pub(super) incoming_site: Option<Cell>,
 }
 
 /// A source of continuous effects: a minion in the realm, or the minion about to enter.
@@ -126,9 +128,19 @@ impl Game {
         }
         if let (None, Some(facts)) = (subject.instance_id, subject.minion) {
             // It enters with the Ward it prints unless Silence already covers where it
-            // lands, and Silence there also removes its printed continuous effects.
-            let silenced =
-                super::continuous::EffectiveView::new(self).silenced_cells(subject.cells, None);
+            // lands. Silence there removes its printed continuous effects, and so does
+            // arriving disabled, away from the terrain it is bound to.
+            let silenced = super::continuous::EffectiveView::new(self)
+                .silenced_cells(subject.cells, subject.incoming_site);
+            if (facts.waterbound || facts.landbound) && subject.incoming_site.is_some() {
+                // What the arriving site is does not reach this question.
+                return Err(GameError::UnsupportedMechanic(
+                    "a terrain-bound minion entering with a site is unresolved".to_owned(),
+                ));
+            }
+            let disabled = (facts.waterbound
+                && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
+                || (facts.landbound && !subject.cells.iter().any(|cell| self.is_land_site(*cell)));
             sources.push(StaticSource {
                 instance_id: None,
                 controller: subject.controller,
@@ -136,8 +148,9 @@ impl Game {
                 cells: subject.cells,
                 facts,
                 warded: facts.damage_prevention == Some(crate::facts::DamagePrevention::Ward)
-                    && !silenced,
-                abilities_lost: silenced,
+                    && !silenced
+                    && !disabled,
+                abilities_lost: silenced || disabled,
             });
         }
         Ok(sources)
@@ -207,6 +220,7 @@ impl Game {
             region: unit.region,
             cells: Self::unit_occupied_cells(unit),
             minion: Some(unit_facts),
+            incoming_site: None,
         };
         for source in self.static_sources(subject)? {
             for effect in source.effects() {
@@ -234,8 +248,18 @@ impl Game {
     ) -> Result<u16, GameError> {
         let count = match per {
             StaticCount::Cemetery { cemetery } => {
+                // A minion being summoned from a cemetery has left it once it stands in the realm.
+                let leaving = entering
+                    .instance_id
+                    .is_none()
+                    .then_some(self.position.pending_cemetery_summon.as_ref())
+                    .flatten()
+                    .map(|pending| &pending.card_instance_id);
                 let mut matching = 0_usize;
                 for card in &self.position.players[super::seat_index(source.controller)].cemetery {
+                    if leaving == Some(&card.instance_id) {
+                        continue;
+                    }
                     let definition = &self.rules.cards[usize::from(card.card_id.0)];
                     if cemetery
                         .card_id
@@ -274,6 +298,7 @@ impl Game {
                             region: unit.region,
                             cells: Self::unit_occupied_cells(unit),
                             minion: Some(facts),
+                            incoming_site: None,
                         },
                     )?);
                 }
@@ -291,6 +316,7 @@ impl Game {
                             region: Region::Surface,
                             cells: std::slice::from_ref(&player.avatar.location),
                             minion: None,
+                            incoming_site: None,
                         },
                     )?);
                 }
@@ -298,6 +324,12 @@ impl Game {
                     matching += usize::from(Self::static_cohort_contains(source, count, entering)?);
                 }
                 matching
+            }
+            // Whose site is arriving, and whether it replaces one, does not reach this count.
+            StaticCount::Sites { .. } if entering.incoming_site.is_some() => {
+                return Err(GameError::UnsupportedMechanic(
+                    "a continuous site count while a site is entering is unresolved".to_owned(),
+                ));
             }
             StaticCount::Sites { sites } if sites.area == SiteDestinationArea::NearSource => {
                 self.sites_near_cells(source.cells, sites.controller, source.controller)

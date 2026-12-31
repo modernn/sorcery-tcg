@@ -1145,6 +1145,58 @@ impl From<StaticSelf> for String {
 }
 
 impl StaticProgram {
+    /// Reads a program from card data, admitting exactly one spelling of each shape:
+    /// objects are never written as arrays, and a word is never written as an object.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first shape or validation error.
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+        fn strict(value: &serde_json::Value, key: Option<&str>) -> Result<(), String> {
+            match value {
+                serde_json::Value::Array(items) if key == Some("effects") => {
+                    items.iter().try_for_each(|item| match item {
+                        serde_json::Value::Object(_) => strict(item, None),
+                        _ => Err("each effect must be an object".to_owned()),
+                    })
+                }
+                serde_json::Value::Array(_) => {
+                    Err("arrays are only admitted for effects".to_owned())
+                }
+                serde_json::Value::Object(fields) => {
+                    fields.iter().try_for_each(|(name, field)| match field {
+                        // Optional fields may be null; a null never names a variant.
+                        serde_json::Value::Null
+                            if !matches!(
+                                name.as_str(),
+                                "cardId"
+                                    | "condition"
+                                    | "kind"
+                                    | "orSubtype"
+                                    | "per"
+                                    | "region"
+                                    | "relation"
+                                    | "subtype"
+                            ) =>
+                        {
+                            Err(format!("{name} cannot be null"))
+                        }
+                        _ => strict(field, Some(name)),
+                    })
+                }
+                _ => Ok(()),
+            }
+        }
+        if !value.is_object() {
+            return Err("must be an object".to_owned());
+        }
+        strict(value, None)?;
+        let program: Self =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        program.validate()?;
+        Ok(program)
+    }
+
     /// Whether any query in the program filters by subtype.
     #[must_use]
     pub fn reads_subtypes(&self) -> bool {
@@ -1156,7 +1208,10 @@ impl StaticProgram {
                 cohort(recipients)
                     || match per {
                         Some(StaticCount::Count { count }) => count.subtype.is_some(),
-                        Some(StaticCount::Cemetery { cemetery }) => cemetery.subtype.is_some(),
+                        // With a card id only that card is asked for its subtypes.
+                        Some(StaticCount::Cemetery { cemetery }) => {
+                            cemetery.subtype.is_some() && cemetery.card_id.is_none()
+                        }
                         Some(StaticCount::Sites { .. }) | None => false,
                     }
             }
@@ -1164,13 +1219,13 @@ impl StaticProgram {
         })
     }
 
-    /// The card ids whose cemetery copies the program counts.
-    pub fn cemetery_card_ids(&self) -> impl Iterator<Item = &str> {
+    /// The card ids whose cemetery copies the program counts only when they print a subtype.
+    pub fn cemetery_subtyped_card_ids(&self) -> impl Iterator<Item = &str> {
         self.effects.iter().filter_map(|effect| match effect {
             StaticEffect::ModPower {
                 per: Some(StaticCount::Cemetery { cemetery }),
                 ..
-            } => cemetery.card_id.as_deref(),
+            } if cemetery.subtype.is_some() => cemetery.card_id.as_deref(),
             _ => None,
         })
     }
