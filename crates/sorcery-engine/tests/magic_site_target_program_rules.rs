@@ -177,6 +177,35 @@ fn a_caster_below_the_surface_reaches_only_sites_with_its_layer() {
 }
 
 #[test]
+fn a_measured_reach_is_counted_through_the_casters_own_layer() {
+    let mut reach = bolt(&Value::Null);
+    reach["effectProgram"]["selection"]["relation"] = json!({"measured":2});
+    let cards = json!({"lake":lake(), "bolt":reach,
+        "diver":minion(&json!({"spellcaster":true, "submerge":true}))});
+    for (middle, reached) in [("land", &["C4"][..]), ("lake", &["C2", "C3", "C4"])] {
+        scenario(&cards, &MIXED, &["bolt", "diver", "plain"], |session| {
+            play_site(session, "lake", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, middle, "C3")?;
+            pass(session, "atlas")?;
+            pass(session, "atlas")?;
+            play_site(session, "lake", "C2")?;
+            let id = summon(session, "diver", "C4", Some("underwater"))?;
+            let avatar = &state(session)["players"]["north"]["avatar"]["card"]["instanceId"];
+            let from_top = targets(session, "bolt", Some(avatar));
+            if from_top.is_empty() {
+                return None;
+            }
+            assert_eq!(from_top, ["C2", "C3", "C4"]);
+            assert_eq!(targets(session, "bolt", Some(&id)), reached);
+            Some(())
+        });
+    }
+}
+
+#[test]
 fn admission_refuses_unknown_words_and_places_without_a_caster() {
     let loads = |cards: &Value, spells: &[&str], atlas: &str| {
         Game::from_manifest_json(&manifest(1, cards, &[atlas; 6], spells)).is_ok()
@@ -197,9 +226,20 @@ fn admission_refuses_unknown_words_and_places_without_a_caster() {
         json!({"kind":"site","relation":"anywhere","terrain":"land"}),
         json!({"kind":"site","relation":"anywhere","terrain":{"water":null}}),
         json!({"kind":"site","relation":"anywhere","wet":true}),
+        json!(["site", "anywhere"]),
         json!({"kind":"location","relation":"anywhere","terrain":"water"}),
     ] {
         assert!(!loads(&magic(bad.clone()), &spells, "land"), "{bad}");
+    }
+    for query in [
+        json!({"area":{"location":null},"kind":"minion"}),
+        json!({"area":"location","kind":{"minion":null}}),
+        json!({"area":"location","kind":"minion","controller":{"any":null}}),
+    ] {
+        let mut odd = magic(ok.clone());
+        odd["bolt"]["effectProgram"]["effects"][0] =
+            json!({"op":"damage","amount":1,"recipients":{"query":query}});
+        assert!(!loads(&odd, &spells, "land"), "{odd}");
     }
     let program = json!({"selection":ok,"effects":[{"op":"damage","amount":1,
         "recipients":{"query":{"area":"location","kind":"minion"}}}]});

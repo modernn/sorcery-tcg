@@ -407,6 +407,13 @@ fn end_turn_aura_damage_snapshots_protection_before_waking_a_provider() {
     let mut game = fixture(&json!({"alliedOnly":true,"takesLessDamage":1}));
     let provider = add_minion(&mut game, true, Seat::North, "C3", Region::Surface);
     let target = add_minion(&mut game, false, Seat::North, "C3", Region::Surface);
+    let card = game.position.players[0].hand_atlas.remove(0);
+    game.position.sites[Cell::parse("C3").unwrap().index()] = Some(SitePosition {
+        card,
+        controller: Seat::North,
+        last_flight_turn: None,
+        warded: false,
+    });
     game.position.units[0].disabled_until_damaged = true;
     let mut events = Vec::new();
     game.damage_each_unit_here_for_wildfire(
