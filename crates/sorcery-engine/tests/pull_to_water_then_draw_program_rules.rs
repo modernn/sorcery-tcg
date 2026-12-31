@@ -114,3 +114,30 @@ fn an_enemy_ward_stops_the_pull_but_not_the_draw() {
         Some(())
     });
 }
+
+#[test]
+fn a_caster_underwater_pulls_a_unit_onto_the_surface_and_needs_a_water_site() {
+    let mut cards = cards();
+    cards["diver"] = minion(&json!({"spellcaster":true,"submerge":true}));
+    let spells = ["tide", "ward", "diver", "plain", "plain"];
+    scenario(&cards, &MIXED, &spells, |session| {
+        play_site(session, "land", "C4")?;
+        assert!(cast(&mut session.clone(), "C4").is_none(), "land");
+        pass(session, "atlas")?;
+        play_site(session, "land", "C1")?;
+        pass(session, "atlas")?;
+        play_site(session, "lake", "C3")?;
+        let diver = summon(session, "diver", "C3", Some("underwater"))?;
+        let ally = summon(session, "plain", "C4", None)?;
+        act(session, |d| {
+            d["kind"] == "cast-magic" && d["cardId"] == "tide" && d["casterInstanceId"] == diver
+        })?;
+        choose(session, &ally)?;
+        let pulled = unit(session, &ally)?;
+        assert_eq!(pulled["location"], "C3");
+        assert_eq!(pulled["region"], "surface");
+        draw(session, "atlas")?;
+        checkpoint(session);
+        Some(())
+    });
+}
