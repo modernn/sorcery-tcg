@@ -96,7 +96,12 @@ impl Game {
     fn has_uncompiled_end_turn_trigger(&self, seat: Seat) -> Result<bool, GameError> {
         for artifact in &self.position.artifacts {
             match self.artifact_facts(artifact)?.effect {
-                ArtifactEffect::AtEndOfEachTurnSiteControllerLosesLife(_) => return Ok(true),
+                ArtifactEffect::AtEndOfEachTurnSiteControllerLosesLife(_)
+                    if self.position.sites[self.artifact_location(artifact)?.cell.index()]
+                        .is_some() =>
+                {
+                    return Ok(true);
+                }
                 ArtifactEffect::AtEndOfControllerTurnUntapNearbyAllies
                     if artifact.card.owner == seat =>
                 {
@@ -218,10 +223,25 @@ impl Game {
         &mut self,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<bool, GameError> {
-        self.settle_region_occupancy(outcomes)?;
-        self.settle_nearby_enemy_stealth(outcomes)?;
-        self.settle_static_power_deaths(outcomes)?;
-        Ok(self.position.terminal.is_some() || self.position.pending_deathrites.is_some())
+        let marks = |game: &Self| {
+            let units = game.position.units.iter();
+            units
+                .map(|unit| (unit.controller, unit.stealthed, unit.warded))
+                .collect::<Vec<_>>()
+        };
+        loop {
+            let before = marks(self);
+            self.settle_region_occupancy(outcomes)?;
+            self.settle_nearby_enemy_stealth(outcomes)?;
+            self.settle_static_power_deaths(outcomes)?;
+            if self.position.terminal.is_some() || self.position.pending_deathrites.is_some() {
+                return Ok(true);
+            }
+            // A death can end control of a unit whose return changes something else.
+            if marks(self) == before {
+                return Ok(false);
+            }
+        }
     }
 
     /// The rules do not say whether a source that arrives or regains its ability during the end

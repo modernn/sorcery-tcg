@@ -797,6 +797,32 @@ fn uncompiled_artifact_trigger_beside_a_program_fails_closed() {
 }
 
 #[test]
+fn site_artifact_on_rubble_does_not_compete_with_a_program() {
+    let zero = json!({"air":0,"earth":0,"fire":0,"water":0});
+    let mut session = opened(
+        &["draw", "relic", "demolish"],
+        &json!({
+            "draw": programmed(&json!([draw_spell()])),
+            "relic": {"cardType":"artifact","manaCost":0,"thresholds":zero,
+                "atEndOfEachTurnSiteControllerLosesLife":1},
+            "demolish": {"cardType":"magic","manaCost":0,"thresholds":zero,
+                "destroyTargetSite":true},
+        }),
+    );
+    summon(&mut session, "draw");
+    act(&mut session, |d| {
+        d["kind"] == "cast-artifact" && d["cardId"] == "relic"
+    });
+    act(&mut session, |d| {
+        d["kind"] == "cast-magic" && d["cardId"] == "demolish"
+    });
+    let receipt = end_turn(&mut session);
+    assert!(position(&receipt, "spell-drawn") < position(&receipt, "turn-ended"));
+    assert!(!types(&receipt).contains(&"end-turn-site-life-loss-triggered"));
+    checkpoint(&mut session);
+}
+
+#[test]
 fn uncompiled_end_of_turn_trigger_beside_a_program_fails_closed() {
     for extra in [
         json!({"atEndOfControllerTurnControllerGainsLife":1}),

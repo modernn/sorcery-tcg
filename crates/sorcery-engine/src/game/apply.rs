@@ -385,7 +385,7 @@ impl Game {
                 self.apply_resolve_end_turn_aura_random_action(action, outcomes, random_draws)
             }
             ActionDescriptor::ResolveEndTurnAuraMove { .. } => {
-                self.apply_resolve_end_turn_aura_move_action(action, outcomes)
+                self.apply_resolve_end_turn_aura_move_action(action, outcomes, random_draws)
             }
             ActionDescriptor::ResolveStartTurnTrigger { .. } => self
                 .apply_resolve_start_turn_trigger_action(

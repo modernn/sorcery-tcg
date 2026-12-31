@@ -749,6 +749,16 @@ impl Game {
                 }
                 continue;
             }
+            // Cleanup and later triggers read the realm this operation leaves behind.
+            if frame.entry == AbilityEntry::EndOfControllerTurn
+                && frame.cursor > 0
+                && self.settle_turn_trigger_consequences(outcomes)?
+            {
+                return self.continue_resolution(
+                    ResolutionContinuation::Effect(Box::new(frame)),
+                    outcomes,
+                );
+            }
             let effect = program.effects.get(frame.cursor);
             let Some(effect) = effect else {
                 break;

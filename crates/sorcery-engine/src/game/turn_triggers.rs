@@ -392,7 +392,18 @@ impl Game {
             resolved_exclusive = true;
         }
         if let Some(amount) = start_turn_here_damage {
-            self.finish_start_turn_trigger(source_instance_id, outcomes)?;
+            // The last trigger leaves its deaths to return straight to the draw. Otherwise they
+            // resolve first, because one of them may be a source that is still waiting.
+            let last = self
+                .position
+                .pending_start_turn
+                .as_ref()
+                .is_some_and(|pending| {
+                    pending.remaining_trigger_instance_ids == [source_instance_id.clone()]
+                });
+            if last {
+                self.finish_start_turn_trigger(source_instance_id, outcomes)?;
+            }
             self.apply_here_area_damage(
                 source_instance_id,
                 u16::from(amount),
@@ -402,6 +413,9 @@ impl Game {
                 false,
                 None,
             )?;
+            if !last {
+                self.complete_start_turn_trigger(source_instance_id, outcomes)?;
+            }
             self.position.state_version += 1;
             return Ok(());
         }
@@ -534,8 +548,6 @@ impl Game {
                 }
                 payload
             });
-            self.settle_region_occupancy(outcomes)?;
-            self.settle_static_power_deaths(outcomes)?;
         } else {
             outcomes.push(
                 if legal {
@@ -910,9 +922,6 @@ impl Game {
                 "to": to,
             })
         });
-        self.settle_region_occupancy(outcomes)?;
-        self.settle_nearby_enemy_stealth(outcomes)?;
-        self.settle_static_power_deaths(outcomes)?;
         self.complete_start_turn_trigger(source_instance_id, outcomes)?;
         self.position.state_version += 1;
         Ok(())
@@ -964,12 +973,14 @@ impl Game {
         (site.controller == seat).then(|| (amount, site.card.instance_id.clone()))
     }
 
-    /// Finishes a trigger once any death it caused has fully resolved.
-    fn complete_start_turn_trigger(
+    /// Finishes a trigger once everything it caused has fully resolved, so that the remaining
+    /// queue only keeps sources that are still there.
+    pub(super) fn complete_start_turn_trigger(
         &mut self,
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        self.settle_turn_trigger_consequences(outcomes)?;
         if self.position.pending_deathrites.is_some() {
             return self.continue_resolution(
                 ResolutionContinuation::StartTurnTriggerComplete {
@@ -1141,6 +1152,7 @@ impl Game {
                 &aura,
                 &remaining_aura_instance_ids,
                 outcomes,
+                random_draws,
             );
         }
         outcomes.push("aura-end-turn-triggered", || {
@@ -1333,6 +1345,7 @@ impl Game {
         &mut self,
         action: &IssuedAction,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         let ActionDescriptor::ResolveEndTurnAuraMove {
             aura_instance_id,
@@ -1429,7 +1442,7 @@ impl Game {
             pending.ending_seat,
             &pending.remaining_aura_instance_ids,
             outcomes,
-            None,
+            random_draws,
         )
     }
 
@@ -1469,6 +1482,7 @@ impl Game {
         aura: &AuraPosition,
         remaining_aura_instance_ids: &[IdentityHash],
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         let aura_instance_id = aura.card.instance_id.clone();
         let controller = aura.controller;
@@ -1514,7 +1528,7 @@ impl Game {
                     outcomes,
                 )
             } else {
-                self.finish_wildfire_dead_end(&continuation, outcomes, None)
+                self.finish_wildfire_dead_end(&continuation, outcomes, random_draws)
             };
         }
         self.await_end_turn_aura(controller);

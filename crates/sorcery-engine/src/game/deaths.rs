@@ -800,7 +800,7 @@ impl Game {
             }
             ResolutionContinuation::StartTurnTriggerComplete { source_instance_id } => {
                 restore();
-                self.finish_start_turn_trigger(&source_instance_id, outcomes)
+                self.complete_start_turn_trigger(&source_instance_id, outcomes)
             }
             ResolutionContinuation::Effect(frame) => {
                 restore();
