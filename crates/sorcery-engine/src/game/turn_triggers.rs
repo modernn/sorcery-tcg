@@ -703,6 +703,8 @@ impl Game {
                     }
                 }
             }
+        } else {
+            self.end_floods_on_destroyed_rubble(cell);
         }
         self.settle_lost_ability_marks_without_settlement(outcomes)?;
         self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
