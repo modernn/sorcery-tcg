@@ -344,8 +344,9 @@ impl Game {
                         || json!({ "instanceId": instance_id, "seat": seat }),
                     );
                 }
-                unit.summoning_sickness = false;
             }
+            // Sickness is about having entered this turn, whoever controls the minion now.
+            unit.summoning_sickness = false;
         }
         let expired_modifiers = self.take_expired_modifiers(None);
         self.settle_nearby_enemy_stealth(outcomes)?;
@@ -450,6 +451,8 @@ impl Game {
                 })
             });
         }
+        // A disable that ended with the last turn can give a source its control back.
+        self.settle_continuous_control(outcomes)?;
         let stay_tapped: BTreeSet<_> = self
             .position
             .units

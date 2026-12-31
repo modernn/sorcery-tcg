@@ -192,6 +192,7 @@ impl Game {
         trigger: GenesisTrigger,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        self.require_genesis_controller(&trigger)?;
         match trigger {
             GenesisTrigger::Compiled(frame) => {
                 if self.settle_within_turn_programs(outcomes)? {
