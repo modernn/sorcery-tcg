@@ -148,6 +148,9 @@ test('a site may sacrifice itself to damage the units at nearby sites', async ()
     [{ requires: { affinity: 'wood', atLeast: 3 } }, /affinity must be/],
     [{ requires: { ...eruption.requires, extra: 1 } }, /unknown field/],
     [{ program: { effects: [choice, { ...flood, duration: 'this-turn' }] } }, /is unsupported/],
+    ...[-1, 0, 1.5, 256].map((amount) =>
+      [{ program: { effects: [{ ...blast(), amount }] } }, /amount must be/] as const),
+    [{ program: { effects: [blast({ kind: 'artifact' })] } }, /kind is unsupported/],
     [{ program: { effects: [blast({ relation: 'nearby' })] } }, /cannot use a relation/],
     [{ program: { effects: [blast({ area: 'source' })] } }, /is unsupported/],
     [{ program: { effects: [blast({ kind: 'minion', subtype: 'Beast' })] } }, /is unsupported/],
@@ -165,14 +168,42 @@ test('a skipped untap names a group of minions, as strictly as in Rust', () => {
     op: 'skip-next-untap', recipients: { query: { area: 'chosen-site', kind: 'minion' } }, ...step,
   });
   createGameManifest(input(ability([choice, flood, skip()])));
+  assert.throws(() => createGameManifest(input(ability([choice, flood, bind, bind]))), /repeats/);
   createGameManifest(input(ability([choice, flood, bind, skip({ recipients: { bound: 1 } })])));
   for (const step of [
     { recipients: undefined }, { recipients: 'chosen' }, { recipients: { bound: 2 } },
     { recipients: { query: { area: 'chosen-site' } } },
     { recipients: { query: { area: 'chosen-site', kind: 'avatar' } } },
     { recipients: { query: { area: 'everywhere', kind: 'minion' } } },
+    { recipients: { query: { area: { realm: { region: 'sky' } }, kind: 'minion' } } },
+    { recipients: { query: { area: 'chosen-site', kind: 'minion', controller: 'mine' } } },
+    { recipients: { query: { area: 'chosen-site', kind: 'minion', color: 'red' } } },
+    { recipients: { query: { area: 'chosen-site', kind: 'minion', relation: { measured: 0 } } } },
+    { recipients: { query: { area: 'chosen-site', kind: 'minion', excludeSource: null } } },
   ]) {
     assert.throws(() => createGameManifest(input(ability([choice, flood, bind, skip(step)]))),
       /recipients/, JSON.stringify(step));
   }
+});
+
+test('a card that asks for the elements of others needs them listed', () => {
+  const banishing = {
+    activatedProgram: {
+      cost: [{ cost: 'banish-dead', element: 'fire', kind: 'minion' }],
+      program: { effects: [{ op: 'draw-card' }] },
+    },
+  };
+  const replacing = { staticProgram: { effects: [{
+    from: { element: 'fire' }, op: 'replace-damage', recipients: 'self',
+    with: { amount: 1, duration: 'this-turn', gain: 'power' },
+  }] } };
+  const fire = { thresholds: { air: 0, earth: 0, fire: 1, water: 0 } };
+  for (const [avatar, spell] of [[banishing, {}], [{}, replacing]] as const) {
+    assert.throws(() => createGameManifest(input(avatar, spell)), /list its elements/);
+    createGameManifest(input(avatar, { ...spell, elements: [] }));
+    createGameManifest(input(avatar, { ...spell, ...fire }));
+  }
+  assert.throws(() => createGameManifest(input(banishing, {
+    elements: [], thresholds: { air: 21, earth: 0, fire: 0, water: 0 },
+  })), /at most 20/);
 });
