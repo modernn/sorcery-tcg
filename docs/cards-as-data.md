@@ -80,6 +80,13 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+Whatever a cost sets off, such as a death when banished cards made a minion stronger, resolves
+before the ability starts, and a source that is gone by then does nothing. `banish-dead` loads
+only if every minion in the game lists its `elements`. While an untapped Avatar stands over the
+void and could play a site under itself, only that is offered, beside any attack a minion must
+make. Two assumptions the rules do not settle: two skipped untaps on one minion are the same
+one, and a flood `until-used-again` stays when a new use finds nothing to flood.
+
 The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
 each compiles into a program and joins the batch. A card cannot combine them, because
 they would not say whether they are one ability or several: write one combined ability as
@@ -99,8 +106,12 @@ its own minion Stealth, because the rules do not say whether the minion would ke
 the source leaves partway through, the remaining steps still happen, but the engine reports
 an unsupported mechanic for a step that needs the source's location.
 
-A site can carry `activatedProgram` too, for now only a free `once-per-turn` ability that
-chooses and floods a site. A site has nothing to tap, and it cannot use the ability while its
+A site can carry `activatedProgram` too, for now only to choose and flood a site for free, or
+to damage every unit at the sites near it (`"area": "sites-near-source"`, every region, its
+own square and Rubble included). For the damage it may pay `sacrifice-self`: the site stays
+until the ability and the deaths it caused have resolved, then becomes Rubble and its square
+settles. `"requires": {"affinity": "fire", "atLeast": 3}` only has to hold when the ability
+is used, and spends nothing. A site has nothing to tap, and it cannot use the ability while its
 abilities are lost. The turn's use belongs to that exact site: it stays used if the site moves
 or changes controller, and a site that leaves and comes back starts fresh.
 

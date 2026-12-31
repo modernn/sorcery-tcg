@@ -1608,6 +1608,10 @@ fn damage_transaction_rejects_only_order_dependent_ward_prevention() {
 fn damage_transaction_failure_restores_public_action_costs_state_and_actions() {
     let (mut game, _) = damage_transaction_fixture(Some(("takesLessDamage", 1)));
     game.position.units[0].warded = true;
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut game.position.players {
+        player.avatar.tapped = true;
+    }
     let actions = game.legal_actions().expect("issued actions");
     let action = actions
         .iter()
@@ -2397,6 +2401,10 @@ fn damage_source_split_power_is_shared_by_genesis_activation_and_deathrite_snaps
         });
     }
     game.position.units[1].location = c2;
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut game.position.players {
+        player.avatar.tapped = true;
+    }
     let action = game
         .legal_actions()
         .expect("actions")
@@ -3780,6 +3788,10 @@ fn post_mark_zone_exit_guards_preserve_the_live_occurrence() {
 
     let (mut game, magic_ids) = marked_lifecycle_fixture(false, false);
     let target_id = magic_ids[0].clone();
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut game.position.players {
+        player.avatar.tapped = true;
+    }
     let cast = game.legal_actions().unwrap().into_iter().find(|action| matches!(&action.descriptor, ActionDescriptor::CastMagic { target: Some(UnitTarget::Minion { instance_id, .. }), card_id, .. } if *instance_id == target_id && card_id == "north-spell-50")).expect("valid return Magic descriptor before mark");
     let (local_sources, local_marks) = game
         .collect_minion_deaths(&magic_ids[..1])
@@ -3838,6 +3850,9 @@ fn post_mark_zone_exit_guards_preserve_the_live_occurrence() {
 
     let (mut control, control_ids) = marked_lifecycle_fixture(false, false);
     let control_id = control_ids[0].clone();
+    for player in &mut control.position.players {
+        player.avatar.tapped = true;
+    }
     let control_cast = control.legal_actions().unwrap().into_iter().find(|action| matches!(&action.descriptor, ActionDescriptor::CastMagic { target: Some(UnitTarget::Minion { instance_id, .. }), card_id, .. } if *instance_id == control_id && card_id == "north-spell-50")).expect("unmarked return control descriptor");
     let (receipt, _) = control
         .apply_action_recorded(&control_cast)
@@ -4460,6 +4475,10 @@ fn crater_terminal_draw_failure_keeps_the_held_magic_and_remaining_source_inert(
         .card
         .instance_id
         .clone();
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut game.position.players {
+        player.avatar.tapped = true;
+    }
     let cast = game
         .legal_actions()
         .unwrap()
@@ -7531,6 +7550,10 @@ fn rubble_layer_fixture(
     game.position.active_seat = Seat::North;
     game.position.decision_seat = Seat::North;
     game.position.turn_controller = Some(Seat::North);
+    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+    for player in &mut game.position.players {
+        player.avatar.tapped = true;
+    }
     (game, cell, landbound_id, burrow_id, artifact_id)
 }
 
@@ -8290,6 +8313,10 @@ fn airborne_combat_benefits_require_surface_in_both_seats() {
                         unreachable!()
                     };
                     facts.enemies_must_attack_this_if_able = false;
+                    // An untapped Avatar over the void must play a site under itself first (Codex af65379e).
+                    for player in &mut game.position.players {
+                        player.avatar.tapped = true;
+                    }
                     let action = game.legal_actions().unwrap().into_iter().find(|a| matches!(&a.descriptor,
                             ActionDescriptor::MoveAndAttack { unit_instance_id, path, .. } if *unit_instance_id == ids[0] && path == &[destination]
                         )).unwrap_or_else(|| panic!("issued stationary move and attack {seat:?} {region:?} {attacker_airborne} {attacker_ranged}"));

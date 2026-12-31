@@ -1711,8 +1711,38 @@ impl Game {
             }
         }
         self.push_action(actions, ActionDescriptor::EndTurn, "End turn".to_owned());
-        self.retain_mandatory_unit_attacks(actions);
+        self.retain_mandatory_actions(actions);
         Ok(())
+    }
+
+    /// A required action that is possible comes before anything else its player could do: an
+    /// attack a minion must make, or a site under an Avatar in the void. With both, the player
+    /// picks the order.
+    fn retain_mandatory_actions(&self, actions: &mut Vec<IssuedAction>) {
+        let avatar_cell = self.position.players[seat_index(self.position.decision_seat)]
+            .avatar
+            .location;
+        let under_avatar: Vec<_> = if self.surface_location_exists(avatar_cell) {
+            Vec::new()
+        } else {
+            actions
+                .iter()
+                .filter(|action| {
+                    matches!(&action.descriptor,
+                        ActionDescriptor::PlaySite { cell, .. } if *cell == avatar_cell)
+                })
+                .cloned()
+                .collect()
+        };
+        let offered = actions.len();
+        self.retain_mandatory_unit_attacks(actions);
+        if under_avatar.is_empty() {
+            return;
+        }
+        if actions.len() == offered {
+            actions.clear();
+        }
+        actions.extend(under_avatar);
     }
 
     pub(super) fn retain_mandatory_unit_attacks(&self, actions: &mut Vec<IssuedAction>) {
