@@ -1,0 +1,100 @@
+# Card checks
+
+A card check plays one card on a small board and compares what happened with what the
+rules say should happen. Checks are made from the card's verified data and a set of
+templates, one per engine piece. Nobody writes a check for a single card.
+
+The expected result is written from the rules and the card data. It never comes from
+running the engine or from reading its code. A failed check means one of two
+independent readings is wrong, not that the engine is.
+
+    pnpm exec node src/commands/run-card-checks.ts --cards <file under .local/authority> \
+      --engine <session-json binary> --output-id <name>
+
+Card data, scenarios and results stay under `.local/authority/`. The printed summary has
+card names, template names and counts only.
+
+| Card status | Meaning |
+| --- | --- |
+| `pass` | Every part of the card has a template and every check passed |
+| `fail` | At least one check gave a different result |
+| `unsupported` | The engine has no data for the card, or refused something it needs |
+| `incomplete` | What ran passed, but part of the card has no template or its board could not be reached |
+
+## What it does not cover
+
+- Two real cards affecting each other. Only invented supporting cards share the board.
+- Random outcomes, order of simultaneous triggers, and saving in the middle of a choice.
+- Effects that build on each other in one ability (the second counts what the first
+  changed). These need a `scene`, which describes a whole board by hand.
+
+## The board
+
+Columns A to E, rows 1 to 4. North's avatar starts on C4 and south's on C1. North is
+the player being tested and it is always the start of north's main phase, with every
+card in the realm untapped and there since before this turn. The board is reached by
+legal play, so each site must connect to its owner's other sites.
+
+- `cards`: invented supporting cards by name, each one physical card. A plain minion is
+  `{"cardType":"minion","attack":1,"defense":3,"manaCost":0,"summonToAnySite":true,"thresholds":{"air":0,"earth":0,"fire":0,"water":0}}`.
+  A plain site is `{"cardType":"site","elements":[]}`. The real card is called `subject`.
+  Avatars are `north-avatar` and `south-avatar` (attack 1, 20 life) unless replaced.
+- `realm`: `{"name","seat","at"}` for each card already in play. Minions stand on the surface.
+- `hand`: names in north's hand.
+- `mana`: how many sites north controls, so also north's mana. Blank sites fill the
+  number. `affinity` gives how many of them provide each element. Both are exact.
+- `clear`: cells that must stay without a site.
+- A minion's cell needs a site. A blank site is added there if none is named.
+
+## Moves
+
+`{"act","card","at","picks"}`. `act` is `play`, `activate`, `move`, `attack`, `choose`,
+`decline`, `draw` or `end-turn`. `picks` lists everything the player chooses: names of
+cards, a cell such as `C3`, a location such as `C3:underwater`, `zone:atlas`, or
+`direction:north`. North is toward row 4. Picks may be answered in one step or several.
+
+## Expected result
+
+`then` maps a path to `{"to": value}` or `{"by": change}`. Every change must be listed,
+because an unlisted change fails the check.
+
+- A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`), `.at`, `.region`,
+  `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`. When a card changes zone, list only the zone.
+- A player: `north.life`, `.mana`, `.hand-spells`, `.hand-sites`, `.spellbook`, `.atlas`,
+  `.cemetery` (sizes), `.at-deaths-door`.
+- `realm.tokens`: list of `name@cell/controller`.
+
+Damage to an avatar is loss of its player's life.
+
+## Templates
+
+JSON arrays in `src/commands/card-checks/templates/`. Three kinds:
+
+**entry**: how an ability starts and what that costs. `match` is
+`{"type": card type, "ability": the ability without "target" and "effects"}`, or
+`"ability": null` for a permanent simply entering play. `places` names cells relative to
+the source, and must include `here`, `adjacent`, `diagonal` (nearby, not adjacent),
+`far` (not nearby). `move` is the move without picks. `then` has the cost and the card's own change of zone.
+
+**effect**: one effect of an ability. `match` is `{"target": the ability's target list, if it has one, "effect": the effect}`.
+It adds the supporting cards, picks and results that this effect needs, including
+bystanders that must not be affected.
+
+**scene**: whole scenarios for a keyword or ability that cannot be built from parts.
+`match` is `{"keyword": …}` or `{"type": …, "ability": …}`; `scenes` is a list of
+`{"variant", "mana", "cards", "realm", "hand", "offers", "refuses", "when", "then", …}`.
+
+A generated check joins one entry with every effect of the ability. Changes to the same
+number are added. Anything else that two parts both change is reported as a gap.
+
+`match` is exact: a detail in the data that the pattern leaves out means no match. In a
+pattern `"$n"` captures a value. Elsewhere `"$n"` repeats it and a string starting with
+`=` is a sum, such as `"=n+1"` or `"=-cost"`. `cost`, `attack`, `defense` and `life` come
+from the card. `"@adjacent"` is a place from the entry.
+
+Each entry and effect has `nearMisses`: the same check with exactly one relevant fact
+changed (`mana`, `affinity`, `cards`, `realm`, `hand` or `picks`, each replacing that field of the
+same template). `expect` is `refused` (the play must not be offered) or `changes` (it is legal but
+gives the `then` listed there instead).
+
+`rules` lists identifiers of the rules entries used, never their text. `author` is who wrote the template.
