@@ -1686,6 +1686,42 @@ pub enum Effect {
 mod tests {
     use super::*;
 
+    /// The table as the parsers stood before it replaced their own checks. A change here is a
+    /// change to what cards may load, and needs its own proof.
+    #[test]
+    fn the_admission_table_is_pinned_cell_by_cell() {
+        use EntryContext::{Activated, Deathrite, Genesis, Magic, TurnEnd, TurnStart};
+        let pinned: &[(Need, &[EntryContext])] = &[
+            (
+                Need::OptionalSelection,
+                &[Genesis, TurnStart, TurnEnd, Deathrite],
+            ),
+            (
+                Need::DeclaredSelection,
+                &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            ),
+            (
+                Need::ExcludeSource,
+                &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            ),
+            (Need::Bearer, &[]),
+            (
+                Need::SitesNearSource,
+                &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            ),
+            (
+                Need::AdjacentToSource,
+                &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            ),
+            (Need::LocationSelection, &[Magic, Activated, Deathrite]),
+        ];
+        assert_eq!(ADMISSION.len(), pinned.len());
+        for (row, (need, allowed)) in ADMISSION.iter().zip(pinned) {
+            assert_eq!(row.need, *need);
+            assert_eq!(row.allowed, *allowed, "{need:?}");
+        }
+    }
+
     #[test]
     fn serde_rejects_unknown_effect_fields() {
         let error = serde_json::from_str::<AbilityProgram>(
