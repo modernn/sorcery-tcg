@@ -105,6 +105,7 @@ type EffectProgramEffect =
   | Readonly<{ op: 'untap'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'tap'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'banish'; recipients: EffectProgramRecipients }>
+  | Readonly<{ op: 'destroy'; recipients: EffectProgramRecipients }>
   | Readonly<{ amount: number; op: 'heal'; who: 'controller' | 'opponent' }>
   | Readonly<{ count: number; op: 'mill'; who: 'controller' | 'opponent'; zone: DeckZone }>
   | Readonly<{
