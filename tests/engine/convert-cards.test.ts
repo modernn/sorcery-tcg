@@ -234,6 +234,15 @@ const good: readonly (readonly [Row, Json])[] = [
       selection: { kind: 'site', relation: 'anywhere', terrain: 'water' },
     },
   }],
+  [row('geyser', 'site', [{
+    kind: 'activated', cost: [{ cost: 'sacrifice' }], condition: { cond: 'threshold', e: 'water', n: 2 },
+    effects: [damage(1, [{ term: 'minion' }, { term: 'at', of: [{ term: 'site' }, { term: 'nearby' }] }])],
+  }]), {
+    cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: {
+      cost: [{ cost: 'sacrifice-self' }], requires: { affinity: 'water', atLeast: 2 },
+      program: { effects: [{ op: 'damage', amount: 1, recipients: { query: { area: 'sites-near-source', kind: 'minion' } } }] },
+    },
+  }],
   [row('host', 'avatar', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [
       { op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] },
@@ -292,6 +301,8 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     { kind: 'spell', target: [[{ term: 'minion' }]], effects: [{ op: 'strike', what: [{ term: 'target' }] }] }]), /strike: whom/u],
   ['a unit with less power that may be an avatar', row('x', 'minion', [{
     ...when('genesis'), target: [[{ term: 'unit' }, { term: 'power', op: 'lt', n: { quantity: 'power' } }]], effects: [damage(1, [{ term: 'target' }])] }]), /whose power/u],
+  ['a site sacrificed without any affinity', row('x', 'site', [{
+    kind: 'activated', cost: [{ cost: 'sacrifice' }], effects: [damage(1, [{ term: 'unit' }, { term: 'at', of: [{ term: 'site' }, { term: 'nearby' }] }])] }]), /how a site/u],
   ['healing by a number', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'heal', n: 2, recipients: [{ term: 'self' }] }] }]), /how much/u],
   ['an artifact', row('x', 'artifact', [], { stats: {} }), /artifacts/u],
 ];

@@ -117,6 +117,7 @@ function units(value: JsonValue | undefined, what: string): Selector {
     else if (is({ term: 'other' }, term)) set('other', true);
     else if (is({ term: 'here' }, term)) set('place', { area: 'source' });
     else if (is({ term: 'nearby' }, term) || is({ term: 'adjacent' }, term)) set('place', { area: 'source', relation: term.term! });
+    else if (is({ term: 'at', of: [{ term: 'nearby' }, { term: 'site' }] }, term)) set('place', { area: 'sites-near-source' });
     else if (is({ term: 'at', of: [{ term: 'target' }] }, term)) set('place', { area: 'location' });
     else if (is({ term: 'atop', of: [{ term: 'target' }] }, term)) set('place', { area: 'location', atop: true });
     else if (is({ term: 'n', n: '$n' }, term)) set('pick', amount(term.n, `${what}: how many`));
@@ -391,6 +392,17 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
 /** Free, so a limit is what stops it. Every activated ability waits for its controller's own turn. */
 const EACH_TURN = { limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: [{ term: 'you' }] } };
 
+/** What using an activated ability takes, or nothing when the engine can't say it. */
+function activation(card: VerifiedCard, shell: Json): Json | undefined {
+  if (card.type === 'minion' || card.type === 'avatar') return is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) ? { cost: [{ cost: 'tap' }] } : undefined;
+  if (card.type !== 'site') return undefined;
+  if (is({ kind: 'activated', ...EACH_TURN }, shell)) return { limit: 'once-per-turn' };
+  const found: Record<string, JsonValue> = {};
+  // The affinity is only needed, not spent, and the site is still there when it is counted.
+  return matches({ kind: 'activated', cost: [{ cost: 'sacrifice' }], condition: { cond: 'threshold', e: '$e', n: '$n' } }, shell, found) && ELEMENTS.includes(String(found.e))
+    ? { cost: [{ cost: 'sacrifice-self' }], requires: { affinity: found.e!, atLeast: amount(found.n, 'affinity') } } : undefined;
+}
+
 /** Where a program goes on the card, by what sets it off. */
 function entry(card: VerifiedCard, shell: Json): string {
   const you = [{ term: 'you' }];
@@ -406,8 +418,7 @@ function entry(card: VerifiedCard, shell: Json): string {
     if (is({ kind: 'triggered', trigger: [{ event: 'endTurn', who: you }] }, shell)) return 'atEndOfControllerTurnProgram';
   }
   if (card.type === 'site' && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)) return 'genesisProgram';
-  if ((card.type === 'minion' || card.type === 'avatar') && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell)) return 'activatedProgram';
-  if (card.type === 'site' && is({ kind: 'activated', ...EACH_TURN }, shell)) return 'activatedProgram';
+  if (activation(card, shell)) return 'activatedProgram';
   return no(`how ${/^[aeiou]/u.test(card.type) ? 'an' : 'a'} ${card.type}'s ${label(shell)} ability starts`);
 }
 
@@ -546,7 +557,7 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   if (selected && !uses(selected.kind === 'unit' || selected.kind === 'minion-or-artifact' ? 'target' : 'location')) problems.push('a target its effects do not use');
   if (problems.length > 0) return no(problems.join('; '));
   const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
-  return { [place!]: place === 'activatedProgram' ? { ...(card.type === 'site' ? { limit: 'once-per-turn' } : { cost: [{ cost: 'tap' }] }), program } : program };
+  return { [place!]: place === 'activatedProgram' ? { ...activation(card, shell), program } : program };
 }
 
 const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'keywords', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
