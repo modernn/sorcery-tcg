@@ -893,6 +893,7 @@ impl Game {
             death_marked: false,
             disable_effects: Vec::new(),
             disabled_until_damaged: false,
+            last_activated_turn: None,
             last_dropped_artifacts_turn: None,
             last_interacted_turn: None,
             last_picked_up_artifacts_turn: None,
@@ -1523,9 +1524,6 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        if self.consume_site_ward(cell, target_site_instance_id, outcomes)? {
-            return Ok(());
-        }
         let target_site = self.position.sites[cell.index()]
             .as_ref()
             .filter(|site| site.card.instance_id == *target_site_instance_id)

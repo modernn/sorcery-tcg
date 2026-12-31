@@ -211,6 +211,17 @@ pub enum ActionDescriptor {
         /// Authoritative source minion identity.
         unit_instance_id: IdentityHash,
     },
+    /// Pay for a minion's printed activated ability and resolve its program.
+    ActivateProgram {
+        /// Authoritative source minion identity.
+        source_instance_id: IdentityHash,
+        /// Unit targeted, when the ability targets one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<UnitTarget>,
+        /// Location targeted, when the ability targets one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_location: Option<Location>,
+    },
     /// Tap one ready minion to damage every unit at one adjacent location.
     ActivateAreaDamage {
         /// Authoritative source minion identity.
@@ -1018,6 +1029,24 @@ impl ActionDescriptor {
                 Some(format!("Sacrifice site to destroy {target_cell}"))
             }
             Self::FlySite { target_cell, .. } => Some(format!("Fly site to {target_cell}")),
+            Self::ActivateProgram {
+                source_instance_id,
+                target,
+                target_location,
+            } => Some(match (target, target_location) {
+                (Some(target), _) => format!(
+                    "Activate {}… on {} {}…",
+                    short_identity(source_instance_id),
+                    target.kind(),
+                    short_identity(target.instance_id())
+                ),
+                (None, Some(location)) => format!(
+                    "Activate {}… at {}",
+                    short_identity(source_instance_id),
+                    location_label(*location)
+                ),
+                (None, None) => format!("Activate {}…", short_identity(source_instance_id)),
+            }),
             Self::ActivateAreaDamage {
                 source_instance_id,
                 target_location,
@@ -1801,6 +1830,26 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                         },
                     ) => left.cmp(right),
                     (
+                        ActionDescriptor::ActivateProgram {
+                            source_instance_id: left,
+                            target: left_target,
+                            target_location: left_location,
+                        },
+                        ActionDescriptor::ActivateProgram {
+                            source_instance_id: right,
+                            target: right_target,
+                            target_location: right_location,
+                        },
+                    ) => left
+                        .cmp(right)
+                        .then_with(|| {
+                            compare_optional_unit_targets(
+                                left_target.as_ref(),
+                                right_target.as_ref(),
+                            )
+                        })
+                        .then_with(|| left_location.cmp(right_location)),
+                    (
                         ActionDescriptor::ChooseAbility {
                             source_instance_id: left,
                             target: left_target,
@@ -2298,6 +2347,7 @@ fn card_prefix(action: &ActionDescriptor) -> (&str, &IdentityHash) {
 const fn action_kind(action: &ActionDescriptor) -> u8 {
     match action {
         ActionDescriptor::ActivateAreaDamage { .. } => 0,
+        ActionDescriptor::ActivateProgram { .. } => 53,
         ActionDescriptor::ActivateArtifactDamage { .. } => 1,
         ActionDescriptor::ActivateArtifactDiscardAreaDamage { .. } => 2,
         ActionDescriptor::ActivateArtifactRollDamage { .. } => 3,
