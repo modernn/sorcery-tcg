@@ -160,7 +160,7 @@ export class Table {
       else if (key === 'choice') found.add(`choice:${value}`);
     };
     for (const [key, value] of Object.entries(action.descriptor)) {
-      if (key !== 'kind' && key !== 'cardId' && key !== 'path' && key !== 'from' && !ACTOR_KEYS.has(key)) visit(value, key);
+      if (key !== 'kind' && key !== 'cardId' && key !== 'path' && key !== 'from' && key !== 'hit' && !ACTOR_KEYS.has(key)) visit(value, key);
     }
     return found;
   }

@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+
+import type { JsonValue } from '../../src/authority/canonical-json.ts';
+import { compare, runScenario } from '../../src/commands/card-checks/check.ts';
+import {
+  calculate, generateChecks, matches, templateSchema, type Template, type VerifiedCard,
+} from '../../src/commands/card-checks/generate.ts';
+import { scenarioSchema } from '../../src/commands/card-checks/scenario.ts';
+import { cardStatus, checkCard } from '../../src/commands/run-card-checks.ts';
+import { RustSessionClient } from '../../src/engine/rust-engine.ts';
+
+type Json = Readonly<Record<string, JsonValue>>;
+const NONE = { air: 0, earth: 0, fire: 0, water: 0 };
+const minion = (extra: Json = {}): Json =>
+  ({ attack: 1, cardType: 'minion', defense: 3, manaCost: 0, summonToAnySite: true, thresholds: NONE, ...extra });
+const source = { author: 'test', rules: ['invented'] };
+
+/** Invented rules for invented cards: enough to join an entry with two effects. */
+const templates: readonly Template[] = templateSchema.array().parse([
+  {
+    ...source, kind: 'entry', name: 'cast', match: { type: 'magic', ability: { kind: 'spell' } },
+    places: { here: 'C4', adjacent: 'C3', diagonal: 'B3', far: 'C2' },
+    hand: ['subject'], move: { act: 'play', card: 'subject' },
+    then: {
+      'north.mana': { by: '=-cost' }, 'north.hand-spells': { by: -1 }, 'north.cemetery': { by: 1 }, 'subject.zone': { to: 'cemetery' },
+    },
+    nearMisses: [
+      { variant: 'one mana short', mana: '=cost-1', expect: 'refused' },
+      { variant: 'no fire', affinity: {}, expect: 'refused' },
+    ],
+  },
+  {
+    ...source, kind: 'entry', name: 'enter', match: { type: 'minion', ability: null },
+    places: { here: 'C4' }, hand: ['subject'], move: { act: 'play', card: 'subject', at: '@here' },
+    then: { 'north.mana': { by: '=-cost' }, 'north.hand-spells': { by: -1 }, 'subject.zone': { to: 'realm' }, 'subject.at': { to: '@here' } },
+    nearMisses: [{ variant: 'one mana short', mana: '=cost-1', expect: 'refused' }],
+  },
+  {
+    ...source, kind: 'effect', name: 'damage', match: {
+      target: [{ term: 'minion' }, { term: 'nearby' }], effect: { op: 'damage', n: '$n', recipients: [{ term: 'it' }] },
+    },
+    cards: { foe: minion({ defense: 9 }), bystander: minion({ defense: 9 }) },
+    realm: [{ name: 'foe', seat: 'south', at: '@adjacent' }, { name: 'bystander', seat: 'south', at: '@adjacent' }],
+    picks: ['foe'], then: { 'foe.damage': { to: '=n' } },
+    nearMisses: [{
+      variant: 'too far away', realm: [{ name: 'foe', seat: 'south', at: '@far' }], cards: { foe: minion({ defense: 9 }) }, expect: 'refused',
+    }],
+  },
+  {
+    ...source, kind: 'effect', name: 'draw', match: { effect: { op: 'draw', n: '$n' } },
+    then: { 'north.hand-spells': { by: '=n' }, 'north.spellbook': { by: '=-n' } },
+  },
+]);
+const target = [{ term: 'nearby' }, { term: 'minion' }];
+const spell: VerifiedCard = {
+  name: 'Invented Spark', type: 'magic', stats: { cost: 2, threshold: { ...NONE, fire: 1 } }, keywords: [],
+  abilities: [{ kind: 'spell', target, effects: [{ op: 'damage', n: 2, recipients: [{ term: 'it' }] }, { op: 'draw', n: 1 }] }],
+};
+const spark = (amount: number): Json => ({
+  cardType: 'magic', manaCost: 2, thresholds: { ...NONE, fire: 1 },
+  effectProgram: {
+    selection: { kind: 'unit', unitKind: 'minion', relation: 'nearby' },
+    effects: [{ op: 'damage', recipients: 'target', amount }, { op: 'draw', zone: 'spellbook', count: 1 }],
+  },
+});
+
+describe('card check templates', () => {
+  it('should match exactly, in any selector order', () => {
+    const found = {};
+    assert.equal(matches({ op: 'damage', n: '$n' }, { op: 'damage', n: 3 }, found), true);
+    assert.deepEqual(found, { n: 3 });
+    assert.equal(matches({ op: 'damage', n: '$n' }, { op: 'damage', n: 3, by: 'x' }, {}), false);
+    assert.equal(matches([{ term: 'a' }, { term: 'b' }], [{ term: 'b' }, { term: 'a' }], {}), true);
+    assert.equal(matches([{ term: 'a' }, { term: 'b' }], [{ term: 'a' }, { term: 'a' }], {}), false);
+  });
+
+  it('should calculate sums and refuse anything else', () => {
+    assert.equal(calculate('-cost', { cost: 4 }), -4);
+    assert.equal(calculate('n+1-cost', { cost: 4, n: 2 }), -1);
+    assert.throws(() => calculate('missing', {}));
+  });
+
+  it('should report every part without a template as a gap', () => {
+    const { gaps, scenarios } = generateChecks({
+      ...spell, keywords: [{ keyword: 'charge' }], abilities: [{ kind: 'spell', effects: [{ op: 'heal', n: 2 }] }],
+    }, templates);
+    assert.equal(scenarios.length, 0);
+    assert.equal(gaps.length, 2);
+    assert.equal(cardStatus([], gaps), 'incomplete');
+  });
+
+  it('should refuse to guess when two effects change the same card', () => {
+    const effects = [{ op: 'damage', n: 1, recipients: [{ term: 'it' }] }, { op: 'damage', n: 2, recipients: [{ term: 'it' }] }];
+    const { gaps, scenarios } = generateChecks({ ...spell, abilities: [{ kind: 'spell', target, effects }] }, templates);
+    assert.equal(scenarios.length, 0);
+    assert.match(gaps[0]!, /both change foe\.damage/u);
+  });
+
+  it('should fail on a change nobody predicted', () => {
+    assert.deepEqual(compare({ 'a.damage': 0, 'b.damage': 0 }, { 'a.damage': 1, 'b.damage': 0 }, { 'a.damage': { by: 1 } }), []);
+    assert.equal(compare({ 'a.damage': 0, 'b.damage': 0 }, { 'a.damage': 1, 'b.damage': 1 }, { 'a.damage': { by: 1 } }).length, 1);
+    assert.equal(compare({ 'a.damage': 0 }, { 'a.damage': 0 }, { 'a.damage': { by: 1 } }).length, 1);
+  });
+});
+
+describe('card checks against the engine', () => {
+  let client: RustSessionClient;
+  before(async () => { client = await RustSessionClient.start(); });
+  after(async () => { await client.close(); });
+  const start = () => RustSessionClient.start();
+
+  it('should pass a card whose engine data matches its card data', async () => {
+    const report = await checkCard(start, spell, templates, spark(2));
+    assert.deepEqual(report.results.flatMap(({ id, problems }) => problems.map((problem) => `${id}: ${problem}`)), []);
+    assert.equal(report.results.length, 4);
+    assert.equal(report.status, 'pass');
+  });
+
+  it('should fail when the engine data has the wrong amount, cost or reach', async () => {
+    const wrong = [
+      spark(3),
+      { ...spark(2), manaCost: 1 },
+      { ...spark(2), effectProgram: { ...spark(2).effectProgram as Json, selection: { kind: 'unit', unitKind: 'minion', relation: 'anywhere' } } },
+    ];
+    for (const definition of wrong) {
+      const { status } = await checkCard(start, spell, templates, definition);
+      assert.equal(status, 'fail');
+    }
+  });
+
+  it('should call missing or refused engine data unsupported', async () => {
+    assert.equal((await checkCard(start, spell, templates, undefined)).status, 'unsupported');
+    assert.equal((await checkCard(start, spell, templates, { ...spark(2), inventedRule: true })).status, 'unsupported');
+  });
+
+  it('should check a minion entering play', async () => {
+    const card: VerifiedCard = { name: 'Invented Ox', type: 'minion', stats: { cost: 3, attack: 2, defense: 2, threshold: NONE }, keywords: [], abilities: [] };
+    const report = await checkCard(start, card, templates, minion({ manaCost: 3, summonToAnySite: false }));
+    assert.deepEqual(report.results.flatMap(({ problems }) => problems), []);
+    assert.equal(report.status, 'pass');
+  });
+
+  it('should let a projectile hit without asking the player to name the unit', async () => {
+    const { problems, status } = await runScenario(client, scenarioSchema.parse({
+      version: 1, id: 'shot', pieces: ['projectile'], variant: 'works', provenance: source, subject: 'archer',
+      cards: { front: minion({ defense: 9 }), behind: minion({ defense: 9 }) }, mana: 1,
+      realm: [{ name: 'archer', seat: 'north', at: 'C4' }, { name: 'front', seat: 'south', at: 'C3' }, { name: 'behind', seat: 'south', at: 'C2' }],
+      when: [{ act: 'activate', card: 'archer', picks: ['direction:south'] }],
+      then: { 'archer.tapped': { to: true }, 'front.damage': { to: 2 } },
+    }), minion({ tapToShootProjectileDamage: 2 }));
+    assert.deepEqual(problems, []);
+    assert.equal(status, 'pass');
+  });
+
+  it('should never count a board it cannot reach as a pass', async () => {
+    const { status } = await runScenario(client, scenarioSchema.parse({
+      version: 1, id: 'crowded', pieces: ['none'], variant: 'works', provenance: source, cards: { far: { cardType: 'site', elements: [] } },
+      mana: 1, realm: [{ name: 'far', seat: 'north', at: 'A1' }], when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' } },
+    }));
+    assert.equal(status, 'not-checked');
+  });
+});
