@@ -157,7 +157,7 @@ type ConjureTokenEffect = Readonly<{
   token: string;
 }>;
 type EffectProgramModifier =
-  | 'airborne' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
+  | 'airborne' | 'cannot-be-intercepted' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
   | 'movement' | 'power' | 'ranged' | 'silence';
 type EffectProgramEffect =
   | Readonly<{ id: number; op: 'bind-unit-set'; query: EffectProgramUnitCohort }>
@@ -1111,7 +1111,7 @@ type ImmobileArea = Readonly<{
 
 export type TemporaryModifier = Readonly<{
   amount: number;
-  kind: 'airborne' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
+  kind: 'airborne' | 'cannot-be-intercepted' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
     | 'movement' | 'power' | 'ranged' | 'silence';
   sourceInstanceId: StateHash;
   expiresAtSeat?: GameSeat;
@@ -2546,6 +2546,10 @@ function validateEffectProgram(
       && value.duration !== 'this-turn'
       && value.duration !== 'until-your-next-turn') {
       throw new RangeError(`${effectPath}.duration must be this-turn or until-your-next-turn`);
+    }
+    if (value.op === 'grant' && value.modifier === 'cannot-be-intercepted'
+      && (value.amount !== 1 || value.duration !== 'this-turn')) {
+      throw new RangeError(`${effectPath} cannot-be-intercepted needs amount 1 and this-turn`);
     }
     if (value.op === 'disable' && value.duration !== 'until-your-next-turn') {
       throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
