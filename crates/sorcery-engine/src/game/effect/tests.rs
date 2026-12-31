@@ -1558,6 +1558,7 @@ fn site_counted_damage_counts_site_cards_by_controller_and_ignores_rubble() {
                 recipients: UnitSet::Target,
                 amount: crate::ability::Quantity::Sites {
                     sites: crate::ability::SiteDestinationQuery {
+                        adjacent_to: None,
                         area: crate::ability::SiteDestinationArea::Realm,
                         controller,
                     },
@@ -4404,6 +4405,7 @@ mod site_token_proofs {
 
     fn query(each: bool) -> TokenDestination {
         let q = SiteDestinationQuery {
+            adjacent_to: None,
             area: if each {
                 SiteDestinationArea::NearControllerAvatar
             } else {
@@ -4784,6 +4786,221 @@ mod site_token_proofs {
             let player = &game.position.players[seat_index(seat)];
             assert_eq!((player.mana, player.mana_deficit), (1, 0));
         }
+    }
+
+    fn water_query(
+        area: SiteDestinationArea,
+        controller: ControllerRelation,
+    ) -> SiteDestinationQuery {
+        SiteDestinationQuery {
+            area,
+            controller,
+            adjacent_to: Some(crate::ability::SiteTerrain::Water),
+        }
+    }
+
+    fn water_board() -> Game {
+        let mut game = fixture_with_facts(
+            Seat::North,
+            Some(&json!({
+                "synthetic-water-overlay": {"cardType":"aura","manaCost":0,
+                    "thresholds":{"air":0,"earth":0,"fire":0,"water":0},
+                    "affectedSitesAreFlooded":true}
+            })),
+        );
+        game.position.sites.fill(None);
+        game.position.rubble.fill(None);
+        game.position.auras.clear();
+        game
+    }
+
+    #[test]
+    fn next_to_water_self_edges_not_diagonals_or_spread_and_order() {
+        let mut game = water_board();
+        for (at, terrain) in [
+            ("A2", "water"),
+            ("B2", "land"),
+            ("C2", "land"),
+            ("D2", "land"),
+            ("B3", "land"),
+            ("A1", "land"),
+        ] {
+            put_site(&mut game, Seat::North, at, terrain, true, false);
+        }
+        let q = water_query(SiteDestinationArea::Realm, ControllerRelation::Any);
+        let actual = game.site_destination_cells(q, Seat::North);
+        let expected = ["A1", "A2", "B2"].map(|at| cell(Seat::North, at)).to_vec();
+        assert_eq!(actual, expected);
+        assert!(
+            !game.site_destination_filter_matches(q, cell(Seat::North, "B3")),
+            "diagonal"
+        );
+        assert!(
+            !game.site_destination_filter_matches(q, cell(Seat::North, "C2")),
+            "no spread"
+        );
+        assert!(
+            !game.site_destination_filter_matches(q, cell(Seat::North, "A3")),
+            "empty edge"
+        );
+        let unfiltered = game.site_destination_cells(
+            SiteDestinationQuery {
+                adjacent_to: None,
+                ..q
+            },
+            Seat::North,
+        );
+        assert_eq!(
+            actual,
+            unfiltered
+                .into_iter()
+                .filter(|at| expected.contains(at))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn next_to_water_board_corner_does_not_wrap() {
+        let mut game = water_board();
+        for (at, terrain) in [
+            ("A1", "water"),
+            ("B1", "land"),
+            ("A2", "land"),
+            ("B2", "land"),
+            ("E1", "land"),
+            ("A4", "land"),
+        ] {
+            put_site(&mut game, Seat::North, at, terrain, true, false);
+        }
+        assert_eq!(
+            game.site_destination_cells(
+                water_query(SiteDestinationArea::Realm, ControllerRelation::Any),
+                Seat::North
+            ),
+            ["A1", "A2", "B1"].map(|at| cell(Seat::North, at))
+        );
+    }
+
+    #[test]
+    fn next_to_water_rubble_flooded_land_and_water_ending() {
+        let mut game = water_board();
+        put_site(&mut game, Seat::North, "B2", "land", true, false);
+        put_site(&mut game, Seat::North, "C2", "land", true, false);
+        let rubble = cell(Seat::North, "A2");
+        game.position.rubble[rubble.index()] =
+            Some(identity_hash(&json!({"synthetic-rubble":1})).unwrap());
+        let q = water_query(SiteDestinationArea::Realm, ControllerRelation::Any);
+        assert!(game.site_destination_cells(q, Seat::North).is_empty());
+        // An existing terrain overlay supplies current water without changing the query.
+        for at in ["B2", "A2"] {
+            game.position.auras = vec![super::super::super::AuraPosition {
+                card: card(
+                    &game,
+                    "synthetic-water-overlay",
+                    Seat::North,
+                    "synthetic-overlay",
+                ),
+                cells: vec![cell(Seat::North, at)],
+                controller: Seat::North,
+                turn_counters: 0,
+                visited_cells: std::collections::BTreeSet::new(),
+            }];
+            assert!(game.is_water_site(cell(Seat::North, at)));
+            let expected = if at == "B2" {
+                vec!["A2", "B2", "C2"]
+            } else {
+                vec!["A2", "B2"]
+            };
+            assert_eq!(
+                game.site_destination_cells(q, Seat::North),
+                expected
+                    .into_iter()
+                    .map(|at| cell(Seat::North, at))
+                    .collect::<Vec<_>>()
+            );
+        }
+        game.position.auras.clear();
+        assert!(game.site_destination_cells(q, Seat::North).is_empty());
+    }
+
+    #[test]
+    fn next_to_water_controller_does_not_limit_water_neighbour() {
+        for seat in [Seat::North, Seat::South] {
+            let mut game = water_board();
+            put_site(&mut game, seat, "A2", "water", false, false);
+            put_site(&mut game, seat, "B2", "land", true, false);
+            put_site(&mut game, seat, "D2", "water", true, false);
+            put_site(&mut game, seat, "E2", "land", false, false);
+            for (controller, expected) in [
+                (ControllerRelation::Any, vec!["A2", "B2", "D2", "E2"]),
+                (ControllerRelation::Allied, vec!["B2", "D2"]),
+                (ControllerRelation::Enemy, vec!["A2", "E2"]),
+            ] {
+                let mut expected: Vec<_> = expected.into_iter().map(|at| cell(seat, at)).collect();
+                expected.sort();
+                assert_eq!(
+                    game.site_destination_cells(
+                        water_query(SiteDestinationArea::Realm, controller),
+                        seat
+                    ),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn next_to_water_combines_with_near_avatar_and_near_source() {
+        let mut game = water_board();
+        for (at, terrain) in [
+            ("A2", "water"),
+            ("B2", "land"),
+            ("B3", "land"),
+            ("C2", "land"),
+            ("D2", "water"),
+            ("E2", "land"),
+        ] {
+            put_site(&mut game, Seat::North, at, terrain, true, false);
+        }
+        game.position.players[seat_index(Seat::North)]
+            .avatar
+            .location = cell(Seat::North, "C3");
+        let q = water_query(
+            SiteDestinationArea::NearControllerAvatar,
+            ControllerRelation::Any,
+        );
+        assert_eq!(
+            game.site_destination_cells(q, Seat::North),
+            ["B2", "C2", "D2"].map(|at| cell(Seat::North, at))
+        );
+        let near = SiteDestinationQuery {
+            area: SiteDestinationArea::NearSource,
+            ..q
+        };
+        let anchor = [cell(Seat::North, "C3")];
+        assert_eq!(game.sites_near_cells(&anchor, near, Seat::North), 3);
+        let mut f = frame(&game, Seat::North, "syn:single-site");
+        f.source = source("synthetic-anchor", Seat::North, 0, None);
+        assert_eq!(
+            game.effect_quantity(
+                &f,
+                crate::ability::Quantity::Sites { sites: near },
+                Seat::North
+            )
+            .unwrap(),
+            3
+        );
+        assert_eq!(
+            game.sites_near_cells(
+                &anchor,
+                SiteDestinationQuery {
+                    adjacent_to: None,
+                    ..near
+                },
+                Seat::North
+            ),
+            4
+        );
     }
 
     #[test]
@@ -6305,6 +6522,7 @@ fn each_player_loses_life_near_a_source_in(region: Region) {
             who: crate::ability::PlayerSet::Each,
             amount: crate::ability::Quantity::Sites {
                 sites: crate::ability::SiteDestinationQuery {
+                    adjacent_to: None,
                     area: crate::ability::SiteDestinationArea::NearSource,
                     controller: ControllerRelation::Allied,
                 },

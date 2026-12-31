@@ -100,6 +100,7 @@ type EffectProgramUnitCohort = Readonly<{
 }>;
 type EffectProgramSiteQuery = Readonly<{
   area: 'realm' | 'near-controller-avatar' | 'near-source';
+  adjacentTo?: 'water';
   controller: 'any' | 'allied' | 'enemy';
 }>;
 type EffectProgramQuantity = number
@@ -120,7 +121,7 @@ type StaticEffect = Readonly<{
   op: 'mod-power';
   per?: Readonly<{ bodyOfWater: 'source' }>
     | Readonly<{ count: EffectProgramUnitCohort }>
-    | Readonly<{ sites: Readonly<{ area: string; controller: string }> }>
+    | Readonly<{ sites: EffectProgramSiteQuery }>
     | Readonly<{ cemetery: Readonly<{ cardId?: string; subtype?: string }> }>;
   recipients: 'self' | EffectProgramUnitCohort;
 }> | Readonly<{
@@ -2166,6 +2167,57 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
   }
 }
 
+/** Every operation that can hold a site query makes its admission decision here. */
+function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: string): void {
+  const record = (value: unknown): Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown> : {};
+  const queries: unknown[] = [];
+  switch (effect.op) {
+    case 'summon-token': case 'conjure-token': {
+      const destination = record(effect.destination);
+      for (const key of ['choose-site', 'each-site']) {
+        if (Object.hasOwn(destination, key)) queries.push(destination[key]);
+      }
+      break;
+    }
+    case 'damage': case 'lose-life': case 'projectile': {
+      const amount = record(effect.amount);
+      if (Object.hasOwn(amount, 'sites')) queries.push(amount.sites);
+      break;
+    }
+    case 'mod-power': {
+      const per = record(effect.per);
+      if (Object.hasOwn(per, 'sites')) queries.push(per.sites);
+      break;
+    }
+    case 'untap': case 'tap': case 'skip-next-untap': case 'heal': case 'heal-units':
+    case 'mill': case 'banish': case 'destroy': case 'draw': case 'choose-direction':
+    case 'strike': case 'pull': case 'damage-grid': case 'choose-location': case 'choose-site':
+    case 'flood-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
+    case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth':
+    case 'disable': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
+    case 'flood': case 'replace-damage': case 'cannot': return;
+    default: {
+      const exhaustive: never = effect;
+      throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
+    }
+  }
+  for (const value of queries) {
+    const query = record(value);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(query).some((key) => !['area', 'controller', 'adjacentTo'].includes(key))
+      || !['realm', 'near-controller-avatar', 'near-source'].includes(query.area as string)
+      || !['any', 'allied', 'enemy'].includes(query.controller as string)) {
+      throw new RangeError(`${path} invalid site query`);
+    }
+    if (Object.hasOwn(query, 'adjacentTo')) {
+      if (query.adjacentTo !== 'water') throw new RangeError(`${path}.adjacentTo must be water`);
+      throw new RangeError(`${path}.adjacentTo is not admitted by any operation`);
+    }
+  }
+}
+
 function validateEffectProgram(
   program: unknown,
   path: string,
@@ -2289,6 +2341,7 @@ function validateEffectProgram(
       }
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
+    checkSiteQueries(value as EffectProgramEffect, effectPath);
     const member = (object: unknown, key: string): unknown =>
       object !== null && typeof object === 'object' && !Array.isArray(object)
         ? (object as Record<string, unknown>)[key] : undefined;
@@ -2822,6 +2875,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       && value.op !== 'cannot' && value.op !== 'flood') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
+    checkSiteQueries(value as StaticEffect, effectPath);
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
       candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate);
     const onlyKeys = (record: Record<string, unknown>, keys: readonly string[], at: string): void => {
@@ -2983,14 +3037,6 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       }
       if (keys[0] === 'count') {
         validateCohort(per.count, `${effectPath}.per.count`);
-      } else if (keys[0] === 'sites') {
-        const sites = per.sites;
-        if (!isRecord(sites)) throw new RangeError(`${effectPath}.per.sites must be an object`);
-        onlyKeys(sites, ['area', 'controller'], `${effectPath}.per.sites`);
-        if (!['realm', 'near-controller-avatar', 'near-source'].includes(sites.area as string)
-          || !controllers.includes(sites.controller as string)) {
-          throw new RangeError(`${effectPath}.per.sites is unsupported`);
-        }
       } else if (keys[0] === 'cemetery') {
         const cemetery = per.cemetery;
         if (!isRecord(cemetery)) {
@@ -3002,7 +3048,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
           && (typeof cemetery.cardId !== 'string' || cemetery.cardId.length === 0)) {
           throw new RangeError(`${effectPath}.per.cemetery.cardId must be a card id`);
         }
-      } else if (keys[0] !== 'bodyOfWater' || per.bodyOfWater !== 'source') {
+      } else if (keys[0] !== 'sites' && (keys[0] !== 'bodyOfWater' || per.bodyOfWater !== 'source')) {
         throw new RangeError(`${effectPath}.per must count units, sites, cemetery cards or a body of water`);
       }
     }

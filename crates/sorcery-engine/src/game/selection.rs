@@ -233,7 +233,13 @@ impl Game {
                 );
                 choices
             }
-            Some(SelectionSpec::Location { relation, .. }) => self
+            Some(SelectionSpec::Location {
+                or_near: Some(_), ..
+            }) => Vec::new(),
+            Some(SelectionSpec::Location {
+                relation,
+                or_near: None,
+            }) => self
                 .selected_locations(region, anchor, relation)
                 .into_iter()
                 .map(|target_location| MagicChoice {

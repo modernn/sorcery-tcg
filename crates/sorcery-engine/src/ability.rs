@@ -83,6 +83,7 @@ impl AbilityProgram {
         let mut bound_sets = std::collections::BTreeMap::new();
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
+            check_site_queries(QueryOperation::Effect(effect))?;
             // The source is only known to be in the realm when the program starts: any
             // earlier operation, or a pause for a choice, may end with it gone, and then it
             // has no footprint to count sites around.
@@ -1375,7 +1376,7 @@ pub enum TargetPower {
     LessThanSource,
 }
 
-/// Predicates for a unit used as a spatial anchor. Avatar anchors are not admitted yet.
+/// Predicates that describe which units match a filter.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnitFilter {
@@ -2023,6 +2024,97 @@ pub struct SiteDestinationQuery {
     pub area: SiteDestinationArea,
     /// The site's current controller; Rubble matches only Any.
     pub controller: ControllerRelation,
+    /// Matches water sites and sites sharing an edge with water, including Rubble.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub adjacent_to: Option<SiteTerrain>,
+}
+
+// Keep all query-bearing operations here; new variants require an admission decision.
+#[derive(Clone, Copy)]
+enum QueryOperation<'a> {
+    Effect(&'a Effect),
+    Static(&'a StaticEffect),
+}
+
+fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
+    let quantity = |amount: &Quantity| match amount {
+        Quantity::Sites { sites } => Some(*sites),
+        Quantity::Fixed(_) | Quantity::Count { .. } | Quantity::Banished { .. } => None,
+    };
+    let query = match operation {
+        QueryOperation::Effect(effect) => match effect {
+            Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
+                match destination {
+                    TokenDestination::ChooseSite(query) | TokenDestination::EachSite(query) => {
+                        Some(*query)
+                    }
+                    TokenDestination::Source
+                    | TokenDestination::Chosen
+                    | TokenDestination::Target
+                    | TokenDestination::Location
+                    | TokenDestination::ChosenLocation
+                    | TokenDestination::EachAdjacentToSource => None,
+                }
+            }
+            Effect::Damage { amount, .. } | Effect::LoseLife { amount, .. } => quantity(amount),
+            Effect::Projectile { amount, .. } => match amount {
+                Some(ProjectileAmount::Each(amount)) => quantity(amount),
+                Some(ProjectileAmount::ByLocation(_)) | None => None,
+            },
+            Effect::Untap { .. }
+            | Effect::Tap { .. }
+            | Effect::SkipNextUntap { .. }
+            | Effect::Heal { .. }
+            | Effect::HealUnits { .. }
+            | Effect::Mill { .. }
+            | Effect::Banish { .. }
+            | Effect::Destroy { .. }
+            | Effect::Draw { .. }
+            | Effect::ChooseDirection { .. }
+            | Effect::Strike { .. }
+            | Effect::Pull { .. }
+            | Effect::DamageGrid { .. }
+            | Effect::ChooseLocation { .. }
+            | Effect::ChooseSite { .. }
+            | Effect::FloodSite { .. }
+            | Effect::Submerge { .. }
+            | Effect::Surface { .. }
+            | Effect::ChooseUnit(_)
+            | Effect::Grant { .. }
+            | Effect::DrawCard
+            | Effect::If { .. }
+            | Effect::May { .. }
+            | Effect::Teleport { .. }
+            | Effect::BindUnitSet { .. }
+            | Effect::GiveStealth { .. }
+            | Effect::Disable { .. } => None,
+        },
+        QueryOperation::Static(effect) => match effect {
+            StaticEffect::ModPower { per, .. } => match per {
+                Some(StaticCount::Sites { sites }) => Some(*sites),
+                Some(
+                    StaticCount::Count { .. }
+                    | StaticCount::Cemetery { .. }
+                    | StaticCount::BodyOfWater { .. },
+                )
+                | None => None,
+            },
+            StaticEffect::GrantKeyword { .. }
+            | StaticEffect::GainControl { .. }
+            | StaticEffect::PreventDamage { .. }
+            | StaticEffect::Flood { .. }
+            | StaticEffect::ReplaceDamage { .. }
+            | StaticEffect::Cannot { .. } => None,
+        },
+    };
+    if query.is_some_and(|query| query.adjacent_to.is_some()) {
+        return Err("adjacentTo is not admitted by any operation".to_owned());
+    }
+    Ok(())
 }
 
 /// The sites an ability may choose as it resolves.
@@ -2915,6 +3007,7 @@ impl StaticProgram {
         }
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
+            check_site_queries(QueryOperation::Static(effect))?;
             match effect {
                 StaticEffect::ModPower {
                     recipients,
