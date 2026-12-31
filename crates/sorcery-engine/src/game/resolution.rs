@@ -158,6 +158,15 @@ impl Game {
         settle_regions: bool,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if self.settle_within_turn_programs(outcomes)? {
+            return self.continue_resolution(
+                ResolutionContinuation::EntryGenesis {
+                    sources,
+                    settle_regions,
+                },
+                outcomes,
+            );
+        }
         let mut triggers = Vec::new();
         for (seat, reference, card_id) in sources {
             if self

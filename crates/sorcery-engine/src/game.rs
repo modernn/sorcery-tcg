@@ -137,6 +137,8 @@ pub struct Position {
     pending_genesis_spell_order: PendingField<PendingGenesisSpellOrder>,
     pending_genesis_token: PendingField<PendingGenesisToken>,
     pending_end_turn_aura: Option<PendingEndTurnAura>,
+    /// Set while end-of-turn triggers resolve, when any card has an authored one.
+    end_turn_programs: Option<EndTurnPrograms>,
     pending_player_controllers: [Option<PendingPlayerControl>; 2],
     pending_random_outcome: Option<PendingRandomOutcome>,
     pending_ranged_step: PendingField<PendingRangedStep>,
@@ -890,6 +892,14 @@ struct EndTurnAuraDispel {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct EndTurnPrograms {
+    /// Sources whose authored ability was live when the turn ended.
+    sources: Vec<RealmReference>,
+    /// Whether an authored batch is resolving, so an uncompiled trigger cannot join.
+    batched: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct EndTurnStartContinuation {
     expired_disable_effects: Vec<(IdentityHash, Seat, IdentityHash)>,
     seat: Seat,
@@ -923,6 +933,10 @@ enum ResolutionContinuation {
     Blink(BlinkContinuation),
     DragProjectile(DragProjectileContinuation),
     EndTurn(EndTurnContinuation),
+    /// Every end-of-turn program of the ending turn has resolved.
+    EndTurnProgramsComplete {
+        seat: Seat,
+    },
     EndTurnAuraDispel(EndTurnAuraDispel),
     EndTurnStart(EndTurnStartContinuation),
     Effect(Box<EffectFrame>),
@@ -1560,6 +1574,7 @@ fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequir
             .genesis_program
             .iter()
             .chain(&minion.deathrite_program)
+            .chain(&minion.at_end_of_controller_turn_program)
             .flat_map(|program| program.token_references())
             .chain(minion.enters_carrying.iter().map(|id| {
                 (
@@ -1804,6 +1819,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         at_end_of_controller_turn_controller_gains_life: _,
         at_end_of_controller_turn_controller_loses_life: _,
         at_end_of_controller_turn_damage_each_other_unit_here: _,
+        at_end_of_controller_turn_program: _,
         at_start_of_controller_turn_controller_gains_life: _,
         at_start_of_controller_turn_controller_gains_mana: _,
         at_start_of_controller_turn_controller_loses_life: _,
@@ -2039,6 +2055,7 @@ impl Game {
                 pending_genesis_spell_order: PendingField::Absent,
                 pending_genesis_token: PendingField::Absent,
                 pending_end_turn_aura: None,
+                end_turn_programs: None,
                 pending_player_controllers: [None, None],
                 pending_random_outcome: None,
                 pending_ranged_step: PendingField::Absent,
@@ -2780,7 +2797,7 @@ fn referenced_manifest_cards<'a>(
                         }
                     }));
                 }
-                // A Genesis or carried item would interrupt the death chain it entered during.
+                // These would interrupt the death chain, or change a Deathrite already waiting in it.
                 if let (CardFacts::Minion(maker), Some(CardFacts::Minion(token))) =
                     (&facts[card_id], facts.get(token_id))
                     && maker
@@ -2789,10 +2806,12 @@ fn referenced_manifest_cards<'a>(
                         .flat_map(|program| program.token_references())
                         .any(|(id, _)| id == token_id)
                     && (ability::genesis_clause_count(token) > 0
-                        || !token.enters_carrying.is_empty())
+                        || !token.enters_carrying.is_empty()
+                        || token.other_nearby_allies_power_bonus
+                        || token.nearby_enemies_permanently_lose_stealth)
                 {
                     return Err(invalid(
-                        "a token created by a Deathrite cannot have a Genesis or enter carrying items",
+                        "a token created by a Deathrite cannot have a Genesis, enter carrying items, or change nearby power or Stealth",
                     ));
                 }
                 pending.push((token_id, false));

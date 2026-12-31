@@ -389,6 +389,434 @@ fn magic_completes_after_the_choice_its_late_deaths_opened() {
     }
 }
 
+/// The token's arrival ends the stolen control, so the wounded minion dies before the next
+/// trigger resolves and before cleanup can remove its damage.
+#[test]
+fn end_of_turn_token_settles_the_death_it_causes_before_anything_else() {
+    let hound = minion(&json!({"token":true,"defense":5,"manaCost":null,
+        "nearbyEnemiesPermanentlyLoseStealth":true}));
+    let maker = minion(
+        &json!({"defense":5,"atEndOfControllerTurnProgram":{"effects":[
+        {"op":"summon-token","token":"hound","count":1,"destination":"source"}]}}),
+    );
+    let drawer = minion(
+        &json!({"defense":5,"atEndOfControllerTurnProgram":{"effects":[
+        {"op":"draw","zone":"spellbook","count":1}]}}),
+    );
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        for drawer_is in [
+            None,
+            Some("another trigger"),
+            Some("the maker"),
+            Some("the token"),
+            Some("no one"),
+        ] {
+            let batched = drawer_is == Some("another trigger");
+            let mut maker = maker.clone();
+            let mut hound = hound.clone();
+            let draw = json!({"op":"draw","zone":"spellbook","count":1});
+            if drawer_is == Some("the maker") {
+                let effects = &mut maker["atEndOfControllerTurnProgram"]["effects"];
+                effects.as_array_mut().unwrap().push(draw);
+            } else if drawer_is == Some("the token") {
+                hound["genesisProgram"] = json!({"effects":[draw]});
+            } else if drawer_is == Some("no one") {
+                // The token leaves its own side of the realm as soon as it can.
+                hound["genesisProgram"] = json!({"effects":[{"op":"banish","recipients":
+                    {"query":{"area":"source","kind":"minion","controller":"allied"}}}]});
+            }
+            scenario(
+                &[
+                    ("dying", dying.clone()),
+                    ("provider", provider()),
+                    ("steal", steal()),
+                    ("hound", hound.clone()),
+                    ("maker", maker.clone()),
+                    ("drawer", drawer.clone()),
+                    ("area", area()),
+                ],
+                &["dying", "steal", "dying", "steal"],
+                &["provider", "maker", "area", "drawer", "maker", "drawer"],
+                20,
+                |session| {
+                    stolen_provider(session, "C4")?;
+                    let maker = summon(session, "maker", "C4")?;
+                    if batched {
+                        summon(session, "drawer", "C4")?;
+                    }
+                    let (_, mut events) = act(session, |d| d["kind"] == "end-turn")?;
+                    if batched {
+                        (_, events) = act(session, |d| {
+                            d["kind"] == "order-triggers" && d["sourceInstanceId"] == maker
+                        })
+                        .unwrap();
+                    }
+                    assert!(has(&events, "stealth-lost"));
+                    if asks {
+                        assert_eq!(state(session)["phase"], "ability-choice");
+                        assert_eq!(state(session)["decisionSeat"], "north");
+                        assert!(!has(&events, "spell-drawn") && !has(&events, "turn-ended"));
+                        checkpoint(session);
+                        events = choose_site_draw(session);
+                    }
+                    assert_order(&events, &["site-drawn", "minion-died", "turn-ended"]);
+                    if drawer_is == Some("no one") {
+                        assert_order(&events, &["minion-died", "minion-banished", "turn-ended"]);
+                    } else if drawer_is.is_some() {
+                        assert_order(&events, &["minion-died", "spell-drawn", "turn-ended"]);
+                    }
+                    assert_eq!(state(session)["phase"], "draw");
+                    assert_eq!(state(session)["activeSeat"], "north");
+                    assert_settled(session);
+                    checkpoint(session);
+                    Some(())
+                },
+            );
+        }
+    }
+}
+
+/// A large token chooses where its equipment appears. It cannot survive underground, but nothing
+/// settles until it has finished arriving.
+#[test]
+fn large_token_keeps_its_equipment_choice_before_it_dies_underground() {
+    let mut gear = spell("artifact", &json!({"token":true,"grantsBearerPower":2}));
+    gear["manaCost"] = Value::Null;
+    let token = minion(
+        &json!({"token":true,"manaCost":null,"defense":3,"occupiesSquareArea":2,
+        "entersCarrying":["gear","gear"],"deathriteDrawSite":true}),
+    );
+    let maker = minion(&json!({"burrowing":true,"mustBeCastBurrowed":true,
+        "atEndOfControllerTurnProgram":{"effects":[
+            {"op":"summon-token","token":"token","count":1,"destination":"source"}]}}));
+    scenario(
+        &[
+            ("maker", maker),
+            ("token", token),
+            ("gear", gear),
+            ("plain", minion(&json!({}))),
+        ],
+        &["maker", "maker", "maker", "maker"],
+        &["plain", "plain", "plain", "plain"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            for (index, cell) in ["D4", "C3", "D3"].iter().enumerate() {
+                pass(session, "atlas")?;
+                if index == 0 {
+                    site(session, "C1")?;
+                }
+                pass(session, "atlas")?;
+                site(session, cell)?;
+            }
+            summon(session, "maker", "C3").unwrap();
+            let mut events = act(session, |d| d["kind"] == "end-turn").unwrap().1;
+            let mut conjured = 0;
+            while state(session)["phase"] == "ability-choice" {
+                assert!(!has(&events, "minion-died"));
+                checkpoint(session);
+                events = act(session, |d| d["kind"] == "choose-ability-location")
+                    .expect("the equipment's place is offered")
+                    .1;
+                conjured += events
+                    .iter()
+                    .filter(|(kind, _)| kind == "artifact-conjured")
+                    .count();
+            }
+            assert_eq!(conjured, 2);
+            assert_order(&events, &["artifact-conjured", "site-drawn", "minion-died"]);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+/// Resolves the start-of-turn trigger of `source`.
+fn start_trigger(session: &mut Session, source: &Value) -> Option<Events> {
+    act(session, |d| {
+        d["kind"] == "resolve-start-turn-trigger" && d["sourceInstanceId"] == *source
+    })
+    .map(|(_, events)| events)
+}
+
+/// Checks that the Deathrite resolves in full before the ordinary draw of the turn.
+fn assert_start_turn_death(session: &mut Session, mut events: Events, asks: bool, chooser: &str) {
+    if asks {
+        assert_eq!(state(session)["phase"], "ability-choice");
+        assert_eq!(state(session)["decisionSeat"], chooser);
+        checkpoint(session);
+        events = choose_site_draw(session);
+    }
+    assert_order(&events, &["site-drawn", "minion-died"]);
+    assert_eq!(state(session)["phase"], "draw");
+    assert_eq!(state(session)["decisionSeat"], "north");
+    assert_settled(session);
+    assert!(
+        session
+            .legal_actions()
+            .unwrap()
+            .iter()
+            .all(|action| action.descriptor["kind"] == "draw"),
+        "no start-of-turn trigger is left waiting"
+    );
+    checkpoint(session);
+}
+
+/// The first death returns a Stealth remover to its owner, which ends the control that kept a
+/// second wounded minion alive.
+#[test]
+fn end_of_turn_deaths_that_chain_through_control_all_happen_before_cleanup() {
+    let hound = minion(&json!({"defense":5,"nearbyEnemiesPermanentlyLoseStealth":true}));
+    let mut token = hound.clone();
+    token["token"] = json!(true);
+    token["manaCost"] = Value::Null;
+    let maker = minion(
+        &json!({"defense":5,"atEndOfControllerTurnProgram":{"effects":[
+        {"op":"summon-token","token":"token","count":1,"destination":"source"}]}}),
+    );
+    let tap = spell(
+        "magic",
+        &json!({"effectProgram":{"effects":[{"op":"tap",
+            "recipients":{"query":{"area":{"realm":{}},"kind":"minion"}}}]}}),
+    );
+    let mut area = area();
+    area["effectProgram"]["effects"][0]["amount"] = json!(2);
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        let mut dying = dying;
+        dying["genesisGainControlOfTappedMinionsHereUntilThisLeaves"] = json!(true);
+        scenario(
+            &[
+                ("first", dying),
+                ("second", minion(&json!({"defense":2}))),
+                ("provider", provider()),
+                ("steal", steal()),
+                ("tap", tap.clone()),
+                ("hound", hound.clone()),
+                ("token", token.clone()),
+                ("maker", maker.clone()),
+                ("area", area.clone()),
+            ],
+            &["first", "second", "steal", "steal", "tap", "tap"],
+            &[
+                "hound", "provider", "provider", "maker", "area", "area", "area",
+            ],
+            20,
+            |session| {
+                site(session, "C4")?;
+                pass(session, "spellbook")?;
+                site(session, "C1")?;
+                summon(session, "hound", "C4")?;
+                pass(session, "spellbook")?;
+                site(session, "B4")?;
+                pass(session, "spellbook")?;
+                pass(session, "spellbook")?;
+                site(session, "D4")?;
+                pass(session, "spellbook")?;
+                let far = summon(session, "provider", "D4")?;
+                let near = summon(session, "provider", "B4")?;
+                pass(session, "spellbook")?;
+                cast(session, "tap")?;
+                let first = summon(session, "first", "C4")?;
+                let second = summon(session, "second", "B4")?;
+                cast_at(session, "steal", &far).unwrap();
+                cast_at(session, "steal", &near).unwrap();
+                pass(session, "spellbook")?;
+                cast(session, "area")?;
+                assert_settled(session);
+                summon(session, "maker", "D4")?;
+                let (_, mut events) = act(session, |d| d["kind"] == "end-turn").unwrap();
+                if asks {
+                    assert_eq!(state(session)["phase"], "ability-choice");
+                    checkpoint(session);
+                    events = choose_site_draw(session);
+                }
+                let died: Vec<_> = events
+                    .iter()
+                    .filter(|(kind, _)| kind == "minion-died")
+                    .map(|(_, payload)| payload["instanceId"].clone())
+                    .collect();
+                assert_eq!(died, [first, second]);
+                assert_order(&events, &["minion-died", "minion-died", "turn-ended"]);
+                assert_settled(session);
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn start_turn_damage_drops_the_waiting_trigger_of_a_minion_it_kills() {
+    let pulse = minion(&json!({"defense":5,"atStartOfControllerTurnDamageEachOtherUnitHere":1}));
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        let mut dying = dying;
+        dying["atStartOfControllerTurnControllerGainsLife"] = json!(1);
+        scenario(
+            &[
+                ("dying", dying),
+                ("pulse", pulse.clone()),
+                ("plain", minion(&json!({}))),
+            ],
+            &["pulse", "dying", "pulse", "dying"],
+            &["plain", "plain", "plain", "plain"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                let pulse = summon(session, "pulse", "C4")?;
+                summon(session, "dying", "C4")?;
+                pass(session, "atlas")?;
+                site(session, "C1")?;
+                act(session, |d| d["kind"] == "end-turn")?;
+                let events = start_trigger(session, &pulse).unwrap();
+                assert_start_turn_death(session, events, asks, "north");
+                Some(())
+            },
+        );
+    }
+}
+
+/// Every Aura after the first records its own random draw, and offers its outcomes when an
+/// artifact lets the controller choose among extra ones.
+#[test]
+fn second_random_end_turn_aura_keeps_its_random_draws() {
+    let aura = spell(
+        "aura",
+        &json!({"atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep":3}),
+    );
+    let charm = spell(
+        "artifact",
+        &json!({"bearerControllerChoosesExtraRandomOutcome":true}),
+    );
+    for charmed in [false, true] {
+        scenario(
+            &[
+                ("aura", aura.clone()),
+                ("charm", charm.clone()),
+                ("plain", minion(&json!({"defense":9}))),
+            ],
+            &["aura", "aura", "charm", "plain", "plain"],
+            &["plain", "plain", "plain", "plain"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                pass(session, "atlas")?;
+                site(session, "C1")?;
+                pass(session, "spellbook")?;
+                summon(session, "plain", "C4")?;
+                if charmed {
+                    act(session, |d| {
+                        d["kind"] == "cast-artifact" && d["bearer"]["kind"] == "avatar"
+                    })?;
+                }
+                for _ in 0..2 {
+                    act(session, |d| {
+                        d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+                    })?;
+                }
+                let mut draws = act_with_draws(session, |d| d["kind"] == "end-turn")?.2;
+                for last in [false, true] {
+                    assert!(!draws.is_empty(), "each Aura records its random draw");
+                    checkpoint(session);
+                    if charmed {
+                        act(session, |d| d["kind"] == "resolve-end-turn-aura-random").unwrap();
+                    }
+                    let events;
+                    (_, events, draws) = act_with_draws(session, |d| {
+                        d["kind"] == "resolve-end-turn-aura-move" && d.get("cells").is_none()
+                    })
+                    .expect("the Aura may stay");
+                    assert_eq!(has(&events, "turn-ended"), last);
+                }
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn start_turn_lure_waits_for_the_deathrite_choice() {
+    let pulse = minion(&json!({"defense":5,"atStartOfControllerTurnDamageEachOtherUnitHere":1}));
+    let lure = minion(&json!({"defense":5,"atStartOfControllerTurnLureNearbyEnemyMinion":true}));
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        scenario(
+            &[
+                ("dying", dying),
+                ("provider", provider()),
+                ("pulse", pulse.clone()),
+                ("lure", lure.clone()),
+            ],
+            &["pulse", "lure", "pulse", "lure"],
+            &["dying", "provider", "dying", "provider"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                pass(session, "atlas")?;
+                site(session, "C1")?;
+                pass(session, "atlas")?;
+                site(session, "C3")?;
+                pass(session, "atlas")?;
+                site(session, "C2")?;
+                pass(session, "spellbook")?;
+                let pulse = summon(session, "pulse", "C4")?;
+                let lure = summon(session, "lure", "C2")?;
+                pass(session, "spellbook")?;
+                summon(session, "provider", "C3")?;
+                summon(session, "dying", "C4")?;
+                act(session, |d| d["kind"] == "end-turn")?;
+                start_trigger(session, &pulse).unwrap();
+                let (_, events) = act(session, |d| {
+                    d["kind"] == "resolve-start-turn-trigger"
+                        && d["sourceInstanceId"] == lure
+                        && d["lureDestination"]["cell"] == "C2"
+                })
+                .unwrap();
+                assert!(has(&events, "unit-lured"));
+                assert_start_turn_death(session, events, asks, "south");
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn start_turn_teleport_waits_for_the_deathrite_choice() {
+    let pulse = minion(&json!({"defense":5,"atStartOfControllerTurnDamageEachOtherUnitHere":1}));
+    let mut leaver = provider();
+    leaver["voidwalk"] = json!(true);
+    leaver["atStartOfControllerTurnTeleportToRandomSiteOrVoid"] = json!(true);
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        scenario(
+            &[
+                ("dying", dying),
+                ("leaver", leaver.clone()),
+                ("pulse", pulse.clone()),
+                ("plain", minion(&json!({}))),
+            ],
+            &["pulse", "leaver", "dying", "pulse", "leaver", "dying"],
+            &["plain", "plain", "plain", "plain"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                let pulse = summon(session, "pulse", "C4")?;
+                let leaver = summon(session, "leaver", "C4")?;
+                summon(session, "dying", "C4")?;
+                pass(session, "atlas")?;
+                site(session, "C1")?;
+                act(session, |d| d["kind"] == "end-turn")?;
+                start_trigger(session, &pulse).unwrap();
+                let events = start_trigger(session, &leaver).unwrap();
+                events.iter().find(|(kind, payload)| {
+                    kind == "unit-teleported" && payload["to"]["cell"] == "C1"
+                })?;
+                assert_start_turn_death(session, events, asks, "north");
+                Some(())
+            },
+        );
+    }
+}
+
 #[test]
 fn end_turn_aura_move_waits_for_the_deathrite_choice() {
     let aura = spell(
@@ -770,6 +1198,16 @@ fn token_makers_that_would_need_unsettled_timing_fail_to_load() {
         ),
         (
             program(json!([summon])),
+            token(&json!({"otherNearbyAlliesPowerBonus":1})),
+            "change nearby power or Stealth",
+        ),
+        (
+            program(json!([summon])),
+            token(&json!({"nearbyEnemiesPermanentlyLoseStealth":true})),
+            "change nearby power or Stealth",
+        ),
+        (
+            program(json!([summon])),
             token(&json!({"genesisDrawSite":true})),
             "cannot have a Genesis",
         ),
@@ -963,4 +1401,49 @@ fn tokens_that_die_together_are_ordered_as_one_group() {
             Some(())
         },
     );
+}
+
+#[test]
+fn genesis_and_deathrite_tokens_from_one_action_stay_distinct() {
+    for destination in ["source", "each-adjacent-to-source"] {
+        let summon =
+            json!({"op":"summon-token","token":"token","count":1,"destination":destination});
+        let maker = minion(&json!({
+            "genesisProgram":{"effects":[summon, {"op":"damage","amount":1,
+                "recipients":{"query":{"area":"source","kind":"minion"}}}]},
+            "deathriteProgram":{"effects":[summon]}}));
+        let zap = spell(
+            "magic",
+            &json!({"effectProgram":{"effects":[{"op":"damage","amount":1,
+                "recipients":{"query":{"area":{"realm":{}},"kind":"minion"}}}]}}),
+        );
+        scenario(
+            &[
+                ("maker", maker),
+                ("token", token(&json!({"defense":3}))),
+                ("zap", zap),
+            ],
+            &["maker", "zap", "zap"],
+            &["maker", "maker", "maker"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                summon(session, "maker", "C4")?;
+                let tokens = units(session, "token");
+                assert_eq!(tokens.len(), 2);
+                assert_ne!(tokens[0]["instanceId"], tokens[1]["instanceId"]);
+                checkpoint(session);
+                cast(session, "zap")?;
+                let mut damage: Vec<_> = units(session, "token")
+                    .iter()
+                    .map(|unit| unit["damage"].as_u64().unwrap())
+                    .collect();
+                damage.sort_unstable();
+                assert_eq!(damage, [1, 2]);
+                assert_settled(session);
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
 }
