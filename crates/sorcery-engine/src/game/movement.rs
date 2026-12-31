@@ -158,7 +158,7 @@ impl Game {
             power: self.minion_entry_power(unit)?,
             regions: RegionAbilities {
                 burrowing: regions.burrowing && !lost,
-                floods_own_site: regions.floods_own_site && !lost,
+                changes_own_terrain: regions.changes_own_terrain && !lost,
                 planar_gate_voidwalk: regions.planar_gate_voidwalk,
                 submerge: regions.submerge && !lost,
                 voidwalk: regions.voidwalk && !lost,
@@ -268,7 +268,7 @@ impl Game {
         let flood = profile
             .regions
             .changes_own_terrain
-            .then(|| self.carried_terrain(start, profile.seat))
+            .then(|| self.carried_terrain(mover_instance_id))
             .flatten();
         let flood = flood.as_ref();
         let mut paths = vec![vec![start]];

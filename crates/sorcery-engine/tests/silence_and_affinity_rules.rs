@@ -343,3 +343,33 @@ fn a_minion_whose_abilities_depend_on_terrain_cannot_switch_affinity_off() {
         assert!(error.contains("siteProvidesNoThreshold"), "{error}");
     }
 }
+
+#[test]
+fn only_the_mover_takes_its_dryness_along() {
+    // Two of them stand together: when one leaves, the site they shared stays dry.
+    let cards = json!({"rats":rats(&json!({"burrowing":true,"movementBonus":2})),
+        "stay":rats(&json!({}))});
+    scenario(
+        &cards,
+        &["lake"; 6],
+        &["rats", "stay", "swimmer"],
+        |session| {
+            play_site(session, "lake", "C4")?;
+            summon(session, "stay", "C4", None)?;
+            let rats = summon(session, "rats", "C4", None)?;
+            pass(session, "atlas")?;
+            play_site(session, "lake", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "lake", "C3")?;
+            walk(
+                session,
+                &rats,
+                &[("C4", "surface"), ("C3", "surface"), ("C3", "underground")],
+            )?;
+            act(session, |d| d["kind"] == "decline-attack")?;
+            assert!(!wet(session, "swimmer", "C4")? && !wet(session, "swimmer", "C3")?);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
