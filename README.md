@@ -7,16 +7,11 @@ Sorcery rules coverage or competitive deck strength.
 
 ## Current work
 
-Complete the released-card rules through shared Rust operations, guided by exact
-[official Codex references](docs/authority-precedence.md). Review every card's full
-instructions, rulings, and printed characteristics; rank composable rule batches with
-their companion dependencies. Start with complete mappings to existing operations.
-
-The [binding and validation loop](docs/shared-rule-behaviors.md#binding-and-validation-batch-loop)
-guides native rule proofs, the [private SQLite dependency catalog](docs/card-tracker.md), bounded per-card
-validation, reviewed bindings, and the refreshed local workbook. Source review,
-validation readiness, admission, format legality, and competitive strength are separate.
-Current counts come from the private catalog; historical phase notes are not a queue.
+Cards are private data composed from shared primitives; the engine work is the
+primitive backlog. See [cards as data](docs/cards-as-data.md). The older
+[binding and validation loop](docs/shared-rule-behaviors.md) and its counts are
+history. Source review, format legality and competitive strength remain separate
+from engine support.
 
 [TypeSafe Jev](docs/agent-evaluation.md) is an optional diagnostic and proposal resource.
 Use the existing synthetic adapters and locally configured credentials when helpful.

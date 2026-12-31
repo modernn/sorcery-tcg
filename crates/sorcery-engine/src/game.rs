@@ -7741,7 +7741,6 @@ impl Game {
             }
             MagicEffect::SubmergeTargetMinion
             | MagicEffect::ReturnTargetMinionToOwnerHand
-            | MagicEffect::TapTargetMinion
             | MagicEffect::GrantAirborneToTargetMinion
             | MagicEffect::GrantWardToTargetMinion
             | MagicEffect::HealTargetMinion(_) => {
@@ -7933,6 +7932,7 @@ impl Game {
             | MagicEffect::GrantPowerTwoToAllyThisTurnThenDrawSpell
             | MagicEffect::DisableTargetNearbyMinionUntilNextTurn
             | MagicEffect::DamageTargetUnit { .. }
+            | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
             | MagicEffect::DrawSites(_)
             | MagicEffect::DrawSpells(_)
@@ -21651,16 +21651,6 @@ impl Game {
                     );
                 }
             }
-            MagicEffect::TapTargetMinion => {
-                let Some(UnitTarget::Minion {
-                    instance_id,
-                    seat: target_seat,
-                }) = target
-                else {
-                    return Err(GameError::IllegalAction);
-                };
-                self.apply_tap_minion(instance_id, *target_seat, seat, card_instance_id, outcomes)?;
-            }
             MagicEffect::TargetPlayerDiscardsCards(count) => {
                 let target_seat = self.targeted_avatar_seat(target.as_ref())?;
                 raising =
@@ -23079,6 +23069,7 @@ impl Game {
             | MagicEffect::GrantPowerTwoToAllyThisTurnThenDrawSpell
             | MagicEffect::DisableTargetNearbyMinionUntilNextTurn
             | MagicEffect::DamageTargetUnit { .. }
+            | MagicEffect::TapTargetMinion
             | MagicEffect::UntapTargetMinion
             | MagicEffect::DrawSites(_)
             | MagicEffect::DrawSpells(_)

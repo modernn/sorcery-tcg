@@ -8,7 +8,7 @@
 - The engine owns state and enumerates legal actions; clients and models may not submit arbitrary mutations.
 - A run manifest plus seed must reproduce byte-identical deterministic-agent events.
 - Unsupported exercised mechanics invalidate ranked results instead of becoming silent no-ops.
-- Keep rule enforcement readable: bind cards to generic facts, route those facts through shared rule helpers, avoid card-name branches, and leave one direct scenario proof for each supported rule slice.
+- Keep rule enforcement readable: cards are data over shared primitives, primitives route through shared rule helpers, there are no card-name branches, and each primitive has one direct scenario proof.
 - Build scenario search from deterministic checkpoint branches and engine-issued legal actions. LLMs may explain results or compete optionally, but may not define legality or be required for rollouts.
 
 ## Privacy and reuse boundary
@@ -18,14 +18,19 @@
 - Treat external simulator code and data as behavioral reference unless its license and attribution obligations are explicitly accepted.
 - Follow [the external reuse policy](docs/external-reuse-policy.md) for the complete boundary and permission trigger.
 
-## Rule and card batches
+## Cards as data
 
-- Follow the [shared-rule batch loop](docs/shared-rule-behaviors.md#binding-and-validation-batch-loop). Review complete source semantics before grouping cards; reuse existing operations first and pair missing rules with their companion dependencies.
-- Every implementation packet must name its approved representations, shared helpers, affected callers, timing owner, proof pattern, and compatibility consequences. Independent review checks both source semantics and architecture conformance before integration. New representations, operators, timing boundaries, or material hot-path ownership changes return to design before coding; ordinary approved reuse proceeds directly.
-- Keep per-card source review, contextual requirements, shared-rule proofs, validation jobs, and admission distinct in the private catalog. A keyword match, source review, family count, or successful game does not establish complete support.
-- After a native rule proof passes, recompute exact contextual dependencies and queue all newly eligible cards for bounded independent validation. Each card needs a passing source-guarded receipt before registry promotion; no arbitrary small-card cap or blanket group unlock.
-- Query the ignored SQLite catalog directly for operational status and dependencies; inspect pinned authority, rule, binding and proof JSON records for semantics and admission. The workbook, CSV and workbook-export JSON are generated views only: never read them back as authority, dispatch inputs or admission evidence. SQLite tracks evidence and work, never legality. Refresh the catalog after accepted proof or binding changes and generate the workbook for human review.
-- TypeSafe Jev is available when useful for diagnosis, synthetic counterexamples, and play/probe proposals. Reuse the [existing adapters](docs/agent-evaluation.md) with configured private credentials; no repeated permission request is needed for this authorized use. Send only approved synthetic redacted packets, never private authority or its derivatives. Jev does not define legality and is not required for rollouts.
+Follow [cards as data](docs/cards-as-data.md). It replaces the per-card admission loop; the older batch loop, receipts and tracker statuses are history, not a queue.
+
+- The unit of engine work is a primitive, never a card. A card is private data: a composition of shared primitives and control flow in `AbilityProgram`. Do not add a card-shaped fact field, a compound effect variant, or a card-name branch. Lift a legacy fact into the composable type and delete its old execution branch in the same change.
+- Pick work from the private primitive backlog in order of complete cards unlocked. Measure progress in complete cards and complete decks, not commits, scenarios, catalog IDs or evidence files.
+- Card data comes from two independent translations of the full printed text, rulings and Codex references (Astra and Claude). Agreement admits the data; disagreements go to a third reviewer. Review is stored against the normalised card text and survives engine changes.
+- Prove each primitive once in Rust, including its negative cases and its checkpoint/replay behaviour, in a shared scenario harness. Existing rule tests are the regression net for a lift: they must pass unchanged, or the change must say which expectation was wrong and why.
+- Status is computed, not stored. A card is supported when every primitive it uses is implemented and the suite passes at HEAD. No receipt is pinned to an engine hash, and nothing is revalidated by hand after a commit.
+- A card that uses an unimplemented primitive or an unresolved clause is not playable; it fails closed at load. Nothing is silently dropped.
+- One independent reviewer for a lift or a primitive that reuses existing timing. Two for a new timing boundary, a new representation or a kernel change.
+- Keep one writer per conflicting area of the engine. Split `game.rs` along primitive families as lifts land so that writers stop colliding.
+- TypeSafe Jev is available when useful for diagnosis, synthetic counterexamples, and play/probe proposals. Reuse the [existing adapters](docs/agent-evaluation.md) with configured private credentials. Send only approved synthetic redacted packets, never private authority or its derivatives. Jev does not define legality and is not required for rollouts.
 
 ## Working rules
 
