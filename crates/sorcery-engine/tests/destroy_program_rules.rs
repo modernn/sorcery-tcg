@@ -284,6 +284,62 @@ fn a_targeted_destroy_breaks_a_ward_once_and_its_other_step_still_happens() {
 }
 
 #[test]
+fn a_kill_does_nothing_when_its_caster_dies_while_casting() {
+    // Casting costs the stolen caster its Stealth, so it goes home, away from the bonus that kept
+    // it alive. A spell whose spellcaster is gone before it starts to resolve does not resolve.
+    scenario(
+        &[
+            ("caster", minion(&json!({"spellcaster":true}))),
+            (
+                "booster",
+                minion(&json!({"defense":5,"otherNearbyAlliesPowerBonus":1})),
+            ),
+            (
+                "steal",
+                spell(
+                    "magic",
+                    &json!({"gainControlOfTargetEnemyMinionUntilStealthLost":true}),
+                ),
+            ),
+            ("ping", spell("magic", &json!({"damageTargetUnit":1}))),
+            ("kill", spell("magic", &json!({"killTargetMinion":true}))),
+        ],
+        &["booster", "steal", "ping", "kill"],
+        &["caster", "caster", "caster"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            let caster = summon(session, "caster", "C1")?;
+            let victim = summon(session, "caster", "C1")?;
+            pass(session, "spellbook")?;
+            summon(session, "booster", "C1")?;
+            cast_at(session, "steal", &caster)?;
+            act(session, |d| {
+                d["cardId"] == "ping"
+                    && d["casterInstanceId"] != caster
+                    && d["target"]["instanceId"] == caster
+            })?;
+            assert_eq!(units(session, "caster").len(), 2);
+            let (_, events) = act(session, |d| {
+                d["cardId"] == "kill"
+                    && d["casterInstanceId"] == caster
+                    && d["target"]["instanceId"] == victim
+            })?;
+            assert_order(&events, &["stealth-lost", "minion-died"]);
+            assert_eq!(count(&events, "minion-killed"), 0);
+            let left = units(session, "caster");
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0]["instanceId"], victim);
+            assert_settled(session);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+#[test]
 fn an_end_of_turn_program_can_destroy_its_own_source() {
     let brief = minion(
         &json!({"defense":9,"atEndOfControllerTurnProgram":{"effects":[
@@ -354,4 +410,23 @@ fn a_destroy_that_could_reach_an_avatar_or_a_death_chain_does_not_load() {
         let error = load(&facts).unwrap_err();
         assert!(error.contains(reason), "{error}");
     }
+    // A source that may have been destroyed has no settled location for a later step.
+    let others = minions(&json!("source"), &json!({"excludeSource":true}));
+    let steps = |recipients: &Value, next: &Value| {
+        minion(&json!({"genesisProgram":{"effects":[
+            {"op":"destroy","recipients":recipients}, next]}}))
+    };
+    for next in [
+        json!({"op":"untap","recipients":here}),
+        json!({"op":"damage","amount":{"count":here["query"]},
+            "recipients":minions(&json!({"realm":{}}), &json!({}))}),
+        json!({"op":"choose-unit","relation":"nearby"}),
+        json!({"op":"choose-location","relation":"adjacent"}),
+        json!({"op":"bind-unit-set","id":1,"query":here["query"]}),
+    ] {
+        let error = load(&steps(&here, &next)).unwrap_err();
+        assert!(error.contains("needs the source's location"), "{error}");
+        load(&steps(&others, &next)).unwrap();
+    }
+    load(&steps(&here, &json!({"op":"draw-card"}))).unwrap();
 }

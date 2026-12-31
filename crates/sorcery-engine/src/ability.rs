@@ -41,8 +41,15 @@ impl AbilityProgram {
         let mut previous_choice = None;
         let mut location_chosen = false;
         let mut bound_sets = std::collections::BTreeMap::new();
+        let mut source_destroyed = false;
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
+            // Where a destroyed source counts as being is unresolved.
+            if source_destroyed && effect.needs_source_location() {
+                return Err(format!(
+                    "{path} needs the source's location after a destroy that may include it"
+                ));
+            }
             // The source is only known to be in the realm when the program starts: any
             // earlier operation, or a pause for a choice, may end with it gone, and then it
             // has no footprint to count sites around.
@@ -102,6 +109,18 @@ impl AbilityProgram {
                 }
                 Effect::Banish { recipients } | Effect::Destroy { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    source_destroyed |= matches!(effect, Effect::Destroy { .. })
+                        && match *recipients {
+                            UnitSet::Target => true,
+                            UnitSet::Chosen => {
+                                previous_choice.is_some_and(|spec| !spec.exclude_source)
+                            }
+                            UnitSet::Query(query) => query.may_include_source(),
+                            UnitSet::Bound(id) => bound_sets
+                                .get(&id)
+                                .is_some_and(UnitCohort::may_include_source),
+                            UnitSet::Bearer => false,
+                        };
                     if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
                         return Err(format!(
                             "{path}.recipients requires a minion-only recipient"
@@ -709,6 +728,50 @@ pub struct UnitCohort {
     /// absent flag means no. An authored query always requires the subtype list.
     #[serde(skip)]
     pub legacy_subtype_flags: bool,
+}
+
+impl UnitCohort {
+    fn may_include_source(&self) -> bool {
+        !self.exclude_source && self.controller != ControllerRelation::Enemy
+    }
+}
+
+impl Effect {
+    /// Whether executing this operation asks where the source is at that moment.
+    fn needs_source_location(&self) -> bool {
+        let at_source = |recipients: &UnitSet| matches!(recipients, UnitSet::Query(query) if query.area == UnitArea::Source);
+        match self {
+            Self::Damage { recipients, amount } => {
+                at_source(recipients)
+                    || matches!(amount, Quantity::Count { count } if count.area == UnitArea::Source)
+            }
+            Self::Untap { recipients }
+            | Self::Tap { recipients }
+            | Self::Banish { recipients }
+            | Self::Destroy { recipients }
+            | Self::Grant { recipients, .. }
+            | Self::GiveStealth { recipients }
+            | Self::Disable { recipients, .. } => at_source(recipients),
+            Self::BindUnitSet { query, .. }
+            | Self::If {
+                condition: Condition::Exists { query, .. },
+                ..
+            } => query.area == UnitArea::Source,
+            Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
+                matches!(
+                    destination,
+                    TokenDestination::Source | TokenDestination::EachAdjacentToSource
+                )
+            }
+            Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
+            Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Self::Heal { .. }
+            | Self::Mill { .. }
+            | Self::LoseLife { .. }
+            | Self::Draw { .. }
+            | Self::DrawCard => false,
+        }
+    }
 }
 
 /// A player named relative to the source's controller, without targeting.
