@@ -10,8 +10,8 @@ export type Conversion = Readonly<{ card: string }> & (
   | Readonly<{ status: 'refused'; reasons: readonly string[] }>
 );
 
-/** `defenseInferred` says where a defense was read, not what it is. */
-const STATS = new Set(['attack', 'cost', 'defense', 'defenseInferred', 'elements', 'life', 'rarity', 'subtypes', 'threshold']);
+/** `defenseInferred` and `defenseFrom` say where a defense was read, not what it is. */
+const STATS = new Set(['attack', 'cost', 'defense', 'defenseFrom', 'defenseInferred', 'elements', 'life', 'rarity', 'subtypes', 'threshold']);
 const ELEMENTS = ['earth', 'fire', 'water', 'air'];
 const NONE = { air: 0, earth: 0, fire: 0, water: 0 };
 
@@ -730,8 +730,8 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   return { [place!]: place === 'activatedProgram' ? { ...activation(card, shell), program } : program };
 }
 
-/** `mainCopies` and `defenseFrom` say how many the decks play and where a blank number was read. Neither is about the rules. */
-const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'defenseFrom', 'keywords', 'mainCopies', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
+/** `mainCopies` says how many the decks play, which is not about the rules. */
+const ROW = new Set(['abilities', 'basis', 'cardId', 'decks', 'keywords', 'mainCopies', 'n', 'name', 'notes', 'provenance', 'stats', 'type', 'uses']);
 
 /** What a person found a card's note to say: something the converter acts on, or nothing that its abilities don't say. */
 export type NoteMeaning = 'nothing-more' | 'squares-at-once';

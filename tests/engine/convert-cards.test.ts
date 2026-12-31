@@ -536,6 +536,13 @@ void describe('converting checked translations to engine data', () => {
     });
   }
 
+  void it('reads past where a blank defense was found, and nothing else beside the numbers', () => {
+    const plain = row('x', 'minion', []);
+    const noted = (key: string): Row => ({ ...plain, stats: { ...plain.stats, [key]: 'printed card' } });
+    assert.deepEqual(convertCard(noted('defenseFrom')), convertCard(plain));
+    assert.equal(convertCard(noted('speed')).status, 'refused');
+  });
+
   void it('names every missing part, not only the first', () => {
     const result = convertCard(row('x', 'magic', [
       { kind: 'spell', effects: [{ op: 'sing' }, { op: 'dance' }] }], { keywords: [{ keyword: 'sparkling' }] }));
