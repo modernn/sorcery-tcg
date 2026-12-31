@@ -601,6 +601,7 @@ impl Game {
             // a unit damage source and must never inherit the caster's power or Lethal.
             source.realm = None;
             source.damage = UnitDamageSource {
+                card: compact_card_id,
                 origin: magic_origin,
                 current_power: 0,
                 lethal: false,
@@ -1532,6 +1533,7 @@ impl Game {
                         &(target_instance_id, target_kind, target_seat),
                         allocated,
                         UnitDamageSource {
+                            card: compact_card_id,
                             origin: magic_origin,
                             current_power: 0,
                             lethal: false,
@@ -1775,7 +1777,7 @@ impl Game {
                     target_artifact_instance_id,
                     *target_location,
                     amount,
-                    (card_instance_id, magic_origin),
+                    (card_instance_id, compact_card_id, magic_origin),
                     outcomes,
                 )?;
             }
@@ -1954,6 +1956,7 @@ impl Game {
                             &instance_id,
                             amount,
                             UnitDamageSource {
+                                card: compact_card_id,
                                 origin: magic_origin,
                                 current_power: 0,
                                 lethal: false,

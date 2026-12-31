@@ -665,6 +665,7 @@ fn mixed_unravel_terminal_rollback_fixture() -> Game {
         .expect("unique fixture rules")
         .cards[usize::from(magic_id.0)]
     .facts = CardFacts::Magic(MagicFacts {
+        elements: None,
         discard_card_as_additional_cost: false,
         effect: MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps,
         mana_cost: 1,
@@ -819,6 +820,7 @@ fn avatar_reduction_precedes_death_blow_and_protected_turn_checks() {
     };
     facts.damage_prevention = Some(DamagePrevention::TakesLessDamage(2));
     let source = UnitDamageSource {
+        card: CardId(0),
         origin: DamageOrigin::Other,
         current_power: 3,
         lethal: false,
@@ -865,6 +867,7 @@ fn avatar_reduction_precedes_death_blow_and_protected_turn_checks() {
 fn numeric_prevention_reduces_each_simultaneous_source_for_any_unit() {
     let (mut game, minion_id) = damage_transaction_fixture(Some(("takesLessDamage", 2)));
     let source = UnitDamageSource {
+        card: CardId(0),
         origin: DamageOrigin::Other,
         current_power: 4,
         lethal: false,
@@ -919,6 +922,7 @@ fn avatar_overkill_remains_dealt_damage_for_each_source() {
         (
             3,
             UnitDamageSource {
+                card: CardId(0),
                 origin: DamageOrigin::Other,
                 current_power: 3,
                 lethal: false,
@@ -927,6 +931,7 @@ fn avatar_overkill_remains_dealt_damage_for_each_source() {
         (
             4,
             UnitDamageSource {
+                card: CardId(0),
                 origin: DamageOrigin::Other,
                 current_power: 4,
                 lethal: false,
@@ -1383,6 +1388,7 @@ fn silence_suppresses_printed_damage_prevention() {
             DamageOrigin::Magic(ElementSet::default())
         };
         let source = UnitDamageSource {
+            card: CardId(0),
             origin,
             current_power: 4,
             lethal: false,
@@ -1431,6 +1437,7 @@ fn damage_transaction_applies_prevention_per_source_and_only_dealt_lethal_kills(
                     (
                         1,
                         UnitDamageSource {
+                            card: CardId(0),
                             origin: DamageOrigin::Other,
                             current_power: 4,
                             lethal: true,
@@ -1439,6 +1446,7 @@ fn damage_transaction_applies_prevention_per_source_and_only_dealt_lethal_kills(
                     (
                         2,
                         UnitDamageSource {
+                            card: CardId(0),
                             origin: DamageOrigin::Other,
                             current_power: 3,
                             lethal: false,
@@ -1486,6 +1494,7 @@ fn damage_transaction_one_ward_stops_simultaneous_lethal_without_killing_wounded
                 (
                     2,
                     UnitDamageSource {
+                        card: CardId(0),
                         origin: DamageOrigin::Other,
                         current_power: 2,
                         lethal: true,
@@ -1494,6 +1503,7 @@ fn damage_transaction_one_ward_stops_simultaneous_lethal_without_killing_wounded
                 (
                     3,
                     UnitDamageSource {
+                        card: CardId(0),
                         origin: DamageOrigin::Other,
                         current_power: 3,
                         lethal: false,
@@ -1523,6 +1533,7 @@ fn damage_transaction_one_ward_stops_simultaneous_lethal_without_killing_wounded
             &id,
             1,
             UnitDamageSource {
+                card: CardId(0),
                 origin: DamageOrigin::Other,
                 current_power: 1,
                 lethal: true,
@@ -1551,6 +1562,7 @@ fn damage_transaction_rejects_only_order_dependent_ward_prevention() {
                 (
                     1,
                     UnitDamageSource {
+                        card: CardId(0),
                         origin: DamageOrigin::Other,
                         current_power: 4,
                         lethal: true,
@@ -1559,6 +1571,7 @@ fn damage_transaction_rejects_only_order_dependent_ward_prevention() {
                 (
                     1,
                     UnitDamageSource {
+                        card: CardId(0),
                         origin: DamageOrigin::Other,
                         current_power: 5,
                         lethal: false,
@@ -1581,6 +1594,7 @@ fn damage_transaction_rejects_only_order_dependent_ward_prevention() {
                     (
                         1,
                         UnitDamageSource {
+                            card: CardId(0),
                             origin: DamageOrigin::Other,
                             current_power: 4,
                             lethal: true,
@@ -1589,6 +1603,7 @@ fn damage_transaction_rejects_only_order_dependent_ward_prevention() {
                     (
                         2,
                         UnitDamageSource {
+                            card: CardId(0),
                             origin: DamageOrigin::Other,
                             current_power: 3,
                             lethal: false,
@@ -1812,6 +1827,7 @@ fn mixed_unravel_terminal_deathrite_failure_rolls_back_every_execution_mode() {
             matches!(
                 game.rules.cards[usize::from(card.card_id.0)].facts,
                 CardFacts::Magic(MagicFacts {
+                    elements: None,
                     effect: MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps,
                     ..
                 })
@@ -2195,6 +2211,7 @@ fn damage_source_split_power_keeps_attack_separate_and_rounds_generic_power_down
             &target,
             strike.amount,
             UnitDamageSource {
+                card: CardId(0),
                 origin: DamageOrigin::Other,
                 current_power: strike.current_power,
                 lethal: strike.lethal,
@@ -2298,6 +2315,7 @@ fn area_cohort_counts_oversized_units_once_and_keeps_canonical_simultaneous_orde
             targets,
             1,
             UnitDamageSource {
+                card: CardId(0),
                 origin: DamageOrigin::Other,
                 current_power: 0,
                 lethal: false,
@@ -3039,6 +3057,7 @@ fn start_turn_aura_destruction_keeps_custody_and_source_control_until_actual_exi
         .expect("unshared fixture rules")
         .cards[aura_definition]
         .facts = CardFacts::Aura(AuraFacts {
+        elements: None,
         effect: AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf,
         mana_cost: 0,
         thresholds: Thresholds::default(),
@@ -4295,6 +4314,7 @@ fn site_aura_failed_draw_stops_remaining_deathrite_and_parent_work() {
         .expect("unshared fixture rules")
         .cards[aura_definition]
         .facts = CardFacts::Aura(AuraFacts {
+        elements: None,
         effect: AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf,
         mana_cost: 0,
         thresholds: Thresholds::default(),
@@ -4452,6 +4472,7 @@ fn crater_terminal_draw_failure_keeps_the_held_magic_and_remaining_source_inert(
         .expect("unshared fixture rules")
         .cards[magic_definition]
         .facts = CardFacts::Magic(MagicFacts {
+        elements: None,
         discard_card_as_additional_cost: true,
         effect: MagicEffect::DestroyTargetSiteWithDamageGrid([0; 5]),
         mana_cost: 0,
@@ -4630,6 +4651,7 @@ fn crater_terminal_mixed_deathrite_rolls_back_all_execution_modes() {
             .unwrap();
         Arc::get_mut(&mut game.rules).unwrap().cards[crater_index].facts =
             CardFacts::Magic(MagicFacts {
+                elements: None,
                 discard_card_as_additional_cost: true,
                 effect: MagicEffect::DestroyTargetSiteWithDamageGrid([0; 5]),
                 mana_cost: 0,
@@ -5246,6 +5268,7 @@ fn disable_control_power_loss_propagates_nested_unsupported() {
         .unwrap();
     Arc::get_mut(&mut game.rules).expect("unshared rules").cards[disable_definition].facts =
         CardFacts::Magic(MagicFacts {
+            elements: None,
             discard_card_as_additional_cost: false,
             effect: MagicEffect::DisableTargetMinionWithinTwoStepsUntilDamaged,
             mana_cost: 0,
@@ -6180,6 +6203,7 @@ fn crater_site_power_loss_reversion_precedes_combined_deathrite_capture() {
         .unwrap();
     Arc::get_mut(&mut game.rules).expect("unshared rules").cards[crater_definition].facts =
         CardFacts::Magic(MagicFacts {
+            elements: None,
             discard_card_as_additional_cost: false,
             effect: MagicEffect::DestroyTargetSiteWithDamageGrid([1; 5]),
             mana_cost: 0,

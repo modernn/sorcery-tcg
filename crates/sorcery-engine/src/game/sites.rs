@@ -1617,7 +1617,7 @@ impl Game {
         target_artifact_instance_id: &IdentityHash,
         expected_location: Option<Location>,
         amount: u8,
-        (source_instance_id, origin): (&IdentityHash, DamageOrigin),
+        (source_instance_id, card, origin): (&IdentityHash, CardId, DamageOrigin),
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let artifact = self
@@ -1666,6 +1666,7 @@ impl Game {
                 &instance_id,
                 u16::from(amount),
                 UnitDamageSource {
+                    card,
                     origin,
                     current_power: 0,
                     lethal: false,

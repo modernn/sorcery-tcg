@@ -42,6 +42,8 @@ mod damage;
 mod damage_order;
 #[cfg(test)]
 mod damage_order_tests;
+#[cfg(test)]
+mod damage_replacement_tests;
 mod deaths;
 mod effect;
 mod effect_strikes;
@@ -1350,6 +1352,8 @@ struct DamagePreventionSnapshot {
     site_subtype: Option<crate::ability::SubtypeName>,
     /// All damage of this one moment.
     everything: bool,
+    /// Damage of this element becomes this much power, once for each source.
+    replaced: Option<(Element, u8)>,
 }
 
 impl DamagePreventionSnapshot {
@@ -1438,6 +1442,8 @@ impl DamageOrigin {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct UnitDamageSource {
+    /// The card that deals the damage, whose elements the damage has.
+    card: CardId,
     origin: DamageOrigin,
     current_power: u16,
     lethal: bool,
@@ -1447,6 +1453,8 @@ struct UnitDamageSource {
 struct StrikeStats {
     amount: u16,
     additive_bonus: u16,
+    /// The striking card.
+    card: CardId,
     consumed_artifacts: Vec<effect::RealmReference>,
     current_power: u16,
     lance_count: u8,
@@ -2957,6 +2965,16 @@ fn static_programs_answerable<'a>(
         {
             return Err(invalid(
                 "preventing damage from sites requires subtype metadata on every site",
+            ));
+        }
+        // Damage from a card with unlisted elements could be of any element.
+        if let Some((element, _)) = program.damage_replacement()
+            && cards
+                .clone()
+                .any(|id| facts[id].deals_element(element).is_none())
+        {
+            return Err(invalid(
+                "replacing damage of an element requires every minion, Magic, artifact and Aura to list its elements",
             ));
         }
         if program.reads_subtypes() && !complete_subtypes {

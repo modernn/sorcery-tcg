@@ -2432,6 +2432,15 @@ pub enum StaticEffect {
         /// Always the source's own site, written `"source"`.
         site: SourceWord,
     },
+    /// Damage the source would take happens as something else instead.
+    ReplaceDamage {
+        /// Always the source.
+        recipients: StaticSelf,
+        /// Which damage is replaced: all of it from one source.
+        from: ReplacedSource,
+        /// What happens instead, once for each source.
+        with: DamageReplacementGain,
+    },
     /// The source may not do this.
     Cannot {
         /// What is forbidden.
@@ -2455,6 +2464,72 @@ pub struct PreventedSource {
 pub struct PreventedSite {
     /// The printed subtype the site must have.
     pub subtype: SubtypeName,
+}
+
+/// Damage told apart by an element of the card that deals it, or that its ability names.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplacedSource {
+    /// The element. One of several is enough.
+    pub element: DamageElement,
+}
+
+/// What a source gains in place of damage.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageReplacementGain {
+    /// What is gained.
+    pub gain: GainedPower,
+    /// How much of it, for each source whose damage is replaced.
+    pub amount: u8,
+    /// How long it stays.
+    pub duration: GainDuration,
+}
+
+/// Exactly the string `"power"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct GainedPower;
+
+impl TryFrom<String> for GainedPower {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "power" {
+            Ok(Self)
+        } else {
+            Err("gain must be \"power\"".to_owned())
+        }
+    }
+}
+
+impl From<GainedPower> for String {
+    fn from(_: GainedPower) -> Self {
+        "power".to_owned()
+    }
+}
+
+/// Exactly the string `"this-turn"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct GainDuration;
+
+impl TryFrom<String> for GainDuration {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "this-turn" {
+            Ok(Self)
+        } else {
+            Err("duration must be \"this-turn\"".to_owned())
+        }
+    }
+}
+
+impl From<GainDuration> for String {
+    fn from(_: GainDuration) -> Self {
+        "this-turn".to_owned()
+    }
 }
 
 /// How often damage is prevented.
@@ -2574,6 +2649,7 @@ impl StaticProgram {
                                 | "recipients"
                                 | "site"
                                 | "sites"
+                                | "with"
                         )
                     }) =>
                 {
@@ -2635,7 +2711,19 @@ impl StaticProgram {
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
             StaticEffect::Flood { .. } | StaticEffect::Cannot { .. } => false,
-            StaticEffect::PreventDamage { .. } => false,
+            StaticEffect::PreventDamage { .. } | StaticEffect::ReplaceDamage { .. } => false,
+        })
+    }
+
+    /// The element of the damage the source replaces, and the power it gains for each source of
+    /// it. The program has at most one such effect.
+    #[must_use]
+    pub fn damage_replacement(&self) -> Option<(crate::facts::Element, u8)> {
+        self.effects.iter().find_map(|effect| match effect {
+            StaticEffect::ReplaceDamage { from, with, .. } => {
+                Some((from.element.element(), with.amount))
+            }
+            _ => None,
         })
     }
 
@@ -2786,15 +2874,26 @@ impl StaticProgram {
                         ));
                     }
                 }
+                StaticEffect::ReplaceDamage { with, .. } => {
+                    if !(1..=100).contains(&with.amount) {
+                        return Err(format!("{path}.with.amount must be 1-100"));
+                    }
+                    if self.condition.is_some() {
+                        return Err(format!("{path} cannot depend on a condition"));
+                    }
+                }
                 StaticEffect::Cannot { .. } => {}
             }
         }
-        let preventions = self
-            .effects
-            .iter()
-            .filter(|effect| matches!(effect, StaticEffect::PreventDamage { .. }));
-        if preventions.count() > 1 {
-            return Err("effects can prevent damage only once".to_owned());
+        // Players would choose the order of two such effects.
+        let answers = self.effects.iter().filter(|effect| {
+            matches!(
+                effect,
+                StaticEffect::PreventDamage { .. } | StaticEffect::ReplaceDamage { .. }
+            )
+        });
+        if answers.count() > 1 {
+            return Err("effects can prevent or replace damage only once".to_owned());
         }
         Ok(())
     }

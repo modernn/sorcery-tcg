@@ -666,6 +666,7 @@ fn captured_magic_and_paid_activation_continue_after_current_source_suppression(
     source.realm = Some(RealmReference::from_card(&source_artifact.card));
     source.instance_id = source_artifact.card.instance_id.clone();
     source.damage = UnitDamageSource {
+        card: CardId(0),
         origin: DamageOrigin::Other,
         current_power: 0,
         lethal: false,

@@ -309,6 +309,8 @@ pub enum AuraEffect {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AuraFacts {
     pub effect: AuraEffect,
+    /// The card's own elements, when listed; a threshold of an element also gives it.
+    pub elements: Option<ElementSet>,
     pub mana_cost: u64,
     pub thresholds: Thresholds,
 }
@@ -411,9 +413,32 @@ pub enum MagicEffect {
 pub struct MagicFacts {
     pub discard_card_as_additional_cost: bool,
     pub effect: MagicEffect,
+    /// The card's own elements, when listed; a threshold of an element also gives it.
+    pub elements: Option<ElementSet>,
     pub mana_cost: u64,
     pub pay_life_as_additional_cost: Option<u8>,
     pub thresholds: Thresholds,
+}
+
+impl CardFacts {
+    /// Whether damage from this card is damage of an element: one of the card's own elements
+    /// or thresholds. Absent when the card doesn't list its elements and that could matter.
+    /// An avatar has no element, and one naming the element of its damage is asked elsewhere.
+    #[must_use]
+    pub fn deals_element(&self, element: Element) -> Option<bool> {
+        let (thresholds, elements) = match self {
+            Self::Avatar(_) => return Some(false),
+            Self::Site(facts) => return Some(facts.elements.contains(element)),
+            Self::Artifact(facts) => (facts.thresholds, facts.elements),
+            Self::Aura(facts) => (facts.thresholds, facts.elements),
+            Self::Magic(facts) => (facts.thresholds, facts.elements),
+            Self::Minion(facts) => (facts.thresholds, facts.elements),
+        };
+        if thresholds.get(element) > 0 {
+            return Some(true);
+        }
+        elements.map(|elements| elements.contains(element))
+    }
 }
 
 /// A minion's alternative summon payment.
@@ -1086,6 +1111,7 @@ const AURA_FIELDS: &[&str] = &[
     "atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent",
     "atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf",
     "cardType",
+    "elements",
     "immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns",
     "manaCost",
     "thresholds",
@@ -1122,6 +1148,7 @@ const MAGIC_FIELDS: &[&str] = &[
     "drawSiteThenMayPlayWaterSite",
     "drawSpells",
     "discardSiteAsAdditionalCost",
+    "elements",
     "fightAllyWithAdjacentEnemy",
     "gainControlOfTargetEnemyMinionThisTurn",
     "gainControlOfTargetEnemyMinionUntilStealthLost",
@@ -1925,6 +1952,10 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
         path,
     )?;
     Ok(AuraFacts {
+        elements: object
+            .contains_key("elements")
+            .then(|| parse_elements(object, path))
+            .transpose()?,
         effect,
         mana_cost: required_nonnegative_integer(object, "manaCost", MAX_SAFE_INTEGER, path)?,
         thresholds: parse_thresholds(object, path)?,
@@ -1986,6 +2017,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 "cardType",
                 "manaCost",
                 "thresholds",
+                "elements",
                 "effectProgram",
                 "discardCardAsAdditionalCost",
                 "payLifeAsAdditionalCost",
@@ -2271,6 +2303,10 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
         path,
     )?;
     Ok(MagicFacts {
+        elements: object
+            .contains_key("elements")
+            .then(|| parse_elements(object, path))
+            .transpose()?,
         discard_card_as_additional_cost: discard_card,
         effect,
         mana_cost: required_nonnegative_integer(object, "manaCost", MAX_SAFE_INTEGER, path)?,

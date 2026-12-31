@@ -65,6 +65,7 @@ fn add_minion(
 
 fn source(origin: DamageOrigin) -> UnitDamageSource {
     UnitDamageSource {
+        card: CardId(0),
         origin,
         current_power: 3,
         lethal: false,
@@ -409,7 +410,7 @@ fn end_turn_aura_damage_snapshots_protection_before_waking_a_provider() {
     game.position.units[0].disabled_until_damaged = true;
     let mut events = Vec::new();
     game.damage_each_unit_here_for_wildfire(
-        &provider,
+        (&provider, CardId(0)),
         Cell::parse("C3").unwrap(),
         &mut OutcomeLog::Record(&mut events),
     )
@@ -482,6 +483,7 @@ fn subtype_filtered_protection_uses_recipient_characteristics_and_current_source
         .unit_damage_status(UnitKind::Minion, Seat::North, &target)
         .unwrap();
     let high_power = UnitDamageSource {
+        card: CardId(0),
         current_power: 4,
         ..source(DamageOrigin::Other)
     };
@@ -492,6 +494,7 @@ fn subtype_filtered_protection_uses_recipient_characteristics_and_current_source
         0
     );
     let magic = UnitDamageSource {
+        card: CardId(0),
         current_power: 0,
         ..source(DamageOrigin::Magic(ElementSet::only(Element::Fire)))
     };
@@ -944,6 +947,7 @@ fn positive_lethal_survives_power_recovery_but_prevented_damage_does_not_wake() 
                 &provider,
                 1,
                 UnitDamageSource {
+                    card: CardId(0),
                     lethal: true,
                     ..source(DamageOrigin::Other)
                 },
@@ -1341,7 +1345,7 @@ fn deathrite_damage_and_artifact_exit_damage_finish_their_own_wake_group() {
                     &source_id,
                     None,
                     3,
-                    (&source_id, DamageOrigin::Other),
+                    (&source_id, CardId(0), DamageOrigin::Other),
                     &mut log,
                 )
                 .unwrap();

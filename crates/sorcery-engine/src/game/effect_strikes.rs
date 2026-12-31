@@ -114,6 +114,7 @@ impl Game {
                 target.instance_id(),
                 amount,
                 UnitDamageSource {
+                    card: group.strike.card,
                     origin: crate::game::DamageOrigin::Other,
                     current_power: group.strike.current_power,
                     lethal: group.strike.lethal,
