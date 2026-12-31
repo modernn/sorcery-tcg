@@ -511,7 +511,8 @@ impl Game {
         )
     }
 
-    /// Disabled and silenced minions permanently lose Stealth and Ward marks.
+    /// Disabled minions permanently lose Stealth and Ward marks. Silence leaves existing
+    /// marks in place (October 2026 rulebook, p. 35).
     pub(super) fn settle_lost_ability_marks(
         &mut self,
         outcomes: &mut OutcomeLog<'_>,
@@ -530,7 +531,7 @@ impl Game {
             .position
             .units
             .iter()
-            .filter(|unit| (unit.stealthed || unit.warded) && self.minion_abilities_lost(unit))
+            .filter(|unit| (unit.stealthed || unit.warded) && self.minion_is_disabled(unit))
             .map(|unit| (unit.card.instance_id.clone(), unit.controller))
             .collect();
         affected.sort_unstable_by(|left, right| left.0.cmp(&right.0));

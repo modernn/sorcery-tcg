@@ -202,7 +202,7 @@ fn taking_next_strike_double_retains_other_modifier_kinds() {
 }
 
 #[test]
-fn silence_suppresses_printed_and_granted_first_strike() {
+fn silence_suppresses_printed_first_strike_and_keeps_a_granted_one() {
     let manifest = selfplay_manifest_with(7002, |manifest| {
         manifest["cards"]["south-spell-1"]["strikesFirstWhileAttacking"] = json!(true);
     });
@@ -252,6 +252,18 @@ fn silence_suppresses_printed_and_granted_first_strike() {
         1,
         source("granted-silence"),
     );
+    // Silence removes only printed abilities (October 2026 rulebook, p. 35).
+    assert!(
+        game.combatant_strikes_first(
+            UnitKind::Minion,
+            Seat::South,
+            &game.position.units[0].card.instance_id,
+            true,
+        )
+        .expect("granted first strike survives silence")
+    );
+    // Disable removes granted abilities too (p. 33).
+    game.position.units[0].disabled_until_damaged = true;
     assert!(
         !game
             .combatant_strikes_first(
@@ -260,8 +272,9 @@ fn silence_suppresses_printed_and_granted_first_strike() {
                 &game.position.units[0].card.instance_id,
                 true,
             )
-            .expect("granted first strike")
+            .expect("granted first strike while disabled")
     );
+    game.position.units[0].disabled_until_damaged = false;
     game.position.units[0]
         .temporary_modifiers
         .take(TemporaryModifierKind::Silence);
@@ -301,7 +314,7 @@ fn fight(
 }
 
 #[test]
-fn silenced_first_strike_trades_simultaneously_on_either_side_of_a_fight() {
+fn silenced_printed_first_strike_trades_simultaneously_on_either_side_of_a_fight() {
     for attacking in [true, false] {
         for printed in [true, false] {
             for silenced in [true, false] {
@@ -348,8 +361,10 @@ fn silenced_first_strike_trades_simultaneously_on_either_side_of_a_fight() {
                 } else {
                     fight(&mut game, &other_target, first_target.clone());
                 }
-                assert_eq!(game.position.units.len(), usize::from(!silenced));
-                if !silenced {
+                // Only a printed first strike is lost to Silence; a granted one still wins.
+                let lost = silenced && printed;
+                assert_eq!(game.position.units.len(), usize::from(!lost));
+                if !lost {
                     assert_eq!(
                         &game.position.units[0].card.instance_id,
                         first_target.instance_id()
@@ -401,7 +416,7 @@ fn avatar_first_strike_prevents_return_damage_on_either_side_of_a_fight() {
 }
 
 #[test]
-fn silence_suppresses_printed_and_granted_movement_without_removing_power() {
+fn silence_suppresses_printed_movement_and_keeps_granted_movement_and_power() {
     let game = fixture_game();
     let mut unit = fixture_minion(&game, "south-spell-1", Seat::North, "movement-loss");
     let crate::facts::CardFacts::Minion(mut facts) = game.rules.cards
@@ -418,7 +433,11 @@ fn silence_suppresses_printed_and_granted_movement_without_removing_power() {
     assert_eq!(game.minion_basic_movement_steps(&unit, &facts).unwrap(), 4);
     unit.temporary_modifiers
         .grant(TemporaryModifierKind::Silence, 1, source("silence"));
+    // The printed +2 is lost; the granted +1 stays (October 2026 rulebook, p. 35).
+    assert_eq!(game.minion_basic_movement_steps(&unit, &facts).unwrap(), 2);
+    unit.disabled_until_damaged = true;
     assert_eq!(game.minion_basic_movement_steps(&unit, &facts).unwrap(), 1);
+    unit.disabled_until_damaged = false;
     assert_eq!(
         unit.temporary_modifiers
             .amount(TemporaryModifierKind::Power)
@@ -480,4 +499,55 @@ fn repeated_strike_doubling_multiplies_damage_but_not_current_power() {
             );
         }
     }
+}
+
+#[test]
+fn silence_keeps_ward_and_stealth_marks_and_granted_keywords_that_disable_removes() {
+    let mut game = fixture_game();
+    let mut unit = fixture_minion(&game, "south-spell-1", Seat::North, "marked");
+    unit.warded = true;
+    unit.stealthed = true;
+    for kind in [
+        TemporaryModifierKind::Airborne,
+        TemporaryModifierKind::Charge,
+        TemporaryModifierKind::Lethal,
+        TemporaryModifierKind::Ranged,
+    ] {
+        unit.temporary_modifiers.grant(kind, 1, source("granted"));
+    }
+    unit.temporary_modifiers
+        .grant(TemporaryModifierKind::Silence, 1, source("silence"));
+    game.position.units = vec![unit];
+    let granted = |game: &Game| {
+        let unit = &game.position.units[0];
+        let crate::facts::CardFacts::Minion(facts) =
+            &game.rules.cards[usize::from(unit.card.card_id.0)].facts
+        else {
+            panic!("minion facts")
+        };
+        [
+            game.minion_has_airborne(unit, facts),
+            game.minion_has_active_charge(unit),
+            game.minion_current_stats(unit).expect("stats").2,
+            game.minion_is_ranged(unit, facts),
+            game.minion_has_active_stealth(unit),
+        ]
+    };
+
+    // Silence removes only printed abilities (October 2026 rulebook, p. 35).
+    let mut events = Vec::new();
+    game.settle_lost_ability_marks(&mut OutcomeLog::Record(&mut events))
+        .expect("settle");
+    assert!(events.is_empty(), "{events:?}");
+    assert!(game.position.units[0].warded && game.position.units[0].stealthed);
+    assert_eq!(granted(&game), [true; 5]);
+
+    // Disable removes every ability and the marks (p. 33).
+    game.position.units[0].disabled_until_damaged = true;
+    assert_eq!(granted(&game), [false; 5]);
+    game.settle_lost_ability_marks(&mut OutcomeLog::Record(&mut events))
+        .expect("settle");
+    let lost: Vec<_> = events.iter().map(|(kind, _)| kind.as_str()).collect();
+    assert_eq!(lost, ["stealth-lost", "ward-lost"]);
+    assert!(!game.position.units[0].warded && !game.position.units[0].stealthed);
 }

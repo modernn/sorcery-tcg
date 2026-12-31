@@ -627,6 +627,9 @@ impl Game {
             "mulliganComplete": player.mulligan_complete,
             "spellbook": self.cards_value(&player.spellbook),
         });
+        if let (true, Value::Object(object)) = (player.mana_deficit > 0, &mut value) {
+            object.insert("manaDeficit".to_owned(), json!(player.mana_deficit));
+        }
         if let (Some(count), Value::Object(object)) =
             (player.air_thresholds_cast_this_turn, &mut value)
         {

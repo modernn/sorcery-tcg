@@ -256,6 +256,7 @@ impl Game {
             warded: starts_warded,
         }
         .into_unit();
+        let unit = self.without_silenced_entry_marks(unit);
         let continuation = PaidSummonContinuation {
             caster,
             mana_paid: paid_mana,
@@ -501,6 +502,7 @@ impl Game {
             warded: starts_warded,
         }
         .into_unit();
+        let unit = self.without_silenced_entry_marks(unit);
         let continuation = PaidSummonContinuation {
             caster: self.recorded_caster(seat, caster_instance_id),
             mana_paid: 0,
