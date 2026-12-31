@@ -137,11 +137,17 @@ type EffectProgramEffect =
   | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
   | Readonly<{ op: 'choose-direction' }>
   | Readonly<{
-    amount: number | readonly number[];
+    /** Omitted only before a damage-grid at the impact. */
+    amount?: number | readonly number[];
     element?: GameElement;
     op: 'projectile';
     optionalDamage?: boolean;
     piercing?: boolean;
+  }>
+  | Readonly<{
+    anchor: 'target' | 'impact' | 'shot-origin';
+    op: 'damage-grid';
+    squares: readonly Readonly<{ amount: number; forward: number; side: number }>[];
   }>
   | SummonTokenEffect
   | ConjureTokenEffect
@@ -1925,6 +1931,30 @@ function rejectUnknownCardFields(card: GameCardDefinition, path: string): void {
   if (unknown) throw new RangeError(`${path}.${unknown} is unsupported`);
 }
 
+function validateDamageGrid(squares: unknown, undirected: boolean, path: string): void {
+  if (!Array.isArray(squares) || squares.length < 1 || squares.length > 81) {
+    throw new RangeError(`${path} must list 1-81 squares`);
+  }
+  const amounts = new Map<string, number>();
+  const within = (value: unknown, low: number, high: number): value is number =>
+    typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high;
+  const places = squares.map((square: unknown) => {
+    const { amount, forward, side, ...unknown } = (square ?? {}) as Record<string, unknown>;
+    if (Object.keys(unknown).length > 0 || !within(amount, 1, 255)
+      || !within(forward, -4, 4) || !within(side, -4, 4)) {
+      throw new RangeError(`${path} needs an amount of 1-255 at most 4 squares away`);
+    }
+    const key = `${forward},${side}`;
+    if (amounts.has(key)) throw new RangeError(`${path} must not repeat a square`);
+    amounts.set(key, amount);
+    return { amount, forward, side };
+  });
+  if (undirected && places.some(({ amount, forward, side }) =>
+    amounts.get(`${side},${0 - forward}`) !== amount)) {
+    throw new RangeError(`${path} must look the same from every side without a direction`);
+  }
+}
+
 function validateEffectProgram(program: unknown, path: string): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
@@ -1954,13 +1984,15 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
   }
   let hasLocationChoice = false;
   let hasDirectionChoice = false;
+  let hasImpact = false;
   let guardedUntil = 0;
   const validateBindingId = (id: unknown, idPath: string): void => {
     if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id > 255) {
       throw new RangeError(`${idPath} must be an integer from 0 to 255`);
     }
   };
-  candidate.effects.forEach((effect, index) => {
+  const effects: readonly unknown[] = candidate.effects;
+  effects.forEach((effect, index) => {
     const effectPath = `${path}.effects[${index}]`;
     if (effect === null || typeof effect !== 'object' || Array.isArray(effect)) {
       throw new RangeError(`${effectPath} must be an object`);
@@ -1987,12 +2019,13 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
       && value.from !== 'top' && value.from !== 'bottom') {
       throw new RangeError(`${effectPath}.from must be top or bottom`);
     }
-    if (value.op === 'choose-direction' || value.op === 'projectile') {
+    if (value.op === 'choose-direction' || value.op === 'projectile' || value.op === 'damage-grid') {
       if (index < guardedUntil) {
         throw new RangeError(`${effectPath} cannot be guarded by a condition`);
       }
       const fields = value.op === 'projectile'
-        ? ['op', 'amount', 'piercing', 'optionalDamage', 'element'] : ['op'];
+        ? ['op', 'amount', 'piercing', 'optionalDamage', 'element']
+        : value.op === 'damage-grid' ? ['op', 'anchor', 'squares'] : ['op'];
       const unknown = Object.keys(value).find((key) => !fields.includes(key));
       if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
     }
@@ -2015,6 +2048,14 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
         throw new RangeError(`${effectPath}.element is unsupported`);
       }
       const listed = Array.isArray(value.amount);
+      const later = (effects.slice(index + 1)).map((effect) =>
+        (effect ?? {}) as Record<string, unknown>);
+      const next = later.findIndex((effect) => effect.op === 'projectile');
+      const damagesFromImpact = (next < 0 ? later : later.slice(0, next)).some((effect) =>
+        effect.op === 'damage-grid' && effect.anchor === 'impact');
+      hasImpact = value.piercing !== true;
+      if (!('amount' in value) && value.piercing !== true && !('element' in value)
+        && damagesFromImpact) return;
       if (listed && value.piercing !== true) {
         throw new RangeError(`${effectPath}.amount by location requires piercing`);
       }
@@ -2023,6 +2064,22 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
         typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255)) {
         throw new RangeError(`${effectPath}.amount must be 1-255, or 1-5 such amounts by location`);
       }
+    }
+    if (value.op === 'damage-grid') {
+      if (value.anchor !== 'target' && value.anchor !== 'impact' && value.anchor !== 'shot-origin') {
+        throw new RangeError(`${effectPath}.anchor is unsupported`);
+      }
+      if (value.anchor === 'target'
+        && (candidate.selection as Record<string, unknown> | null | undefined)?.kind !== 'location') {
+        throw new RangeError(`${effectPath}.anchor target requires location selection`);
+      }
+      if (value.anchor === 'shot-origin' && !hasDirectionChoice) {
+        throw new RangeError(`${effectPath}.anchor shot-origin requires a preceding choose-direction`);
+      }
+      if (value.anchor === 'impact' && !hasImpact) {
+        throw new RangeError(`${effectPath}.anchor impact requires the last projectile not to pierce`);
+      }
+      validateDamageGrid(value.squares, value.anchor === 'target', `${effectPath}.squares`);
     }
     if (value.op === 'choose-location') {
       const relation = value.relation;

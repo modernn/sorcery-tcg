@@ -218,6 +218,8 @@ pub(super) struct EffectFrame {
     /// Chosen by `choose-direction` and reused by every later projectile.
     shot: Option<ShotDirection>,
     flight: Option<ProjectileFlight>,
+    /// Where the last projectile hit, for a grid that spreads from there.
+    impact: Option<Location>,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
 }
@@ -455,6 +457,7 @@ impl Game {
             }),
             shot: None,
             flight: None,
+            impact: None,
             magic,
             pending_settlement: None,
         })
@@ -1227,10 +1230,19 @@ impl Game {
                     ProjectileStep::Landed(casualties)
                         if !casualties.minions.is_empty() || !casualties.avatars.is_empty() =>
                     {
-                        return self.settle_projectile_deaths(frame, &casualties, outcomes);
+                        return self.settle_operation_deaths(frame, &casualties, outcomes);
                     }
                     ProjectileStep::Landed(_) => {}
                 },
+                Effect::DamageGrid {
+                    anchor,
+                    ref squares,
+                } => {
+                    let casualties = self.op_damage_grid(&mut frame, anchor, squares, outcomes)?;
+                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                        return self.settle_operation_deaths(frame, &casualties, outcomes);
+                    }
+                }
                 Effect::Untap { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
                         match kind {
@@ -1864,6 +1876,9 @@ impl Game {
         }
         if let Some(flight) = &frame.flight {
             value["flight"] = flight.value();
+        }
+        if let Some(impact) = frame.impact {
+            value["impact"] = json!(impact);
         }
         if !frame.bound_sets.is_empty() {
             value["boundUnitSets"] = json!(frame.bound_sets.iter().map(|(id, references)| json!({
