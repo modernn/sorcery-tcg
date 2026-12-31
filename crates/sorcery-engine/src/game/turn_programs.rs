@@ -173,10 +173,14 @@ impl Game {
         &mut self,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<bool, GameError> {
+        // The units themselves count too: a Deathrite's token can take the place of the dead.
         let marks = |game: &Self| {
             let units = game.position.units.iter();
             units
-                .map(|unit| (unit.controller, unit.stealthed, unit.warded))
+                .map(|unit| {
+                    let reference = RealmReference::from_card(&unit.card);
+                    (reference, unit.controller, unit.stealthed, unit.warded)
+                })
                 .collect::<Vec<_>>()
         };
         loop {
