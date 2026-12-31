@@ -52,7 +52,11 @@ const effectTemplate = z.strictObject({
 });
 const sceneTemplate = z.strictObject({
   ...common, kind: z.literal('scene'),
-  match: z.union([z.strictObject({ keyword: open }), z.strictObject({ type: z.string(), ability: open })]),
+  match: z.union([
+    /** `with` and `without` name other keywords the card must have, or must not have. */
+    z.strictObject({ keyword: open, with: z.array(z.string()).optional(), without: z.array(z.string()).optional() }),
+    z.strictObject({ type: z.string(), ability: open }),
+  ]),
   places: z.record(z.string(), z.string()).default({}),
   scenes: z.array(open).min(1),
 });
@@ -275,9 +279,11 @@ export function generateChecks(card: VerifiedCard, templates: readonly Template[
     if (!plain) gaps.push(`entering play as ${card.type}: no template`);
     else if (quiet) attempt('enters', () => compose('enters', plain.entry, [], plain.values));
   }
+  const has = (name: string): boolean => card.keywords.some((keyword) => isObject(keyword) && keyword.keyword === name);
   card.keywords.forEach((keyword, index) => {
     const label = `keyword-${index + 1}`;
-    if (!scenes(label, (template, found) => 'keyword' in template.match && matches(template.match.keyword, keyword, found))) {
+    if (!scenes(label, (template, found) => 'keyword' in template.match && matches(template.match.keyword, keyword, found)
+      && (template.match.with ?? []).every(has) && !(template.match.without ?? []).some(has))) {
       gaps.push(`keyword ${isObject(keyword) ? String(keyword.keyword) : 'unknown'}: no template`);
     }
   });

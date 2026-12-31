@@ -93,7 +93,8 @@ It adds the supporting cards, picks and results that this effect needs, includin
 bystanders that must not be affected.
 
 **scene**: whole scenarios for a keyword or ability that cannot be built from parts.
-`match` is `{"keyword": …}` or `{"type": …, "ability": …}`; `scenes` is a list of
+`match` is `{"keyword": …}` or `{"type": …, "ability": …}`. A keyword match may add `"with": ["stealth"]` or
+`"without": ["stealth"]`, naming other keywords the card must have or must not have. `scenes` is a list of
 `{"variant", "mana", "cards", "realm", "hand", "offers", "refuses", "when", "then", …}`.
 
 A generated check joins one entry with every effect of the ability. Changes to the same

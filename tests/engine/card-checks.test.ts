@@ -92,6 +92,22 @@ describe('card check templates', () => {
     assert.equal(cardStatus([], gaps), 'incomplete');
   });
 
+  it('should pick keyword boards by the other keywords of the card', () => {
+    const board = (name: string, extra: Readonly<Record<string, readonly string[]>>) => templateSchema.parse({
+      name, kind: 'scene', author: 'test', rules: ['invented'], match: { keyword: { keyword: 'charge' }, ...extra },
+      scenes: [{
+        variant: 'waits', cards: {}, mana: 1, realm: [{ name: 'subject', seat: 'north', at: 'C4' }],
+        when: [{ act: 'end-turn' }], then: { 'game.turn': { to: 'south' } },
+      }],
+    });
+    const boards = [board('hidden', { with: ['stealth'] }), board('seen', { without: ['stealth'] })];
+    const used = (keywords: readonly string[]) => generateChecks(
+      { ...spell, abilities: [], keywords: keywords.map((keyword) => ({ keyword })) }, boards);
+    assert.deepEqual(used(['charge']).templates, ['seen'], JSON.stringify(used(['charge']).gaps));
+    assert.deepEqual(used(['charge', 'stealth']).templates, ['hidden'], JSON.stringify(used(['charge', 'stealth']).gaps));
+    assert.deepEqual(used(['charge', 'airborne']).templates, ['seen'], JSON.stringify(used(['charge', 'airborne']).gaps));
+  });
+
   it('should refuse to guess when two effects change the same card', () => {
     const effects = [{ op: 'damage', n: 1, recipients: [{ term: 'it' }] }, { op: 'damage', n: 2, recipients: [{ term: 'it' }] }];
     const { gaps, scenarios } = generateChecks({ ...spell, abilities: [{ kind: 'spell', target, effects }] }, templates);
