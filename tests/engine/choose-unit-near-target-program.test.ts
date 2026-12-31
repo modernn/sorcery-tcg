@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { validateCardDefinition, type GameCardDefinition } from '../../src/engine/game.ts';
 
@@ -31,4 +32,13 @@ test('no declared place, no distance, unknown words and other entries are refuse
   for (const field of ['genesisProgram', 'deathriteProgram', 'atEndOfControllerTurnProgram']) {
     assert.throws(() => validate({ ...minion, [field]: program(place) }));
   }
+});
+
+// The Rust loader reads the same file in choose_unit_near_target_program_rules.rs.
+test('the shared Magic programs are accepted and refused as in Rust', () => {
+  const { accepted, refused } = JSON.parse(readFileSync(
+    new URL('./fixtures/magic-program-admission.json', import.meta.url), 'utf8',
+  )) as Record<'accepted' | 'refused', Record<string, object>>;
+  for (const [name, value] of Object.entries(accepted)) assert.doesNotThrow(() => magic(value), name);
+  for (const [name, value] of Object.entries(refused)) assert.throws(() => magic(value), RangeError, name);
 });

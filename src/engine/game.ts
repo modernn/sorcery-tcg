@@ -54,7 +54,8 @@ type EffectProgramUnitSelection = Readonly<{
   excludeSource?: boolean;
   /** Only for a minion target of a minion's own ability. */
   power?: 'less-than-source';
-  relation: EffectProgramRelation;
+  /** `source-body-of-water` is only for a site's Genesis: any region of the water it is in. */
+  relation: EffectProgramRelation | 'source-body-of-water';
   unitKind?: 'avatar' | 'minion' | null;
 }>;
 type EffectProgramLocationSelection = Readonly<{
@@ -227,6 +228,13 @@ type EffectProgramEffect =
     through: 'region';
     toward: 'source' | 'target';
   }>
+  | Readonly<{
+    /** No default: which one a printed card means is not settled for every card. */
+    layer: 'any' | 'same';
+    op: 'step';
+    recipients: 'target';
+    within: 'body-of-water';
+  }>
   | SummonTokenEffect
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
@@ -256,7 +264,8 @@ type EffectProgramEffect =
     duration: 'until-your-next-turn';
   }>
   | Readonly<{ op: 'give-stealth'; recipients: EffectProgramRecipients }>
-  | Readonly<{ op: 'draw-card' }>;
+  /** Several cards from either deck: the split is declared first, then they are drawn. */
+  | Readonly<{ count?: number; op: 'draw-card' }>;
 type EffectProgram = Readonly<{
   effects: readonly EffectProgramEffect[];
   optionalSelection?: boolean;
@@ -1911,6 +1920,12 @@ type GameActionDescriptor =
     sourceInstanceId: StateHash;
   }>
   | Readonly<{
+    kind: 'choose-ability-draw-split';
+    sites: number;
+    sourceInstanceId: StateHash;
+    spells: number;
+  }>
+  | Readonly<{
     kind: 'choose-ability-draw';
     sourceInstanceId: StateHash;
     zone: DeckZone;
@@ -2068,7 +2083,7 @@ const EFFECT_FIELDS = {
   'destroy': ['recipients'],
   'disable': ['duration', 'recipients'],
   'draw': ['count', 'from', 'zone'],
-  'draw-card': [],
+  'draw-card': ['count'],
   'flood-site': ['duration', 'site'],
   'give-stealth': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
@@ -2081,6 +2096,7 @@ const EFFECT_FIELDS = {
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
   'pull': ['recipients', 'through', 'toward'],
   'skip-next-untap': ['recipients'],
+  'step': ['layer', 'recipients', 'within'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
   'surface': ['recipients'],
@@ -2234,6 +2250,9 @@ function validateEffectProgram(
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
   }
+  if (candidate.optionalSelection === true && entry === 'magic') {
+    throw new RangeError(`${path}.optionalSelection is unsupported for Magic programs`);
+  }
   if (candidate.selection !== undefined && candidate.selection !== null) {
     const selection = candidate.selection;
     if (selection === null || typeof selection !== 'object' || Array.isArray(selection)) {
@@ -2294,7 +2313,13 @@ function validateEffectProgram(
       }
     }
     const relation = value.relation;
-    if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
+    const throughWater = value.kind === 'unit' && relation === 'source-body-of-water';
+    if (throughWater && entry !== 'site-genesis') {
+      throw new RangeError(
+        `${path}.selection source-body-of-water is supported only for site Genesis programs`,
+      );
+    }
+    if (!throughWater && relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
       && (relation === null
         || typeof relation !== 'object'
         || Array.isArray(relation)
@@ -2367,6 +2392,10 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
     }
     if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
+    if (effects.slice(0, index).some((earlier) => (earlier as Record<string, unknown>).op === 'surface')
+      && needsSourceLocation(value) && !(value.op === 'strike' && value.striker === 'source')) {
+      throw new RangeError(`${effectPath} needs the source's location after a surface`);
+    }
     if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
       const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
       if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life' && value.op !== 'projectile')) {
@@ -2422,6 +2451,10 @@ function validateEffectProgram(
       }
       validateBindingId(recipients.bound, `${effectPath}.recipients.bound`);
     }
+    if (value.op === 'draw-card' && value.count !== undefined && (typeof value.count !== 'number'
+      || !Number.isInteger(value.count) || value.count < 1 || value.count > 32)) {
+      throw new RangeError(`${effectPath}.count must be 1-32`);
+    }
     if (value.op === 'draw' && value.from !== undefined
       && value.from !== 'top' && value.from !== 'bottom') {
       throw new RangeError(`${effectPath}.from must be top or bottom`);
@@ -2433,10 +2466,10 @@ function validateEffectProgram(
     if ((value.op === 'if' || value.op === 'may') && typeof value.then === 'number') {
       guardedUntil = index + 1 + value.then;
     }
-    if (value.op === 'may') {
-      if (entry === 'site-genesis') {
-        throw new RangeError(`${effectPath} may is unsupported for site Genesis programs`);
-      }
+    if (value.op === 'may' && entry === 'site-genesis') {
+      throw new RangeError(`${effectPath} may is unsupported for site Genesis programs`);
+    }
+    if (value.op === 'if' || value.op === 'may') {
       if (typeof value.then !== 'number' || !Number.isInteger(value.then) || value.then < 1
         || index + value.then >= effects.length) {
         throw new RangeError(`${effectPath}.then must cover 1 or more following operations`);
@@ -2462,6 +2495,17 @@ function validateEffectProgram(
       if (entry === 'site-genesis') throw new RangeError(`${effectPath} requires a unit source`);
     }
     const condition = record(value.condition);
+    if (value.op === 'if') {
+      const [key, ...others] = Object.keys(condition);
+      const exists = record(condition.exists);
+      if (others.length > 0
+        || (key !== 'exists' && key !== 'target-declared' && key !== 'source-surfaced')
+        || (key === 'exists' && (Object.keys(exists).some((field) => field !== 'atLeast' && field !== 'query')
+          || !Number.isInteger(exists.atLeast) || Number(exists.atLeast) < 1 || Number(exists.atLeast) > 255
+          || exists.query === null || typeof exists.query !== 'object' || Array.isArray(exists.query)))) {
+        throw new RangeError(`${effectPath}.condition is unsupported`);
+      }
+    }
     if (value.op === 'if' && 'target-declared' in condition) {
       if (typeof condition['target-declared'] !== 'boolean' || Object.keys(condition).length !== 1) {
         throw new RangeError(`${effectPath}.condition is unsupported`);
@@ -2486,7 +2530,8 @@ function validateEffectProgram(
       }
     }
     if (asksWhetherDeclared && index >= declaredUntil
-      && [value.recipients, value.striker, value.destination].includes('target')) {
+      && ([value.recipients, value.striker, value.destination].includes('target')
+        || (value.op === 'choose-unit' && value.from === 'target'))) {
       throw new RangeError(`${effectPath} uses a target that may not have been declared`);
     }
     if (value.op === 'strike') {
@@ -2518,6 +2563,18 @@ function validateEffectProgram(
       // A pull toward the source waits for sites that trigger at the start of a turn.
       if (value.toward === 'source' || !hasSpellcaster) {
         throw new RangeError(`${effectPath} a pull toward the ${value.toward} is unsupported here`);
+      }
+    }
+    if (value.op === 'step') {
+      if (value.layer !== 'same' && value.layer !== 'any') {
+        throw new RangeError(`${effectPath}.layer must be same or any`);
+      }
+      if (value.within !== 'body-of-water') {
+        throw new RangeError(`${effectPath}.within must be body-of-water`);
+      }
+      if (value.recipients !== 'target'
+        || record(candidate.selection).relation !== 'source-body-of-water') {
+        throw new RangeError(`${effectPath} step requires a target in the source's body of water`);
       }
     }
     if (value.op === 'heal-units') {
@@ -2659,7 +2716,15 @@ function validateEffectProgram(
       }
       validateDamageGrid(value.squares, value.anchor === 'shot-origin', `${effectPath}.squares`);
     }
-    if (value.op === 'choose-location') {
+    if (value.op === 'choose-unit') {
+      const flag = ['alliedOnly', 'excludeSource', 'optional']
+        .find((key) => value[key] !== undefined && typeof value[key] !== 'boolean');
+      if (flag) throw new RangeError(`${effectPath}.${flag} must be a boolean`);
+      if (value.kind != null && value.kind !== 'avatar' && value.kind !== 'minion') {
+        throw new RangeError(`${effectPath}.kind is unsupported`);
+      }
+    }
+    if (value.op === 'choose-location' || value.op === 'choose-unit') {
       const relation = value.relation;
       const measured = relation !== null && typeof relation === 'object' && !Array.isArray(relation)
         ? (relation as Record<string, unknown>).measured : undefined;
@@ -2668,9 +2733,7 @@ function validateEffectProgram(
           || Object.keys(relation as object).length !== 1)) {
         throw new RangeError(`${effectPath}.relation is unsupported`);
       }
-      const unknown = Object.keys(value).find((key) => key !== 'op' && key !== 'relation');
-      if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
-      hasLocationChoice = true;
+      if (value.op === 'choose-location') hasLocationChoice = true;
     }
     if (value.op === 'summon-token' && 'placement' in value) {
       throw new RangeError(`${effectPath}.placement is unsupported for summon-token`);
@@ -3131,6 +3194,10 @@ function validateSiteGenesisProgram(
   path: string,
 ): asserts program is EffectProgram {
   validateEffectProgram(program, path, undefined, 'site-genesis');
+  if (program.selection?.kind === 'unit' && program.selection.relation === 'source-body-of-water'
+    && !program.optionalSelection && program.effects.length === 1 && program.effects[0]?.op === 'step') {
+    return;
+  }
   if (program.selection?.kind !== 'site') {
     throw new RangeError(`${path} requires site selection for site Genesis programs`);
   }

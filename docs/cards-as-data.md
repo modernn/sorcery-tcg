@@ -239,6 +239,21 @@ unsupported instead of skipping the pull. `target` needs a site selection and Ma
 on the site stops the pull and later steps still happen. `source` is refused everywhere until sites
 can trigger at the start of a turn.
 
+## One step inside a body of water
+
+`{"op": "step", "recipients": "target", "within": "body-of-water", "layer": "same" | "any"}` is the
+only operation of a site's Genesis with the selection `{"kind": "unit", "relation":
+"source-body-of-water"}`: any unit of either player, on the surface or underwater, in the water the
+site is in. While it resolves, the site's controller picks one real step the unit can take itself,
+with its own abilities and limits, that keeps all of it inside that water. An Immobile or disabled
+unit is a legal target and stays. When a step exists it must be taken; when only one exists, nothing
+is asked. Nobody attacks or defends because of it. A large unit partly on land stops the game as
+unsupported.
+
+`layer` has no default. `same` keeps the unit on its layer; `any` also lets it dive or surface with
+its own ability. Which one a printed card means may be unsettled; a game that relies on an
+unsettled reading stays unranked and off master.
+
 ## Submerging minions and artifacts
 
 `{"op": "submerge", "recipients": ...}` moves cards from the surface of water sites to underwater,
@@ -261,7 +276,9 @@ minion that cannot live underwater then dies, which is not damage. Deathrites ma
 `{"op": "surface", "recipients": "source"}` in an activated ability brings its own minion up from
 under water, with what it carries. All of the minion must be under water sites; anywhere else the
 step does nothing and the cost is not returned. It does not enter the sites again, so nothing that
-stops or answers entering applies, and it does not end Stealth.
+stops or answers entering applies. Surfacing itself does not end Stealth; the ability does once it
+has resolved, like any other, and a strike does at once. The minion may die as it surfaces, so apart
+from its own strike no later step may be measured from it.
 
 `{"op": "if", "condition": {"source-surfaced": true}, "then": 1}` asks whether that step moved the
 minion. The answer is kept from the moment it moved, whatever the realm settling afterwards does to
@@ -310,3 +327,10 @@ controllers, other relations, unit/site selections and all non-Magic entries ref
 An Avatar anchor cannot be expressed yet: data needing one must be refused, not narrowed
 to minions. Omitting `orNear` preserves existing program bytes and manifest identities.
 `excludeCaster` remains an independent recipient-query option and may be combined with it.
+
+## Drawing several cards from either deck
+
+`{"op":"draw-card","count":2}` first asks how many come from each deck, before any card is
+seen. The split is public and may name an empty deck, whose draw then loses the game as usual.
+Two separate `draw-card` steps are a different card: the first is seen before the second is
+chosen. In a mixed split the player picks the order card by card, which is provisional.

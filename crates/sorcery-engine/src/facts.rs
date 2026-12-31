@@ -1546,6 +1546,10 @@ fn parse_site_genesis_program(
         serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
     program.validate().map_err(error)?;
     program.admit(EntryContext::SiteGenesis).map_err(error)?;
+    // One step of a unit in the site's water. Validation ties the step to that target.
+    if matches!(program.effects[..], [Effect::Step { .. }]) && !program.optional_selection {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
     if !matches!(program.selection, Some(SelectionSpec::Site { .. })) {
         return Err(error(
             "requires site selection for site Genesis programs".to_owned(),
@@ -2809,8 +2813,8 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
             Effect::Draw { count, .. } if damaged => {
                 drawn_after_damage = drawn_after_damage.saturating_add(*count);
             }
-            Effect::DrawCard if damaged => {
-                drawn_after_damage = drawn_after_damage.saturating_add(1);
+            Effect::DrawCard { count } if damaged => {
+                drawn_after_damage = drawn_after_damage.saturating_add(*count);
             }
             _ => {}
         }
@@ -2825,7 +2829,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
                 | Effect::ChooseUnit(_)
                 | Effect::Damage { .. }
                 | Effect::Draw { .. }
-                | Effect::DrawCard
+                | Effect::DrawCard { .. }
                 | Effect::Heal { .. }
                 | Effect::LoseLife { .. }
                 | Effect::Mill { .. }
@@ -2857,7 +2861,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
     let can_end_game = |effect: &Effect| {
         matches!(
             effect,
-            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard
+            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard { .. }
         )
     };
     if program.effects.iter().any(can_end_game)

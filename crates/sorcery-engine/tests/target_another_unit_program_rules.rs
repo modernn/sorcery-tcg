@@ -115,3 +115,35 @@ fn it_needs_a_source_in_the_realm_and_a_unit_target() {
         &json!({"activatedProgram":{"cost":[{"cost":"tap"}],"program":place}})
     )));
 }
+
+#[test]
+fn a_large_source_is_left_out_on_every_square_and_an_avatar_counts_as_another() {
+    let mut program = hit_another(&json!({"unitKind":null}));
+    program["effects"][0]["amount"] = json!(2);
+    let cards = json!({"whale":minion(&json!({"occupiesSquareArea":2,"genesisProgram":program}))});
+    scenario(
+        &cards,
+        &["land"; 10],
+        &["whale", "plain", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            for (theirs, mine) in [("C1", "C3"), ("C2", "B4"), ("B1", "B3")] {
+                pass(session, "atlas")?;
+                play_site(session, "land", theirs)?;
+                pass(session, "atlas")?;
+                play_site(session, "land", mine)?;
+            }
+            let (whale, _) = act(session, |d| {
+                d["kind"] == "summon-minion" && d["cardId"] == "whale" && d["cells"][3] == "C4"
+            })?;
+            let avatar = state(session)["players"]["north"]["avatar"]["card"]["instanceId"].clone();
+            let offered = targets(session);
+            assert!(offered.contains(&avatar));
+            assert!(!offered.contains(&whale["cardInstanceId"]));
+            act(session, |d| d["target"]["instanceId"] == avatar)?;
+            assert_eq!(state(session)["players"]["north"]["avatar"]["life"], 18);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

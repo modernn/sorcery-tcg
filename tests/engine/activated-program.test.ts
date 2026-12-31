@@ -109,7 +109,7 @@ test('activated programs refuse what Rust refuses', () => {
     [{ limit: 'once-per-turn', program: { ...program, note: 'x' } }, /note is unsupported/],
     [{ limit: 'once-per-turn', program: { effects: [{ op: 'win' }] } }, /op is unsupported/],
     [{ limit: 'once-per-turn', program: { effects: [{ op: 'toString' }] } }, /op is unsupported/],
-    [{ limit: 'once-per-turn', program: { effects: [{ op: 'draw-card', count: 2 }] } }, /count is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'draw-card', zone: 'atlas' }] } }, /zone is unsupported/],
     [{ limit: 'once-per-turn', program: { effects: [{ op: 'tap', recipients: 'bearer' }] } }, /artifact source/],
     ...[{ kind: 'minion', withoutKeyword: 'airborne' }, { withoutKeyword: 'submerge' }].map((query) => [{
       limit: 'once-per-turn',
