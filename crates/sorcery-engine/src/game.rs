@@ -163,6 +163,8 @@ pub struct Position {
     players: [PlayerPosition; 2],
     prng: PrngState,
     rubble: [Option<IdentityHash>; 20],
+    /// Sites that used their once-per-turn ability this turn.
+    site_activations: Vec<RealmReference>,
     site_entry_uses: Vec<RealmReference>,
     site_floods: Vec<floods::SiteFlood>,
     sites: [Option<SitePosition>; 20],
@@ -1587,6 +1589,11 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
         CardFacts::Site(site) => site
             .genesis_program
             .iter()
+            .chain(
+                site.activated_program
+                    .as_ref()
+                    .map(|ability| &ability.program),
+            )
             .map(std::sync::Arc::as_ref)
             .collect(),
         CardFacts::Avatar(avatar) => avatar
@@ -1833,6 +1840,7 @@ fn account_for_selfplay_avatar_fields(facts: &AvatarFacts) {
 
 fn account_for_selfplay_site_fields(facts: &SiteFacts) {
     let SiteFacts {
+        activated_program: _,
         subtypes: _,
         affinity: _,
         airborne_minions_atop_move_freely_away: _,
@@ -2126,6 +2134,7 @@ impl Game {
                 players: [north, south],
                 prng,
                 rubble: std::array::from_fn(|_| None),
+                site_activations: Vec::new(),
                 site_entry_uses: Vec::new(),
                 site_floods: Vec::new(),
                 sites: std::array::from_fn(|_| None),

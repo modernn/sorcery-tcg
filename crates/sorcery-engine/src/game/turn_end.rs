@@ -428,6 +428,7 @@ impl Game {
         // After-turn Storyline choices still belong to the ending turn's players.
         // Activate the incoming turn and its player control only once those events finish.
         self.position.turn_number += 1;
+        self.position.site_activations.clear();
         let turn_number = self.position.turn_number;
         for player in &mut self.position.players {
             if player

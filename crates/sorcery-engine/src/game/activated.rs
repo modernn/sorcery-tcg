@@ -3,7 +3,7 @@
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
 
-/// What decides whether a unit can use its printed ability.
+/// What decides whether a unit or site can use its printed ability.
 struct ActivationSource<'a> {
     card: &'a CardInstance,
     controller: Seat,
@@ -23,6 +23,7 @@ impl Game {
         let ability = match &self.rules.cards[usize::from(source.card.card_id.0)].facts {
             CardFacts::Minion(facts) => facts.activated_program.as_ref(),
             CardFacts::Avatar(facts) => facts.activated_program.as_ref(),
+            CardFacts::Site(facts) => facts.activated_program.as_ref(),
             _ => None,
         }?;
         let seat = source.controller;
@@ -118,6 +119,27 @@ impl Game {
         }
     }
 
+    fn site_activation_source<'a>(
+        &self,
+        cell: &'a Cell,
+        site: &'a SitePosition,
+    ) -> ActivationSource<'a> {
+        let used = self
+            .position
+            .site_activations
+            .iter()
+            .any(|used| used.matches(&site.card));
+        ActivationSource {
+            card: &site.card,
+            controller: site.controller,
+            region: Region::Surface,
+            cells: std::slice::from_ref(cell),
+            abilities_lost: self.site_abilities_lost(*cell),
+            cannot_tap: true,
+            last_activated_turn: used.then_some(self.position.turn_number),
+        }
+    }
+
     /// Every way the controller can activate this source's printed ability right now.
     fn activated_program_descriptors(
         &self,
@@ -152,7 +174,14 @@ impl Game {
             .iter()
             .filter(|unit| unit.controller == seat)
             .map(|unit| self.minion_activation_source(unit));
-        for source in std::iter::once(self.avatar_activation_source(seat)).chain(minions) {
+        let sites = Cell::ALL.iter().filter_map(|cell| {
+            let site = self.position.sites[cell.index()].as_ref()?;
+            (site.controller == seat).then(|| self.site_activation_source(cell, site))
+        });
+        for source in std::iter::once(self.avatar_activation_source(seat))
+            .chain(minions)
+            .chain(sites)
+        {
             for descriptor in self.activated_program_descriptors(&source) {
                 let label = descriptor
                     .state_independent_label()
@@ -219,9 +248,15 @@ impl Game {
         let index = self.position.units.iter().position(|unit| {
             unit.controller == seat && unit.card.instance_id == *source_instance_id
         });
-        let source = match index {
-            Some(index) => self.minion_activation_source(&self.position.units[index]),
-            None => self.avatar_activation_source(seat),
+        let site = Cell::ALL.iter().find_map(|cell| {
+            let site = self.position.sites[cell.index()].as_ref()?;
+            (site.controller == seat && site.card.instance_id == *source_instance_id)
+                .then_some((cell, site))
+        });
+        let source = match (index, site) {
+            (Some(index), _) => self.minion_activation_source(&self.position.units[index]),
+            (None, Some((cell, site))) => self.site_activation_source(cell, site),
+            (None, None) => self.avatar_activation_source(seat),
         };
         if source.card.instance_id != *source_instance_id
             || !self
@@ -235,24 +270,28 @@ impl Game {
             .usable_activated_ability(&source)
             .ok_or(GameError::IllegalAction)?;
         let (taps, mana, banishes) = (ability.taps, ability.mana, ability.banishes_dead);
+        let site_source = site.map(|(cell, site)| Self::site_effect_source(site, *cell, seat));
         let turn = Some(self.position.turn_number);
         let player = &mut self.position.players[seat_index(seat)];
         player.mana -= u16::from(mana);
-        let source = if let Some(index) = index {
+        let source = if let Some(source) = site_source {
+            self.position.site_activations.extend(source.realm.clone());
+            source
+        } else if let Some(index) = index {
             let unit = &mut self.position.units[index];
             unit.tapped |= taps;
             unit.last_activated_turn = turn;
-            UnitTarget::Minion {
+            self.unit_effect_source(&UnitTarget::Minion {
                 instance_id: source_instance_id.clone(),
                 seat,
-            }
+            })?
         } else {
             player.avatar.tapped |= taps;
             player.avatar.last_activated_turn = turn;
-            UnitTarget::Avatar {
+            self.unit_effect_source(&UnitTarget::Avatar {
                 instance_id: source_instance_id.clone(),
                 seat,
-            }
+            })?
         };
         outcomes.push("ability-activated", || {
             json!({
@@ -265,7 +304,6 @@ impl Game {
             })
         });
         let banished = banishes.map(|element| self.banish_dead_minions(seat, element, outcomes));
-        let source = self.unit_effect_source(&source)?;
         let mut frame = self.effect_frame(
             card_id,
             AbilityEntry::Activated,

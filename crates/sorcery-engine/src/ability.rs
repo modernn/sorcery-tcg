@@ -1632,8 +1632,10 @@ pub enum EntryContext {
     TurnStart,
     /// A minion's `atEndOfControllerTurnProgram`.
     TurnEnd,
-    /// A minion's `activatedProgram`.
+    /// A minion's or avatar's `activatedProgram`.
     Activated,
+    /// A site's `activatedProgram`.
+    SiteActivated,
     /// A minion's `deathriteProgram`.
     Deathrite,
 }
@@ -1648,6 +1650,7 @@ impl EntryContext {
             Self::TurnStart => "start-of-turn",
             Self::TurnEnd => "end-of-turn",
             Self::Activated => "activated",
+            Self::SiteActivated => "site activated",
             Self::Deathrite => "Deathrite",
         }
     }
@@ -1682,7 +1685,9 @@ struct Admission {
 /// column here, and every parser reads it through [`AbilityProgram::admit`]. Rows are in
 /// the order refusals are reported.
 const ADMISSION: &[Admission] = {
-    use EntryContext::{Activated, Deathrite, Genesis, Magic, SiteGenesis, TurnEnd, TurnStart};
+    use EntryContext::{
+        Activated, Deathrite, Genesis, Magic, SiteActivated, SiteGenesis, TurnEnd, TurnStart,
+    };
     &[
         Admission {
             need: Need::OptionalSelection,
@@ -1738,7 +1743,7 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::SiteChoice,
-            allowed: &[Activated],
+            allowed: &[Activated, SiteActivated],
             refusal: "choose-site is unsupported for {entry} programs",
         },
     ]

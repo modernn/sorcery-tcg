@@ -204,6 +204,8 @@ pub enum SiteEntryUsage {
     reason = "named rule facts are clearer and safer than positional bits"
 )]
 pub struct SiteFacts {
+    /// The printed activated ability of this site.
+    pub activated_program: Option<ActivatedAbility>,
     /// Complete printed subtype characteristics when supplied by a binding.
     pub subtypes: Option<Box<[String]>>,
     pub affinity: [u8; 4],
@@ -1009,6 +1011,7 @@ const AVATAR_FIELDS: &[&str] = &[
 ];
 
 const SITE_FIELDS: &[&str] = &[
+    "activatedProgram",
     "airborneMinionsAtopMoveFreelyAway",
     "blocksGroundMinionEntryWhileMinionAtop",
     "cannotBeMovedDestroyedOrModified",
@@ -1602,6 +1605,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
         ));
     }
     Ok(SiteFacts {
+        activated_program: parse_activated_program(object, path)?,
         subtypes: parse_subtypes(object, path)?,
         affinity,
         airborne_minions_atop_move_freely_away: true_only(
@@ -2572,6 +2576,8 @@ fn parse_activated_program(
         return Ok(None);
     };
     let error = |message: String| FactError::new(format!("{path}.activatedProgram"), message);
+    let card_type = object.get("cardType").and_then(Value::as_str);
+    let on_site = card_type == Some("site");
     if object.contains_key("tapToDamageEachUnitAtAdjacentLocation") {
         return Err(error(
             "cannot be mixed with the legacy area damage activation".to_owned(),
@@ -2618,17 +2624,40 @@ fn parse_activated_program(
         .map_err(error)?;
     ability
         .program
-        .admit(crate::ability::EntryContext::Activated)
+        .admit(if on_site {
+            crate::ability::EntryContext::SiteActivated
+        } else {
+            crate::ability::EntryContext::Activated
+        })
         .map_err(error)?;
+    if on_site {
+        check_site_activation(&ability).map_err(error)?;
+    }
     // The rules do not say what happens to such a flood once its source has left the realm.
-    if ability.program.floods_until_used_again()
-        && object.get("cardType").and_then(Value::as_str) != Some("avatar")
-    {
+    if ability.program.floods_until_used_again() && card_type != Some("avatar") {
         return Err(error(
             "a flood until used again requires an avatar source".to_owned(),
         ));
     }
     Ok(Some(ability))
+}
+
+/// A site is no unit: it has nothing to tap, and only a free ability that chooses and floods a
+/// site is settled for it.
+fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
+    use crate::ability::Effect;
+
+    if ability.taps || ability.mana > 0 || ability.banishes_dead.is_some() {
+        return Err("cost is unsupported for site activated programs".to_owned());
+    }
+    for (index, effect) in ability.program.effects.iter().enumerate() {
+        if !matches!(effect, Effect::ChooseSite { .. } | Effect::FloodSite { .. }) {
+            return Err(format!(
+                "effects[{index}] is unsupported for site activated programs"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Admits only the operations whose behaviour inside a Deathrite is settled. A Deathrite

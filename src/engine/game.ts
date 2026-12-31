@@ -287,7 +287,7 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   if (card.cardType === 'minion' && card.deathriteProgram !== undefined) {
     addProgramRequirements(card.deathriteProgram.effects);
   }
-  if ((card.cardType === 'minion' || card.cardType === 'avatar')
+  if ((card.cardType === 'minion' || card.cardType === 'avatar' || card.cardType === 'site')
     && card.activatedProgram !== undefined) {
     addProgramRequirements(card.activatedProgram.program.effects);
   }
@@ -655,6 +655,7 @@ export type GameCardDefinition =
     thresholds: GameThresholds;
   }> & ArtifactCharacteristics
   | Readonly<{
+    activatedProgram?: ActivatedProgram;
     airborneMinionsAtopMoveFreelyAway?: true;
     blocksGroundMinionEntryWhileMinionAtop?: true;
     cannotBeMovedDestroyedOrModified?: true;
@@ -1948,6 +1949,7 @@ const SUPPORTED_CARD_FIELDS = {
     doesNotUntapDuringControllersStartPhase untapsAtEndOfControllerTurn voidwalk ward waterbound
   `.trim().split(/\s+/)),
   site: new Set(`
+    activatedProgram
     airborneMinionsAtopMoveFreelyAway blocksGroundMinionEntryWhileMinionAtop
     cannotBeMovedDestroyedOrModified cardType connectsBurrowedAllies elements siteAffinity
     flyToNearbyVoidOncePerTurnAtAirThreshold
@@ -2559,6 +2561,25 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   });
 }
 
+/** Mirrors the Rust `check_site_activation`: a free ability that chooses and floods a site. */
+function validateSiteActivatedProgram(value: unknown, path: string): void {
+  validateActivatedProgram(value, path);
+  if (value.cost !== undefined && value.cost.length > 0) {
+    throw new RangeError(`${path}.cost is unsupported for site activated programs`);
+  }
+  value.program.effects.forEach((effect, index) => {
+    if (effect.op !== 'choose-site' && effect.op !== 'flood-site') {
+      throw new RangeError(`${path}.effects[${index}] is unsupported for site activated programs`);
+    }
+    if (effect.op === 'flood-site' && effect.duration === 'until-used-again') {
+      throw new RangeError(`${path} a flood until used again requires an avatar source`);
+    }
+  });
+  if (value.program.selection !== undefined && value.program.selection !== null) {
+    throw new RangeError(`${path} declared selection is unsupported for site activated programs`);
+  }
+}
+
 /** A site targets a site and damages the minions atop it; every other step stays refused. */
 function validateSiteGenesisProgram(
   program: unknown,
@@ -2924,6 +2945,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.genesisReorderNextSpells !== undefined
       && card.genesisReorderNextSpells !== 3) {
       throw new RangeError(`${path}.genesisReorderNextSpells must be 3`);
+    }
+    if (card.activatedProgram !== undefined) {
+      validateSiteActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
     }
     if (card.genesisProgram !== undefined) {
       validateSiteGenesisProgram(card.genesisProgram, `${path}.genesisProgram`);
@@ -4472,6 +4496,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
           } as GameCardDefinition
           : card.cardType === 'site'
           ? {
+            ...(card.activatedProgram !== undefined
+              ? { activatedProgram: structuredClone(card.activatedProgram) }
+              : {}),
             ...(card.airborneMinionsAtopMoveFreelyAway === true
               ? { airborneMinionsAtopMoveFreelyAway: true as const }
               : {}),

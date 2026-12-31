@@ -71,6 +71,18 @@ impl Game {
             "turnNumber": self.position.turn_number,
         });
         if let Value::Object(object) = &mut value {
+            if !self.position.site_activations.is_empty() {
+                object.insert(
+                    "siteActivations".to_owned(),
+                    json!(
+                        self.position
+                            .site_activations
+                            .iter()
+                            .map(RealmReference::value)
+                            .collect::<Vec<_>>()
+                    ),
+                );
+            }
             if !self.position.site_entry_uses.is_empty() {
                 object.insert(
                     "siteEntryUses".to_owned(),

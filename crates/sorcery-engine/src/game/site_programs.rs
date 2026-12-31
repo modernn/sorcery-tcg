@@ -1,6 +1,6 @@
-//! Genesis programs whose source is a site.
+//! Programs whose source is a site.
 //!
-//! The trigger joins the same controller-ordered batch as minion Genesis, and its source is
+//! A Genesis trigger joins the same controller-ordered batch as minion Genesis, and its source is
 //! the exact site that entered, never whatever later stands on its square.
 
 #[allow(clippy::wildcard_imports)] // One module, split by area.
@@ -15,6 +15,24 @@ impl Game {
                 .as_ref()
                 .is_some_and(|site| reference.matches(&site.card))
         })
+    }
+
+    /// The site itself as an ability's source: it lends no power and no Lethal.
+    pub(super) fn site_effect_source(site: &SitePosition, cell: Cell, seat: Seat) -> EffectSource {
+        EffectSource {
+            instance_id: site.card.instance_id.clone(),
+            owner: site.card.owner,
+            controller: seat,
+            realm: Some(RealmReference::from_card(&site.card)),
+            actor: None,
+            region: Region::Surface,
+            cells: vec![cell],
+            damage: UnitDamageSource {
+                origin: DamageOrigin::Other,
+                current_power: 0,
+                lethal: false,
+            },
+        }
     }
 
     /// Puts the Genesis program of a site that just entered on the trigger batch.
@@ -32,20 +50,7 @@ impl Game {
         else {
             return Ok(());
         };
-        let source = EffectSource {
-            instance_id: site.card.instance_id.clone(),
-            owner: site.card.owner,
-            controller: seat,
-            realm: Some(RealmReference::from_card(&site.card)),
-            actor: None,
-            region: Region::Surface,
-            cells: vec![cell],
-            damage: UnitDamageSource {
-                origin: DamageOrigin::Other,
-                current_power: 0,
-                lethal: false,
-            },
-        };
+        let source = Self::site_effect_source(site, cell, seat);
         let trigger = GenesisTrigger::Compiled(self.effect_frame(
             site.card.card_id,
             AbilityEntry::Genesis,

@@ -107,7 +107,10 @@ impl CompiledAbilities {
                 magic: None,
                 genesis: facts.genesis_program.clone(),
                 entry: None,
-                activated: None,
+                activated: facts
+                    .activated_program
+                    .as_ref()
+                    .map(|ability| Arc::clone(&ability.program)),
                 end_of_controller_turn: None,
                 start_of_controller_turn: None,
                 deathrite: None,
