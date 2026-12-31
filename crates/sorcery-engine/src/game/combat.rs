@@ -2326,6 +2326,12 @@ impl Game {
         mut continuation: FirstStrikeContinuation,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        // The first strikes' consequences land before anyone divides damage or strikes again:
+        // a mark or a borrowed unit lost now can change who fights and for whom.
+        if self.position.terminal.is_none() && self.settle_consequences(outcomes)? {
+            return self
+                .continue_resolution(ResolutionContinuation::FirstStrike(continuation), outcomes);
+        }
         // Each window captures its own operands. A surviving participant can have
         // changed controller during first strikes or their intervening Deathrites.
         let attacker_survived = continuation.pending.attacker_kind == UnitKind::Avatar

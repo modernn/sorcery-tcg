@@ -770,12 +770,12 @@ fn assert_defending_first_strike_pauses_and_the_dead_attacker_never_strikes(
 }
 
 #[test]
-fn rule_catalog_0978_defending_first_strike_deathrite_pauses_order_and_resumes_once() {
+fn rule_catalog_0978_defending_first_strike_deathrite_pauses_order_and_ends_the_fight() {
     assert_defending_first_strike_pauses_and_the_dead_attacker_never_strikes(282, false);
 }
 
 #[test]
-fn rule_catalog_0991_printed_first_strike_defending_deathrite_pauses_order_and_resumes_once() {
+fn rule_catalog_0991_printed_first_strike_defending_deathrite_pauses_order_and_ends_the_fight() {
     assert_defending_first_strike_pauses_and_the_dead_attacker_never_strikes(283, true);
 }
 
@@ -1159,6 +1159,9 @@ fn the_attacker_divides_its_damage_after_a_defending_first_strike() {
     assert_eq!(damage(&choosing, &setup.attacker_id), 3);
     assert_eq!(damage(&choosing, &setup.target_id), 0);
     assert_checkpoint_round_trip(&setup.session);
+    // The rest of the fight is played from the restored copy.
+    let saved = create_game_checkpoint(&setup.session).expect("checkpoint");
+    setup.session = resume_game_checkpoint(&saved).expect("restored fight");
 
     while state(&setup.session)["phase"] == "allocate" {
         accept_where(&mut setup.session, |descriptor| {
