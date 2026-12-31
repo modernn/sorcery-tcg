@@ -40,6 +40,10 @@ export function assertPrintedCardFacts(
   if (definition.cardType === 'artifact') {
     fields.push(...(['elements', 'subtypes', 'rarity'] as const).filter((key) => definition[key] !== undefined));
   }
+  if (definition.cardType === 'magic' || definition.cardType === 'aura') {
+    // These may leave the lists out, but one they do give has to match.
+    fields.push(...['elements', 'subtypes'].filter((key) => facts[key] !== undefined));
+  }
   for (const key of fields) {
     if (facts[key] === undefined || canonicalJson(facts[key])
       !== canonicalJson(source[key as keyof NormalizedCard] as JsonValue)) {
