@@ -6,7 +6,7 @@ use crate::action::DeckZone;
 
 /// An ordered ability program.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", try_from = "serde_json::Value")]
 pub struct AbilityProgram {
     /// The declared target, if this program has one.
     #[serde(default)]
@@ -16,6 +16,62 @@ pub struct AbilityProgram {
     pub optional_selection: bool,
     /// Effects are executed in this exact order.
     pub effects: Box<[Effect]>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProgramSpelling {
+    #[serde(default)]
+    selection: Option<SelectionSpec>,
+    #[serde(default)]
+    optional_selection: bool,
+    effects: Box<[Effect]>,
+}
+
+impl TryFrom<serde_json::Value> for AbilityProgram {
+    type Error = String;
+
+    /// Derived readers also take a word as an object (`{"nearby": null}`) and an object as a
+    /// list, so a program must be spelled the way it would be written back.
+    fn try_from(value: serde_json::Value) -> Result<Self, String> {
+        let spelling: ProgramSpelling =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        let program = Self {
+            selection: spelling.selection,
+            optional_selection: spelling.optional_selection,
+            effects: spelling.effects,
+        };
+        let written = serde_json::to_value(&program).map_err(|error| error.to_string())?;
+        require_same_spelling(&value, Some(&written), "program")?;
+        Ok(program)
+    }
+}
+
+/// Refuses any part whose spelling differs from the one written back. A part that is not written
+/// back holds its default.
+fn require_same_spelling(
+    given: &serde_json::Value,
+    written: Option<&serde_json::Value>,
+    path: &str,
+) -> Result<(), String> {
+    use serde_json::Value;
+    match (given, written) {
+        (Value::Object(given), None | Some(Value::Object(_))) => {
+            given.iter().try_for_each(|(key, part)| {
+                let written = written.and_then(|written| written.get(key));
+                require_same_spelling(part, written, &format!("{path}.{key}"))
+            })
+        }
+        (Value::Array(given), None | Some(Value::Array(_))) => {
+            given.iter().enumerate().try_for_each(|(index, part)| {
+                let written = written.and_then(|written| written.get(index));
+                require_same_spelling(part, written, &format!("{path}[{index}]"))
+            })
+        }
+        (_, None) => Ok(()),
+        (given, Some(written)) if given == written => Ok(()),
+        _ => Err(format!("{path} has an unsupported spelling")),
+    }
 }
 
 impl AbilityProgram {
