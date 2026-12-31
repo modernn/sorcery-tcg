@@ -130,6 +130,19 @@ unit in the realm, an Avatar, and a minion about to enter. A card cannot mix the
 source's own site, whoever controls them, flooded Rubble included, and zero off water. The
 source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
 
+## Site Genesis programs
+
+`genesisProgram` on a site runs when the site enters the realm, by being played or by replacing
+Rubble. It must select a site: `{"kind": "site", "relation": "nearby"}`. The controller must
+choose one, Rubble and the site itself included and empty squares not. An opponent's warded site
+breaks its Ward and the program stops there.
+
+After a site selection, `"area": "location"` means the surface of that site, so with
+`"kind": "minion"` it finds every minion atop it, whoever controls it. Fixed `damage` to that
+query is the only operation admitted so far. A site silenced as it enters does not trigger.
+
+Site selection is refused everywhere else until each entry point settles it.
+
 ## Playing a site
 
 `"playProgram": {"allow": [{"at": "realm-corner"}]}` on a site lets that card also be played at

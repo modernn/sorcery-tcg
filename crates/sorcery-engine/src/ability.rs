@@ -373,7 +373,10 @@ impl AbilityProgram {
                     ));
                 }
                 if matches!(cohort.area, UnitArea::Location)
-                    && !matches!(self.selection, Some(SelectionSpec::Location { .. }))
+                    && !matches!(
+                        self.selection,
+                        Some(SelectionSpec::Location { .. } | SelectionSpec::Site { .. })
+                    )
                 {
                     return Err(format!(
                         "{path}.recipients query location requires location selection"
@@ -541,6 +544,9 @@ impl AbilityProgram {
                 Need::LocationSelection => {
                     matches!(self.selection, Some(SelectionSpec::Location { .. }))
                 }
+                Need::SiteSelection => {
+                    matches!(self.selection, Some(SelectionSpec::Site { .. }))
+                }
                 Need::ExcludeSource => self.excludes_source(),
                 Need::Bearer => self.uses_bearer(),
                 Need::SitesNearSource => self.counts_sites_near_source(),
@@ -683,12 +689,20 @@ pub enum SelectionSpec {
         /// Restricts the target location's distance.
         relation: SpatialRelation,
     },
+    /// A target site, Rubble included, whoever controls it. The declared location is its
+    /// surface, so a `location` query finds the units atop it.
+    Site {
+        /// Restricts the target site's distance.
+        relation: SpatialRelation,
+    },
 }
 
 impl SelectionSpec {
     const fn relation(self) -> SpatialRelation {
         match self {
-            Self::Unit { relation, .. } | Self::Location { relation } => relation,
+            Self::Unit { relation, .. } | Self::Location { relation } | Self::Site { relation } => {
+                relation
+            }
         }
     }
 }
@@ -1116,6 +1130,8 @@ pub enum EntryContext {
     Magic,
     /// A minion's `genesisProgram`.
     Genesis,
+    /// A site's `genesisProgram`.
+    SiteGenesis,
     /// A minion's `atStartOfControllerTurnProgram`.
     TurnStart,
     /// A minion's `atEndOfControllerTurnProgram`.
@@ -1132,6 +1148,7 @@ impl EntryContext {
         match self {
             Self::Magic => "Magic",
             Self::Genesis => "Genesis",
+            Self::SiteGenesis => "site Genesis",
             Self::TurnStart => "start-of-turn",
             Self::TurnEnd => "end-of-turn",
             Self::Activated => "activated",
@@ -1146,6 +1163,7 @@ enum Need {
     OptionalSelection,
     DeclaredSelection,
     LocationSelection,
+    SiteSelection,
     ExcludeSource,
     Bearer,
     SitesNearSource,
@@ -1165,7 +1183,7 @@ struct Admission {
 /// column here, and every parser reads it through [`AbilityProgram::admit`]. Rows are in
 /// the order refusals are reported.
 const ADMISSION: &[Admission] = {
-    use EntryContext::{Activated, Deathrite, Genesis, Magic, TurnEnd, TurnStart};
+    use EntryContext::{Activated, Deathrite, Genesis, Magic, SiteGenesis, TurnEnd, TurnStart};
     &[
         Admission {
             need: Need::OptionalSelection,
@@ -1174,7 +1192,7 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::DeclaredSelection,
-            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            allowed: &[Magic, Genesis, SiteGenesis, TurnStart, TurnEnd, Activated],
             refusal: "declared selection is unsupported for {entry} programs",
         },
         Admission {
@@ -1202,6 +1220,11 @@ const ADMISSION: &[Admission] = {
             need: Need::LocationSelection,
             allowed: &[Magic, Activated, Deathrite],
             refusal: "location selection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::SiteSelection,
+            allowed: &[SiteGenesis],
+            refusal: "site selection is unsupported for {entry} programs",
         },
     ]
 };

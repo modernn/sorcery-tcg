@@ -65,6 +65,7 @@ mod selection;
 mod site_affinity_tests;
 #[cfg(test)]
 mod site_entry_tests;
+mod site_programs;
 mod site_transition;
 mod sites;
 mod state_view;
@@ -1627,6 +1628,11 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
             MagicEffect::Program(program) => vec![program],
             _ => Vec::new(),
         },
+        CardFacts::Site(site) => site
+            .genesis_program
+            .iter()
+            .map(std::sync::Arc::as_ref)
+            .collect(),
         CardFacts::Minion(minion) => minion
             .genesis_program
             .iter()
@@ -1884,6 +1890,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         genesis_cast_minions_up_to_power_two_to_any_site_this_turn: _,
         genesis_may_bottom_next_spell: _,
         genesis_pay_one_mana_to_summon_token: _,
+        genesis_program: _,
         genesis_reorder_next_spells: _,
         is_tower: _,
         minions_here_gain_voidwalk_until_leaving_void: _,

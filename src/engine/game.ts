@@ -57,7 +57,15 @@ type EffectProgramLocationSelection = Readonly<{
   kind: 'location';
   relation: EffectProgramRelation;
 }>;
-type EffectProgramSelection = EffectProgramUnitSelection | EffectProgramLocationSelection;
+/** A site, Rubble included; a `location` query then finds the units atop it. */
+type EffectProgramSiteSelection = Readonly<{
+  kind: 'site';
+  relation: EffectProgramRelation;
+}>;
+type EffectProgramSelection =
+  | EffectProgramUnitSelection
+  | EffectProgramLocationSelection
+  | EffectProgramSiteSelection;
 type EffectProgramUnitArea = 'source' | 'location' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
@@ -627,6 +635,7 @@ export type GameCardDefinition =
     genesisImmobilizeNearbyUntilNextTurn?: true;
     genesisMayBottomNextSpell?: true;
     genesisPayOneManaToSummonToken?: string;
+    genesisProgram?: EffectProgram;
     genesisReorderNextSpells?: 3;
     isTower?: true;
     minionsHereGainVoidwalkUntilLeavingVoid?: true;
@@ -1898,7 +1907,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisDiscardTopSpells genesisDrawSpellPerAdjacentSameCard genesisCastMinionsUpToPowerTwoToAnySiteThisTurn genesisEnemiesLoseStealth
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
-    genesisReorderNextSpells
+    genesisProgram genesisReorderNextSpells
     isTower ordinary ordinaryMinionManaDiscount playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid
@@ -1935,7 +1944,11 @@ const EFFECT_FIELDS = {
   'untap': ['recipients'],
 } satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
 
-function validateEffectProgram(program: unknown, path: string): asserts program is EffectProgram {
+function validateEffectProgram(
+  program: unknown,
+  path: string,
+  siteSource = false,
+): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
   }
@@ -1953,8 +1966,16 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${path}.selection must be an object`);
     }
     const value = selection as Record<string, unknown>;
-    if (value.kind !== 'unit' && value.kind !== 'location') {
+    if (value.kind === 'site' && !siteSource) {
+      throw new RangeError(`${path}.selection site is supported only for site Genesis programs`);
+    }
+    if (value.kind !== 'unit' && value.kind !== 'location' && value.kind !== 'site') {
       throw new RangeError(`${path}.selection.kind is unsupported`);
+    }
+    const unknownSelectionField = Object.keys(value).find((key) =>
+      key !== 'kind' && key !== 'relation' && !(key === 'unitKind' && value.kind === 'unit'));
+    if (unknownSelectionField) {
+      throw new RangeError(`${path}.selection.${unknownSelectionField} is unsupported`);
     }
     const relation = value.relation;
     if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
@@ -2235,6 +2256,33 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       } else if (keys[0] !== 'bodyOfWater' || per.bodyOfWater !== 'source') {
         throw new RangeError(`${effectPath}.per must count units, sites, cemetery cards or a body of water`);
       }
+    }
+  });
+}
+
+/** A site targets a site and damages the minions atop it; every other step stays refused. */
+function validateSiteGenesisProgram(
+  program: unknown,
+  path: string,
+): asserts program is EffectProgram {
+  validateEffectProgram(program, path, true);
+  if (program.selection?.kind !== 'site') {
+    throw new RangeError(`${path} requires site selection for site Genesis programs`);
+  }
+  if (program.optionalSelection === true) {
+    throw new RangeError(`${path}.optionalSelection is unsupported for site Genesis programs`);
+  }
+  program.effects.forEach((effect, index) => {
+    const query = effect.op === 'damage' && typeof effect.amount === 'number'
+      && Number.isInteger(effect.amount) && effect.amount >= 1 && effect.amount <= 255
+      && typeof effect.recipients === 'object' && 'query' in effect.recipients
+      ? effect.recipients.query : undefined;
+    const extra = Object.keys(query ?? {}).find((key) =>
+      !['area', 'controller', 'excludeSource', 'kind', 'relation', 'subtype'].includes(key));
+    if (extra) throw new RangeError(`${path}.effects[${index}].recipients.query.${extra} is unsupported`);
+    if (query?.area !== 'location' || query.kind !== 'minion' || query.relation != null
+      || query.subtype != null || query.excludeSource === true) {
+      throw new RangeError(`${path}.effects[${index}] is unsupported for site Genesis programs`);
     }
   });
 }
@@ -2574,6 +2622,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.genesisReorderNextSpells !== undefined
       && card.genesisReorderNextSpells !== 3) {
       throw new RangeError(`${path}.genesisReorderNextSpells must be 3`);
+    }
+    if (card.genesisProgram !== undefined) {
+      validateSiteGenesisProgram(card.genesisProgram, `${path}.genesisProgram`);
+      if (Object.keys(card).some((field) =>
+        field.startsWith('genesis') && field !== 'genesisProgram')) {
+        throw new RangeError(`${path}.genesisProgram cannot be mixed with legacy Genesis effects`);
+      }
     }
     if (card.connectsBurrowedAllies !== undefined && typeof card.connectsBurrowedAllies !== 'boolean') {
       throw new RangeError(`${path}.connectsBurrowedAllies must be boolean`);
@@ -4157,6 +4212,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.genesisPayOneManaToSummonToken
               ? { genesisPayOneManaToSummonToken: card.genesisPayOneManaToSummonToken }
+              : {}),
+            ...(card.genesisProgram !== undefined
+              ? { genesisProgram: cloneEffectProgram(card.genesisProgram) }
               : {}),
             ...(card.genesisReorderNextSpells === 3
               ? { genesisReorderNextSpells: 3 as const }
