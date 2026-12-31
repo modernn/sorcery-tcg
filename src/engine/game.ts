@@ -150,6 +150,12 @@ type EffectProgram = Readonly<{
   selection?: EffectProgramSelection | null;
 }>;
 
+type ActivatedProgram = Readonly<{
+  cost?: readonly (Readonly<{ cost: 'tap' }> | Readonly<{ amount: number; cost: 'mana' }>)[];
+  limit?: 'once-per-turn';
+  program: EffectProgram;
+}>;
+
 type BearerUnitStrike = Readonly<{
   damageBonus?: number;
   destroyAfterStrike?: true;
@@ -217,6 +223,9 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   }
   if (card.cardType === 'minion' && card.deathriteProgram !== undefined) {
     addProgramRequirements(card.deathriteProgram.effects);
+  }
+  if (card.cardType === 'minion' && card.activatedProgram !== undefined) {
+    addProgramRequirements(card.activatedProgram.program.effects);
   }
   if (card.cardType === 'minion' && card.atEndOfControllerTurnProgram !== undefined) {
     addProgramRequirements(card.atEndOfControllerTurnProgram.effects);
@@ -870,6 +879,7 @@ export type GameCardDefinition =
     atEndOfControllerTurnControllerGainsLife?: number;
     atEndOfControllerTurnControllerLosesLife?: number;
     atEndOfControllerTurnDamageEachOtherUnitHere?: number;
+    activatedProgram?: ActivatedProgram;
     atEndOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnControllerGainsLife?: number;
@@ -1684,6 +1694,12 @@ type GameActionDescriptor =
   | Readonly<{ amount: number; kind: 'allocate-strike'; targetInstanceId: StateHash }>
   | Readonly<{ kind: 'choose-damage-modifier'; modifierIndex: number }>
   | Readonly<{
+    kind: 'activate-program';
+    sourceInstanceId: StateHash;
+    target?: GameUnitRef;
+    targetLocation?: GameLocation;
+  }>
+  | Readonly<{
     kind: 'activate-area-damage';
     sourceInstanceId: StateHash;
     targetLocation: GameLocation;
@@ -1834,7 +1850,7 @@ const SUPPORTED_CARD_FIELDS = {
     teleportNearbyAllyThenDrawCard teleportTargetMinionArtifactOrAuraOneDiagonal thresholds untapTargetMinion untapTargetMinionAfterDamage
   `.trim().split(/\s+/)),
   minion: new Set(`
-    disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
+    activatedProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
     charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
@@ -3243,6 +3259,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       );
     }
   }
+  if (card.activatedProgram !== undefined) {
+    if (typeof card.activatedProgram !== 'object' || card.activatedProgram === null) {
+      throw new RangeError(`${path}.activatedProgram must be an activated ability`);
+    }
+    validateEffectProgram(card.activatedProgram.program, `${path}.activatedProgram.program`);
+  }
   if (card.atEndOfControllerTurnProgram !== undefined) {
     validateEffectProgram(card.atEndOfControllerTurnProgram, `${path}.atEndOfControllerTurnProgram`);
     if (card.atEndOfControllerTurnProgram.selection?.kind === 'location') {
@@ -4178,6 +4200,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.burrowing === true ? { burrowing: true } : {}),
             cardType: 'minion' as const,
             ...(card.disabledUnlessAdjacentAlliedSpellcaster === true ? { disabledUnlessAdjacentAlliedSpellcaster: true as const } : {}),
+            ...(card.activatedProgram !== undefined
+              ? { activatedProgram: structuredClone(card.activatedProgram) }
+              : {}),
             ...(card.atEndOfControllerTurnProgram !== undefined
               ? { atEndOfControllerTurnProgram: cloneEffectProgram(card.atEndOfControllerTurnProgram) }
               : {}),

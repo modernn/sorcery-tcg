@@ -515,6 +515,7 @@ struct UnitPosition {
     death_marked: bool,
     disable_effects: Vec<DisableEffect>,
     disabled_until_damaged: bool,
+    last_activated_turn: Option<u64>,
     last_dropped_artifacts_turn: Option<u64>,
     last_interacted_turn: Option<u64>,
     last_picked_up_artifacts_turn: Option<u64>,
@@ -552,6 +553,7 @@ impl SummonPlacement {
             death_marked: false,
             disable_effects: Vec::new(),
             disabled_until_damaged: false,
+            last_activated_turn: None,
             last_dropped_artifacts_turn: None,
             last_interacted_turn: None,
             last_picked_up_artifacts_turn: None,
@@ -1600,6 +1602,12 @@ fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequir
             .genesis_program
             .iter()
             .chain(&minion.deathrite_program)
+            .chain(
+                minion
+                    .activated_program
+                    .as_ref()
+                    .map(|ability| &ability.program),
+            )
             .chain(&minion.at_end_of_controller_turn_program)
             .chain(&minion.at_start_of_controller_turn_program)
             .flat_map(|program| program.token_references())
@@ -1873,6 +1881,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         deathrite_lose_life_per_nearby_site_controlled: _,
         deathrite_mill_sites: _,
         deathrite_mill_spells: _,
+        activated_program: _,
         deathrite_program: _,
         defense: _,
         demon: _,

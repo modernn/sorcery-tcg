@@ -80,6 +80,17 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+## Activated abilities
+
+`activatedProgram` on a minion lists a `cost` (tap the minion, pay mana), an optional
+`once-per-turn` limit, and the `program` it runs. Its controller may use it on their own
+turn while nothing else is waiting. Only a tap cost waits for summoning sickness. The
+minion's Stealth ends once the whole ability has resolved, or as soon as it deals damage.
+
+An ability with neither a cost nor a limit is refused at load, and so is one that gives
+Stealth, because the rules do not say whether the activating minion would keep it. If the
+source leaves partway through, the remaining steps use its last known location.
+
 ## Rules update of 2026-10-12
 
 Mana availability, Silence, Stealth, Ward and Lance changed. Build or lift those

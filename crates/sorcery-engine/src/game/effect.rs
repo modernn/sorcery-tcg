@@ -781,6 +781,14 @@ impl Game {
             }
             let effect = program.effects.get(frame.cursor);
             let Some(effect) = effect else {
+                // The cursor stands one past the end once the activation itself is over.
+                if frame.entry == AbilityEntry::Activated && frame.cursor == program.effects.len() {
+                    frame.cursor += 1;
+                    if self.end_activation_stealth(&frame, outcomes)? {
+                        frame.pending_settlement = Some(EffectSettlement::Region);
+                    }
+                    continue;
+                }
                 break;
             };
             frame.cursor += 1;
@@ -1109,6 +1117,7 @@ impl Game {
                         AbilityEntry::StartOfControllerTurn => "start-turn-damage-allocated",
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
+                    let any_damaged = !targets.is_empty();
                     let casualties = self.apply_area_damage(
                         targets,
                         amount,
@@ -1116,6 +1125,13 @@ impl Game {
                         (allocated, &frame.source.instance_id),
                         outcomes,
                     )?;
+                    // Dealing damage ends the activating minion's Stealth before any Deathrite.
+                    if any_damaged
+                        && frame.entry == AbilityEntry::Activated
+                        && self.end_activation_stealth(&frame, outcomes)?
+                    {
+                        frame.pending_settlement = Some(EffectSettlement::Region);
+                    }
                     if frame.entry == AbilityEntry::Deathrite {
                         self.record_deathrite_casualties(&frame, &casualties, outcomes)?;
                     } else if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
