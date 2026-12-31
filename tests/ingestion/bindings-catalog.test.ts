@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import fsPromises, {
+  access, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import { canonicalJson, type JsonValue } from '../../src/authority/canonical-json.ts';
@@ -142,14 +146,15 @@ test('sync records a source-only review without binding its card, and never drop
       id: `entry-${index}`, title: `Entry ${index}`, url: `https://example.invalid/${index}`, content: [], text: '', subentries: [],
     })),
   });
-  await write(TRACKER_FEED, {
+  const writeFeed = (nativeProofReferences: string[]) => write(TRACKER_FEED, {
     authorityHash, revisionId, baselineCatalogHash: oldHash, groups: [], cards: [card, other].map((value) => ({
       cardId: value.stableId, name: value.name, cardType: value.cardType, source: { sourceCardHash: cardHash(value) },
       status: value === card ? 'admitted' : 'remaining', reviewStatus: 'pending', validationStatus: 'not-revalidated',
       validationReady: false, dependencyGroups: [], explicitBlockers: [], selectedDeckFrequency: null, requirements: [],
-      nativeProofReferences: [], directCodexReferences: [],
+      nativeProofReferences, directCodexReferences: [],
     })),
   });
+  await writeFeed(['proof one', 'proof two']);
   for (const path of ['Cargo.lock', 'crates/sorcery-engine/Cargo.toml', 'crates/sorcery-engine/src/lib.rs', 'crates/sorcery-engine/tests/a.rs']) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), '');
@@ -179,5 +184,90 @@ test('sync records a source-only review without binding its card, and never drop
   const result = await sync();
   assert.deepEqual([result.sourceReviewedCount, result.boundCount], [2, 1]);
   await rm(join(authorityRoot, SOURCE_ONLY));
+  const database = join(authorityRoot, 'catalog/card-tracker.sqlite3');
+  const before = await readFile(database);
   await assert.rejects(sync(), /would drop accepted results.*"sourceReviews":1/);
+  assert.ok((await readFile(database)).equals(before));
+
+  // The same holds for native proof references that a newer feed leaves out.
+  await sourceOnly({});
+  await writeFeed(['proof two']);
+  await rebuildBindingsCatalog(root, noPresets);
+  await assert.rejects(sync(), /would drop accepted results.*"nativeProofLists":2/);
+  assert.ok((await readFile(database)).equals(before));
+});
+
+test('a rebuild that fails between its two files puts the feed back, and a stopped one is finished by the next', async (t) => {
+  const { root, authorityRoot, reviewed, read, write } = await fixture(t);
+  await rebuildBindingsCatalog(root, noPresets);
+  const before = [await read(TRACKER_FEED), await read(BINDINGS_CATALOG)];
+  await reviewed({ airborne: true });
+
+  const realRename = fsPromises.rename;
+  t.mock.method(fsPromises, 'rename', async (from: string, to: string) => {
+    if (to.endsWith(BINDINGS_CATALOG)) throw new Error('injected');
+    await realRename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(rebuildBindingsCatalog(root, noPresets), /injected/);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual([await read(TRACKER_FEED), await read(BINDINGS_CATALOG)], before);
+  const leftovers = (await readdir(authorityRoot, { recursive: true })).filter((path) => path.endsWith('.tmp'));
+  assert.deepEqual(leftovers, []);
+
+  // As if the process had died after the feed was replaced.
+  await rebuildBindingsCatalog(root, noPresets);
+  const after = await read(BINDINGS_CATALOG);
+  await write(BINDINGS_CATALOG, before[1]!);
+  assert.deepEqual((({ catalogCurrent, feedPinsCatalog }) => [catalogCurrent, feedPinsCatalog])(
+    await checkBindingsCatalog(root, noPresets)), [false, true]);
+  await rebuildBindingsCatalog(root, noPresets);
+  assert.equal(await read(BINDINGS_CATALOG), after);
+
+  await rm(join(authorityRoot, 'catalog'), { recursive: true });
+  assert.equal((await rebuildBindingsCatalog(root, noPresets)).catalogCurrent, true);
+  assert.equal(await read(BINDINGS_CATALOG), after);
+});
+
+test('a rebuild never reads or writes through a linked private folder', async (t) => {
+  for (const linked of ['.local', '.local/authority', '.local/authority/catalog', '.local/authority/binding-cycles']) {
+    const { root, authorityRoot } = await fixture(t);
+    await mkdir(join(authorityRoot, 'catalog'), { recursive: true });
+    const outside = await mkdtemp(join(tmpdir(), 'bindings-outside-'));
+    t.after(() => rm(outside, { recursive: true, force: true }));
+    await cp(join(root, linked), join(outside, 'moved'), { recursive: true });
+    await rm(join(root, linked), { recursive: true });
+    await symlink(join(outside, 'moved'), join(root, linked));
+    const before = await readdir(outside, { recursive: true });
+    await assert.rejects(rebuildBindingsCatalog(root, noPresets));
+    assert.deepEqual(await readdir(outside, { recursive: true }), before, linked);
+  }
+});
+
+test('a feed that hides its catalog hash behind an escaped key is refused, not edited in the wrong place', async (t) => {
+  const { root, card, feed, read, write, oldHash } = await fixture(t);
+  const hidden = feed(card.stableId).replace('"baselineCatalogHash"', '"baseline\\u0043atalogHash"')
+    .replace('"groups": []', `"groups": [{"baselineCatalogHash":"${oldHash}"}]`);
+  await write(TRACKER_FEED, hidden);
+  await assert.rejects(rebuildBindingsCatalog(root, noPresets), /exactly once/);
+  assert.equal(await read(TRACKER_FEED), hidden);
+});
+
+test('the tracker commands never print text from private input', async (t) => {
+  const { root, card, reviewed, write } = await fixture(t);
+  await write('codex/official-codex.snapshot.json', {});
+  await rebuildBindingsCatalog(root, noPresets);
+  await reviewed({ secretFactName: true });
+  for (const args of [['catalog'], ['catalog', '--check'], ['sync']]) {
+    const run = spawnSync(process.execPath, [resolve('src/commands/card-tracker.ts'), ...args], { cwd: root, encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    const output = run.stdout + run.stderr;
+    assert.doesNotMatch(output, /secretFactName|Synthetic|\n\s+at /);
+    assert.ok(!output.includes(card.stableId));
+    assert.notEqual(run.stderr, '');
+  }
 });

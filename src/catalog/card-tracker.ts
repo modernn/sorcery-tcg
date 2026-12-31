@@ -10,7 +10,9 @@ import {
   BINDINGS_CATALOG as CATALOG,
   MAX_TRACKER_INPUT as MAX_INPUT,
   TRACKER_FEED as FEED,
+  TrackerError,
   checkBindingsCatalog,
+  privateAuthorityRoot,
   type PresetLoader,
 } from './bindings-catalog.ts';
 
@@ -154,51 +156,51 @@ type Row = Record<string, JsonValue>;
 
 function record(value: JsonValue, label: string): Row {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${label} must be an object`);
+    throw new TrackerError(`${label} must be an object`);
   }
   return value as Row;
 }
 
 function array(value: JsonValue, label: string): JsonValue[] {
-  if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+  if (!Array.isArray(value)) throw new TrackerError(`${label} must be an array`);
   return value;
 }
 
 function string(value: JsonValue, label: string): string {
-  if (typeof value !== 'string' || value.length === 0) throw new Error(`${label} must be a nonempty string`);
+  if (typeof value !== 'string' || value.length === 0) throw new TrackerError(`${label} must be a nonempty string`);
   return value;
 }
 
 function text(value: JsonValue, label: string): string {
-  if (typeof value !== 'string') throw new Error(`${label} must be text`);
+  if (typeof value !== 'string') throw new TrackerError(`${label} must be text`);
   return value;
 }
 
 function number(value: JsonValue, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error(`${label} must be an integer`);
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new TrackerError(`${label} must be an integer`);
   return value;
 }
 
 function bool(value: JsonValue, label: string): boolean {
-  if (typeof value !== 'boolean') throw new Error(`${label} must be boolean`);
+  if (typeof value !== 'boolean') throw new TrackerError(`${label} must be boolean`);
   return value;
 }
 
 function json(value: JsonValue): string {
   const serialized = JSON.stringify(value);
-  if (serialized === undefined) throw new Error('tracker values must be JSON-serializable');
+  if (serialized === undefined) throw new TrackerError('tracker values must be JSON-serializable');
   return serialized;
 }
 
 function requireHash(value: JsonValue, label: string): string {
   const text = string(value, label);
-  if (!/^sha256:[a-f0-9]{64}$/u.test(text)) throw new Error(`${label} must be a SHA-256 identity`);
+  if (!/^sha256:[a-f0-9]{64}$/u.test(text)) throw new TrackerError(`${label} must be a SHA-256 identity`);
   return text;
 }
 
 export function assertExactSourceHash(expected: JsonValue, actual: JsonValue, label: string): void {
   if (requireHash(expected, `${label} expected hash`) !== requireHash(actual, `${label} actual hash`)) {
-    throw new Error(`${label} source hash mismatch`);
+    throw new TrackerError(`${label} source hash mismatch`);
   }
 }
 
@@ -237,10 +239,10 @@ function entryRows(snapshot: Row, snapshotHash: string): Row[] {
   const expectedChildren = number(snapshot.subentryCount!, 'Codex subentry count');
   if (actualTop !== expectedTop || result.length - actualTop !== expectedChildren
     || result.length !== number(snapshot.totalEntryCount!, 'Codex total count')) {
-    throw new Error('Codex snapshot entry counts do not match its pinned summary');
+    throw new TrackerError('Codex snapshot entry counts do not match its pinned summary');
   }
   if (new Set(result.map((row) => row.id)).size !== result.length) {
-    throw new Error('Codex snapshot contains duplicate exact IDs');
+    throw new TrackerError('Codex snapshot contains duplicate exact IDs');
   }
   return result;
 }
@@ -250,11 +252,11 @@ function validateFeedReferences(feed: Row, codex: readonly Row[]): void {
   const check = (raw: JsonValue, label: string): void => {
     const ref = record(raw, label);
     const found = codexById.get(ref.id!);
-    if (!found) throw new Error(`${label} has an unknown exact Codex ID`);
-    if (ref.title !== found.title) throw new Error(`${label} title differs from the exact Codex entry`);
-    if (ref.url !== found.url) throw new Error(`${label} URL differs from the exact Codex entry`);
-    if (ref.relationship !== undefined && typeof ref.relationship !== 'string') throw new Error(`${label} relationship must be text when provided`);
-    if (ref.applicability !== undefined && typeof ref.applicability !== 'string') throw new Error(`${label} applicability must be text when provided`);
+    if (!found) throw new TrackerError(`${label} has an unknown exact Codex ID`);
+    if (ref.title !== found.title) throw new TrackerError(`${label} title differs from the exact Codex entry`);
+    if (ref.url !== found.url) throw new TrackerError(`${label} URL differs from the exact Codex entry`);
+    if (ref.relationship !== undefined && typeof ref.relationship !== 'string') throw new TrackerError(`${label} relationship must be text when provided`);
+    if (ref.applicability !== undefined && typeof ref.applicability !== 'string') throw new TrackerError(`${label} applicability must be text when provided`);
   };
   for (const groupRaw of array(feed.groups!, 'Capability groups')) {
     const group = record(groupRaw, 'Capability group');
@@ -313,7 +315,7 @@ function ensurePrivateDatabaseRoot(repositoryRoot: string): string {
   const authorityRoot = join(root, '.local', 'authority');
   const catalogRoot = join(authorityRoot, 'catalog');
   if (isAbsolute(relative(root, catalogRoot)) || relative(root, catalogRoot).startsWith('..')) {
-    throw new Error('private catalog path escapes repository root');
+    throw new TrackerError('private catalog path escapes repository root');
   }
   return catalogRoot;
 }
@@ -350,28 +352,33 @@ export function sourceOnlyReviews(
 ): ReadonlyMap<string, Readonly<{ sourceCardHash: string; proofs: readonly string[] }>> {
   const file = record(value, 'Source-only reviews');
   if (file.schemaVersion !== 1 || file.authorityHash !== authorityHash || file.revisionId !== revisionId) {
-    throw new Error('source-only reviews do not identify the exact current authority revision');
+    throw new TrackerError('source-only reviews do not identify the exact current authority revision');
   }
   const reviews = new Map<string, Readonly<{ sourceCardHash: string; proofs: readonly string[] }>>();
   for (const raw of array(file.cards!, 'Source-only review cards')) {
     const row = record(raw, 'Source-only review');
     if (Object.keys(row).sort().join() !== 'cardId,proofs,sourceCardHash') {
-      throw new Error('a source-only review holds exactly cardId, sourceCardHash and proofs');
+      throw new TrackerError('a source-only review holds exactly cardId, sourceCardHash and proofs');
     }
     const cardId = string(row.cardId!, 'Source-only review card ID');
     const proofs = array(row.proofs!, 'Source-only review proofs').map((proof) => string(proof, 'Source-only review proof'));
-    if (reviews.has(cardId) || proofs.length === 0) throw new Error('source-only reviews need one row per card, with proofs');
+    if (reviews.has(cardId) || proofs.length === 0) throw new TrackerError('source-only reviews need one row per card, with proofs');
     reviews.set(cardId, { sourceCardHash: requireHash(row.sourceCardHash!, 'Source-only review hash'), proofs });
   }
   return reviews;
 }
 
 type ReviewState = Readonly<{
-  context: boolean; proofs: ReadonlySet<string>; sourceReviewed: boolean; validated: boolean;
+  context: boolean; nativeProofs: ReadonlySet<string>; proofs: ReadonlySet<string>; sourceReviewed: boolean; validated: boolean;
 }>;
 
 /** What reviewers have accepted, per card, for the exact source text and facts it was accepted against. */
 export function acceptedReviewState(database: DatabaseSync): ReadonlyMap<string, ReviewState> {
+  const nativeProofs = new Map<string, Set<string>>();
+  for (const row of database.prepare('SELECT card_id AS cardId,source_hash AS sourceHash,reference FROM proof_references').all()) {
+    const key = JSON.stringify([row.cardId, row.sourceHash]);
+    nativeProofs.set(key, (nativeProofs.get(key) ?? new Set()).add(String(row.reference)));
+  }
   const rows = database.prepare(`
     SELECT c.card_id AS cardId,c.source_hash AS sourceHash,c.facts_hash AS factsHash,s.validation_status AS validation,
       s.review_status AS review,s.source_review_status AS sourceReview,r.proofs_json AS proofs
@@ -381,6 +388,7 @@ export function acceptedReviewState(database: DatabaseSync): ReadonlyMap<string,
   `).all();
   return new Map(rows.map((row) => [JSON.stringify([row.cardId, row.sourceHash, row.factsHash]), {
     context: row.review === 'complete-context-reviewed',
+    nativeProofs: nativeProofs.get(JSON.stringify([row.cardId, row.sourceHash])) ?? new Set(),
     proofs: new Set(typeof row.proofs === 'string' ? (JSON.parse(row.proofs) as unknown[]).map((proof) => JSON.stringify(proof)) : []),
     sourceReviewed: row.sourceReview === 'source-reviewed',
     // A new engine moves an acceptance to awaiting revalidation, which keeps the record that it was accepted.
@@ -394,7 +402,7 @@ export function assertNoAcceptedReviewLost(
   before: ReadonlyMap<string, ReviewState>,
   after: ReadonlyMap<string, ReviewState>,
 ): void {
-  const lost = { validations: 0, sourceReviews: 0, contextReviews: 0, proofLists: 0 };
+  const lost = { validations: 0, sourceReviews: 0, contextReviews: 0, proofLists: 0, nativeProofLists: 0 };
   for (const [key, was] of before) {
     const now = after.get(key);
     // The card's text or facts changed, or it left the snapshot, so its old acceptance no longer applies.
@@ -403,9 +411,10 @@ export function assertNoAcceptedReviewLost(
     if (was.sourceReviewed && !now.sourceReviewed) lost.sourceReviews += 1;
     if (was.context && !now.context) lost.contextReviews += 1;
     if ([...was.proofs].some((proof) => !now.proofs.has(proof))) lost.proofLists += 1;
+    if ([...was.nativeProofs].some((proof) => !now.nativeProofs.has(proof))) lost.nativeProofLists += 1;
   }
   if (Object.values(lost).some((count) => count > 0)) {
-    throw new Error(`sync would drop accepted results missing from the feed or reviewed data: ${JSON.stringify(lost)}`);
+    throw new TrackerError(`sync would drop accepted results missing from the feed or reviewed data: ${JSON.stringify(lost)}`);
   }
 }
 
@@ -441,7 +450,7 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
     }));
     if (cardMap.size !== rows.cards.length || feedMap.size !== rows.cards.length
       || reviewMap.size !== array(rows.reviews.cards!, 'Source review cards').length) {
-      throw new Error('catalog, reviewed-binding, and feed card partitions do not match expected cardinalities');
+      throw new TrackerError('catalog, reviewed-binding, and feed card partitions do not match expected cardinalities');
     }
     database.exec('UPDATE cards SET is_current=0; UPDATE codex_entries SET is_current=0; UPDATE capability_groups SET is_current=0; UPDATE rule_slices SET is_current=0; UPDATE card_requirements SET is_current=0;');
     const insertGroup = database.prepare(`INSERT INTO capability_groups VALUES (?,?,?,?,?,?,?,?,1)
@@ -488,29 +497,29 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
       const cardId = source.stableId;
       const catalog = cardMap.get(cardId);
       const feed = feedMap.get(cardId);
-      if (!catalog || !feed) throw new Error('feed/catalog is missing a normalized source card');
+      if (!catalog || !feed) throw new TrackerError('feed/catalog is missing a normalized source card');
       const sourceHash = requireHash(catalog.sourceCardHash!, 'Catalog source card hash');
       assertExactSourceHash(sourceHash, identityHash(source as unknown as JsonValue), 'Normalized card');
       assertExactSourceHash(catalog.sourceCardHash!, record(feed.source!, 'Feed source').sourceCardHash!, 'Card');
       if (feed.name !== source.name || feed.cardType !== source.cardType) {
-        throw new Error('feed card identity differs from exact normalized card');
+        throw new TrackerError('feed card identity differs from exact normalized card');
       }
       sourceIds.add(cardId);
       const isBound = bool(catalog.engineSupported!, 'catalog engineSupported');
-      if ((feed.status === 'admitted') !== isBound) throw new Error('feed admission and current catalog binding partition differ');
+      if ((feed.status === 'admitted') !== isBound) throw new TrackerError('feed admission and current catalog binding partition differ');
       if (isBound) boundCount += 1;
       const review = reviewMap.get(cardId);
       const sourceOnly = rows.sourceOnly.get(cardId);
       const sourceReviewed = review !== undefined || sourceOnly !== undefined;
       if (sourceOnly) {
-        if (review) throw new Error('a card has both a reviewed binding and a source-only review');
+        if (review) throw new TrackerError('a card has both a reviewed binding and a source-only review');
         assertExactSourceHash(sourceOnly.sourceCardHash, sourceHash, 'Source-only review');
         sourceReviewedCount += 1;
       }
       if (review) {
-        if (review.sourceCardHash !== sourceHash) throw new Error('reviewed binding source hash is stale');
+        if (review.sourceCardHash !== sourceHash) throw new TrackerError('reviewed binding source hash is stale');
         const attest = record(review.review!, 'source review attestation');
-        if (attest.entireRulesText !== true) throw new Error('source review must cover all printed rules text');
+        if (attest.entireRulesText !== true) throw new TrackerError('source review must cover all printed rules text');
         sourceReviewedCount += 1;
       }
       const stats = {
@@ -563,7 +572,7 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
     }
     if (sourceIds.size !== rows.cards.length || boundCount !== number(rows.catalog.boundCardCount!, 'Bound-card count')
       || sourceReviewedCount !== reviewMap.size + rows.sourceOnly.size) {
-      throw new Error('private source cardinalities changed; tracker sync requires explicit review');
+      throw new TrackerError('private source cardinalities changed; tracker sync requires explicit review');
     }
     database.exec('DELETE FROM codex_refs');
     const insertRef = database.prepare('INSERT INTO codex_refs VALUES (?,?,?,?,?)');
@@ -610,7 +619,7 @@ function upsertRows(database: DatabaseSync, rows: Readonly<{
     const sourceReviewCandidateCount = database.prepare("SELECT count(*) AS n FROM card_status WHERE feed_status='remaining'").get()!.n as number;
     const expectedRequirements = array(rows.feed.cards!, 'Feed cards')
       .reduce<number>((total, raw) => total + array(record(raw, 'Feed card').requirements!, 'Card requirements').length, 0);
-    if (requirements !== expectedRequirements) throw new Error('card requirement links differ from the exact imported feed');
+    if (requirements !== expectedRequirements) throw new TrackerError('card requirement links differ from the exact imported feed');
     for (const [key, value] of Object.entries({
       authorityHash: rows.authorityHash, revisionId: rows.revisionId, feedHash: rows.feedHash,
       engineHash: rows.engineHash, codexSnapshotHash: rows.codexSnapshotHash,
@@ -630,28 +639,21 @@ export async function syncPrivateCardTracker(
   presets?: PresetLoader,
 ): Promise<TrackerSyncResult> {
   const root = resolve(repositoryRoot);
-  const authorityRoot = join(root, '.local', 'authority');
-  const rootReal = await realpath(root);
-  const localInfo = await lstat(join(root, '.local'));
-  const authorityInfo = await lstat(authorityRoot);
-  if (localInfo.isSymbolicLink() || authorityInfo.isSymbolicLink()
-    || await realpath(authorityRoot) !== join(rootReal, '.local', 'authority')) {
-    throw new Error('private authority root must be a real directory inside the repository');
-  }
+  const authorityRoot = await privateAuthorityRoot(root);
   const scenarioPath = join(authorityRoot, 'scenarios', 'vanilla-constructed.json');
-  if ((await lstat(scenarioPath)).isSymbolicLink()) throw new Error('private authority scenario may not be linked');
+  if ((await lstat(scenarioPath)).isSymbolicLink()) throw new TrackerError('private authority scenario may not be linked');
   const authority = await loadPrivateCardSnapshot(scenarioPath, root);
   const read = async (path: string): Promise<Readonly<{ bytes: Buffer; value: JsonValue }>> => {
     const sourcePath = join(authorityRoot, path);
     const sourceInfo = await lstat(sourcePath);
-    if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) throw new Error('private tracker source must be an ordinary file');
+    if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) throw new TrackerError('private tracker source must be an ordinary file');
     const resolvedSource = await realpath(sourcePath);
     if (dirname(resolvedSource) === '' || isAbsolute(relative(await realpath(authorityRoot), resolvedSource))
       || relative(await realpath(authorityRoot), resolvedSource).startsWith('..')) {
-      throw new Error('private tracker source escapes authority root');
+      throw new TrackerError('private tracker source escapes authority root');
     }
     const bytes = await readFile(resolvedSource);
-    if (bytes.byteLength > MAX_INPUT) throw new Error('private tracker source exceeds fixed byte limit');
+    if (bytes.byteLength > MAX_INPUT) throw new TrackerError('private tracker source exceeds fixed byte limit');
     return {
       bytes,
       value: parseJsonWithDuplicateKeyCheck(bytes.toString('utf8'), {
@@ -679,7 +681,7 @@ export async function syncPrivateCardTracker(
   const codexSnapshotHash = sha256(codexRead.bytes);
   if (catalog.revisionId !== authority.revisionId || feed.revisionId !== authority.revisionId
     || reviews.revisionId !== authority.revisionId) {
-    throw new Error('private tracker sources do not identify the exact current authority revision');
+    throw new TrackerError('private tracker sources do not identify the exact current authority revision');
   }
   assertExactSourceHash(catalog.authorityHash!, authority.authorityHash, 'Catalog authority');
   assertExactSourceHash(feed.authorityHash!, authority.authorityHash, 'Feed authority');
@@ -687,28 +689,28 @@ export async function syncPrivateCardTracker(
   assertExactSourceHash(feed.baselineCatalogHash!, catalogHash, 'Tracker feed catalog baseline');
   if (array(catalog.cards!, 'Current catalog cards').length !== authority.cards.length
     || array(feed.cards!, 'Tracker feed cards').length !== authority.cards.length) {
-    throw new Error('private tracker card snapshot is not the exact 1,100-card partition');
+    throw new TrackerError('private tracker card snapshot is not the exact 1,100-card partition');
   }
   if ((await checkBindingsCatalog(root, presets)).catalogHash !== catalogHash) {
-    throw new Error('the binding catalog is out of date with the reviewed data; run pnpm cards:bindings-catalog');
+    throw new TrackerError('the binding catalog is out of date with the reviewed data; run pnpm cards:bindings-catalog');
   }
   const codexRows = entryRows(codex, codexSnapshotHash);
-  if (codexRows.length !== 281) throw new Error('private Codex snapshot is not the pinned 281-entry partition');
+  if (codexRows.length !== 281) throw new TrackerError('private Codex snapshot is not the pinned 281-entry partition');
   validateFeedReferences(feed, codexRows);
   const engineHash = await engineSourceHash(root);
   const catalogRoot = ensurePrivateDatabaseRoot(root);
   await mkdir(catalogRoot, { recursive: true, mode: 0o700 });
-  if ((await lstat(catalogRoot)).isSymbolicLink()) throw new Error('private tracker database directory may not be linked');
+  if ((await lstat(catalogRoot)).isSymbolicLink()) throw new TrackerError('private tracker database directory may not be linked');
   const resolvedRoot = await realpath(root);
   const resolvedCatalog = await realpath(catalogRoot);
   if (dirname(resolvedCatalog) !== join(resolvedRoot, '.local', 'authority')) {
-    throw new Error('private tracker database directory escapes its authority root');
+    throw new TrackerError('private tracker database directory escapes its authority root');
   }
   const databasePath = join(resolvedCatalog, DB_NAME);
   if ((await lstat(databasePath).catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
-  }))?.isSymbolicLink()) throw new Error('private tracker database file may not be linked');
+  }))?.isSymbolicLink()) throw new TrackerError('private tracker database file may not be linked');
   const db = new DatabaseSync(databasePath, { enableForeignKeyConstraints: true });
   db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
   let counts: ReturnType<typeof upsertRows>;
@@ -868,23 +870,23 @@ export async function writeTrackerExport(repositoryRoot: string, format: 'json' 
   const catalogRoot = ensurePrivateDatabaseRoot(root);
   const localInfo = await lstat(join(root, '.local'));
   const authorityInfo = await lstat(join(root, '.local', 'authority'));
-  if ((await lstat(catalogRoot)).isSymbolicLink()) throw new Error('private catalog directory may not be linked');
-  if (localInfo.isSymbolicLink() || authorityInfo.isSymbolicLink()) throw new Error('private catalog parents may not be linked');
+  if ((await lstat(catalogRoot)).isSymbolicLink()) throw new TrackerError('private catalog directory may not be linked');
+  if (localInfo.isSymbolicLink() || authorityInfo.isSymbolicLink()) throw new TrackerError('private catalog parents may not be linked');
   const realRoot = await realpath(root);
   const realCatalogRoot = await realpath(catalogRoot);
   if (dirname(realCatalogRoot) !== join(realRoot, '.local', 'authority')) {
-    throw new Error('private catalog export directory escapes authority root');
+    throw new TrackerError('private catalog export directory escapes authority root');
   }
   const dbPath = join(realCatalogRoot, DB_NAME);
   const dbInfo = await lstat(dbPath);
-  if (!dbInfo.isFile() || dbInfo.isSymbolicLink()) throw new Error('private tracker database must be an ordinary file');
+  if (!dbInfo.isFile() || dbInfo.isSymbolicLink()) throw new TrackerError('private tracker database must be an ordinary file');
   const bytes = Buffer.from(exportCardTracker(dbPath, format), 'utf8');
   const path = join(realCatalogRoot, format === 'json' ? 'card-tracker-workbook.json' : 'card-tracker-workbook.csv');
   const outputInfo = await lstat(path).catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   });
-  if (outputInfo?.isSymbolicLink()) throw new Error('private tracker export may not be linked');
+  if (outputInfo?.isSymbolicLink()) throw new TrackerError('private tracker export may not be linked');
   await writeFile(path, bytes, { mode: 0o600 });
   await chmod(path, 0o600);
   return path;
