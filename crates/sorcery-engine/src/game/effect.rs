@@ -612,6 +612,22 @@ impl Game {
         }
     }
 
+    /// The declared location while it is still a legal target: not protected, and with the same
+    /// site as when it was declared.
+    pub(super) fn live_target_location(&self, frame: &EffectFrame) -> Option<Location> {
+        let binding = frame
+            .location
+            .as_ref()
+            .filter(|binding| binding.state == BindingState::Active)?;
+        let site = self.position.sites[binding.location.cell.index()].as_ref();
+        match (&binding.site, site) {
+            (Some(reference), Some(site)) => reference.matches(&site.card),
+            (None, None) => true,
+            _ => false,
+        }
+        .then_some(binding.location)
+    }
+
     fn effect_recipients(
         &self,
         frame: &EffectFrame,

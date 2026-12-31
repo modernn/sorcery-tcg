@@ -234,6 +234,8 @@ type EffectProgramEffect =
   | Readonly<{
     alliedOnly?: boolean;
     excludeSource?: boolean;
+    /** `target` measures from the declared location or site instead of the source. */
+    from?: 'source' | 'target';
     op: 'choose-unit';
     optional?: boolean;
     relation: EffectProgramRelation;
@@ -2054,7 +2056,7 @@ const EFFECT_FIELDS = {
   'choose-direction': [],
   'choose-location': ['relation'],
   'choose-site': ['area'],
-  'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
+  'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'recipients'],
   'damage-grid': ['anchor', 'squares'],
@@ -2152,7 +2154,8 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
     || area === 'sites-near-source')) return true;
   switch (effect.op) {
     case 'choose-direction': case 'choose-site': case 'projectile': case 'teleport': return true;
-    case 'choose-location': case 'choose-unit': return effect.relation !== 'anywhere';
+    case 'choose-location': return effect.relation !== 'anywhere';
+    case 'choose-unit': return effect.relation !== 'anywhere' && effect.from !== 'target';
     case 'damage-grid': return effect.anchor === 'shot-origin';
     case 'conjure-token': return effect.placement !== 'carried' && effect.destination === 'source';
     case 'summon-token':
@@ -2361,6 +2364,15 @@ function validateEffectProgram(
       if (typeof value.then !== 'number' || !Number.isInteger(value.then) || value.then < 1
         || index + value.then >= effects.length) {
         throw new RangeError(`${effectPath}.then must cover 1 or more following operations`);
+      }
+    }
+    if (value.op === 'choose-unit' && value.from !== undefined && value.from !== 'source') {
+      const kind = record(candidate.selection).kind;
+      if (value.from !== 'target' || value.relation === 'anywhere' || (kind !== 'location' && kind !== 'site')) {
+        throw new RangeError(`${effectPath}.from target needs a distance from a declared location or site`);
+      }
+      if (!hasSpellcaster && entry !== 'activated') {
+        throw new RangeError(`${effectPath}.from target is supported only for Magic and activated programs`);
       }
     }
     if (value.op === 'teleport') {
