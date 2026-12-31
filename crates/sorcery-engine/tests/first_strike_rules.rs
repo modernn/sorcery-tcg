@@ -1232,3 +1232,29 @@ fn a_first_striker_woken_by_a_first_strike_still_strikes() {
     );
     assert_exact_replay(&setup.session);
 }
+
+/// The hashes were recorded before a fight stored its origin and early strikers, so a checkpoint
+/// saved then, while the attacker divides its damage, still loads unchanged.
+#[test]
+fn an_ordinary_fight_keeps_its_saved_state_and_checkpoint_hashes() {
+    let plain = minion(json!({ "attack": 2, "defense": 9 }));
+    let mut setup = prepare_attack(282, &plain, &plain, &plain, &plain, true, false);
+    let defender_id = setup.defender_id.clone().expect("defender");
+    declare_with_defenders(&mut setup, &[&defender_id]);
+    let choosing = state(&setup.session);
+    assert_eq!(choosing["phase"], "allocate");
+    let checkpoint = create_game_checkpoint(&setup.session).expect("checkpoint");
+    assert_eq!(
+        [
+            identity_hash(&choosing).expect("state hash").to_string(),
+            checkpoint.expected_session_hash.to_string(),
+            checkpoint.checkpoint_id.to_string(),
+        ],
+        [
+            "sha256:01b41438faa34fb8b55af870175cda7aaa5d2e9a20fab475e040d5d5b8737859",
+            "sha256:3def27e35f348820209cf3ec0702e07c188ceec16aa5f09971c004636ae7b82c",
+            "sha256:28a7fa16ed76e6bd753dff13453663eb8b09be8be646476ea58e215b67bdff90"
+        ]
+    );
+    assert_checkpoint_round_trip(&setup.session);
+}
