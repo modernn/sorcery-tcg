@@ -914,7 +914,6 @@ struct LuckyRandomRequest {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct EndTurnContinuation {
-    remaining_here_damage_ids: Vec<IdentityHash>,
     remaining_instance_ids: Vec<IdentityHash>,
     seat: Seat,
 }
@@ -956,6 +955,9 @@ struct TurnPrograms {
     sources: Vec<RealmReference>,
     /// Whether an authored batch is resolving, so an uncompiled trigger cannot join.
     batched: bool,
+    /// Whether every program on the batch comes from older card facts. Triggers that are not
+    /// programs yet then keep their fixed slots around the batch.
+    fixed_slots: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
