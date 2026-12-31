@@ -239,6 +239,21 @@ unsupported instead of skipping the pull. `target` needs a site selection and Ma
 on the site stops the pull and later steps still happen. `source` is refused everywhere until sites
 can trigger at the start of a turn.
 
+## One step inside a body of water
+
+`{"op": "step", "recipients": "target", "within": "body-of-water", "layer": "same" | "any"}` is the
+only operation of a site's Genesis with the selection `{"kind": "unit", "relation":
+"source-body-of-water"}`: any unit of either player, on the surface or underwater, in the water the
+site is in. While it resolves, the site's controller picks one real step the unit can take itself,
+with its own abilities and limits, that keeps all of it inside that water. An Immobile or disabled
+unit is a legal target and stays. When a step exists it must be taken; when only one exists, nothing
+is asked. Nobody attacks or defends because of it. A large unit partly on land stops the game as
+unsupported.
+
+`layer` has no default. `same` keeps the unit on its layer; `any` also lets it dive or surface with
+its own ability. Which one a printed card means may be unsettled; a game that relies on an
+unsettled reading stays unranked and off master.
+
 ## Submerging minions and artifacts
 
 `{"op": "submerge", "recipients": ...}` moves cards from the surface of water sites to underwater,

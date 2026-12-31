@@ -8,12 +8,12 @@ use crate::synthetic::selfplay_manifest_with;
 
 type Events = Vec<(String, Value)>;
 
-fn at(name: &str) -> Cell {
+pub(super) fn at(name: &str) -> Cell {
     Cell::parse(name).unwrap()
 }
 
 /// Water sites at `water` and land at `land`, no two of them alike in who controls them.
-fn realm(water: &[&str], land: &[&str]) -> Game {
+pub(super) fn realm(water: &[&str], land: &[&str]) -> Game {
     let zero = json!({"earth":0,"fire":0,"water":0,"air":0});
     let minion = |extra: Value| {
         let mut card = json!({"cardType":"minion","manaCost":0,"thresholds":zero,
@@ -64,7 +64,13 @@ fn realm(water: &[&str], land: &[&str]) -> Game {
 }
 
 /// Adds a minion; a large one covers the square whose lowest square is `cell`.
-fn add(game: &mut Game, card: &str, seat: Seat, cell: &str, region: Region) -> IdentityHash {
+pub(super) fn add(
+    game: &mut Game,
+    card: &str,
+    seat: Seat,
+    cell: &str,
+    region: Region,
+) -> IdentityHash {
     let instance_id = identity_hash(&json!([card, game.position.units.len()])).unwrap();
     let card_id = game.rules.cards.iter().position(|c| c.id == card).unwrap();
     let start = at(cell);
@@ -137,7 +143,7 @@ fn run(game: &mut Game, cell: &str, before: &[Value]) -> Result<Events, GameErro
         .collect())
 }
 
-fn stands(game: &Game, id: &IdentityHash) -> (Cell, Region) {
+pub(super) fn stands(game: &Game, id: &IdentityHash) -> (Cell, Region) {
     let unit = game
         .position
         .units
