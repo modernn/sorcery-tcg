@@ -128,6 +128,7 @@ pub struct RulesContext {
     /// Whether any card controls minions continuously, so arrivals are kept in order.
     has_continuous_control: bool,
     /// Whether any minion floods the site it is at, so their ages are kept.
+    has_affinity_suppression: bool,
     has_continuous_flood: bool,
     has_nearby_damage_prevention: bool,
     has_site_entry_effects: bool,
@@ -1563,8 +1564,9 @@ enum RegionDisposition {
 )]
 struct RegionAbilities {
     burrowing: bool,
-    /// The mover floods the site it is at, so its path carries water along.
-    floods_own_site: bool,
+    /// The mover floods the site it is at or switches its affinity off, so its path carries
+    /// that along.
+    changes_own_terrain: bool,
     /// Voidwalk the mover already borrowed from a Planar Gate before this path began.
     planar_gate_voidwalk: bool,
     submerge: bool,
@@ -1575,10 +1577,7 @@ impl RegionAbilities {
     fn of_unit(minion: &MinionFacts, planar_gate_voidwalk: bool) -> Self {
         Self {
             burrowing: minion.burrowing,
-            floods_own_site: minion
-                .static_program
-                .as_deref()
-                .is_some_and(crate::ability::StaticProgram::floods_own_site),
+            changes_own_terrain: floods::changes_own_terrain(minion),
             planar_gate_voidwalk,
             submerge: minion.submerge,
             voidwalk: minion.voidwalk,
@@ -2117,6 +2116,9 @@ impl Game {
         let rules = Arc::new(RulesContext {
             authority_hash: manifest.authority.content_hash.clone(),
             has_continuous_control: cards.iter().any(|card| continuous_control(&card.facts).is_some()),
+            has_affinity_suppression: cards.iter().any(|card| {
+                matches!(&card.facts, CardFacts::Minion(facts) if facts.site_provides_no_threshold)
+            }),
             has_continuous_flood: cards.iter().any(|card| floods::floods_own_site(&card.facts)),
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
             has_site_entry_effects: cards.iter().any(|card| matches!(&card.facts, CardFacts::Site(facts) if facts.site_entry_effect.is_some())),
@@ -2986,16 +2988,6 @@ fn static_programs_answerable<'a>(
         if program.reads_subtypes() && !complete_subtypes {
             return Err(invalid(
                 "a continuous effect that reads subtypes requires subtype metadata on every minion",
-            ));
-        }
-        // A site without its affinity is not water, and the body of water does not see that yet.
-        if program.counts_body_of_water()
-            && cards.clone().any(|id| {
-                matches!(&facts[id], CardFacts::Minion(other) if other.site_provides_no_threshold)
-            })
-        {
-            return Err(invalid(
-                "a body of water with a minion that switches off a site's affinity is unsupported",
             ));
         }
         // A card that is not in this game has no copies; one that is must print subtypes.
