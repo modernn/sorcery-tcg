@@ -1263,27 +1263,11 @@ fn wandering_aura_dispels_at_a_dead_end_only_after_the_deathrite_choice() {
             &["dying", "dying", "dying"],
             20,
             |session| {
-                let end_and_move = |session: &mut Session, cell: &str| {
-                    act(session, |d| d["kind"] == "end-turn")?;
-                    act(session, |d| {
-                        d["kind"] == "resolve-end-turn-aura-move" && d["cells"] == json!([cell])
-                    })?;
-                    draw(session, "atlas")
-                };
                 site(session, "C4")?;
-                pass(session, "atlas")?;
-                site(session, "C1")?;
-                pass(session, "atlas")?;
-                site(session, "B4")?;
+                summon(session, "dying", "C4")?;
                 act(session, |d| {
-                    d["kind"] == "cast-aura" && d["cells"] == json!(["B4"])
+                    d["kind"] == "cast-aura" && d["cells"] == json!(["C4"])
                 })?;
-                end_and_move(session, "B3")?;
-                site(session, "C2")?;
-                end_and_move(session, "A3")?;
-                site(session, "A4")?;
-                summon(session, "dying", "A4")?;
-                end_and_move(session, "A4")?;
                 let (_, mut events) = act(session, |d| d["kind"] == "end-turn")?;
                 if asks {
                     assert!(!has(&events, "aura-dispelled") && !has(&events, "turn-ended"));

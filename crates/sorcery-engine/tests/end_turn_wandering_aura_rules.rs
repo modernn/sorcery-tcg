@@ -178,6 +178,25 @@ fn draw_then_end(session: &mut Session) -> Receipt {
     accept_where(session, |descriptor| descriptor["kind"] == "end-turn").1
 }
 
+fn draw_and_play_site(session: &mut Session, cell: &str) {
+    accept_where(session, |descriptor| {
+        descriptor["kind"] == "draw" && descriptor["zone"] == "atlas"
+    });
+    accept_where(session, |descriptor| {
+        descriptor["kind"] == "play-site" && descriptor["cell"] == cell
+    });
+}
+
+fn pass_and_play_site(session: &mut Session, cell: &str) {
+    accept_where(session, |descriptor| descriptor["kind"] == "end-turn");
+    draw_and_play_site(session, cell);
+}
+
+fn play_site_then_end(session: &mut Session, cell: &str) -> Receipt {
+    draw_and_play_site(session, cell);
+    accept_where(session, |descriptor| descriptor["kind"] == "end-turn").1
+}
+
 fn summon_deathrite_at_c4(session: &mut Session) -> String {
     accept_where(session, |descriptor| {
         descriptor["kind"] == "summon-minion"
@@ -199,6 +218,8 @@ fn rule_catalog_0262_wandering_aura_damages_each_unit_then_must_move() {
     accept_where(&mut session, |descriptor| {
         descriptor["kind"] == "play-site" && descriptor["cell"] == "C4"
     });
+    pass_and_play_site(&mut session, "C1");
+    pass_and_play_site(&mut session, "C3");
     accept_where(&mut session, |descriptor| {
         descriptor["kind"] == "cast-aura"
             && descriptor["cardId"] == "north-aura"
@@ -257,8 +278,7 @@ fn rule_catalog_0263_far_sites_are_illegal_and_each_turn_can_box_the_aura_out() 
             && descriptor["cardId"] == "south-site"
             && descriptor["cell"] == "C1"
     });
-    accept_where(&mut session, |descriptor| descriptor["kind"] == "end-turn");
-    accept_where(&mut session, |descriptor| descriptor["kind"] == "draw");
+    pass_and_play_site(&mut session, "C3");
     let legal_cells = session
         .legal_actions()
         .expect("nearby conjure actions")
@@ -278,7 +298,7 @@ fn rule_catalog_0263_far_sites_are_illegal_and_each_turn_can_box_the_aura_out() 
     });
     accept_where(&mut session, |descriptor| descriptor["kind"] == "end-turn");
     move_wildfire(&mut session, "C3");
-    let south_trigger = draw_then_end(&mut session);
+    let south_trigger = play_site_then_end(&mut session, "C2");
     assert!(
         south_trigger
             .events
@@ -286,11 +306,9 @@ fn rule_catalog_0263_far_sites_are_illegal_and_each_turn_can_box_the_aura_out() 
             .any(|event| event.event_type == "aura-end-turn-triggered"),
         "the Aura triggers at the end of each turn"
     );
-    move_wildfire(&mut session, "B3");
-    for cell in ["A3", "A4", "B4"] {
-        draw_then_end(&mut session);
-        move_wildfire(&mut session, cell);
-    }
+    move_wildfire(&mut session, "C2");
+    draw_then_end(&mut session);
+    move_wildfire(&mut session, "C1");
     let dispelled = draw_then_end(&mut session);
     assert!(
         dispelled
@@ -332,8 +350,7 @@ fn rule_catalog_1156_resolve_end_turn_aura_move_withheld_during_pending_deathrit
         summon_deathrite_at_c4(&mut session),
     ];
     deathrite_ids.sort_unstable();
-    accept_where(&mut session, |descriptor| descriptor["kind"] == "end-turn");
-    accept_where(&mut session, |descriptor| descriptor["kind"] == "draw");
+    pass_and_play_site(&mut session, "C3");
     accept_where(&mut session, |descriptor| {
         descriptor["kind"] == "cast-aura"
             && descriptor["cardId"] == "north-aura"

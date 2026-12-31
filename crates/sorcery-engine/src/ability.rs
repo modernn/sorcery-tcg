@@ -2148,6 +2148,17 @@ pub enum StaticEffect {
         /// The minions affected: one subtype across the whole realm, whoever controls them.
         recipients: UnitCohort,
     },
+    /// Prevents damage to the source itself.
+    PreventDamage {
+        /// Always the source.
+        recipients: StaticSelf,
+        /// Which damage is prevented, or all of it when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PreventedSource>,
+        /// How often it is prevented, or always when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<PreventionLimit>,
+    },
     /// The site or Rubble the source is on or under is a water site in addition to what it was.
     Flood {
         /// Always the source's own site, written `"source"`.
@@ -2159,17 +2170,6 @@ pub enum StaticEffect {
         act: StaticAct,
         /// Always the source itself.
         recipients: StaticSelf,
-    },
-    /// Prevents damage to the source itself.
-    PreventDamage {
-        /// Always the source.
-        recipients: StaticSelf,
-        /// Which damage is prevented, or all of it when absent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<PreventedSource>,
-        /// How often it is prevented, or always when absent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limit: Option<PreventionLimit>,
     },
 }
 
@@ -2366,9 +2366,8 @@ impl StaticProgram {
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
-            StaticEffect::Flood { .. }
-            | StaticEffect::Cannot { .. }
-            | StaticEffect::PreventDamage { .. } => false,
+            StaticEffect::Flood { .. } | StaticEffect::Cannot { .. } => false,
+            StaticEffect::PreventDamage { .. } => false,
         })
     }
 
@@ -2502,15 +2501,6 @@ impl StaticProgram {
                         return Err("effects can gain control once".to_owned());
                     }
                 }
-                StaticEffect::Flood { .. } => {
-                    // It is read while the terrain is worked out, which other effects ask about.
-                    if self.effects.len() > 1 || self.condition.is_some() {
-                        return Err(format!(
-                            "{path} must be the only effect, without a condition"
-                        ));
-                    }
-                }
-                StaticEffect::Cannot { .. } => {}
                 StaticEffect::PreventDamage { from, limit, .. } => {
                     // "The first time" of some damage or of any damage is not settled.
                     if from.is_some() && limit.is_some() {
@@ -2520,6 +2510,15 @@ impl StaticProgram {
                         return Err(format!("{path} cannot depend on a condition"));
                     }
                 }
+                StaticEffect::Flood { .. } => {
+                    // It is read while the terrain is worked out, which other effects ask about.
+                    if self.effects.len() > 1 || self.condition.is_some() {
+                        return Err(format!(
+                            "{path} must be the only effect, without a condition"
+                        ));
+                    }
+                }
+                StaticEffect::Cannot { .. } => {}
             }
         }
         let preventions = self

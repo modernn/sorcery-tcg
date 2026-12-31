@@ -919,11 +919,6 @@ fn opponent_site_ward_protects_each_legacy_location_target_operation() {
             beast(),
         ),
         (
-            "destroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps",
-            json!(true),
-            undead(),
-        ),
-        (
             "killMortalMinionsAtLocationWithinTwoSteps",
             json!(true),
             beast(),

@@ -123,17 +123,17 @@ type StaticEffect = Readonly<{
   op: 'gain-control';
   recipients: EffectProgramUnitCohort;
 }> | Readonly<{
+  from?: Readonly<{ site: Readonly<{ subtype: string }> }>;
+  limit?: 'first-each-turn';
+  op: 'prevent-damage';
+  recipients: 'self';
+}> | Readonly<{
   act: 'strike-back';
   op: 'cannot';
   recipients: 'self';
 }> | Readonly<{
   op: 'flood';
   site: 'source';
-}> | Readonly<{
-  from?: Readonly<{ site: Readonly<{ subtype: string }> }>;
-  limit?: 'first-each-turn';
-  op: 'prevent-damage';
-  recipients: 'self';
 }>;
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward';
@@ -2587,7 +2587,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     }
     const value = effect as Record<string, unknown>;
     if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
-      && value.op !== 'cannot' && value.op !== 'flood' && value.op !== 'prevent-damage') {
+      && value.op !== 'prevent-damage'
+      && value.op !== 'cannot' && value.op !== 'flood') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>

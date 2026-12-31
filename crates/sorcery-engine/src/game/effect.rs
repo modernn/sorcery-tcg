@@ -1291,6 +1291,15 @@ impl Game {
                     frame.bound_sets.push((id, references));
                 }
                 Effect::Damage { recipients, amount } => {
+                    // A disabled minion deals no damage, even through an ability it had already
+                    // started. What the players or the game do in later operations goes on.
+                    if frame.source.realm.as_ref().is_some_and(|reference| {
+                        self.position.units.iter().any(|unit| {
+                            reference.matches(&unit.card) && self.minion_is_disabled(unit)
+                        })
+                    }) {
+                        continue;
+                    }
                     if let Some(reference) = &frame.source.realm
                         && let Some((kind, seat)) = self.referenced_unit(reference)
                     {

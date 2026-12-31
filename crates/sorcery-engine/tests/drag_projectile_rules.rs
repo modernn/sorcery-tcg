@@ -966,3 +966,108 @@ fn rule_catalog_1136_shoot_drag_projectile_withheld_during_pending_deathrite_ord
     assert_eq!(event_types(&shot)[0], "projectile-shot");
     assert_exact_replay(session);
 }
+
+/// North holds the four squares C3, C4, D3 and D4 with the hooking minion at C4 and `owner`'s
+/// 2x2 minion covering all four.
+fn covered_shooter(owner: &str) -> Session {
+    let giant = minion(json!({
+        "attack": 1,
+        "defense": 9,
+        "occupiesSquareArea": 2,
+        "summonToAnySite": true,
+    }));
+    let cards = json!({
+        "north-avatar": avatar(),
+        "north-giant": giant,
+        "north-pudge": pudge(),
+        "north-site": site(),
+        "south-avatar": avatar(),
+        "south-giant": giant,
+        "south-site": site(),
+    });
+    let north = [
+        "north-pudge",
+        "north-giant",
+        "north-pudge",
+        "north-giant",
+        "north-pudge",
+        "north-giant",
+    ];
+    let encoded = seeded(
+        &cards,
+        &north,
+        &["south-giant"; 6],
+        &["north:north-pudge", "north:north-giant"],
+    );
+    let mut session = Session::new(&encoded).expect("valid covered shooter scenario");
+    let pass = |session: &mut Session| {
+        accept_where(session, |descriptor| descriptor["kind"] == "end-turn");
+        accept_where(session, |descriptor| {
+            descriptor["kind"] == "draw" && descriptor["zone"] == "atlas"
+        });
+    };
+    keep(&mut session);
+    keep(&mut session);
+    play_site(&mut session, "C4");
+    summon(&mut session, "north-pudge", "C4");
+    pass(&mut session);
+    play_site(&mut session, "C1");
+    for cell in ["C3", "D4", "D3"] {
+        pass(&mut session);
+        play_site(&mut session, cell);
+        end_and_draw(&mut session);
+    }
+    let giant_id = format!("{owner}-giant");
+    if owner == "north" {
+        end_and_draw(&mut session);
+    }
+    accept_where(&mut session, |descriptor| {
+        descriptor["kind"] == "summon-minion"
+            && descriptor["cardId"] == giant_id.as_str()
+            && descriptor["cells"]
+                .as_array()
+                .is_some_and(|cells| cells.contains(&json!("C4")))
+    });
+    if owner == "south" {
+        end_and_draw(&mut session);
+    }
+    session
+}
+
+#[test]
+fn a_hook_ignores_an_ally_that_already_covers_the_shooters_square() {
+    let session = covered_shooter("north");
+    let shots = drag_actions(&session);
+    assert_eq!(shots.len(), 4);
+    for shot in shots {
+        assert_eq!(shot.descriptor["hit"], Value::Null);
+        // Every offered shot must also be accepted.
+        let mut session = session.clone();
+        let (_, receipt) = accept_where(&mut session, |descriptor| *descriptor == shot.descriptor);
+        assert_eq!(event_types(&receipt), ["projectile-shot"]);
+        assert_exact_replay(&session);
+    }
+}
+
+#[test]
+fn a_hook_leaves_an_enemy_covering_the_shooters_square_in_place_and_may_fight_it() {
+    let session = covered_shooter("south");
+    let before = unit_by_card(&state(&session), "south-giant").clone();
+    let shots = drag_actions(&session);
+    assert_eq!(shots.len(), 8);
+    for shot in shots {
+        assert_eq!(shot.descriptor["hit"]["instanceId"], before["instanceId"]);
+        assert_eq!(shot.descriptor["path"].as_array().expect("path").len(), 1);
+        let fights = shot.descriptor["fightOnArrival"] == true;
+        let mut session = session.clone();
+        let (_, receipt) = accept_where(&mut session, |descriptor| *descriptor == shot.descriptor);
+        assert_eq!(event_types(&receipt).contains(&"fight-started"), fights);
+        let after = state(&session);
+        let giant = unit_by_card(&after, "south-giant");
+        assert_eq!(giant["occupiedCells"], before["occupiedCells"]);
+        assert_eq!(giant["location"], before["location"]);
+        assert_eq!(giant["damage"], if fights { 5 } else { 0 });
+        assert_exact_replay(&session);
+        assert_checkpoint_round_trip(&session);
+    }
+}
