@@ -29,7 +29,7 @@ Follow [cards as data](docs/cards-as-data.md). It replaces the per-card admissio
 - Status is computed, not stored. A card is supported when every primitive it uses is implemented and the suite passes at HEAD. No receipt is pinned to an engine hash, and nothing is revalidated by hand after a commit.
 - A card that uses an unimplemented primitive or an unresolved clause is not playable; it fails closed at load. Nothing is silently dropped.
 - One independent reviewer for a lift or a primitive that reuses existing timing. Two for a new timing boundary, a new representation or a kernel change.
-- Keep one writer per conflicting area of the engine. Split `game.rs` along primitive families as lifts land so that writers stop colliding.
+- Keep one writer per conflicting area of the engine. `game.rs` holds the shared types; behaviour lives in `game/` by area. Put new behaviour in the file for its area, or a new one, not back in `game.rs`.
 - TypeSafe Jev is available when useful for diagnosis, synthetic counterexamples, and play/probe proposals. Reuse the [existing adapters](docs/agent-evaluation.md) with configured private credentials. Send only approved synthetic redacted packets, never private authority or its derivatives. Jev does not define legality and is not required for rollouts.
 
 ## Working rules
@@ -39,5 +39,6 @@ Follow [cards as data](docs/cards-as-data.md). It replaces the per-card admissio
 - Prefer MCP servers for authoritative external data and connected services.
 - Use Podman, not Docker, when containers are necessary.
 - Run `pnpm verify` after changes. Run `pnpm authority:verify-private` only for authority-release work that has the required ignored local inputs.
-- For Rust changes, use locked dependencies and run `cargo fmt --all -- --check`, `cargo check --workspace --all-targets --all-features --locked`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, and `cargo test --workspace --all-features --locked`.
+- For Rust changes, use locked dependencies and run `cargo fmt --all -- --check`, `cargo check --workspace --all-targets --all-features --locked`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, and `cargo test --profile suite --workspace --all-features --locked`.
+- While editing the engine, run `pnpm test:rust:affected` after each change. It runs every unit test plus the test files whose names or text match what changed. That is a guess by name, not a proof of coverage: it can miss tests that fail. Batch several primitives, then run `pnpm test:rust:full` once before a merge.
 - Make one coherent verified commit per change and push each accepted batch to the authorized remote. A batch is complete only after its commit is confirmed on the remote; failed verification or push keeps it open. Keep private authority artifacts ignored. Delegate only independent work that benefits from parallel execution.

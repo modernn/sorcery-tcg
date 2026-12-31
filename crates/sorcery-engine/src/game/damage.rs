@@ -1,0 +1,731 @@
+//! Damage transactions, prevention and region settlement.
+
+#[allow(clippy::wildcard_imports)] // One module, split by area.
+use super::*;
+
+impl Game {
+    pub(super) fn apply_simultaneous_unit_damage(
+        &mut self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+        sources: &[(u16, UnitDamageSource)],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<DamageResult, GameError> {
+        let status = self.unit_damage_status(kind, seat, instance_id)?;
+        self.apply_unit_damage_transaction(kind, seat, instance_id, sources, status, outcomes)
+    }
+
+    pub(super) fn apply_simple_damage(
+        &mut self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+        amount: u16,
+        source: UnitDamageSource,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<DamageResult, GameError> {
+        let status = self.unit_damage_status(kind, seat, instance_id)?;
+        self.apply_simple_damage_with_status(
+            kind,
+            seat,
+            instance_id,
+            amount,
+            source,
+            status,
+            outcomes,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "single-source callers preserve the simultaneous target snapshot"
+    )]
+    pub(super) fn apply_simple_damage_with_status(
+        &mut self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+        amount: u16,
+        source: UnitDamageSource,
+        status: UnitDamageStatus,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<DamageResult, GameError> {
+        self.apply_unit_damage_transaction(
+            kind,
+            seat,
+            instance_id,
+            &[(amount, source)],
+            status,
+            outcomes,
+        )
+    }
+
+    pub(super) fn damage_after_prevention(
+        sources: &[(u16, UnitDamageSource)],
+        prevention: DamagePreventionSnapshot,
+    ) -> Result<(u16, bool, Vec<u16>), GameError> {
+        let mut total = 0_u16;
+        let mut lethal_dealt = false;
+        let mut dealt_by_source = Vec::with_capacity(sources.len());
+        for (amount, source) in sources {
+            let dealt = if prevention.prevents(*source) {
+                0
+            } else {
+                amount.saturating_sub(prevention.reduction)
+            };
+            total = total.checked_add(dealt).ok_or(GameError::IllegalAction)?;
+            lethal_dealt |= source.lethal && dealt > 0;
+            dealt_by_source.push(dealt);
+        }
+        Ok((total, lethal_dealt, dealt_by_source))
+    }
+
+    /// Applies one recipient's snapshotted incoming damage. Prevention applies to each source;
+    /// one Ward protects against all simultaneous sources, and only dealt damage can be Lethal.
+    /// The caller finalizes power casualties after every recipient and concurrent mutation.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one damage transaction keeps prevention, mutation, and ordered events together"
+    )]
+    pub(super) fn apply_unit_damage_transaction(
+        &mut self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+        sources: &[(u16, UnitDamageSource)],
+        status: UnitDamageStatus,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<DamageResult, GameError> {
+        let amount = sources
+            .iter()
+            .try_fold(0_u16, |total, (amount, _)| total.checked_add(*amount))
+            .ok_or(GameError::IllegalAction)?;
+        match kind {
+            UnitKind::Minion => {
+                let index = status.minion.ok_or(GameError::IllegalAction)?;
+                if self
+                    .position
+                    .units
+                    .get(index)
+                    .is_none_or(|unit| unit.card.instance_id != *instance_id)
+                {
+                    return Err(GameError::IllegalAction);
+                }
+                let (unwarded, lethal_dealt, mut dealt_by_source) =
+                    Self::damage_after_prevention(sources, status.prevention)?;
+                // Codex Damage lets the controller order prevention. If innate prevention
+                // can save the Ward but Ward-first would consume it, no fixed order is valid
+                // for every player choice. Reject this interaction until that choice is issued.
+                if amount > 0 && unwarded == 0 && self.position.units[index].warded {
+                    return Err(GameError::UnsupportedMechanic(
+                        "ordering Ward and other damage prevention".to_owned(),
+                    ));
+                }
+                let unit = &mut self.position.units[index];
+                let ward_broken = unwarded > 0 && unit.warded;
+                if ward_broken {
+                    unit.warded = false;
+                }
+                let dealt = if ward_broken { 0 } else { unwarded };
+                if ward_broken {
+                    dealt_by_source.fill(0);
+                }
+                let prevented = dealt < amount;
+                unit.damage = unit.damage.saturating_add(dealt);
+                let accumulated = unit.damage;
+                let awakened = dealt > 0 && unit.disabled_until_damaged;
+                if awakened {
+                    unit.disabled_until_damaged = false;
+                }
+                outcomes.push("damage-dealt", || {
+                    let mut payload = json!({
+                        "amount": dealt,
+                        "direct": true,
+                        "instanceId": instance_id,
+                        "seat": seat,
+                    });
+                    if !ward_broken {
+                        payload["accumulated"] = json!(accumulated);
+                    }
+                    if prevented {
+                        payload["attemptedAmount"] = json!(amount);
+                        payload["prevented"] = json!(true);
+                    }
+                    payload
+                });
+                if ward_broken {
+                    outcomes.push(
+                        "ward-broken",
+                        || json!({ "instanceId": instance_id, "seat": seat }),
+                    );
+                }
+                if awakened {
+                    outcomes.push(
+                        "minion-awakened",
+                        || json!({ "instanceId": instance_id, "seat": seat }),
+                    );
+                }
+                Ok(DamageResult {
+                    lethal_damage_dealt: lethal_dealt && dealt > 0,
+                    avatar_defeated: false,
+                    dealt_by_source,
+                })
+            }
+            UnitKind::Avatar => {
+                let avatar = &mut self.position.players[seat_index(seat)].avatar;
+                let attempted = amount;
+                let (amount, _, dealt_by_source) =
+                    Self::damage_after_prevention(sources, status.prevention)?;
+                if avatar.card.instance_id != *instance_id {
+                    return Err(GameError::IllegalAction);
+                }
+                if amount == 0 && attempted > 0 {
+                    outcomes.push("damage-dealt", || {
+                        json!({
+                            "amount": 0, "attemptedAmount": attempted, "direct": true,
+                            "instanceId": instance_id, "prevented": true, "seat": seat,
+                        })
+                    });
+                    return Ok(DamageResult {
+                        lethal_damage_dealt: false,
+                        avatar_defeated: false,
+                        dealt_by_source,
+                    });
+                }
+                let damage_event = || {
+                    let mut event = json!({"amount": amount, "direct": true,
+                        "instanceId": instance_id, "seat": seat});
+                    if amount < attempted {
+                        event["attemptedAmount"] = json!(attempted);
+                        event["prevented"] = json!(true);
+                    }
+                    event
+                };
+                if avatar.life == 0 {
+                    if amount == 0 {
+                        return Ok(DamageResult {
+                            lethal_damage_dealt: false,
+                            avatar_defeated: false,
+                            dealt_by_source,
+                        });
+                    }
+                    if avatar.death_door_turn != Some(self.position.turn_number) {
+                        outcomes.push("damage-dealt", damage_event);
+                        outcomes.push(
+                            "death-blow",
+                            || json!({ "instanceId": instance_id, "seat": seat }),
+                        );
+                        return Ok(DamageResult {
+                            lethal_damage_dealt: false,
+                            avatar_defeated: true,
+                            dealt_by_source,
+                        });
+                    }
+                    outcomes.push("damage-dealt", || {
+                        json!({
+                            "amount": 0,
+                            "attemptedAmount": attempted,
+                            "direct": true,
+                            "instanceId": instance_id,
+                            "prevented": true,
+                            "seat": seat,
+                        })
+                    });
+                    return Ok(DamageResult {
+                        lethal_damage_dealt: false,
+                        avatar_defeated: false,
+                        dealt_by_source: vec![0; dealt_by_source.len()],
+                    });
+                }
+                if amount == 0 {
+                    return Ok(DamageResult {
+                        lethal_damage_dealt: false,
+                        avatar_defeated: false,
+                        dealt_by_source,
+                    });
+                }
+                let old_life = avatar.life;
+                avatar.life = avatar.life.saturating_sub(amount);
+                let lost = old_life - avatar.life;
+                let reached_deaths_door = avatar.life == 0;
+                if reached_deaths_door {
+                    avatar.death_door_turn = Some(self.position.turn_number);
+                }
+                let life = avatar.life;
+                outcomes.push("damage-dealt", damage_event);
+                outcomes.push(
+                    "avatar-life-lost",
+                    || json!({ "amount": lost, "life": life, "seat": seat }),
+                );
+                if reached_deaths_door {
+                    let turn_number = self.position.turn_number;
+                    outcomes.push(
+                        "avatar-reached-deaths-door",
+                        || json!({ "seat": seat, "turnNumber": turn_number }),
+                    );
+                }
+                Ok(DamageResult {
+                    lethal_damage_dealt: false,
+                    avatar_defeated: false,
+                    dealt_by_source,
+                })
+            }
+        }
+    }
+
+    /// Current admitted minion subtype membership. Subtype-changing effects must extend
+    /// this shared query when admitted; missing legacy metadata is not a negative match.
+    pub(super) fn minion_has_subtype(
+        &self,
+        unit: &UnitPosition,
+        required: &str,
+    ) -> Result<bool, GameError> {
+        let CardFacts::Minion(facts) = &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+        else {
+            return Err(GameError::IllegalAction);
+        };
+        let subtypes = facts.subtypes.as_deref().ok_or_else(|| {
+            GameError::UnsupportedMechanic(
+                "subtype predicate requires complete minion subtype metadata".to_owned(),
+            )
+        })?;
+        Ok(subtypes
+            .binary_search_by(|name| name.as_str().cmp(required))
+            .is_ok())
+    }
+
+    pub(super) fn unit_damage_status(
+        &self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+    ) -> Result<UnitDamageStatus, GameError> {
+        let avatar_cell;
+        let (minion, printed, region, cells) = match kind {
+            UnitKind::Minion => {
+                let (index, unit) = self
+                    .position
+                    .units
+                    .iter()
+                    .enumerate()
+                    .find(|(_, unit)| unit.card.instance_id == *instance_id)
+                    .ok_or(GameError::IllegalAction)?;
+                let CardFacts::Minion(facts) =
+                    &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+                else {
+                    return Err(GameError::IllegalAction);
+                };
+                if unit.controller != seat {
+                    return Err(GameError::IllegalAction);
+                }
+                (
+                    Some(index),
+                    if self.minion_abilities_lost(unit) {
+                        None
+                    } else {
+                        facts.damage_prevention
+                    },
+                    unit.region,
+                    Self::unit_occupied_cells(unit),
+                )
+            }
+            UnitKind::Avatar => {
+                let avatar = &self.position.players[seat_index(seat)].avatar;
+                if avatar.card.instance_id != *instance_id {
+                    return Err(GameError::IllegalAction);
+                }
+                let CardFacts::Avatar(facts) =
+                    &self.rules.cards[usize::from(avatar.card.card_id.0)].facts
+                else {
+                    return Err(GameError::IllegalAction);
+                };
+                avatar_cell = avatar.location;
+                (
+                    None,
+                    facts.damage_prevention,
+                    Region::Surface,
+                    std::slice::from_ref(&avatar_cell),
+                )
+            }
+        };
+        let mut prevention = DamagePreventionSnapshot::default();
+        if let Some(printed) = printed {
+            prevention.add(printed)?;
+        }
+        if self.rules.has_nearby_damage_prevention {
+            for source in &self.position.units {
+                let CardFacts::Minion(facts) =
+                    &self.rules.cards[usize::from(source.card.card_id.0)].facts
+                else {
+                    return Err(GameError::IllegalAction);
+                };
+                let Some(grant) = &facts.nearby_damage_prevention else {
+                    continue;
+                };
+                if source.region == region
+                    && (!grant.allied_only || source.controller == seat)
+                    && Self::footprints_nearby(Self::unit_occupied_cells(source), cells)
+                    && !self.minion_abilities_lost(source)
+                {
+                    if let Some(required) = &grant.recipient_subtype {
+                        let Some(index) = minion else {
+                            continue;
+                        };
+                        if !self.minion_has_subtype(&self.position.units[index], required)? {
+                            continue;
+                        }
+                    }
+                    prevention.add(grant.prevention)?;
+                }
+            }
+        }
+        Ok(UnitDamageStatus { prevention, minion })
+    }
+
+    pub(super) fn make_deathrite_batch(
+        &self,
+        sources: Vec<PendingDeathriteSource>,
+    ) -> Option<PendingDeathriteBatch> {
+        TriggerBatch::new(sources, self.position.active_seat)
+    }
+
+    pub(super) fn collect_minion_deaths(
+        &mut self,
+        instance_ids: &[IdentityHash],
+    ) -> Result<(Vec<PendingDeathriteSource>, Vec<RealmReference>), GameError> {
+        let mut seen = BTreeSet::new();
+        let mut sources = Vec::new();
+        let mut marked = Vec::new();
+        for instance_id in instance_ids {
+            if !seen.insert(instance_id.clone()) {
+                continue;
+            }
+            let unit = self
+                .position
+                .units
+                .iter()
+                .find(|unit| unit.card.instance_id == *instance_id)
+                .ok_or(GameError::IllegalAction)?;
+            if unit.death_marked {
+                continue;
+            }
+            let CardFacts::Minion(facts) =
+                &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+            else {
+                return Err(GameError::IllegalAction);
+            };
+            let has_deathrite = facts.deathrite_damage_each_unit_here.is_some()
+                || facts.deathrite_draw_site
+                || facts.deathrite_draw_spells
+                || facts.deathrite_heal.is_some()
+                || facts.deathrite_lose_life_per_nearby_site_controlled
+                || facts.deathrite_mill_sites
+                || facts.deathrite_mill_spells;
+            if has_deathrite && !self.minion_abilities_lost(unit) {
+                let (_, damage_source) = self.minion_damage_stats(unit)?;
+                sources.push(PendingDeathriteSource {
+                    controller: unit.controller,
+                    current_power: damage_source.current_power,
+                    instance_id: unit.card.instance_id.clone(),
+                    lethal: damage_source.lethal,
+                    unit: unit.clone(),
+                });
+            }
+            marked.push(RealmReference::from_card(&unit.card));
+        }
+        for reference in &marked {
+            let unit = self
+                .position
+                .units
+                .iter_mut()
+                .find(|unit| reference.matches(&unit.card))
+                .ok_or(GameError::IllegalAction)?;
+            unit.death_marked = true;
+        }
+        Ok((sources, marked))
+    }
+
+    /// Finish the entire simultaneous event before testing current defense. Recipient
+    /// transactions retain only positive Lethal evidence, never a frozen power verdict.
+    pub(super) fn finish_damage_group(
+        &self,
+        lethal_recipients: Vec<IdentityHash>,
+        avatars: Vec<Seat>,
+    ) -> Result<DamageCasualties, GameError> {
+        let mut minions = self.static_power_death_ids()?;
+        for instance_id in lethal_recipients {
+            if !minions.contains(&instance_id) {
+                minions.push(instance_id);
+            }
+        }
+        Ok(DamageCasualties { minions, avatars })
+    }
+
+    pub(super) fn static_power_death_ids(&self) -> Result<Vec<IdentityHash>, GameError> {
+        Ok(self
+            .position
+            .units
+            .iter()
+            .map(|unit| {
+                self.minion_current_stats(unit).map(|(_, defense, _)| {
+                    (!unit.death_marked && unit.damage > 0 && unit.damage >= defense)
+                        .then(|| unit.card.instance_id.clone())
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>())
+    }
+
+    pub(super) fn settle_static_power_deaths(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if self.position.pending_deathrites.is_some() {
+            return Ok(());
+        }
+        if self.position.terminal.is_some() {
+            return Ok(());
+        }
+        let deaths = self.static_power_death_ids()?;
+        if deaths.is_empty() {
+            return Ok(());
+        }
+        self.begin_minion_deaths(
+            &deaths,
+            &[],
+            self.position.phase,
+            self.position.decision_seat,
+            outcomes,
+        )
+    }
+
+    /// Disabled and silenced minions permanently lose Stealth and Ward marks.
+    pub(super) fn settle_lost_ability_marks(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if self.settle_lost_ability_marks_without_settlement(outcomes)? {
+            self.settle_static_power_deaths(outcomes)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn settle_lost_ability_marks_without_settlement(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        let mut affected: Vec<_> = self
+            .position
+            .units
+            .iter()
+            .filter(|unit| (unit.stealthed || unit.warded) && self.minion_abilities_lost(unit))
+            .map(|unit| (unit.card.instance_id.clone(), unit.controller))
+            .collect();
+        affected.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        for (instance_id, seat) in affected {
+            let unit = self
+                .position
+                .units
+                .iter_mut()
+                .find(|unit| unit.card.instance_id == instance_id)
+                .expect("snapshotted realm unit");
+            for (mark, event) in [
+                (&mut unit.stealthed, "stealth-lost"),
+                (&mut unit.warded, "ward-lost"),
+            ] {
+                if std::mem::take(mark) {
+                    outcomes.push(event, || json!({ "instanceId": instance_id, "seat": seat }));
+                }
+            }
+        }
+        self.revert_matching_temporary_controls_without_settlement(outcomes, |effect, stealthed| {
+            effect.expiry == TemporaryControlExpiry::UntilStealthLost && !stealthed
+        })
+    }
+
+    /// Settles every unit whose own region stopped holding it, killing or banishing it.
+    ///
+    /// Banished units leave before the deaths resolve, but their outcomes follow the death
+    /// outcomes so a lethal settlement still reports the deaths first.
+    pub(super) fn settle_region_occupancy(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if self.position.terminal.is_some() || self.position.pending_deathrites.is_some() {
+            return Ok(());
+        }
+        self.settle_lost_ability_marks(outcomes)?;
+        let raw = self.region_settlement_removals();
+        let (raw_deaths, raw_banishments) = &raw;
+        if !raw_deaths.is_empty()
+            && (!raw_banishments.is_empty()
+                || self.position.units.iter().any(|unit| unit.death_marked))
+        {
+            return Err(GameError::UnsupportedMechanic(
+                "mixed regional settlement during marked minion work".to_owned(),
+            ));
+        }
+        let (deaths, banishments) = self.collect_region_settlement_removals(outcomes, raw);
+        if deaths.is_empty() && banishments.is_empty() {
+            return Ok(());
+        }
+        let mut banished = Vec::new();
+        self.banish_units(&banishments, &mut OutcomeLog::Record(&mut banished))?;
+        let deaths_start = outcomes.len();
+        if !deaths.is_empty() {
+            self.begin_minion_deaths(
+                &deaths,
+                &[],
+                self.position.phase,
+                self.position.decision_seat,
+                outcomes,
+            )?;
+        }
+        outcomes.splice_before_game_end(deaths_start, banished);
+        Ok(())
+    }
+
+    /// Splits every unit its region no longer holds into deaths and void banishments.
+    pub(super) fn region_settlement_removals(&self) -> (Vec<IdentityHash>, Vec<IdentityHash>) {
+        let mut deaths = Vec::new();
+        let mut banishments = Vec::new();
+        for unit in &self.position.units {
+            match self.region_disposition(unit) {
+                RegionDisposition::Survives => {}
+                RegionDisposition::Dies => deaths.push(unit.card.instance_id.clone()),
+                RegionDisposition::Banished => banishments.push(unit.card.instance_id.clone()),
+            }
+        }
+        (deaths, banishments)
+    }
+
+    pub(super) fn collect_region_settlement_removals(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+        raw: (Vec<IdentityHash>, Vec<IdentityHash>),
+    ) -> (Vec<IdentityHash>, Vec<IdentityHash>) {
+        let (mut deaths, banishments) = raw;
+        if deaths.is_empty() {
+            return (deaths, banishments);
+        }
+        let mut warded = deaths
+            .iter()
+            .filter_map(|instance_id| {
+                self.position
+                    .units
+                    .iter()
+                    .enumerate()
+                    .find(|(_, unit)| unit.card.instance_id == *instance_id)
+                    .filter(|(_, unit)| !unit.death_marked && unit.warded)
+                    .map(|(index, unit)| (instance_id.clone(), unit.controller, index))
+            })
+            .collect::<Vec<_>>();
+        warded.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        for (instance_id, controller, index) in warded {
+            let Some(unit) = self.position.units.get_mut(index) else {
+                continue;
+            };
+            if unit.card.instance_id != instance_id || !unit.warded || unit.death_marked {
+                continue;
+            }
+            unit.warded = false;
+            outcomes.push(
+                "ward-broken",
+                || json!({ "instanceId": instance_id, "seat": controller }),
+            );
+            if let Some(unit) = self.position.units.get(index)
+                && self.region_disposition(unit) == RegionDisposition::Dies
+                && !deaths.contains(&instance_id)
+            {
+                deaths.push(instance_id);
+            }
+        }
+        (deaths, banishments)
+    }
+
+    /// Whether a unit's own region still sustains it, kills it, or banishes it from the void.
+    ///
+    /// A void occupant is never killed: losing the void or the ability to walk it banishes the
+    /// unit outright, exactly as a lost lower location kills a burrowed or submerged one.
+    pub(super) fn region_disposition(&self, unit: &UnitPosition) -> RegionDisposition {
+        let banishes = unit.region == Region::Void;
+        let stranded = Self::unit_occupied_cells(unit)
+            .iter()
+            .any(|cell| !self.location_exists_in_region(*cell, unit.region));
+        if stranded {
+            return if banishes {
+                RegionDisposition::Banished
+            } else {
+                RegionDisposition::Dies
+            };
+        }
+        if unit.region == Region::Surface {
+            return RegionDisposition::Survives;
+        }
+        let CardFacts::Minion(facts) = &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+        else {
+            return RegionDisposition::Dies;
+        };
+        let sustained = match unit.region {
+            Region::Surface => true,
+            Region::Underground => !self.minion_abilities_lost(unit) && facts.burrowing,
+            Region::Underwater => !self.minion_abilities_lost(unit) && facts.submerge,
+            Region::Void => self.minion_can_voidwalk(unit),
+        };
+        if sustained {
+            RegionDisposition::Survives
+        } else if banishes {
+            RegionDisposition::Banished
+        } else {
+            RegionDisposition::Dies
+        }
+    }
+
+    /// Removes units from the game without a death, dropping whatever they carried where they were.
+    pub(super) fn banish_units(
+        &mut self,
+        instance_ids: &[IdentityHash],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        for instance_id in instance_ids {
+            let Some(index) = self
+                .position
+                .units
+                .iter()
+                .position(|unit| unit.card.instance_id == *instance_id)
+            else {
+                continue;
+            };
+            if self.position.units[index].death_marked {
+                return Err(GameError::UnsupportedMechanic(
+                    "banishment would move a death-marked minion".to_owned(),
+                ));
+            }
+            let unit = self.position.units.remove(index);
+            let card_id = self.rules.cards[usize::from(unit.card.card_id.0)]
+                .id
+                .clone();
+            self.release_carried_artifacts(
+                UnitKind::Minion,
+                unit.controller,
+                instance_id,
+                Location {
+                    cell: unit.location,
+                    region: unit.region,
+                },
+                outcomes,
+            );
+            outcomes.push("minion-banished", || {
+                json!({
+                    "cardId": card_id,
+                    "instanceId": unit.card.instance_id,
+                    "owner": unit.card.owner,
+                })
+            });
+        }
+        self.revert_source_bound_controls(outcomes)
+    }
+}
