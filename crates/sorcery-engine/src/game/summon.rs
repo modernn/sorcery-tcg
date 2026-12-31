@@ -979,7 +979,7 @@ impl Game {
         caster_seat: Seat,
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
-    ) -> Result<bool, GameError> {
+    ) -> Result<(), GameError> {
         let unit = self
             .position
             .units
@@ -992,7 +992,7 @@ impl Game {
                 "ward-broken",
                 || json!({ "instanceId": instance_id, "seat": target_seat }),
             );
-            return Ok(true);
+            return Ok(());
         }
         if !unit
             .temporary_modifiers
@@ -1022,7 +1022,7 @@ impl Game {
                 })
             });
         }
-        Ok(false)
+        Ok(())
     }
 
     pub(super) fn apply_burrow_from_magic_target(
