@@ -272,6 +272,24 @@ const good: readonly (readonly [Row, Json])[] = [
       effects: [{ op: 'step', layer: 'same', recipients: 'target', within: 'body-of-water' }], selection: { kind: 'unit', relation: 'source-body-of-water' },
     },
   }],
+  [row('pack mother', 'minion', [
+    { kind: 'static', effects: [{ op: 'modPower', n: 2, recipients: [{ term: 'sub', type: 'beast' }, { term: 'other' }] }] },
+    { kind: 'static', effects: [{ op: 'gainControl', recipients: [{ term: 'sub', type: 'beast' }] }] },
+  ]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, staticProgram: { effects: [
+      { op: 'mod-power', amount: 2, recipients: { area: { realm: {} }, excludeSource: true, kind: 'minion', subtype: 'Beast' } },
+      { op: 'gain-control', recipients: { area: { realm: {} }, kind: 'minion', subtype: 'Beast' } },
+    ] },
+  }],
+  [row('drill troll', 'minion', [{
+    kind: 'static', effects: [{ op: 'modPower', n: 1, recipients: [{ term: 'unit' }, { term: 'nearby' }, { term: 'sub', type: 'troll' }, { term: 'ally' }, { term: 'other' }] }],
+  }]), {
+    attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+    thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, staticProgram: { effects: [
+      { op: 'mod-power', amount: 1, recipients: { area: 'source', controller: 'allied', excludeSource: true, kind: 'minion', relation: 'nearby', subtype: 'Troll' } },
+    ] },
+  }],
   [row('study', 'magic', [{ kind: 'spell', effects: [{ op: 'draw', n: 3 }] }]), {
     cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, effectProgram: { effects: [{ op: 'draw-card', count: 3 }] },
   }],
@@ -374,6 +392,10 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
       recipients: [{ term: 'unit' }, { term: 'region', r: 'surface' }, { term: 'adjacent', of: [{ term: 'target' }] }, { term: 'n', n: 2 }] }] }]), /drag: whom/u],
   ['damage to everyone in its body of water', row('x', 'minion', [{
     ...when('genesis'), effects: [damage(1, [{ term: 'unit' }, { term: 'at', of: [{ term: 'site' }, { term: 'connected', via: water }] }])] }]), /no place/u],
+  ['control of all minions with little power', row('x', 'minion', [{
+    kind: 'static', effects: [{ op: 'gainControl', recipients: [{ term: 'minion' }, { term: 'power', op: 'le', n: 2 }] }] }]), /of which subtype/u],
+  ['power for a kind of artifact', row('x', 'minion', [{
+    kind: 'static', effects: [{ op: 'modPower', n: 1, recipients: [{ term: 'sub', type: 'weapon' }] }] }]), /every weapon/u],
   ['healing by a number', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'heal', n: 2, recipients: [{ term: 'self' }] }] }]), /how much/u],
   ['a follow-up to something other than surfacing', row('x', 'magic', [
     { kind: 'spell', effects: [{ op: 'draw' }, { control: 'ifdo', effects: [{ op: 'draw' }] }] }]), /after anything but/u],

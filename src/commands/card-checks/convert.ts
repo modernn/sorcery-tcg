@@ -187,8 +187,11 @@ function shot(effect: Json): Json {
 
 const MODIFIERS = new Set(['airborne', 'charge', 'lethal', 'movement', 'ranged']);
 
-/** Subtypes of allies as the engine writes them. The notation has them in small letters. */
-const SUBTYPES: Readonly<Record<string, string>> = { dragon: 'Dragon' };
+/** Subtypes that only minions have, as the engine writes them. The notation has them in small letters. */
+const SUBTYPES: Readonly<Record<string, string>> = Object.fromEntries([
+  'Angel', 'Beast', 'Demon', 'Dragon', 'Dwarf', 'Faerie', 'Giant', 'Gnome', 'Goblin', 'Merfolk', 'Monster', 'Mortal', 'Ogre', 'Spirit', 'Sphinx',
+  'Troll', 'Undead',
+].map((name) => [name.toLowerCase(), name]));
 
 /** What "it" or "that" means to the next effect: the site just chosen, the units just affected, or the source having surfaced. */
 type Before = { it?: 'site' | 'units' | 'surfaced' };
@@ -403,6 +406,20 @@ function strikeOrSelf(card: VerifiedCard, target: JsonValue | undefined, effects
   return { effects: [...hit(true), ...hit(false)], optionalSelection: true, selection: selected };
 }
 
+/** Everything of a subtype, anywhere or nearby, for an effect that goes on by itself. */
+function kindred(value: JsonValue | undefined, what: string): Json {
+  const listed = terms(value, what);
+  const kinds = listed.filter((term) => term.term === 'sub');
+  const found: Record<string, JsonValue> = {};
+  if (kinds.length !== 1 || !matches({ term: 'sub', type: '$type' }, kinds[0]!, found)) no(`${what}: of which subtype`);
+  // The subtype already says that they are minions. An avatar that has one is refused as a card.
+  const subtype = SUBTYPES[String(found.type)] ?? no(`${what}: every ${String(found.type)}`);
+  const rest = listed.filter((term) => term.term !== 'sub');
+  const { controller, kind, other, pick, place } = units(rest.some((term) => is({ term: 'unit' }, term) || is({ term: 'minion' }, term)) ? rest : [...rest, { term: 'unit' }], what);
+  if (kind === 'avatar' || pick !== undefined || (place !== undefined && !is({ area: 'source', relation: 'nearby' }, place))) no(`${what}: whom`);
+  return { ...(place ?? { area: { realm: {} } }), kind: 'minion', subtype, ...(controller ? { controller } : {}), ...(other ? { excludeSource: true } : {}) };
+}
+
 /** What goes on without anyone doing anything. */
 function continuous(card: VerifiedCard, condition: JsonValue | undefined, effects: readonly JsonValue[]): Json {
   const self = [{ term: 'self' }];
@@ -428,6 +445,10 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
       op: 'modPower', n: '$n', per: { quantity: 'count', of: [{ term: 'connected', via: water }, ...water] },
     }, effect, found)) {
       program.push({ op: 'mod-power', amount: amount(found.n, 'power'), recipients: 'self', per: { bodyOfWater: 'source' } });
+    } else if (card.type === 'minion' && matches({ op: 'modPower', n: '$n', recipients: '$who' }, effect, found)) {
+      program.push({ op: 'mod-power', amount: amount(found.n, 'power'), recipients: kindred(found.who, 'power') });
+    } else if (card.type === 'minion' && matches({ op: 'gainControl', recipients: '$who' }, effect, found)) {
+      program.push({ op: 'gain-control', recipients: kindred(found.who, 'control') });
     } else if (card.type === 'minion' && is({ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'here' }, { term: 'site' }] }, effect)) {
       program.push({ op: 'flood', site: 'source' });
     } else if (card.type === 'site' && is({ op: 'allow', act: 'playSite', at: [{ term: 'corner' }] }, effect)) {
@@ -645,6 +666,12 @@ export function convertCard(card: VerifiedCard, extensions: Extensions = {}, not
   const add = (name: string, work: () => Json): void => {
     try {
       for (const [key, value] of Object.entries(work())) {
+        // What goes on all the time goes on together, whichever ability says it.
+        const held = facts[key];
+        if (key === 'staticProgram' && isObject(held) && is({ effects: '$held' }, held) && isObject(value) && is({ effects: '$new' }, value)) {
+          facts[key] = { effects: [...held.effects as JsonValue[], ...value.effects as JsonValue[]] };
+          continue;
+        }
         if (key in facts) no(`a second ${key}`);
         facts[key] = value;
       }
