@@ -204,6 +204,17 @@ impl Game {
                 let reached =
                     self.walk_declared_defend_path(seat, path, unit_instance_id, outcomes)?;
                 reported_path.truncate(reached + 1);
+                if self.pause_walk_for_entries(
+                    seat,
+                    path,
+                    reached,
+                    unit_instance_id,
+                    BasicMovementPurpose::MoveAndAttack,
+                    activation_start,
+                    outcomes,
+                ) {
+                    return Ok(());
+                }
             }
         }
         let reported_to = *reported_path.last().ok_or(GameError::IllegalAction)?;
@@ -1301,6 +1312,7 @@ impl Game {
                 carried_artifact_instance_ids.push(artifact.card.instance_id.clone());
             }
         }
+        self.refuse_carried_entry(&carried_minion_instance_ids, target_cell)?;
         self.position.sites[source_cell.index()] = None;
         self.position.sites[target_cell.index()] = Some(SitePosition {
             last_flight_turn: Some(self.position.turn_number),

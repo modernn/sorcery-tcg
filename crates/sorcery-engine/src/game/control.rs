@@ -44,6 +44,7 @@ impl Game {
     /// Records the minion that has just entered, at the end of the arrival order.
     pub(super) fn record_arrival(&mut self, instance_id: &IdentityHash) -> Result<(), GameError> {
         self.record_flood_source(instance_id);
+        self.record_entry(instance_id, &[])?;
         if !self.rules.has_continuous_control {
             return Ok(());
         }

@@ -95,6 +95,22 @@ impl Game {
                     ),
                 );
             }
+            if !self.position.place_entries.is_empty() {
+                let entries = self.position.place_entries.iter();
+                object.insert(
+                    "placeEntries".to_owned(),
+                    entries.map(entering::PlaceEntry::value).collect(),
+                );
+            }
+            if !self.position.waiting_entries.is_empty() {
+                let waiting = self.position.waiting_entries.iter();
+                object.insert(
+                    "waitingEntries".to_owned(),
+                    waiting
+                        .map(|trigger| self.genesis_trigger_value(trigger))
+                        .collect(),
+                );
+            }
             if !self.position.flood_sources.is_empty() {
                 let sources = self.position.flood_sources.iter();
                 object.insert(

@@ -114,6 +114,8 @@ impl Game {
         mut triggers: Vec<GenesisTrigger>,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        // Whatever the same arrivals set off joins one batch.
+        triggers.append(&mut self.position.waiting_entries);
         if !triggers.is_empty() && self.position.units.iter().any(|unit| unit.death_marked) {
             return Err(GameError::UnsupportedMechanic(
                 "Genesis trigger during marked minion work".to_owned(),
@@ -140,12 +142,10 @@ impl Game {
                 outcomes,
             );
         }
-        if triggers.iter().any(|trigger| {
-            self.rules.cards[usize::from(trigger.card_id().0)]
-                .abilities
-                .genesis
-                .is_none()
-        }) {
+        if triggers
+            .iter()
+            .any(|trigger| !matches!(trigger, GenesisTrigger::Compiled(_)))
+        {
             return Err(GameError::UnsupportedMechanic(
                 "simultaneous Genesis requires compiled effects and post-entry choices".to_owned(),
             ));
@@ -568,6 +568,7 @@ impl Game {
                 let kind = match frame.entry {
                     AbilityEntry::EndOfControllerTurn => "end-turn",
                     AbilityEntry::StartOfControllerTurn => "start-turn",
+                    AbilityEntry::EntersPlace => "enters-place",
                     _ => "genesis",
                 };
                 json!({"kind":kind, "frame":self.effect_frame_value(frame)})

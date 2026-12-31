@@ -239,6 +239,23 @@ unsupported instead of skipping the pull. `target` needs a site selection and Ma
 on the site stops the pull and later steps still happen. `source` is refused everywhere until sites
 can trigger at the start of a turn.
 
+## Entering a corner
+
+`"atEntersPlaceProgram": {"who": "self", "place": "corner", "limit": "first-per-place", "program":
+…}` on a minion triggers when it enters a corner of the realm, once for each corner, declined or
+not. Only draws, optionally behind `may`, are accepted so far.
+
+Being summoned, walking, a step, a pull and a teleport all enter the squares the unit did not cover
+before. Another layer of the same square is not a new place. The trigger resolves once the step has
+settled: before the next step, before an attack or defence opens, and before the next operation of
+a program that moved it. A walk that owes one waits in the movement phase. If something else then
+moves the unit, the rest of the walk is lost and it attacks from where it stands.
+
+The game stops as unsupported where no moment or rule exists yet: a strike that directly follows
+the move, a corner on the way of a two-step spell, a site that carries the unit into a corner, two
+corners at once, and a corner entered again after the minion had no abilities there or had left the
+realm. `game/entering.rs` is the one place every move of a minion reports to.
+
 ## One step inside a body of water
 
 `{"op": "step", "recipients": "target", "within": "body-of-water", "layer": "same" | "any"}` is the
