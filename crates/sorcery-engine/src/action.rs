@@ -11,25 +11,12 @@ use crate::contract::Seat;
 
 /// A deck from which a player may draw.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase", try_from = "String")]
+#[serde(rename_all = "lowercase")]
 pub enum DeckZone {
     /// The player's site deck.
     Atlas,
     /// The player's spell deck.
     Spellbook,
-}
-
-// One spelling only: the derived form would also admit `{"atlas": null}`.
-impl TryFrom<String> for DeckZone {
-    type Error = String;
-
-    fn try_from(name: String) -> Result<Self, Self::Error> {
-        match name.as_str() {
-            "atlas" => Ok(Self::Atlas),
-            "spellbook" => Ok(Self::Spellbook),
-            _ => Err(format!("unknown deck zone `{name}`")),
-        }
-    }
 }
 
 /// An engine-issued choice for an optional paid site Genesis token.
