@@ -227,6 +227,14 @@ fn placements(cohort: &Value) -> Vec<Value> {
         }
         programs.push(json!({"effects":[effect]}));
     }
+    let mut minions = cohort.clone();
+    minions["kind"] = json!("minion");
+    programs
+        .push(json!({"effects":[{"op":"heal-units","amount":1,"recipients":{"query":minions}}]}));
+    programs.push(
+        json!({"effects":[{"op":"choose-unit","kind":"minion","relation":"anywhere"},
+        {"op":"strike","striker":"chosen","recipients":{"query":minions}}]}),
+    );
     programs
 }
 

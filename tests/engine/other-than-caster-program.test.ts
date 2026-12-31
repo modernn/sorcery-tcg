@@ -15,6 +15,9 @@ const placements = (cohort: object) => [
       ...(op === 'disable' || op === 'grant' ? { duration: 'until-your-next-turn' } : {}),
       ...(op === 'grant' ? { modifier: 'power', amount: 1 } : {}) }],
   })),
+  { effects: [{ op: 'heal-units', amount: 1, recipients: { query: { ...cohort, kind: 'minion' } } }] },
+  { effects: [{ op: 'choose-unit', kind: 'minion', relation: 'anywhere' },
+    { op: 'strike', striker: 'chosen', recipients: { query: { ...cohort, kind: 'minion' } } }] },
 ];
 const validate = (value: unknown) => validateCardDefinition(value as GameCardDefinition, 'fixture');
 const magic = (effectProgram: unknown) => ({ ...base, cardType: 'magic', effectProgram });
