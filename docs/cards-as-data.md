@@ -347,3 +347,10 @@ filter yet; token destinations, counted amounts and continuous counts all refuse
 at load. A later operation will be its first user. Omitting it preserves existing
 query bytes and identities. Only the word `water` is valid; null and unknown fields
 are refused.
+
+## Casting an Artifact underwater
+
+`"castEntry":{"region":"underwater","site":"controlled-water","chosenBy":"opponent"}` on an
+Artifact: when it is cast, and only then, it enters loose and underwater at a water site its
+caster controls. The opponent picks the site as the card is cast, before the cost is paid.
+Flooded and occupied sites count; without a controlled water site the card cannot be cast.
