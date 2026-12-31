@@ -84,7 +84,8 @@ type EffectDuration = 'this-turn' | 'until-your-next-turn';
 type StaticEffect = Readonly<{
   amount: number;
   op: 'mod-power';
-  per?: Readonly<{ count: EffectProgramUnitCohort }>
+  per?: Readonly<{ bodyOfWater: 'source' }>
+    | Readonly<{ count: EffectProgramUnitCohort }>
     | Readonly<{ sites: Readonly<{ area: string; controller: string }> }>
     | Readonly<{ cemetery: Readonly<{ cardId?: string; subtype?: string }> }>;
   recipients: 'self' | EffectProgramUnitCohort;
@@ -631,6 +632,7 @@ export type GameCardDefinition =
     minionsHereGainVoidwalkUntilLeavingVoid?: true;
     ordinary?: true;
     ordinaryMinionManaDiscount?: 1;
+    playProgram?: Readonly<{ allow: readonly [Readonly<{ at: 'realm-corner' }>] }>;
     preventsUnitsWithPowerAtLeastFromEntering?: number;
     rangedUnitsHereRangeBonus?: 1;
     sacrificeToDestroyNearbySite?: true;
@@ -1897,7 +1899,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
     genesisReorderNextSpells
-    isTower ordinary ordinaryMinionManaDiscount rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
+    isTower ordinary ordinaryMinionManaDiscount playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
@@ -2042,6 +2044,25 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
   });
 }
 
+/** Mirrors the Rust `parse_play_program`: where a site may be played besides the ordinary squares. */
+function validatePlayProgram(program: unknown, path: string): void {
+  const onlyField = (value: unknown, field: string, at: string): unknown => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new RangeError(`${at} must be an object`);
+    }
+    const unknownField = Object.keys(value).find((key) => key !== field);
+    if (unknownField !== undefined) throw new RangeError(`${at}.${unknownField} is unsupported`);
+    return (value as Record<string, unknown>)[field];
+  };
+  const allow = onlyField(program, 'allow', path);
+  if (!Array.isArray(allow) || allow.length !== 1) {
+    throw new RangeError(`${path}.allow must contain exactly one permission`);
+  }
+  if (onlyField(allow[0], 'at', `${path}.allow[0]`) !== 'realm-corner') {
+    throw new RangeError(`${path}.allow[0].at must be realm-corner`);
+  }
+}
+
 function validateActivatedProgram(value: unknown, path: string): asserts value is ActivatedProgram {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new RangeError(`${path} must be an object`);
@@ -2094,7 +2115,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   const candidate = program as Record<string, unknown>;
   const unknownField = Object.keys(candidate)
     .find((key) => key !== 'effects' && key !== 'condition');
-  if (unknownField) throw new RangeError(`${path}.${unknownField} is unsupported`);
+  if (unknownField !== undefined) throw new RangeError(`${path}.${unknownField} is unsupported`);
   if (candidate.condition != null && candidate.condition !== 'source-has-ward') {
     throw new RangeError(`${path}.condition is unsupported`);
   }
@@ -2114,7 +2135,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate);
     const onlyKeys = (record: Record<string, unknown>, keys: readonly string[], at: string): void => {
       const extra = Object.keys(record).find((key) => !keys.includes(key));
-      if (extra) throw new RangeError(`${at}.${extra} is unsupported`);
+      if (extra !== undefined) throw new RangeError(`${at}.${extra} is unsupported`);
     };
     const subtypeName = (name: unknown, at: string): void => {
       if (name == null) return;
@@ -2164,7 +2185,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     };
     if (value.op === 'grant-keyword') {
       const extra = Object.keys(value).find((key) => !['op', 'recipients', 'keyword'].includes(key));
-      if (extra) throw new RangeError(`${effectPath}.${extra} is unsupported`);
+      if (extra !== undefined) throw new RangeError(`${effectPath}.${extra} is unsupported`);
       if (!['airborne', 'charge', 'lethal'].includes(value.keyword as string)) {
         throw new RangeError(`${effectPath}.keyword is unsupported`);
       }
@@ -2178,7 +2199,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     }
     const unknown = Object.keys(value)
       .find((key) => !['op', 'recipients', 'amount', 'per'].includes(key));
-    if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
+    if (unknown !== undefined) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
     if (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
       || value.amount < 1 || value.amount > 100) {
       throw new RangeError(`${effectPath}.amount must be 1-100`);
@@ -2211,8 +2232,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
           && (typeof cemetery.cardId !== 'string' || cemetery.cardId.length === 0)) {
           throw new RangeError(`${effectPath}.per.cemetery.cardId must be a card id`);
         }
-      } else {
-        throw new RangeError(`${effectPath}.per must count units, sites or cemetery cards`);
+      } else if (keys[0] !== 'bodyOfWater' || per.bodyOfWater !== 'source') {
+        throw new RangeError(`${effectPath}.per must count units, sites, cemetery cards or a body of water`);
       }
     }
   });
@@ -2565,6 +2586,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       && card.siteEntryEffect !== 'grantStealthToEnteringMinion') {
       throw new RangeError(`${path}.siteEntryEffect is unsupported`);
     }
+    if (card.playProgram !== undefined) validatePlayProgram(card.playProgram, `${path}.playProgram`);
     if (card.siteEntryUsage !== undefined && card.siteEntryUsage !== 'firstEntry') {
       throw new RangeError(`${path}.siteEntryUsage is unsupported`);
     }
@@ -3473,6 +3495,17 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.staticProgram !== undefined) {
     validateStaticProgram(card.staticProgram, `${path}.staticProgram`);
+    if (card.occupiesSquareArea !== undefined && card.staticProgram.effects.some((effect) =>
+      effect.op === 'mod-power' && effect.per != null && 'bodyOfWater' in effect.per)) {
+      throw new RangeError(`${path}.staticProgram a body of water needs a source that occupies one site`);
+    }
+    if (card.disabledUnlessAdjacentAlliedSpellcaster === true && card.spellcaster !== true
+      && card.staticProgram.effects.some((effect) => effect.op === 'mod-power')
+      && (card.burrowing === true || card.submerge === true || card.entersCarrying !== undefined
+        || card.gainsPowerRangedAndSpellcasterAtopTower !== undefined)) {
+      throw new RangeError(`${path}.staticProgram a minion that needs a Spellcaster and changes power `
+        + 'must have one way to enter');
+    }
     if (card.otherNearbyAlliesPowerBonus !== undefined
       || card.otherControlledMortalsPowerBonus !== undefined) {
       throw new RangeError(
@@ -3966,6 +3999,14 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
     || cardEntries.some(([cardId]) => !referencedCardIds.has(cardId))) {
     throw new RangeError('cards must contain exactly the deck-referenced definitions');
   }
+  if (cardEntries.some(([, card]) => card.cardType === 'minion' && card.siteProvidesNoThreshold === true)
+    && cardEntries.some(([, card]) => card.cardType === 'minion'
+      && card.staticProgram?.effects.some((effect) =>
+        effect.op === 'mod-power' && effect.per != null && 'bodyOfWater' in effect.per))) {
+    throw new RangeError(
+      "a body of water with a minion that switches off a site's affinity is unsupported",
+    );
+  }
   validateDeck(input.decks.north, 'decks.north', input.cards);
   validateDeck(input.decks.south, 'decks.south', input.cards);
   requireCardId(input.authority.revisionId, 'authority.revisionId');
@@ -4139,6 +4180,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.sacrificeToDestroyNearbySite === true
               ? { sacrificeToDestroyNearbySite: true as const }
+              : {}),
+            ...(card.playProgram !== undefined
+              ? { playProgram: structuredClone(card.playProgram) }
               : {}),
             ...(card.siteEntryEffect === 'grantStealthToEnteringMinion'
               ? { siteEntryEffect: card.siteEntryEffect }

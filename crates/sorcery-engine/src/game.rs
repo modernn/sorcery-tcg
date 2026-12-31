@@ -85,6 +85,7 @@ mod turn_program_tests;
 mod turn_programs;
 mod turn_triggers;
 mod units;
+mod waters;
 use ability::{CompiledAbilities, SelectionSpec, SpatialRelation};
 use choices::PendingAbilityChoice;
 use damage_order::{FightDamage, PendingDamageOrder, RangedDamage};
@@ -1830,6 +1831,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         minions_here_gain_voidwalk_until_leaving_void: _,
         ordinary: _,
         ordinary_minion_mana_discount: _,
+        playable_at_realm_corner: _,
         prevents_units_with_power_at_least_from_entering: _,
         ranged_units_here_range_bonus: _,
         sacrifice_to_destroy_nearby_site: _,
@@ -2844,7 +2846,7 @@ fn static_programs_answerable<'a>(
         CardFacts::Minion(minion) => minion.subtypes.is_some(),
         _ => true,
     });
-    for id in cards {
+    for id in cards.clone() {
         let CardFacts::Minion(minion) = &facts[id] else {
             continue;
         };
@@ -2854,6 +2856,16 @@ fn static_programs_answerable<'a>(
         if program.reads_subtypes() && !complete_subtypes {
             return Err(invalid(
                 "a continuous effect that reads subtypes requires subtype metadata on every minion",
+            ));
+        }
+        // A site without its affinity is not water, and the body of water does not see that yet.
+        if program.counts_body_of_water()
+            && cards.clone().any(|id| {
+                matches!(&facts[id], CardFacts::Minion(other) if other.site_provides_no_threshold)
+            })
+        {
+            return Err(invalid(
+                "a body of water with a minion that switches off a site's affinity is unsupported",
             ));
         }
         // A card that is not in this game has no copies; one that is must print subtypes.

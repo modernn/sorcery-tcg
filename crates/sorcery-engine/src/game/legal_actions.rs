@@ -1080,7 +1080,7 @@ impl Game {
         else {
             return Err(invalid("player Avatar lacks Avatar facts"));
         };
-        let cells = self.legal_site_cells(seat);
+        let ordinary_cells = self.ordinary_site_cells(seat);
         for card in &player.hand_atlas {
             let definition = &self.rules.cards[usize::from(card.card_id.0)];
             let card_id = &definition.id;
@@ -1092,6 +1092,7 @@ impl Game {
             }) {
                 continue;
             }
+            let cells = self.with_allowed_corners(seat, ordinary_cells.clone(), site_facts);
             let creates_rubble = avatar.earth_site_play_creates_adjacent_rubble
                 && site_facts.elements.contains(Element::Earth);
             for cell in &cells {
