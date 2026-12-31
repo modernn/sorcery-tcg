@@ -50,6 +50,12 @@ function blankAffinity(scenario: Pick<Scenario, 'affinity' | 'realm'>, cards: Js
     [element, Math.max(0, (count ?? 0) - named.filter(({ elements }) => list(elements).includes(element)).length)]));
 }
 
+/** How many blank sites give an element: as many as are needed, or as many as there is room for. */
+function richSites(scenario: Pick<Scenario, 'affinity' | 'mana' | 'realm'>, cards: Json): number {
+  const named = scenario.realm.filter(({ name, seat }) => seat === 'north' && record(cards[name]).cardType === 'site').length;
+  return Math.max(0, Math.min(scenario.mana - named, Math.max(0, ...Object.values(blankAffinity(scenario, cards)))));
+}
+
 export function scenarioManifest(
   scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'rubble' | 'subject'>,
   subject: Json | undefined,
@@ -99,9 +105,14 @@ export function scenarioManifest(
   // The engine wants a site's elements in one fixed order.
   const order = ['earth', 'fire', 'water', 'air'];
   const ordered = Object.entries(blankAffinity(scenario, cards)).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
+  const rich = richSites(scenario, cards);
   for (let index = 0; index < lands; index += 1) {
-    const elements = ordered.filter(([, count]) => index < count).map(([name]) => name);
-    cards[`north-land-${index}`] = { cardType: 'site', elements, subtypes: [] };
+    // With fewer blank sites than elements asked for, some of them give more than one of the same.
+    const given = ordered.map(([name, count]) => [name, Math.floor((count + rich - 1 - index) / rich)] as const).filter(([, count]) => index < rich && count > 0);
+    cards[`north-land-${index}`] = {
+      cardType: 'site', elements: given.map(([name]) => name), subtypes: [],
+      ...(given.some(([, count]) => count > 1) ? { siteAffinity: { ...FREE, ...Object.fromEntries(given) } } : {}),
+    };
   }
   // South's own cards need elements as well. Its blank sites have only those, because a water site changes the board.
   const foes = scenario.realm.filter(({ name, seat }) => seat === 'south' && !isSite(name)).map(({ name }) => record(record(cards[name]).thresholds));
@@ -131,16 +142,22 @@ export class Table {
   readonly client: RustSessionClient;
   readonly scenario: Scenario;
   private readonly names = new Map<string, string>();
-  private affinity: Readonly<Record<string, number>> = {};
+  /** How many blank sites give an element, and whether anything asks for one. */
+  private rich = 0;
+  private needsElements = false;
   /** Whether the card under test does something as it enters. */
   private arrives = false;
   private subjectIsSite = false;
+  /** Whether the card under test came in, and was paid for, in the turn that the check starts in. */
+  paidLate = false;
   /** Where each site is. The engine asks for a site by its cell. */
   private readonly siteCells = new Map<string, string>();
   /** The last unit that moved. An attack is declared by it, and the engine doesn't say so again. */
   private mover: string | undefined;
   private readonly entities: ReadonlySet<string>;
   private readonly changes: RustStateChange[] = [];
+  /** Banished cards leave the engine's state, so its own account of the move is what tells. */
+  private readonly banished = new Set<string>();
 
   constructor(client: RustSessionClient, scenario: Scenario) {
     this.client = client;
@@ -155,7 +172,8 @@ export class Table {
     const subject = record(record(manifest.cards)[this.scenario.subject ?? '']);
     this.subjectIsSite = subject.cardType === 'site';
     this.arrives = subject.cardType === 'minion' && subject.genesisProgram !== undefined;
-    this.affinity = blankAffinity(this.scenario, record(manifest.cards));
+    this.rich = richSites(this.scenario, record(manifest.cards));
+    this.needsElements = Object.values(blankAffinity(this.scenario, record(manifest.cards))).some((count) => count > 0);
     await this.client.newSession(canonicalJson(manifest));
     this.learn(await this.state());
   }
@@ -190,6 +208,26 @@ export class Table {
     if (!step.accepted) throw new Error('the engine rejected an action it had issued');
     if (action.descriptor.kind === 'move-and-attack') this.mover = this.actor(action);
     this.changes.push(...step.causes?.changes ?? []);
+    this.noteBanished(step.receipt ?? null);
+  }
+
+  private noteBanished(value: JsonValue): void {
+    if (Array.isArray(value)) { value.forEach((item) => this.noteBanished(item)); return; }
+    if (typeof value !== 'object' || value === null) return;
+    const row = value as Json;
+    if (Object.values(row).some((item) => typeof item === 'string' && /^(?:artifact|aura|minion)-banished$/u.test(item))) {
+      const about = (item: JsonValue): void => {
+        if (Array.isArray(item)) item.forEach(about);
+        else if (typeof item === 'object' && item !== null) {
+          const name = this.names.get(String((item as Json).instanceId));
+          if (name !== undefined && this.entities.has(name)) this.banished.add(name);
+          Object.values(item as Json).forEach(about);
+        }
+      };
+      about(row);
+      return;
+    }
+    Object.values(row).forEach((item) => this.noteBanished(item));
   }
 
   /** The cards and steps that touched this entity or player since the first move, to help find a fault. */
@@ -404,6 +442,7 @@ export class Table {
         });
       }
     }
+    for (const name of this.banished) if (seen[`${name}.zone`] === undefined) put(name, { zone: 'banished' });
     seen['realm.tokens'] = others.sort();
     seen['game.turn'] = state.activeSeat ?? null;
     seen['game.result'] = record(state.terminal).status === 'finished' ? record(state.terminal).winner ?? 'draw' : null;
@@ -441,9 +480,9 @@ export class Table {
     // A site can't wait: the rest of the board is built on it.
     const last = !this.subjectIsSite && when[0]?.act === 'end-turn' && realm.some(({ name, seat }) => name === subject && seat === 'north')
       ? subject : undefined;
-    const richTotal = Math.max(0, ...Object.values(this.affinity));
-    const blank = mana - realm.filter((entry) => entry.seat === 'north' && this.isSite(entry.name)).length;
-    if (richTotal > blank) throw new SetupError(`the board needs ${richTotal} more sites with an element, but has room for ${blank}`);
+    this.paidLate = last !== undefined;
+    const richTotal = this.rich;
+    if (this.needsElements && richTotal === 0) throw new SetupError('the board needs a site with an element, but has room for 0');
     const waiting = new Map(realm.map((entry) => [entry.name, entry]));
     let turns = 0;
     let busy = true;
@@ -562,7 +601,7 @@ export class Table {
 
   private isAffinityLand(name: string): boolean {
     const index = /^north-land-(\d+)$/u.exec(name)?.[1];
-    return index !== undefined && Number(index) < Math.max(0, ...Object.values(this.affinity));
+    return index !== undefined && Number(index) < this.rich;
   }
 
   private setupAction(
@@ -601,10 +640,10 @@ export class Table {
       return goal * 100 + (seat === 'north' && !this.isAffinityLand(String(action.descriptor.cardId)) ? 1 : 0);
     };
     const choices = lands.filter(({ descriptor }) => !reserved.has(String(descriptor.cell)));
-    const affinityLeft = seat === 'north' && Object.values(this.affinity).some((count) => count > 0);
+    const affinityLeft = seat === 'north' && this.rich > 0;
     const plain = choices.filter(({ descriptor }) => !this.isAffinityLand(String(descriptor.cardId)));
     const rich = choices.filter(({ descriptor }) => this.isAffinityLand(String(descriptor.cardId)));
-    const richTotal = Math.max(0, ...Object.values(this.affinity));
+    const richTotal = this.rich;
     // Only as many plain lands as leave room for every affinity land.
     const pool = !affinityLeft ? choices : rich.length > 0 ? rich
       : budget > richTotal - richPlaced ? plain : [];

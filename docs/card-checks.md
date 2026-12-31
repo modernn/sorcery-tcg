@@ -64,7 +64,7 @@ A step of `when` may also have `refuses`, a list of moves that must not be offer
 `then` maps a path to `{"to": value}` or `{"by": change}`. Every change must be listed,
 because an unlisted change fails the check.
 
-- A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`), `.at`, `.region`,
+- A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`, `banished`), `.at`, `.region`,
   `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`, and `.granted` for what it has been given for a time, sorted,
   such as `["airborne", "movement 1"]`. `.skips-next-untap` is `true` while a unit owes one. `.flooded` is `true` while an ability floods a
   named site. The engine doesn't show it for a site flooded by an aura, so check that by what the site then allows. When a card changes zone, list only the zone.

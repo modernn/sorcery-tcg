@@ -87,7 +87,10 @@ export async function runScenario(
         }
       }
     }
-    const before = await table.observe();
+    const observed = await table.observe();
+    // A card tested at the end of the turn comes in that turn and is paid for then. That mana would be lost as the turn
+    // ends anyway, so the board counts as having all of it.
+    const before = table.paidLate ? { ...observed, 'north.mana': scenario.mana } : observed;
     const misplaced = scenario.realm.filter(({ name, at }) => before[`${name}.at`] !== at).map(({ name }) => name);
     if (misplaced.length > 0) return finish('not-checked', [`starting board is wrong for ${misplaced.join(', ')}`]);
     settingUp = false;
