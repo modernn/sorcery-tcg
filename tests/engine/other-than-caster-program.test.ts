@@ -203,10 +203,10 @@ test('the flag is refused outside cohorts, including declaration and projectile 
       { effects: [{ op: 'choose-direction', excludeCaster }, { op: 'projectile', amount: 1 }] },
       { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 1, excludeCaster }] },
     ]) assert.throws(() => validate(magic(program)), /excludeCaster/);
-    // The recipient's own shape is refused first, so the message names the recipient.
+    // The flag is named before the recipient's own shape is checked.
     assert.throws(() => validate(magic({ effects: [
       damage({ query: { area: { realm: {} } }, excludeCaster }),
-    ] })), /recipients is unsupported/);
+    ] })), /excludeCaster is unsupported/);
   }
   assert.doesNotThrow(() => validate(magic({ effects: [
     { op: 'choose-direction' }, { op: 'projectile', amount: 1 },
