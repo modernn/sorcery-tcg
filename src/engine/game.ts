@@ -1945,13 +1945,14 @@ function rejectUnknownCardFields(card: GameCardDefinition, path: string): void {
 const EFFECT_FIELDS = {
   'banish': ['recipients'],
   'bind-unit-set': ['id', 'query'],
+  'choose-direction': [],
   'choose-location': ['relation'],
   'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'recipients'],
   'destroy': ['recipients'],
   'disable': ['duration', 'recipients'],
-  'draw': ['count', 'zone'],
+  'draw': ['count', 'from', 'zone'],
   'draw-card': [],
   'give-stealth': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
@@ -1959,6 +1960,7 @@ const EFFECT_FIELDS = {
   'if': ['condition', 'then'],
   'lose-life': ['amount', 'who'],
   'mill': ['count', 'who', 'zone'],
+  'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
   'skip-next-untap': ['recipients'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
@@ -2057,10 +2059,6 @@ function validateEffectProgram(
       if (index < guardedUntil) {
         throw new RangeError(`${effectPath} cannot be guarded by a condition`);
       }
-      const fields = value.op === 'projectile'
-        ? ['op', 'amount', 'piercing', 'optionalDamage', 'element'] : ['op'];
-      const unknown = Object.keys(value).find((key) => !fields.includes(key));
-      if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
     }
     if (value.op === 'if' && typeof value.then === 'number') guardedUntil = index + 1 + value.then;
     if (value.op === 'choose-direction') hasDirectionChoice = true;
