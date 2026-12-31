@@ -87,7 +87,12 @@ time it computes the value they change, from every source in the realm that stil
 its printed abilities. The first effect is `mod-power`: each unit matching `recipients`
 has `amount` more power. `"recipients": "self"` means the source alone. With `per`
 (`{"count": <units>}` or `{"sites": <sites>}`) the amount is multiplied by what is counted
-at that moment. A minion whose own effect targets `"self"` has no answerable power before
+at that moment; `{"cemetery": {"subtype"?, "cardId"?}}` counts cards in the cemetery of
+the source's controller. `grant-keyword` gives each matching minion `airborne`, `charge`
+or `lethal` as a granted ability: the recipient's Silence leaves it, the source's Silence
+ends it. A program-level `"condition": "source-has-ward"` switches every effect of the
+program on only while the source holds a Ward mark. Amounts are positive; lowering power
+waits for a rule on when a minion that falls to its damage dies. A minion whose own effect targets `"self"` has no answerable power before
 it is in the realm, so power checks on its entry fail closed. A continuous effect has no declared location, so `recipients`
 is either near the source (`"area": "source", "relation": "nearby"`, the source's own
 region) or across the realm (`"area": {"realm": {...}}`).

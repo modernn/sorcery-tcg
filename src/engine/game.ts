@@ -85,10 +85,18 @@ type StaticEffect = Readonly<{
   amount: number;
   op: 'mod-power';
   per?: Readonly<{ count: EffectProgramUnitCohort }>
-    | Readonly<{ sites: Readonly<{ area: string; controller: string }> }>;
+    | Readonly<{ sites: Readonly<{ area: string; controller: string }> }>
+    | Readonly<{ cemetery: Readonly<{ cardId?: string; subtype?: string }> }>;
+  recipients: 'self' | EffectProgramUnitCohort;
+}> | Readonly<{
+  keyword: 'airborne' | 'charge' | 'lethal';
+  op: 'grant-keyword';
   recipients: 'self' | EffectProgramUnitCohort;
 }>;
-type StaticProgram = Readonly<{ effects: readonly StaticEffect[] }>;
+type StaticProgram = Readonly<{
+  condition?: 'source-has-ward';
+  effects: readonly StaticEffect[];
+}>;
 type SummonTokenEffect = Readonly<{
   controller?: 'controller' | 'opponent';
   count: number;
@@ -1991,8 +1999,12 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     throw new RangeError(`${path} must be an object`);
   }
   const candidate = program as Record<string, unknown>;
-  const unknownField = Object.keys(candidate).find((key) => key !== 'effects');
+  const unknownField = Object.keys(candidate)
+    .find((key) => key !== 'effects' && key !== 'condition');
   if (unknownField) throw new RangeError(`${path}.${unknownField} is unsupported`);
+  if (candidate.condition !== undefined && candidate.condition !== 'source-has-ward') {
+    throw new RangeError(`${path}.condition is unsupported`);
+  }
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
     throw new RangeError(`${path}.effects must contain 1-8 continuous effects`);
   }
@@ -2002,13 +2014,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath} must be an object`);
     }
     const value = effect as Record<string, unknown>;
-    if (value.op !== 'mod-power') throw new RangeError(`${effectPath}.op is unsupported`);
-    const unknown = Object.keys(value)
-      .find((key) => !['op', 'recipients', 'amount', 'per'].includes(key));
-    if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
-    if (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
-      || value.amount < 1 || value.amount > 100) {
-      throw new RangeError(`${effectPath}.amount must be 1-100`);
+    if (value.op !== 'mod-power' && value.op !== 'grant-keyword') {
+      throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const validateCohort = (cohort: unknown, cohortPath: string): void => {
       if (cohort === null || typeof cohort !== 'object' || Array.isArray(cohort)) {
@@ -2029,6 +2036,27 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
         throw new RangeError(`${cohortPath}.subtype requires kind minion`);
       }
     };
+    if (value.op === 'grant-keyword') {
+      const extra = Object.keys(value).find((key) => !['op', 'recipients', 'keyword'].includes(key));
+      if (extra) throw new RangeError(`${effectPath}.${extra} is unsupported`);
+      if (!['airborne', 'charge', 'lethal'].includes(value.keyword as string)) {
+        throw new RangeError(`${effectPath}.keyword is unsupported`);
+      }
+      if (value.recipients !== 'self') {
+        validateCohort(value.recipients, `${effectPath}.recipients`);
+        if ((value.recipients as Record<string, unknown>).kind !== 'minion') {
+          throw new RangeError(`${effectPath}.recipients must be kind minion`);
+        }
+      }
+      return;
+    }
+    const unknown = Object.keys(value)
+      .find((key) => !['op', 'recipients', 'amount', 'per'].includes(key));
+    if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
+    if (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
+      || value.amount < 1 || value.amount > 100) {
+      throw new RangeError(`${effectPath}.amount must be 1-100`);
+    }
     if (value.recipients !== 'self') validateCohort(value.recipients, `${effectPath}.recipients`);
     if (value.per !== undefined) {
       const per = value.per;
@@ -2036,8 +2064,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
         throw new RangeError(`${effectPath}.per must count units or sites`);
       }
       const keys = Object.keys(per as object);
-      if (keys.length !== 1 || (keys[0] !== 'count' && keys[0] !== 'sites')) {
-        throw new RangeError(`${effectPath}.per must count units or sites`);
+      if (keys.length !== 1 || !['count', 'sites', 'cemetery'].includes(keys[0] ?? '')) {
+        throw new RangeError(`${effectPath}.per must count units, sites or cemetery cards`);
       }
       if (keys[0] === 'count') {
         validateCohort((per as Record<string, unknown>).count, `${effectPath}.per.count`);

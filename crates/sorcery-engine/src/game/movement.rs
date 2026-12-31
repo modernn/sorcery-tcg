@@ -1345,7 +1345,8 @@ impl Game {
         self.minion_has_keyword(
             unit,
             facts.charge,
-            unit.temporary_modifiers.has(TemporaryModifierKind::Charge),
+            unit.temporary_modifiers.has(TemporaryModifierKind::Charge)
+                || self.static_grants_keyword(unit, crate::ability::StaticKeyword::Charge),
         )
     }
 

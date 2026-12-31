@@ -482,7 +482,8 @@ impl Game {
             unit,
             facts.airborne,
             unit.temporary_modifiers
-                .has(TemporaryModifierKind::Airborne),
+                .has(TemporaryModifierKind::Airborne)
+                || self.static_grants_keyword(unit, crate::ability::StaticKeyword::Airborne),
         ) && !Self::unit_occupied_cells(unit).iter().any(|cell| {
             self.location_suppresses_airborne(Location {
                 cell: *cell,
@@ -1268,6 +1269,7 @@ impl Game {
             unit,
             facts.lethal,
             unit.temporary_modifiers.has(TemporaryModifierKind::Lethal)
+                || self.static_grants_keyword(unit, crate::ability::StaticKeyword::Lethal)
                 || self.carried_lethal(
                     UnitKind::Minion,
                     unit.controller,

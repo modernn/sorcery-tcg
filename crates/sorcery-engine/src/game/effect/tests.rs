@@ -3690,6 +3690,163 @@ fn counted_continuous_power_on_the_source_follows_what_it_counts() {
 }
 
 #[test]
+fn continuous_keyword_grants_follow_recipients_the_ward_condition_and_silence() {
+    let mut game = fixture_game();
+    let mut source = minion(&game, "south-spell-3", Seat::North, "grant-source", false);
+    source.location = Cell::parse("C3").unwrap();
+    let mut ally = minion(&game, "south-spell-1", Seat::North, "grant-ally", false);
+    ally.location = Cell::parse("C2").unwrap();
+    ally.summoning_sickness = true;
+    let mut enemy = minion(&game, "south-spell-1", Seat::South, "grant-enemy", false);
+    enemy.location = Cell::parse("B3").unwrap();
+    let ids = [
+        source.card.instance_id.clone(),
+        ally.card.instance_id.clone(),
+    ];
+    game.position.units = vec![source, ally, enemy];
+    let facts = |game: &Game, index: usize| {
+        let crate::facts::CardFacts::Minion(facts) = game.rules.cards
+            [usize::from(game.position.units[index].card.card_id.0)]
+        .facts
+        .clone() else {
+            panic!("minion facts")
+        };
+        facts
+    };
+    let has = |game: &Game, index: usize| {
+        let unit = &game.position.units[index];
+        (
+            game.minion_has_airborne(unit, &facts(game, index)),
+            game.minion_has_active_charge(unit),
+            game.minion_current_stats(unit).unwrap().2,
+        )
+    };
+    for index in 0..3 {
+        assert_eq!(has(&game, index), (false, false, false));
+    }
+    minion_facts_mut(&mut game, "south-spell-3").static_program =
+        static_program(json!({"effects": [
+            {"op": "grant-keyword", "keyword": "charge",
+                "recipients": {"area": "source", "relation": "nearby", "kind": "minion",
+                    "controller": "allied", "excludeSource": true}},
+            {"op": "grant-keyword", "keyword": "lethal",
+                "recipients": {"area": {"realm": {}}, "kind": "minion", "controller": "enemy"}},
+        ]}));
+    assert_eq!(has(&game, 0), (false, false, false));
+    assert_eq!(has(&game, 1), (false, true, false));
+    assert_eq!(has(&game, 2), (false, false, true));
+    // The grant is not printed on the recipient: its Silence keeps it, its Disable ends it.
+    game.position.units[1].temporary_modifiers.grant(
+        crate::ability::TemporaryModifierKind::Silence,
+        1,
+        ids[1].clone(),
+    );
+    assert_eq!(has(&game, 1), (false, true, false));
+    game.position.units[1].disabled_until_damaged = true;
+    assert_eq!(has(&game, 1), (false, false, false));
+    game.position.units[1].disabled_until_damaged = false;
+    // It is printed on the source: the source's Silence ends it for everyone.
+    game.position.units[0].temporary_modifiers.grant(
+        crate::ability::TemporaryModifierKind::Silence,
+        1,
+        ids[0].clone(),
+    );
+    assert_eq!(has(&game, 1), (false, false, false));
+    assert_eq!(has(&game, 2), (false, false, false));
+    game.position.units[0].temporary_modifiers = Default::default();
+
+    // A program with a condition applies, whole, only while the condition holds.
+    let base = game
+        .minion_current_stats(&game.position.units[0])
+        .unwrap()
+        .0;
+    minion_facts_mut(&mut game, "south-spell-3").static_program = static_program(json!({
+    "condition": "source-has-ward",
+    "effects": [
+        {"op": "grant-keyword", "keyword": "airborne", "recipients": "self"},
+        {"op": "mod-power", "amount": 1, "recipients": "self"},
+    ]}));
+    assert_eq!(has(&game, 0), (false, false, false));
+    assert_eq!(
+        game.minion_current_stats(&game.position.units[0])
+            .unwrap()
+            .0,
+        base
+    );
+    game.position.units[0].warded = true;
+    assert_eq!(has(&game, 0), (true, false, false));
+    assert_eq!(has(&game, 1), (false, false, false));
+    assert_eq!(
+        game.minion_current_stats(&game.position.units[0])
+            .unwrap()
+            .0,
+        base + 1
+    );
+    game.position.units[0].warded = false;
+    assert_eq!(has(&game, 0), (false, false, false));
+}
+
+#[test]
+fn counted_continuous_power_counts_the_controllers_cemetery() {
+    let mut game = fixture_game();
+    let mut source = minion(
+        &game,
+        "south-spell-3",
+        Seat::North,
+        "cemetery-counter",
+        false,
+    );
+    source.location = Cell::parse("C3").unwrap();
+    game.position.units = vec![source];
+    let power = |game: &Game| {
+        game.minion_current_stats(&game.position.units[0])
+            .map(|stats| stats.0)
+    };
+    let base = power(&game).unwrap();
+    let set = |game: &mut Game, cemetery: serde_json::Value| {
+        minion_facts_mut(game, "south-spell-3").static_program =
+            static_program(json!({"effects": [
+                {"op": "mod-power", "amount": 2, "recipients": "self",
+                    "per": {"cemetery": cemetery}},
+            ]}));
+    };
+    for (seat, id, label) in [
+        (Seat::North, "north-spell-48", "dead-beast-a"),
+        (Seat::North, "north-spell-48", "dead-beast-b"),
+        (Seat::North, "south-site-1", "dead-site"),
+        (Seat::South, "north-spell-48", "their-dead-beast"),
+    ] {
+        let dead = card(&game, id, seat, label);
+        game.position.players[super::super::seat_index(seat)]
+            .cemetery
+            .push(dead);
+    }
+    // Only the controller's cemetery is counted.
+    set(&mut game, json!({}));
+    assert_eq!(power(&game).unwrap(), base + 6);
+    // A subtype counts minion cards that print it; other card types never match.
+    set(&mut game, json!({"subtype": "Beast"}));
+    assert_eq!(power(&game).unwrap(), base + 4);
+    set(&mut game, json!({"subtype": "Dragon"}));
+    assert_eq!(power(&game).unwrap(), base);
+    // A card id counts copies of that card, and both filters must hold together.
+    set(&mut game, json!({"cardId": "south-site-1"}));
+    assert_eq!(power(&game).unwrap(), base + 2);
+    set(
+        &mut game,
+        json!({"cardId": "south-site-1", "subtype": "Beast"}),
+    );
+    assert_eq!(power(&game).unwrap(), base);
+    // A card id that names no card is unanswerable rather than zero.
+    set(&mut game, json!({"cardId": "no-such-card"}));
+    assert!(power(&game).is_err());
+    // Control decides whose cemetery is read.
+    set(&mut game, json!({}));
+    game.position.units[0].controller = Seat::South;
+    assert_eq!(power(&game).unwrap(), base + 2);
+}
+
+#[test]
 fn counted_continuous_power_admits_only_counts_it_can_read() {
     for (program, ok) in [
         (
@@ -3717,6 +3874,33 @@ fn counted_continuous_power_admits_only_counts_it_can_read() {
         (
             json!({"op": "mod-power", "amount": 1, "recipients": "self",
             "per": {"sites": {"area": "near-source", "controller": "allied"}, "x": 1}}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self",
+            "per": {"cemetery": {"name": "x"}}}),
+            false,
+        ),
+        (
+            json!({"op": "mod-power", "amount": 1, "recipients": "self",
+            "per": {"cemetery": {"cardId": ""}}}),
+            false,
+        ),
+        (
+            json!({"op": "grant-keyword", "keyword": "charge", "recipients": "self"}),
+            true,
+        ),
+        (
+            json!({"op": "grant-keyword", "keyword": "ward", "recipients": "self"}),
+            false,
+        ),
+        (
+            json!({"op": "grant-keyword", "keyword": "charge", "recipients": "self", "amount": 1}),
+            false,
+        ),
+        (
+            json!({"op": "grant-keyword", "keyword": "charge",
+            "recipients": {"area": {"realm": {}}}}),
             false,
         ),
     ] {

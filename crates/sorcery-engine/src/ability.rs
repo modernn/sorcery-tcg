@@ -950,10 +950,66 @@ impl ArtifactTokenPlacement {
 pub struct StaticProgram {
     /// The effects, which apply independently and in any order.
     pub effects: Box<[StaticEffect]>,
+    /// What must hold, each time a value is read, for any of the effects to apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<StaticCondition>,
+}
+
+/// A fact about the source that switches its continuous effects on.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticCondition {
+    /// The source currently holds a Ward mark.
+    SourceHasWard,
+}
+
+/// A keyword a continuous effect can give.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticKeyword {
+    /// Airborne.
+    Airborne,
+    /// Charge.
+    Charge,
+    /// Lethal.
+    Lethal,
+}
+
+/// What a counted continuous amount counts, afresh each time it is read.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum StaticCount {
+    /// Distinct units matching a query relative to the source.
+    Count {
+        /// The units to count.
+        count: UnitCohort,
+    },
+    /// Site cards matching a query; Rubble is not a site.
+    Sites {
+        /// The sites to count.
+        sites: SiteDestinationQuery,
+    },
+    /// Cards in the cemetery of the source's controller.
+    Cemetery {
+        /// Which of those cards to count.
+        cemetery: CemeteryQuery,
+    },
+}
+
+/// A filter over the cards in one cemetery. With no filter every card counts.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CemeteryQuery {
+    /// Count only minion cards with this subtype.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<SubtypeName>,
+    /// Count only copies of the card with this id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_id: Option<Box<str>>,
 }
 
 /// One continuous effect.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum StaticEffect {
     /// Each matching unit has this much more power, once or for each thing counted.
@@ -964,7 +1020,14 @@ pub enum StaticEffect {
         amount: u8,
         /// What multiplies `amount`, counted afresh each time the power is read.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        per: Option<Quantity>,
+        per: Option<StaticCount>,
+    },
+    /// Each matching minion has this keyword as a granted ability.
+    GrantKeyword {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// The keyword given.
+        keyword: StaticKeyword,
     },
 }
 
@@ -1012,13 +1075,24 @@ impl StaticProgram {
                     }
                     match per {
                         None => {}
-                        Some(Quantity::Fixed(_)) => {
-                            return Err(format!("{path}.per must count units or sites"));
-                        }
-                        Some(Quantity::Count { count }) => validate_static_cohort(count)
+                        Some(StaticCount::Count { count }) => validate_static_cohort(count)
                             .map_err(|error| format!("{path}.per.count {error}"))?,
                         // Every site area can be read at any time from a realm source.
-                        Some(Quantity::Sites { .. }) => {}
+                        Some(StaticCount::Sites { .. }) => {}
+                        Some(StaticCount::Cemetery { cemetery }) => {
+                            if cemetery.card_id.as_deref().is_some_and(str::is_empty) {
+                                return Err(format!("{path}.per.cemetery.cardId is empty"));
+                            }
+                        }
+                    }
+                }
+                StaticEffect::GrantKeyword { recipients, .. } => {
+                    if let StaticRecipients::Query(cohort) = recipients {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                        if cohort.kind != Some(UnitKind::Minion) {
+                            return Err(format!("{path}.recipients must be kind minion"));
+                        }
                     }
                 }
             }
