@@ -3645,7 +3645,7 @@ mod site_token_proofs {
         token: &str,
         controller: crate::ability::PlayerRef,
     ) -> Vec<(String, serde_json::Value)> {
-        let mut unit = minion(game, "syn:bonus", seat, "adjacent-source", false);
+        let mut unit = minion(game, "syn:genesis-site-summoner", seat, "adjacent-source", false);
         unit.location = cell(seat, at);
         unit.region = region;
         let mut effect_source =
@@ -3725,7 +3725,7 @@ mod site_token_proofs {
     }
 
     #[test]
-    fn adjacent_summon_stays_in_the_sources_region_and_skips_where_the_token_cannot_enter() {
+    fn adjacent_summon_stays_in_the_sources_region_and_skips_a_site_that_bars_the_token() {
         // D2 is the only water site at or bordering D2, so it is the only underwater location.
         let mut game = fixture(Seat::North);
         adjacent_summon(
@@ -3748,25 +3748,32 @@ mod site_token_proofs {
         assert_eq!(tokens[0].controller, Seat::North);
         assert_eq!(tokens[0].card.owner, Seat::North);
 
-        // A token that cannot be underwater enters nowhere, and the program still continues.
+        // A site that bars the token is skipped; the other locations still receive one and
+        // the program continues. (Survival is settled after entry and is not an entry rule.)
         let mut game = fixture(Seat::North);
+        put_site(&mut game, Seat::North, "B2", "bar-land", true, false);
         let hand = game.position.players[seat_index(Seat::North)]
             .hand_spellbook
             .len();
         adjacent_summon(
             &mut game,
             Seat::North,
-            "D2",
-            Region::Underwater,
-            "syn:plain-token",
+            "C2",
+            Region::Surface,
+            "syn:power3",
             crate::ability::PlayerRef::Controller,
         );
-        assert!(
-            game.position
-                .units
-                .iter()
-                .all(|unit| unit.card.card_id != card_id(&game, "syn:plain-token"))
-        );
+        let mut entered: Vec<_> = game
+            .position
+            .units
+            .iter()
+            .filter(|unit| unit.card.card_id == card_id(&game, "syn:power3"))
+            .map(|unit| unit.location)
+            .collect();
+        entered.sort_by_key(|cell| cell.index());
+        let mut expected = ["C2", "D2", "C1"].map(|at| cell(Seat::North, at));
+        expected.sort_by_key(|cell| cell.index());
+        assert_eq!(entered, expected);
         assert_eq!(
             game.position.players[seat_index(Seat::North)]
                 .hand_spellbook
