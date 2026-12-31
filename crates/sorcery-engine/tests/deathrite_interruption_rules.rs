@@ -693,6 +693,67 @@ fn start_turn_program_gained_and_lost_within_one_action_fails_closed() {
     );
 }
 
+/// The token's Genesis damages the sleeping minion, which switches its program on, and then takes
+/// that minion for the other player, all within one action and without a death.
+#[test]
+fn turn_program_woken_and_stolen_within_one_action_fails_closed() {
+    let thief = minion(&json!({"token":true,"defense":5,"manaCost":null,
+        "genesisDamageEachOtherUnitHere":1,
+        "genesisGainControlOfTappedMinionsHereUntilThisLeaves":true}));
+    for (event, phase, turns) in [
+        ("atStartOfControllerTurnProgram", "start", 2),
+        ("atEndOfControllerTurnProgram", "end", 1),
+    ] {
+        let mut sleeper = minion(&json!({"defense":3,"genesisDisableSelfUntilDamaged":true}));
+        sleeper[event] = json!({"effects":[{"op":"draw","zone":"spellbook","count":1}]});
+        let mut maker = minion(&json!({"defense":3}));
+        maker[event] = json!({"effects":[
+            {"op":"tap","recipients":{"query":{"area":"source","kind":"minion",
+                "excludeSource":true}}},
+            {"op":"summon-token","token":"thief","count":1,"destination":"source",
+                "controller":"opponent"}]});
+        scenario(
+            &[
+                ("sleeper", sleeper),
+                ("maker", maker),
+                ("thief", thief.clone()),
+                ("plain", minion(&json!({}))),
+            ],
+            &["sleeper", "maker", "sleeper", "maker"],
+            &["plain", "plain", "plain", "plain"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                summon(session, "sleeper", "C4")?;
+                summon(session, "maker", "C4")?;
+                for _ in 1..turns {
+                    pass(session, "atlas")?;
+                    site(session, "C1")?;
+                }
+                let action = session
+                    .legal_actions()
+                    .unwrap()
+                    .into_iter()
+                    .find(|action| action.descriptor["kind"] == "end-turn")?;
+                let result = session.step(ActionRequest {
+                    action_id: action.action_id.to_string(),
+                    seat: action.seat,
+                    state_version: action.state_version,
+                });
+                let error = result
+                    .err()
+                    .expect("the woken program is reported")
+                    .to_string();
+                assert!(
+                    error.contains(&format!("gained during the {phase} phase")),
+                    "{error}"
+                );
+                Some(())
+            },
+        );
+    }
+}
+
 /// Resolves the start-of-turn trigger of `source`.
 fn start_trigger(session: &mut Session, source: &Value) -> Option<Events> {
     act(session, |d| {

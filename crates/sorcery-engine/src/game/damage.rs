@@ -699,6 +699,9 @@ impl Game {
         instance_ids: &[IdentityHash],
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if !instance_ids.is_empty() {
+            self.reject_late_turn_triggers()?;
+        }
         for instance_id in instance_ids {
             let Some(index) = self
                 .position
