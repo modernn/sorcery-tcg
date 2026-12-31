@@ -174,3 +174,26 @@ test('positional suppression and conditional disability roundtrip as facts only'
     assert.deepEqual(manifest.cards.spell, spell);
   }
 });
+
+test('a cast entry is kept word for word, and only on an artifact that can be cast', () => {
+  const thresholds = { air: 0, earth: 0, fire: 0, water: 0 };
+  const castEntry = { chosenBy: 'opponent', region: 'underwater', site: 'controlled-water' } as const;
+  const load = (extra: object) => {
+    const base = input({ bearerControllerChoosesExtraRandomOutcome: true, cardType: 'artifact', manaCost: null,
+      thresholds, token: true });
+    return createGameManifest({ ...base, cards: { ...base.cards,
+      chest: { cardType: 'artifact', castEntry, manaCost: 0, thresholds, ...extra } as GameCardDefinition },
+    decks: { ...base.decks, north: { ...base.decks.north, spellbook: ['spell', 'spell', 'spell', 'chest'] } } });
+  };
+  const chest = load({}).cards.chest as Extract<GameCardDefinition, { cardType: 'artifact' }>;
+  assert.deepEqual(chest.castEntry, castEntry);
+  assert.notEqual(chest.castEntry, castEntry);
+  for (const extra of [
+    { castEntry: null },
+    { castEntry: { ...castEntry, region: 'surface' } },
+    { castEntry: { ...castEntry, chosenBy: 'caster' } },
+    { castEntry: { ...castEntry, count: 1 } },
+    { castEntry: { region: 'underwater', site: 'controlled-water' } },
+    { manaCost: null, token: true },
+  ]) assert.throws(() => load(extra), /castEntry/);
+});
