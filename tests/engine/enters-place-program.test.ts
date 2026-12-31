@@ -26,3 +26,24 @@ test('other entry abilities are refused', () => {
       { program: { effects: [{ op: 'draw', zone: 'atlas', count: 1, ...change }] } })),
   ]) assert.throws(() => validate({ ...ability, ...change }), RangeError, JSON.stringify(change));
 });
+
+test('an Aura may only submerge what enters its water sites and return to hand', () => {
+  const curse = {
+    who: 'minion', place: 'affected-water-site', limit: 'every-time',
+    program: { effects: [{ op: 'submerge', recipients: 'entered' }, { op: 'return-source-to-hand' }] },
+  };
+  const aura = (value: unknown, extra = {}) => validateCardDefinition({
+    cardType: 'aura', manaCost: 0, thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
+    atEntersPlaceProgram: value, ...extra,
+  } as GameCardDefinition, 'fixture');
+  assert.doesNotThrow(() => aura(curse));
+  assert.throws(() => validate(curse), RangeError);
+  assert.throws(() => aura(ability), RangeError);
+  assert.throws(() => aura(curse, { affectedSitesAreFlooded: true }), RangeError);
+  for (const change of [
+    { who: 'self' }, { place: 'corner' }, { limit: 'first-per-place' }, { once: true },
+    { program: { effects: [curse.program.effects[0]] } },
+    { program: { effects: [...curse.program.effects].reverse() } },
+    { program: { ...curse.program, optionalSelection: false } },
+  ]) assert.throws(() => aura({ ...curse, ...change }), RangeError, JSON.stringify(change));
+});

@@ -455,6 +455,7 @@ impl Game {
         | AuraEffect::AffectedSitesAreFlooded
                     | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
                     | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
+                    | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
                     | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf
                     | AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
             ) {

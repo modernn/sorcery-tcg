@@ -4,11 +4,11 @@
 //! of the move lets it go with [`Game::begin_waiting_entries`] once the step has settled, so a
 //! trigger on the way resolves before the next step and one at the end before the attack.
 
-use super::effect::{EffectFrame, RealmReference};
+use super::effect::{EffectFrame, EffectSource, RealmReference};
 use super::triggers::GenesisTrigger;
 use super::{
-    AbilityEntry, CardFacts, Cell, Game, GameError, IdentityHash, Location, OutcomeLog, UnitTarget,
-    Value, json,
+    AbilityEntry, AuraEffect, AuraPosition, CardFacts, Cell, DamageOrigin, Game, GameError,
+    IdentityHash, Location, OutcomeLog, Region, UnitDamageSource, UnitTarget, Value, json,
 };
 
 /// One corner a minion has entered.
@@ -48,9 +48,18 @@ impl Game {
             .find(|unit| unit.card.instance_id == *instance_id)
             .ok_or(GameError::IllegalAction)?;
         let card_id = unit.card.card_id;
+        self.record_aura_entries(instance_id, before)?;
         if !self.watches_corners(card_id) {
             return Ok(());
         }
+        let Some(unit) = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+        else {
+            return Ok(());
+        };
         let corners: Vec<_> = Self::unit_occupied_cells(unit)
             .iter()
             .copied()
@@ -106,6 +115,83 @@ impl Game {
         Ok(())
     }
 
+    /// The Auras with an entry ability that cover this cell while it is a water site.
+    fn auras_watching(&self, cell: Cell) -> impl Iterator<Item = &AuraPosition> {
+        let water = self.is_water_site(cell);
+        self.position.auras.iter().filter(move |aura| {
+            water
+                && aura.cells.contains(&cell)
+                && matches!(&self.rules.cards[usize::from(aura.card.card_id.0)].facts,
+                    CardFacts::Aura(facts) if facts.effect
+                        == AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)
+        })
+    }
+
+    /// Notes the Auras that see this minion enter one of their water sites, however often it
+    /// enters. The Void beside a site is not that site.
+    fn record_aura_entries(
+        &mut self,
+        instance_id: &IdentityHash,
+        before: &[Cell],
+    ) -> Result<(), GameError> {
+        let unit = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        if unit.region == Region::Void {
+            return Ok(());
+        }
+        let entered = RealmReference::from_card(&unit.card);
+        let mut sources: Vec<EffectSource> = Vec::new();
+        for cell in Self::unit_occupied_cells(unit) {
+            if before.contains(cell) {
+                continue;
+            }
+            for aura in self.auras_watching(*cell) {
+                let known = |id: &IdentityHash| *id == aura.card.instance_id;
+                let waits = self.position.waiting_entries.iter().any(|trigger| {
+                    matches!(trigger, GenesisTrigger::Compiled(frame)
+                        if known(&frame.source.instance_id))
+                });
+                if waits || sources.iter().any(|source| known(&source.instance_id)) {
+                    return Err(unresolved("one Aura seeing two entries at once"));
+                }
+                sources.push(EffectSource {
+                    instance_id: aura.card.instance_id.clone(),
+                    owner: aura.card.owner,
+                    controller: aura.controller,
+                    realm: Some(RealmReference::from_card(&aura.card)),
+                    actor: None,
+                    region: Region::Surface,
+                    cells: aura.cells.clone(),
+                    damage: UnitDamageSource {
+                        card: aura.card.card_id,
+                        origin: DamageOrigin::Other,
+                        current_power: 0,
+                        lethal: false,
+                    },
+                });
+            }
+        }
+        for source in sources {
+            let mut frame = self.effect_frame(
+                source.damage.card,
+                AbilityEntry::EntersPlace,
+                source,
+                None,
+                None,
+                None,
+            )?;
+            frame.chosen = Some(entered.clone());
+            self.position
+                .waiting_entries
+                .push(GenesisTrigger::Compiled(frame));
+        }
+        Ok(())
+    }
+
     fn watches_corners(&self, card_id: super::CardId) -> bool {
         matches!(&self.rules.cards[usize::from(card_id.0)].facts,
             CardFacts::Minion(facts) if facts.at_enters_place.is_some())
@@ -117,17 +203,19 @@ impl Game {
         carried: &[IdentityHash],
         cell: Cell,
     ) -> Result<(), GameError> {
-        let watched = cell.is_realm_corner()
-            && self.position.units.iter().any(|unit| {
-                carried.contains(&unit.card.instance_id) && self.watches_corners(unit.card.card_id)
-            });
+        let watched = !carried.is_empty() && self.auras_watching(cell).next().is_some()
+            || cell.is_realm_corner()
+                && self.position.units.iter().any(|unit| {
+                    carried.contains(&unit.card.instance_id)
+                        && self.watches_corners(unit.card.card_id)
+                });
         if watched {
             return Err(unresolved("entering a place along with a moving site"));
         }
         Ok(())
     }
 
-    /// A move of several steps that is stored without its way cannot say which corner it passed.
+    /// A move of several steps that is stored without its way cannot say which place it passed.
     /// One that also fits in a single step counts as that step.
     pub(super) fn refuse_unseen_entry(
         &self,
@@ -146,7 +234,8 @@ impl Game {
         else {
             return Ok(());
         };
-        if !self.watches_corners(unit.card.card_id) || from == to {
+        let corners = self.watches_corners(unit.card.card_id);
+        if !self.rules.has_place_entry || from == to {
             return Ok(());
         }
         let steps = self.card_effect_step_destinations(target, from)?;
@@ -163,18 +252,19 @@ impl Game {
         // A step reaches the same squares in both directions, except for one-way walkers, whose
         // corners are refused a little too often.
         let passes = steps.iter().any(|middle| {
-            middle.cell.is_realm_corner()
+            (corners && middle.cell.is_realm_corner() && !used(middle.cell)
+                || self.auras_watching(middle.cell).next().is_some())
                 && middle.cell != from.cell
                 && middle.cell != to.cell
-                && !used(middle.cell)
                 && middle
                     .cell
                     .bordering(true)
                     .chain(middle.cell.diagonals(true))
                     .any(|cell| cell == to.cell)
         });
-        if passes || unit.occupied_cells.is_some() {
-            return Err(unresolved("a corner on an unrecorded way"));
+        let watching = corners || !self.position.auras.is_empty();
+        if passes || watching && unit.occupied_cells.is_some() {
+            return Err(unresolved("a watched place on an unrecorded way"));
         }
         Ok(())
     }

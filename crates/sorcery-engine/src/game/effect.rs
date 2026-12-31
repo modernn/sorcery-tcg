@@ -225,7 +225,7 @@ pub(super) struct EffectFrame {
     pub(super) source: EffectSource,
     pub(super) declaration_pending: bool,
     target: Option<UnitBinding>,
-    chosen: Option<RealmReference>,
+    pub(super) chosen: Option<RealmReference>,
     bound_sets: Vec<(u8, Vec<RealmReference>)>,
     pub(super) chosen_location: Option<Location>,
     /// Chosen by `choose-site`; that exact site or Rubble, wherever it is now.
@@ -347,6 +347,11 @@ impl Game {
                 .iter()
                 .flatten()
                 .any(|site| reference.matches(&site.card))
+            || self
+                .position
+                .auras
+                .iter()
+                .any(|aura| reference.matches(&aura.card))
     }
 
     pub(super) fn referenced_geometry(
@@ -382,7 +387,12 @@ impl Game {
         if let Some(cell) = self.referenced_site_cell(reference) {
             return Ok((Region::Surface, vec![cell]));
         }
-        Err(GameError::IllegalAction)
+        self.position
+            .auras
+            .iter()
+            .find(|aura| reference.matches(&aura.card))
+            .map(|aura| (Region::Surface, aura.cells.clone()))
+            .ok_or(GameError::IllegalAction)
     }
 
     pub(super) fn unit_reference(&self, target: &UnitTarget) -> Result<RealmReference, GameError> {
@@ -1373,6 +1383,22 @@ impl Game {
                 Effect::Submerge { recipients } => {
                     if self.op_submerge(&frame, recipients, outcomes)? {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
+                Effect::ReturnSourceToHand {} => {
+                    let source = frame.source.realm.as_ref();
+                    if let Some(aura) = self
+                        .position
+                        .auras
+                        .iter()
+                        .find(|aura| source.is_some_and(|source| source.matches(&aura.card)))
+                    {
+                        let instance_id = aura.card.instance_id.clone();
+                        self.apply_return_target_aura_to_owner_hand(
+                            &instance_id,
+                            &instance_id,
+                            outcomes,
+                        )?;
                     }
                 }
                 Effect::Surface { .. } => {

@@ -1,7 +1,7 @@
 //! Sending minions and artifacts under water.
 
 use super::super::{BindingState, EffectFrame, Game, GameError, OutcomeLog};
-use crate::ability::{CardArea, CardSet};
+use crate::ability::{CardArea, CardSet, TargetWord, UnitSet};
 use crate::game::{ArtifactPlacement, Cell, IdentityHash, Region, UnitTarget};
 use std::collections::BTreeSet;
 
@@ -54,7 +54,14 @@ impl Game {
         recipients: CardSet,
     ) -> Result<(BTreeSet<IdentityHash>, BTreeSet<IdentityHash>), GameError> {
         let area = match recipients {
-            CardSet::Target(_) => {
+            CardSet::Target(TargetWord::Entered) => {
+                let entered = self
+                    .effect_recipients(frame, UnitSet::Chosen)?
+                    .into_iter()
+                    .map(|(instance_id, _, _)| instance_id);
+                return Ok((entered.collect(), BTreeSet::new()));
+            }
+            CardSet::Target(TargetWord::Target) => {
                 let binding = frame.target.as_ref().ok_or(GameError::IllegalAction)?;
                 let mut minions = BTreeSet::new();
                 let mut artifacts = BTreeSet::new();

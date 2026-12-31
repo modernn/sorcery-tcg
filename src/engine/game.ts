@@ -44,6 +44,24 @@ export type DeckZone = 'atlas' | 'spellbook';
 export type RealmCell = `${'A' | 'B' | 'C' | 'D' | 'E'}${1 | 2 | 3 | 4}`;
 export type GameElement = 'air' | 'earth' | 'fire' | 'water';
 export type GameThresholds = Readonly<Record<GameElement, number>>;
+/** The one entry ability an Aura can have so far. */
+export type AuraEntersPlaceAbility = Readonly<{
+  limit: 'every-time';
+  place: 'affected-water-site';
+  program: Readonly<{
+    effects: readonly [
+      Readonly<{ op: 'submerge'; recipients: 'entered' }>,
+      Readonly<{ op: 'return-source-to-hand' }>,
+    ];
+  }>;
+  who: 'minion';
+}>;
+const AURA_ENTERS_PLACE: AuraEntersPlaceAbility = {
+  limit: 'every-time',
+  place: 'affected-water-site',
+  program: { effects: [{ op: 'submerge', recipients: 'entered' }, { op: 'return-source-to-hand' }] },
+  who: 'minion',
+};
 export type GameRegion = 'surface' | 'underground' | 'underwater' | 'void';
 export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell];
 
@@ -755,6 +773,23 @@ export type GameCardDefinition =
     siteEntryEffect?: 'grantStealthToEnteringMinion';
     siteEntryUsage?: 'firstEntry';
     uniqueOrLegendary?: true;
+  }>
+  | Readonly<{
+    affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities?: never;
+    affectedSitesAreFlooded?: never;
+    affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold?: never;
+    atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep?: never;
+    atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
+    atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
+    /** Submerges a minion that enters an affected water site, then returns to hand. */
+    atEntersPlaceProgram: AuraEntersPlaceAbility;
+    cardType: 'aura';
+    elements?: readonly GameElement[];
+    silenceMinionsAtAffectedSites?: never;
+    silenceAffectedSitesAndArtifactsThere?: never;
+    immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
+    manaCost: number;
+    thresholds: GameThresholds;
   }>
   | Readonly<{
     affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities?: never;
@@ -2006,6 +2041,7 @@ const SUPPORTED_CARD_FIELDS = {
     affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
     atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent
+    atEntersPlaceProgram
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf cardType elements
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
   `.trim().split(/\s+/)),
@@ -3890,7 +3926,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
         `${path}.affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities must be true`,
       );
     }
-    if (Number(card.silenceMinionsAtAffectedSites === true)
+    const entry = 'atEntersPlaceProgram' in card ? card.atEntersPlaceProgram : undefined;
+    if (entry !== undefined && canonicalJson(entry as JsonValue) !== canonicalJson(AURA_ENTERS_PLACE)) {
+      throw new RangeError(`${path}.atEntersPlaceProgram may only submerge a minion that enters an affected water site, each time, and then return to hand`);
+    }
+    if (Number(entry !== undefined)
+      + Number(card.silenceMinionsAtAffectedSites === true)
       + Number(card.silenceAffectedSitesAndArtifactsThere === true)
       + Number(card.immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns === true)
       + Number(card.atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep === 3)
@@ -5365,7 +5406,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
           }
           : card.cardType === 'aura'
             ? {
-              ...(card.atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf === true
+              ...('atEntersPlaceProgram' in card && card.atEntersPlaceProgram !== undefined
+                ? { atEntersPlaceProgram: AURA_ENTERS_PLACE }
+                : card.atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf === true
                 ? {
                   atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf: true as const,
                 }

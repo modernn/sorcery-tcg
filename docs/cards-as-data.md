@@ -252,6 +252,13 @@ settled: before the next step, before an attack or defence opens, and before the
 a program that moved it. A walk that owes one waits in the movement phase. If something else then
 moves the unit, the rest of the walk is lost and it attacks from where it stands.
 
+An Aura can carry one fixed form: `"who": "minion"`, `"place": "affected-water-site"`, `"limit":
+"every-time"`, with the program `submerge` of `"entered"` and then `return-source-to-hand`. It sees any
+minion, whoever controls it, enter a water site it covers. `"entered"` targets nothing. The Aura
+returns to its owner's hand even if the minion could not be submerged. A site, a flood or the Aura
+itself arriving is no entry, and neither is a layer change. One Aura that sees two entries at the same
+moment stops the game as unsupported.
+
 A minion with a Genesis of its own can't carry one yet, because the two triggers could not be told
 apart when ordered. Deathrites of the same step resolve first.
 

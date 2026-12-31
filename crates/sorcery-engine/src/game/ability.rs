@@ -126,7 +126,7 @@ impl CompiledAbilities {
                 deathrite: None,
                 enters_place: None,
             },
-            CardFacts::Aura(_) => Self {
+            CardFacts::Aura(facts) => Self {
                 magic: None,
                 genesis: None,
                 entry: None,
@@ -134,7 +134,16 @@ impl CompiledAbilities {
                 end_of_controller_turn: None,
                 start_of_controller_turn: None,
                 deathrite: None,
-                enters_place: None,
+                enters_place: (facts.effect
+                    == crate::facts::AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)
+                .then(|| {
+                    ability([
+                        Effect::Submerge {
+                            recipients: CardSet::Target(TargetWord::Entered),
+                        },
+                        Effect::ReturnSourceToHand {},
+                    ])
+                }),
             },
         }
     }

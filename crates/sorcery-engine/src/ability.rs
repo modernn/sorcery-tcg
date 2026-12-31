@@ -560,7 +560,7 @@ impl AbilityProgram {
                 }
                 Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
                 Effect::Submerge { recipients } => self.validate_cards(*recipients, &path)?,
-                Effect::Surface { .. } => {}
+                Effect::Surface { .. } | Effect::ReturnSourceToHand {} => {}
                 Effect::ChooseLocation { relation } => {
                     validate_relation(*relation)?;
                     location_chosen = true;
@@ -854,7 +854,7 @@ impl AbilityProgram {
     /// Whether the declared selection can answer for a set of minions and artifacts.
     fn validate_cards(&self, cards: CardSet, path: &str) -> Result<(), String> {
         match cards {
-            CardSet::Target(_)
+            CardSet::Target(TargetWord::Target)
                 if !matches!(
                     self.selection,
                     Some(
@@ -1021,6 +1021,7 @@ impl AbilityProgram {
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
             | Effect::Surface { .. }
+            | Effect::ReturnSourceToHand {}
             | Effect::Heal { .. }
             | Effect::Mill { .. } => false,
         })
@@ -1071,6 +1072,7 @@ impl AbilityProgram {
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
             | Effect::Surface { .. }
+            | Effect::ReturnSourceToHand {}
             | Effect::ChooseDirection {}
             | Effect::Projectile { .. }
             | Effect::DamageGrid { .. }
@@ -1211,6 +1213,18 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::Submerge { .. })),
+                Need::Entered => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Submerge {
+                            recipients: CardSet::Target(TargetWord::Entered)
+                        }
+                    )
+                }),
+                Need::ReturnSource => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ReturnSourceToHand {})),
                 Need::Surface => self
                     .effects
                     .iter()
@@ -1773,7 +1787,9 @@ impl Effect {
             Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
                 *destination == TokenDestination::Target
             }
-            Self::Submerge { recipients } => matches!(recipients, CardSet::Target(_)),
+            Self::Submerge { recipients } => {
+                matches!(recipients, CardSet::Target(TargetWord::Target))
+            }
             Self::Draw { .. }
             | Self::DrawCard { .. }
             | Self::Heal { .. }
@@ -1788,6 +1804,7 @@ impl Effect {
             | Self::DamageGrid { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
+            | Self::ReturnSourceToHand {}
             | Self::Surface { .. } => false,
             Self::ChooseUnit(spec) => spec.from == ChoiceAnchor::Target,
         }
@@ -1840,6 +1857,7 @@ impl Effect {
             Self::Teleport { .. } => true,
             Self::FloodSite { .. }
             | Self::Submerge { .. }
+            | Self::ReturnSourceToHand {}
             | Self::Surface { .. }
             | Self::May { .. }
             | Self::Heal { .. }
@@ -2225,6 +2243,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
             | Effect::Surface { .. }
+            | Effect::ReturnSourceToHand {}
             | Effect::ChooseUnit(_)
             | Effect::Grant { .. }
             | Effect::DrawCard { .. }
@@ -2283,7 +2302,7 @@ pub enum ChosenSite {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum CardSet {
-    /// The declared minion or artifact, written `"target"`.
+    /// The declared minion or artifact, written `"target"`, or the minion that `"entered"`.
     Target(TargetWord),
     /// Every matching card when the operation runs. Nothing here is targeted.
     Query {
@@ -2302,12 +2321,14 @@ pub struct CardQuery {
     pub kind: CardKind,
 }
 
-/// The one word a [`CardSet`] can be.
+/// A word a [`CardSet`] can be.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String", into = "&'static str")]
 pub enum TargetWord {
     /// The declared target.
     Target,
+    /// The minion whose entry triggered the ability. Nothing is targeted.
+    Entered,
 }
 
 /// Where a [`CardQuery`] looks.
@@ -2408,10 +2429,17 @@ strict_words!(PullToward {
     Target = "target",
 });
 strict_words!(PullRoute { Region = "region" });
-strict_words!(EnteringWho { Itself = "self" });
-strict_words!(EnteredPlace { Corner = "corner" });
+strict_words!(EnteringWho {
+    Itself = "self",
+    Minion = "minion",
+});
+strict_words!(EnteredPlace {
+    Corner = "corner",
+    AffectedWaterSite = "affected-water-site",
+});
 strict_words!(EntryLimit {
     FirstPerPlace = "first-per-place",
+    EveryTime = "every-time",
 });
 strict_words!(StepWithin {
     BodyOfWater = "body-of-water",
@@ -2432,7 +2460,8 @@ strict_words!(ChosenSite {
     Chosen = "chosen"
 });
 strict_words!(TargetWord {
-    Target = "target"
+    Target = "target",
+    Entered = "entered",
 });
 strict_words!(CardArea {
     Realm = "realm",
@@ -2506,6 +2535,8 @@ pub struct EntersPlaceAbility {
 pub enum EnteringWho {
     /// The minion that has the ability.
     Itself,
+    /// Any minion, whoever controls it.
+    Minion,
 }
 
 /// The place an entry ability watches.
@@ -2514,6 +2545,8 @@ pub enum EnteringWho {
 pub enum EnteredPlace {
     /// A corner of the realm, in any layer.
     Corner,
+    /// A water site the Aura covers, in any layer.
+    AffectedWaterSite,
 }
 
 /// How often an entry ability triggers.
@@ -2522,6 +2555,8 @@ pub enum EnteredPlace {
 pub enum EntryLimit {
     /// Once for each place, declined or not.
     FirstPerPlace,
+    /// Each time.
+    EveryTime,
 }
 
 /// A place on a card that can carry an [`AbilityProgram`].
@@ -2545,7 +2580,7 @@ pub enum EntryContext {
     Deathrite,
     /// A minion's `afterSurvivingDamageProgram`.
     SurvivedDamage,
-    /// A minion's `atEntersPlaceProgram`.
+    /// A minion's or Aura's `atEntersPlaceProgram`.
     EntersPlace,
 }
 
@@ -2592,6 +2627,8 @@ enum Need {
     AdjacentToSource,
     SiteChoice,
     Submerge,
+    Entered,
+    ReturnSource,
     Surface,
     UnitsAtNearbySites,
     ChoiceNearTarget,
@@ -2740,8 +2777,19 @@ const ADMISSION: &[Admission] = {
         // How minions that drown order against waiting Deathrites is not settled.
         Admission {
             need: Need::Submerge,
-            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated, EntersPlace],
             refusal: "submerge is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::Entered,
+            allowed: &[EntersPlace],
+            refusal: "entered requires an enters-place program",
+        },
+        // Only an Aura's own return has been checked.
+        Admission {
+            need: Need::ReturnSource,
+            allowed: &[EntersPlace],
+            refusal: "return-source-to-hand is unsupported for {entry} programs",
         },
         // Only an ability has been checked: the others need their own answer on a source that moves.
         Admission {
@@ -3756,6 +3804,8 @@ pub enum Effect {
         /// The cards moved.
         recipients: CardSet,
     },
+    /// Returns the source to its owner's hand. Nothing happens when it already left the realm.
+    ReturnSourceToHand {},
     /// Moves the source from underwater to the surface of the sites it is under. Nothing happens
     /// when it is anywhere else. It does not enter those sites again.
     Surface {
