@@ -194,3 +194,64 @@ fn a_banishing_cost_needs_the_elements_of_every_minion() {
         assert!(error.contains("banishes dead minions"), "{error}");
     }
 }
+
+/// The Avatar's own square is offered although none of the player's sites is next to it.
+#[test]
+fn a_site_under_an_avatar_in_the_void_may_be_far_from_every_other_site() {
+    let cards = json!({
+        "recall":spell("magic", &json!({"returnTargetSiteToOwnerHand":true})),
+    });
+    scenario(
+        &cards,
+        &["land"; 8],
+        &["recall", "recall", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C3")?;
+            pass(session, "atlas")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C2")?;
+            for cell in ["C3", "C4"] {
+                act(session, |d| {
+                    d["kind"] == "cast-magic" && d.to_string().contains(&format!("\"{cell}\""))
+                })?;
+            }
+            pass(session, "atlas")?;
+            pass(session, "atlas")?;
+            for action in session.legal_actions().unwrap() {
+                assert_eq!(action.descriptor["kind"], "play-site");
+                assert_eq!(action.descriptor["cell"], "C4");
+            }
+            checkpoint(session);
+            play_site(session, "land", "C4")?;
+            assert!(act(session, |d| d["kind"] == "end-turn").is_some());
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_source_its_own_cost_kills_summons_no_tokens_at_sites() {
+    let own = burn(&json!([{"op":"summon-token","token":"imp","count":1,
+        "destination":{"each-site":{"area":"realm","controller":"any"}}}]));
+    let cards = cards(&json!({"clinger":clinger(&own),
+        "imp":minion(&json!({"token":true,"elements":[]}))}));
+    let spells = ["ash", "bolt", "clinger", "bolt", "plain"];
+    scenario(&cards, &LAND, &spells, |session| {
+        let clinger = wound(session)?;
+        act(session, |d| {
+            d["kind"] == "activate-program" && d["sourceInstanceId"] == clinger
+        })?;
+        assert!(unit(session, &clinger).is_none());
+        assert!(
+            !common::state(session)["realm"]
+                .to_string()
+                .contains("\"imp\"")
+        );
+        checkpoint(session);
+        Some(())
+    });
+}

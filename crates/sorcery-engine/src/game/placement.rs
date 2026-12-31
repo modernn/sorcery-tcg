@@ -666,6 +666,11 @@ impl Game {
                 cells.insert(cell);
             }
         }
+        // An Avatar in the void must first get a site under it, however far from the player's
+        // other sites (Codex af65379e).
+        if !self.surface_location_exists(player.avatar.location) {
+            cells.insert(player.avatar.location);
+        }
         cells.into_iter().collect()
     }
 }

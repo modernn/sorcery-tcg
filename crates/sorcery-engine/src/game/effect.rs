@@ -863,25 +863,7 @@ impl Game {
                     .as_ref()
                     .is_some_and(|reference| self.referenced_unit(reference).is_none()))
         {
-            if self
-                .compiled_ability(frame.card_id, frame.entry)
-                .is_some_and(|program| {
-                    program.effects.iter().any(|effect| {
-                        matches!(
-                            effect,
-                            Effect::SummonToken {
-                                destination: TokenDestination::ChooseSite(_)
-                                    | TokenDestination::EachSite(_),
-                                ..
-                            }
-                        )
-                    })
-                })
-            {
-                return Err(GameError::UnsupportedMechanic(
-                    "site token summon after source departure is unresolved".to_owned(),
-                ));
-            }
+            // Gone before the start, so nothing happens (Codex 081fc13c).
             return Ok(false);
         }
         if frame.entry == AbilityEntry::Magic {
