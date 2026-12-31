@@ -505,9 +505,16 @@ impl AbilityProgram {
                     recipients,
                     modifier,
                     amount,
-                    duration: _,
+                    duration,
                 } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if *modifier == TemporaryModifierKind::CannotBeIntercepted
+                        && *duration != EffectDuration::ThisTurn
+                    {
+                        return Err(format!(
+                            "{path}.duration must be this-turn for this modifier"
+                        ));
+                    }
                     validate_grant(
                         *recipients,
                         *modifier,
@@ -1928,6 +1935,8 @@ impl TryFrom<String> for Striker {
 pub enum TemporaryModifierKind {
     /// Grants the Airborne keyword.
     Airborne,
+    /// Nobody can intercept the unit. It can still be defended against.
+    CannotBeIntercepted,
     /// Grants the Charge keyword.
     Charge,
     /// Grants the First Strike keyword.
