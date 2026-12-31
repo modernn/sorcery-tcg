@@ -66,6 +66,8 @@ mod site_affinity_tests;
 #[cfg(test)]
 mod site_entry_tests;
 mod site_programs;
+#[cfg(test)]
+mod site_programs_tests;
 mod site_transition;
 mod sites;
 mod state_view;
@@ -2818,6 +2820,19 @@ fn validate_manifest(
         return Err(invalid(
             "cards must contain exactly the deck-referenced definitions",
         ));
+    }
+    // The order of the site's program and the Avatar's Rubble is not settled.
+    let creates_rubble = facts.values().any(|card| {
+        matches!(card, CardFacts::Avatar(avatar) if avatar.earth_site_play_creates_adjacent_rubble)
+    });
+    let earth_program = facts.iter().find(|(_, card)| {
+        matches!(card, CardFacts::Site(site)
+            if site.genesis_program.is_some() && site.elements.contains(Element::Earth))
+    });
+    if creates_rubble && let Some((card_id, _)) = earth_program {
+        return Err(invalid(format!(
+            "cards.{card_id}.genesisProgram on an earth site is unsupported beside an Avatar whose earth sites create Rubble"
+        )));
     }
     Ok(facts)
 }

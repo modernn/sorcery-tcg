@@ -95,3 +95,14 @@ test('only a site may target a site', () => {
     assert.throws(() => createGameManifest(input({}, { [field]: program })), /selection/, field);
   }
 });
+
+test('an earth site with a program is refused beside an Avatar that makes Rubble', () => {
+  const game = (element: 'earth' | 'fire') => {
+    const base = input({ elements: [element], genesisProgram: program });
+    const { avatar } = base.cards;
+    assert.ok(avatar?.cardType === 'avatar');
+    return { ...base, cards: { ...base.cards, avatar: { ...avatar, earthSitePlayCreatesAdjacentRubble: true as const } } };
+  };
+  assert.doesNotThrow(() => createGameManifest(game('fire')));
+  assert.throws(() => createGameManifest(game('earth')), /create Rubble/);
+});

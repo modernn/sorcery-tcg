@@ -491,3 +491,63 @@ fn admission_refuses_what_a_site_source_has_not_settled() {
         );
     }
 }
+
+#[test]
+fn an_earth_site_with_a_program_is_refused_beside_an_avatar_that_makes_rubble() {
+    let avatar = |extra: &Value| {
+        let base = json!({"cardType":"avatar","attack":1,"defense":1,"life":20,"drawSpell":false});
+        ("avatar", with(base, extra))
+    };
+    let load = |avatar: (&'static str, Value), element: &str| {
+        let mut card = desert();
+        card["elements"] = json!([element]);
+        let spells = ["plain", "plain", "plain"];
+        Game::from_manifest_json(&manifest(1, &[avatar, ("desert", card)], &spells, &spells))
+            .err()
+            .map(|error| error.to_string())
+    };
+    let rubble = json!({"earthSitePlayCreatesAdjacentRubble":true});
+    assert_eq!(load(avatar(&rubble), "fire"), None);
+    assert_eq!(load(avatar(&json!({})), "earth"), None);
+    let error = load(avatar(&rubble), "earth").unwrap_or_default();
+    assert!(error.contains("create Rubble"), "{error}");
+}
+
+#[test]
+fn a_site_that_an_avatar_puts_in_place_of_rubble_triggers() {
+    let avatar = json!({"cardType":"avatar","attack":1,"defense":1,"life":20,"drawSpell":false,
+        "replaceAdjacentRubbleWithTopAtlasSite":true});
+    scenario(
+        &[
+            ("avatar", avatar),
+            ("wreck", spell("magic", &json!({"destroyTargetSite":true}))),
+        ],
+        &["wreck", "plain", "plain", "plain", "plain"],
+        &["plain", "plain", "plain"],
+        |session| {
+            play_site(session, "site", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "site", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "site", "C3")?;
+            let atop = summon(session, "plain", "C3", None)?;
+            act(session, |d| {
+                d["kind"] == "cast-magic" && d.to_string().contains("\"C3\"")
+            })?;
+            pass(session, "atlas")?;
+            pass(session, "spellbook")?;
+            let (_, events) = act(session, |d| d["kind"].as_str().unwrap().contains("replace"))?;
+            if !events
+                .iter()
+                .any(|(kind, played)| kind == "site-played" && played["cardId"] == "desert")
+            {
+                return None;
+            }
+            checkpoint(session);
+            target(session, "C3")?;
+            assert_eq!(unit(session, &atop)?["damage"], 1);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

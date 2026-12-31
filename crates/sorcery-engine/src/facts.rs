@@ -2650,7 +2650,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
             Effect::Draw { count, .. } if damaged => {
                 drawn_after_damage = drawn_after_damage.saturating_add(*count);
             }
-            Effect::DrawCard if damaged => {
+            Effect::DrawCard {} if damaged => {
                 drawn_after_damage = drawn_after_damage.saturating_add(1);
             }
             _ => {}
@@ -2666,7 +2666,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
                 | Effect::ChooseUnit(_)
                 | Effect::Damage { .. }
                 | Effect::Draw { .. }
-                | Effect::DrawCard
+                | Effect::DrawCard {}
                 | Effect::Heal { .. }
                 | Effect::LoseLife { .. }
                 | Effect::Mill { .. }
@@ -2698,7 +2698,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
     let can_end_game = |effect: &Effect| {
         matches!(
             effect,
-            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard
+            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard {}
         )
     };
     if program.effects.iter().any(can_end_game)

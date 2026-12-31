@@ -248,7 +248,66 @@ fn admission_refuses_unknown_words_and_places_without_a_caster() {
         let cards = json!({"bolt":minion(&json!({field:program}))});
         assert!(!loads(&cards, &spells, "land"), "{field}");
     }
-    let dune = json!({"plain":minion(&json!({})),
-        "dune":{"cardType":"site","elements":["fire"],"genesisProgram":program}});
-    assert!(!loads(&dune, &["plain"; 3], "dune"), "site Genesis");
+    for (terrain, expected) in [(Value::Null, true), (json!("water"), false)] {
+        let mut dune = json!({"land":{"cardType":"site","elements":["fire"],
+            "genesisProgram":program}});
+        dune["land"]["genesisProgram"]["selection"]["terrain"] = terrain;
+        assert_eq!(
+            loads(&dune, &["plain"; 3], "land"),
+            expected,
+            "site Genesis"
+        );
+    }
+}
+
+#[test]
+fn the_rest_of_the_spell_happens_after_its_caster_dies() {
+    let mut twice = bolt(&Value::Null);
+    let hit = twice["effectProgram"]["effects"][0].clone();
+    twice["effectProgram"]["effects"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, hit);
+    let cards = json!({"bolt":twice, "witch":minion(&json!({"defense":1,"spellcaster":true,
+        "deathriteProgram":{"effects":[{"op":"draw-card"}]}}))});
+    scenario(
+        &cards,
+        &["land"; 6],
+        &["bolt", "witch", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            let witch = summon(session, "witch", "C4", None)?;
+            let other = summon(session, "plain", "C4", None)?;
+            act(session, |d| {
+                d["kind"] == "cast-magic" && d["casterInstanceId"] == witch
+            })?;
+            checkpoint(session);
+            let (_, events) = act(session, |d| d["kind"] == "choose-ability-draw")?;
+            assert_eq!(unit(session, &other)?["damage"], 2);
+            assert!(event(&events, "site-drawn").is_some());
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_dried_site_is_no_longer_a_water_target() {
+    let cards = json!({"lake":lake(), "bolt":bolt(&json!("water")),
+        "drought":spell("aura", &json!({
+            "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold":true}))});
+    scenario(
+        &cards,
+        &["lake", "lake", "lake", "lake", "lake", "land"],
+        &["bolt", "drought", "plain"],
+        |session| {
+            play_site(session, "lake", "C4")?;
+            assert_eq!(targets(session, "bolt", None), ["C4"]);
+            act(session, |d| {
+                d["kind"] == "cast-aura" && d["cells"].to_string().contains("C4")
+            })?;
+            assert!(targets(session, "bolt", None).is_empty());
+            Some(())
+        },
+    );
 }

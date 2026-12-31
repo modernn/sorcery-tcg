@@ -1312,7 +1312,7 @@ impl Game {
                     )?;
                     frame.pending_settlement = Some(EffectSettlement::Region);
                 }
-                Effect::DrawCard => {
+                Effect::DrawCard {} => {
                     self.begin_ability_draw_choice(frame);
                     return Ok(());
                 }
