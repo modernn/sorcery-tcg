@@ -34,7 +34,7 @@ impl Game {
                 player.avatar.last_interacted_turn = Some(self.position.turn_number);
             }
         }
-        if !self.draw_private_card(seat, zone) {
+        if !self.draw_private_card(seat, zone, crate::ability::DeckEnd::Top) {
             self.finish_deck_empty(seat, outcomes);
             self.position.state_version += 1;
             return Ok(());
@@ -51,13 +51,20 @@ impl Game {
         Ok(())
     }
 
-    pub(super) fn draw_private_card(&mut self, seat: Seat, zone: DeckZone) -> bool {
+    pub(super) fn draw_private_card(
+        &mut self,
+        seat: Seat,
+        zone: DeckZone,
+        end: crate::ability::DeckEnd,
+    ) -> bool {
         let player = &mut self.position.players[seat_index(seat)];
-        let card = match zone {
-            DeckZone::Atlas => (!player.atlas.is_empty()).then(|| player.atlas.remove(0)),
-            DeckZone::Spellbook => {
-                (!player.spellbook.is_empty()).then(|| player.spellbook.remove(0))
-            }
+        let deck = match zone {
+            DeckZone::Atlas => &mut player.atlas,
+            DeckZone::Spellbook => &mut player.spellbook,
+        };
+        let card = match end {
+            crate::ability::DeckEnd::Top => (!deck.is_empty()).then(|| deck.remove(0)),
+            crate::ability::DeckEnd::Bottom => deck.pop(),
         };
         let Some(card) = card else {
             return false;

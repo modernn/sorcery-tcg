@@ -1487,8 +1487,26 @@ impl Game {
         count: u8,
         outcomes: &mut OutcomeLog<'_>,
     ) {
+        self.apply_draws_from(
+            seat,
+            source_instance_id,
+            (zone, crate::ability::DeckEnd::Top),
+            count,
+            outcomes,
+        );
+    }
+
+    /// Draws from either end of a deck. An empty deck loses the game from both.
+    pub(super) fn apply_draws_from(
+        &mut self,
+        seat: Seat,
+        source_instance_id: &IdentityHash,
+        (zone, end): (DeckZone, crate::ability::DeckEnd),
+        count: u8,
+        outcomes: &mut OutcomeLog<'_>,
+    ) {
         for _ in 0..count {
-            if !self.draw_private_card(seat, zone) {
+            if !self.draw_private_card(seat, zone, end) {
                 self.finish_deck_empty(seat, outcomes);
                 break;
             }
