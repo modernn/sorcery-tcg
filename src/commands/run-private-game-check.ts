@@ -4538,6 +4538,16 @@ function fillZone(
   throw new Error(`supported actual cards can fill only ${result.length} of ${count} required cards`);
 }
 
+/**
+ * Sites whose lack of subtypes is written out, so a deck with a card that asks for site subtypes can play them.
+ * It was checked against the card data for these ten only. It says nothing else about them: most still have
+ * known gaps in the engine, so this is not a review of the whole card.
+ */
+const SITES_LISTING_NO_SUBTYPES: ReadonlySet<string> = new Set([
+  'Bedrock', 'Cloud City', 'Holy Ground', 'Mountain Pass', 'Observatory',
+  'Planar Gate', 'Quagmire', 'Sinkhole', 'Updraft Ridge', 'Vantage Hills',
+]);
+
 function gameDefinition(
   card: NormalizedCard,
   drawSpell: boolean,
@@ -4789,7 +4799,7 @@ function gameDefinition(
         ? { cannotBeMovedDestroyedOrModified: true as const }
         : {}),
       cardType: 'site',
-      ...(card.subtypes.length ? { subtypes: [...card.subtypes] } : {}),
+      ...(card.subtypes.length || SITES_LISTING_NO_SUBTYPES.has(card.name) ? { subtypes: [...card.subtypes] } : {}),
       ...(connectsBurrowedAllies ? { connectsBurrowedAllies: true } : {}),
       elements: card.elements,
       ...(Object.values(card.thresholds).some((count) => count > 1)
@@ -4823,7 +4833,7 @@ function gameDefinition(
       ...(genesisHealNearbyAvatars ? { genesisHealNearbyAvatars } : {}),
       ...(isTower ? { isTower: true as const } : {}),
       ...(card.rarity === 'ordinary' ? { ordinary: true as const } : {}),
-      ...(uniqueOrLegendary ? { uniqueOrLegendary: true as const } : {}),
+      ...(uniqueOrLegendary || card.name === 'Cloud City' ? { uniqueOrLegendary: true as const } : {}),
     };
   }
   if (card.cardType === 'aura'
