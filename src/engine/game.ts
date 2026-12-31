@@ -2003,7 +2003,7 @@ function validatePlayProgram(program: unknown, path: string): void {
       throw new RangeError(`${at} must be an object`);
     }
     const unknownField = Object.keys(value).find((key) => key !== field);
-    if (unknownField) throw new RangeError(`${at}.${unknownField} is unsupported`);
+    if (unknownField !== undefined) throw new RangeError(`${at}.${unknownField} is unsupported`);
     return (value as Record<string, unknown>)[field];
   };
   const allow = onlyField(program, 'allow', path);
@@ -2023,7 +2023,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   const candidate = program as Record<string, unknown>;
   const unknownField = Object.keys(candidate)
     .find((key) => key !== 'effects' && key !== 'condition');
-  if (unknownField) throw new RangeError(`${path}.${unknownField} is unsupported`);
+  if (unknownField !== undefined) throw new RangeError(`${path}.${unknownField} is unsupported`);
   if (candidate.condition != null && candidate.condition !== 'source-has-ward') {
     throw new RangeError(`${path}.condition is unsupported`);
   }
@@ -2043,7 +2043,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate);
     const onlyKeys = (record: Record<string, unknown>, keys: readonly string[], at: string): void => {
       const extra = Object.keys(record).find((key) => !keys.includes(key));
-      if (extra) throw new RangeError(`${at}.${extra} is unsupported`);
+      if (extra !== undefined) throw new RangeError(`${at}.${extra} is unsupported`);
     };
     const subtypeName = (name: unknown, at: string): void => {
       if (name == null) return;
@@ -2093,7 +2093,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     };
     if (value.op === 'grant-keyword') {
       const extra = Object.keys(value).find((key) => !['op', 'recipients', 'keyword'].includes(key));
-      if (extra) throw new RangeError(`${effectPath}.${extra} is unsupported`);
+      if (extra !== undefined) throw new RangeError(`${effectPath}.${extra} is unsupported`);
       if (!['airborne', 'charge', 'lethal'].includes(value.keyword as string)) {
         throw new RangeError(`${effectPath}.keyword is unsupported`);
       }
@@ -2107,7 +2107,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     }
     const unknown = Object.keys(value)
       .find((key) => !['op', 'recipients', 'amount', 'per'].includes(key));
-    if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
+    if (unknown !== undefined) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
     if (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
       || value.amount < 1 || value.amount > 100) {
       throw new RangeError(`${effectPath}.amount must be 1-100`);
@@ -3891,6 +3891,14 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
   if (cardEntries.length !== referencedCardIds.size
     || cardEntries.some(([cardId]) => !referencedCardIds.has(cardId))) {
     throw new RangeError('cards must contain exactly the deck-referenced definitions');
+  }
+  if (cardEntries.some(([, card]) => card.cardType === 'minion' && card.siteProvidesNoThreshold === true)
+    && cardEntries.some(([, card]) => card.cardType === 'minion'
+      && card.staticProgram?.effects.some((effect) =>
+        effect.op === 'mod-power' && effect.per != null && 'bodyOfWater' in effect.per))) {
+    throw new RangeError(
+      "a body of water with a minion that switches off a site's affinity is unsupported",
+    );
   }
   validateDeck(input.decks.north, 'decks.north', input.cards);
   validateDeck(input.decks.south, 'decks.south', input.cards);

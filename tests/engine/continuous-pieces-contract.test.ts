@@ -40,6 +40,7 @@ test('a site may name the realm corners and nothing else in playProgram', () => 
   assert.notEqual(site.playProgram, playProgram);
   for (const refused of [
     null, [], {}, { allow: [] }, { allow: [{ at: 'corner' }] }, { allow: [{ at: null }] },
+    { allow: [{ at: 'realm-corner' }], '': 1 }, { allow: [{ at: 'realm-corner', '': 1 }] },
     { allow: [{ at: 'realm-corner', cost: 1 }] }, { allow: [{ at: 'realm-corner' }], condition: null },
     { allow: [{ at: 'realm-corner' }, { at: 'realm-corner' }] },
   ]) {
@@ -61,5 +62,11 @@ test('power may count the body of water of a source on one site', () => {
   assert.throws(
     () => createGameManifest(input({ ...program({ bodyOfWater: 'source' }), occupiesSquareArea: 2 })),
     /one site/u,
+  );
+  const { staticProgram } = program({ bodyOfWater: 'source' });
+  assert.throws(() => createGameManifest(input({ staticProgram: { ...staticProgram, '': 1 } })), /staticProgram/u);
+  assert.throws(
+    () => createGameManifest(input({ staticProgram, siteProvidesNoThreshold: true })),
+    /switches off/u,
   );
 });

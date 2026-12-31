@@ -143,6 +143,20 @@ impl Game {
                     "a terrain-bound minion entering with a site is unresolved".to_owned(),
                 ));
             }
+            if facts.disabled_unless_adjacent_allied_spellcaster
+                && facts.static_program.is_some()
+                && (facts.burrowing
+                    || facts.submerge
+                    || !facts.enters_carrying.is_empty()
+                    || facts.gains_power_ranged_and_spellcaster_atop_tower)
+            {
+                // The region it will enter, whether it lands atop a Tower and what it carries do
+                // not reach this question, and each can decide whether a Spellcaster is near.
+                return Err(GameError::UnsupportedMechanic(
+                    "whether a minion that needs a Spellcaster enters disabled is unresolved"
+                        .to_owned(),
+                ));
+            }
             let disabled = (facts.waterbound
                 && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
                 || (facts.landbound && !subject.cells.iter().any(|cell| self.is_land_site(*cell)))

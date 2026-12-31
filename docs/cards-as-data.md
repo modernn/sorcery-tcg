@@ -120,7 +120,8 @@ source must occupy one site. `Game::body_of_water` answers the same question for
 ## Playing a site
 
 `"playProgram": {"allow": [{"at": "realm-corner"}]}` on a site lets that card also be played at
-an empty corner of the realm (void or Rubble), as a first site too. It is read from the card in
+an empty corner of the realm (void or Rubble). While the Avatar stands in the void this does
+not apply, because its first site must go under it. It is read from the card in
 hand, so it is not a continuous effect of a site in the realm.
 
 ## Rules update of 2026-10-12

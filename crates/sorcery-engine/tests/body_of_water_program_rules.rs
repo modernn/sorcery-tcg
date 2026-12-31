@@ -174,4 +174,12 @@ fn only_the_exact_shape_loads() {
         loaded.is_err(),
         "a wide source could touch two bodies of water"
     );
+    let mut dulls = undine();
+    dulls["siteProvidesNoThreshold"] = json!(true);
+    let cards = json!({"undine":dulls});
+    let error = Session::new(&common::manifest(1, &["undine"; 3], &cards))
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("switches off"), "{error}");
 }
