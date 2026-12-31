@@ -818,6 +818,7 @@ impl Game {
             if enemy.controller != enemy_seat
                 || enemy.region != source.region
                 || self.minion_is_disabled(enemy)
+                || self.minion_has_active_stealth(enemy)
             {
                 continue;
             }
@@ -891,6 +892,22 @@ impl Game {
             .any(|(candidate, to)| candidate == target_instance_id && *to == destination)
         {
             return Err(GameError::IllegalAction);
+        }
+        // The lure targets, so an enemy minion's Ward breaks and that minion stays put.
+        let target = self
+            .position
+            .units
+            .iter_mut()
+            .find(|unit| unit.card.instance_id == *target_instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        if std::mem::take(&mut target.warded) {
+            outcomes.push(
+                "ward-broken",
+                || json!({ "instanceId": target_instance_id, "seat": other_seat(seat) }),
+            );
+            self.complete_start_turn_trigger(source_instance_id, outcomes)?;
+            self.position.state_version += 1;
+            return Ok(());
         }
         let enemy = UnitTarget::Minion {
             instance_id: target_instance_id.clone(),
