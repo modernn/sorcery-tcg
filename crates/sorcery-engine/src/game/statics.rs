@@ -75,6 +75,7 @@ fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
             kind,
             controller: ControllerRelation::Allied,
             exclude_source: true,
+            exclude_caster: false,
             subtype: subtype.map(|name| SubtypeName::new(name).expect("short subtype name")),
             or_subtype: None,
             legacy_subtype_flags: subtype.is_some(),
