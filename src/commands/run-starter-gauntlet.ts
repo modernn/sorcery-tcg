@@ -60,9 +60,9 @@ export type ResolvedStarterDeck = Readonly<{
   label: string;
   distinctCards: number;
   missing: readonly MissingCard[];
-  /** Absent whenever any card is missing: a deck is never played with cards left out. */
   /** Every card and token that has a binding, whether or not the whole deck does. */
   loaded: ReadonlySet<string>;
+  /** Absent whenever any card is missing: a deck is never played with cards left out. */
   spec: GameDeckSpec | null;
 }>;
 
@@ -372,6 +372,8 @@ export async function runStarterGauntlet(input: Readonly<{
   kept?: ReadonlySet<string>;
   /** Cards the converter's file doesn't mention, played from their reviewed entry. */
   notInFile?: ReadonlySet<string>;
+  /** Converted cards played on purpose although their printed facts differ from the card snapshot. */
+  printedDifferences?: ReadonlySet<string>;
 }>) {
   if (input.seeds.length === 0) throw new RangeError('a starter gauntlet needs at least one seed');
   const names = new Map(input.authority.cards.map((card) => [card.stableId, card.name]));
@@ -449,7 +451,7 @@ export async function runStarterGauntlet(input: Readonly<{
     decks: decks.map(({ distinctCards, id, label, loaded, missing }) => ({
       allCardsBound: missing.length === 0, distinctCards, id, label, missing,
       ...(input.notInFile === undefined ? {} : { notInConvertedFile: cardsIn(loaded, input.notInFile) }),
-      refusedButKept: cardsIn(loaded, input.kept), unreviewedCards: cardsIn(loaded, input.unreviewed),
+      printedDifferences: cardsIn(loaded, input.printedDifferences), refusedButKept: cardsIn(loaded, input.kept), unreviewedCards: cardsIn(loaded, input.unreviewed),
     })),
     missingPieces: [...byPiece].map(([piece, cards]) => ({ cards: [...cards].sort(), piece }))
       .sort((a, b) => b.cards.length - a.cards.length || (a.piece < b.piece ? -1 : 1)),
@@ -585,10 +587,10 @@ export function rustBatchRunner(workers: number, behaviorVersion: number, batchM
     const result = await runProcess('cargo', ['run', ...cargo, '--', 'batch-json'], request + '\n',
       { milliseconds: batchMinutes * 60_000 });
     if (result.code !== 0) {
-      // The engine reports an ordinary refusal with code 1. Any other code is worth naming beside its message.
+      // The engine reports its own errors with code 2. Any other code is worth naming beside its message.
       const said = result.stderr.trim();
       const status = `the engine exited with code ${result.code}`;
-      return { error: said === '' ? status : result.code === 1 ? said : `${status}: ${said}`, ok: false };
+      return { error: said === '' ? status : result.code === 2 ? said : `${status}: ${said}`, ok: false };
     }
     return { ok: true, reports: parseBatchReports(result.stdout, jobs) };
   };
@@ -618,6 +620,7 @@ export async function main(argv: readonly string[]): Promise<string> {
     options: {
       'batch-minutes': { type: 'string', default: String(DEFAULT_BATCH_MINUTES) },
       converted: { type: 'string' },
+      'allow-printed-difference': { type: 'string', multiple: true },
       'keep-reviewed': { type: 'string', multiple: true },
       decks: { type: 'string', default: BETA_STARTER_IDS.join(',') },
       'output-id': { type: 'string' },
@@ -654,10 +657,13 @@ export async function main(argv: readonly string[]): Promise<string> {
     resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), REPOSITORY_ROOT);
   const reviewed = await loadReviewedCardBindings(authorityRoot, authority,
     buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
-  const keep = values['keep-reviewed'] ?? [];
-  if (values.converted === undefined && keep.length > 0) throw new TypeError('--keep-reviewed only applies with --converted');
+  const keepReviewed = values['keep-reviewed'] ?? [];
+  const allowPrintedDifference = values['allow-printed-difference'] ?? [];
+  if (values.converted === undefined && keepReviewed.length + allowPrintedDifference.length > 0) {
+    throw new TypeError('--keep-reviewed and --allow-printed-difference only apply with --converted');
+  }
   const cards = values.converted === undefined ? { pool: reviewed }
-    : await loadConvertedCards(authorityRoot, values.converted, authority, reviewed, keep);
+    : await loadConvertedCards(authorityRoot, values.converted, authority, reviewed, { allowPrintedDifference, keepReviewed });
   const report = await runStarterGauntlet({
     ...cards,
     authority,

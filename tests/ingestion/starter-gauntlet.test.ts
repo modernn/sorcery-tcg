@@ -44,9 +44,9 @@ const authority: PrivateCardSnapshot = {
     copyLimits: { ordinary: 4, exceptional: 3, elite: 2, unique: 1 },
     name: 'Constructed', effectiveDate: '2026-01-01', parentFormatStableId: null, scope: null },
   cards: [...Object.entries(facts), ['unbound', facts.small!] as const].map(([stableId, definition]) => ({
-    stableId, name: `Synthetic ${stableId}`, cardType: definition.cardType, rulesText: '',
-    attack: null, defense: null, manaCost: null, life: null, elements: [], rarity: 'ordinary',
-    thresholds, subtypes: [], printingSlugs: [], officialSourceId: null,
+    stableId, name: `Synthetic ${stableId}`, rulesText: '',
+    attack: null, defense: null, manaCost: null, life: null, elements: [], thresholds, ...definition, rarity: 'exceptional' as const,
+    subtypes: [], printingSlugs: [], officialSourceId: null,
   })),
 };
 const pool = new Map(Object.entries(facts).map(([id, definition]) => [id, { definition, presetIds: ['synthetic'] }]));
@@ -105,22 +105,48 @@ test('converted cards make a deck playable and are named as unreviewed', async (
 
 test('a refused card never falls back to its older entry unless it is asked for by name', async () => {
   const file = (refused: object[], cards: object[] = []) => ({ schemaVersion: 1, status: 'unreviewed', sources: {}, cards, refused });
-  const small = { name: 'Synthetic small', reasons: ['an open point'] };
+  const small = { cardId: 'small', name: 'Synthetic small', reasons: ['an open point'] };
   const play = async (merged: ReturnType<typeof mergeConvertedCards>) => await runStarterGauntlet({
     authority, ...merged, runBatch: async (jobs) => ({ ok: true, reports: jobs.map(() => report) }), seeds: [1],
     decks: { small: deck({ 'Synthetic small': 36 }) },
   });
-  for (const refused of [small, { ...small, cardId: 'small' }]) {
-    const [blocked] = (await play(mergeConvertedCards(file([refused]), authority, pool))).decks;
-    assert.equal(blocked!.allCardsBound, false);
-    const result = await play(mergeConvertedCards(file([refused]), authority, pool, ['Synthetic small']));
-    assert.equal(result.cardData, 'includes-unreviewed-cards');
-    assert.deepEqual([result.decks[0]!.allCardsBound, result.decks[0]!.refusedButKept], [true, ['Synthetic small']]);
-  }
+  const [blocked] = (await play(mergeConvertedCards(file([small]), authority, pool))).decks;
+  assert.equal(blocked!.allCardsBound, false);
+  const result = await play(mergeConvertedCards(file([small]), authority, pool, { keepReviewed: ['Synthetic small'] }));
+  assert.equal(result.cardData, 'includes-unreviewed-cards');
+  assert.deepEqual([result.decks[0]!.allCardsBound, result.decks[0]!.refusedButKept], [true, ['Synthetic small']]);
   assert.ok(pool.has('small'));
-  assert.throws(() => mergeConvertedCards(file([small]), authority, pool, ['Synthetic smal']), /not a refused card/);
-  assert.throws(() => mergeConvertedCards(file([{ ...small, cardId: 'unbound' }]), authority, pool), /under that name/);
-  assert.throws(() => mergeConvertedCards(file([small], [{ cardId: 'small', name: 'Synthetic small', facts: facts.small! }]), authority, pool), /both/);
+  assert.throws(() => mergeConvertedCards(file([small]), authority, pool, { keepReviewed: ['Synthetic smal'] }), /not a refused card/);
+  // A refusal that matches no card would let that card play, so it is an error.
+  for (const change of [{ cardId: 'unbound' }, { cardId: 'obsolete' }, { name: 'synthetic small' }]) {
+    assert.throws(() => mergeConvertedCards(file([{ ...small, ...change }]), authority, pool), /under that name/);
+  }
+  assert.throws(() => mergeConvertedCards(file([{ name: small.name }]), authority, pool), /cardId/);
+  assert.throws(() => mergeConvertedCards(file([small], [{ cardId: 'small', name: 'Synthetic small', facts: facts.small! }]), authority, pool), /twice/);
+});
+
+test('converted cards must match the printed facts unless a difference is allowed by name', () => {
+  const printed: PrivateCardSnapshot = { ...authority, cards: authority.cards.map((card) => card.stableId === 'small'
+    ? { ...card, elements: ['fire'], manaCost: 4, rarity: 'ordinary', subtypes: ['Mortal'] } : card) };
+  const right = { ...facts.small!, elements: ['fire'], manaCost: 4, ordinary: true, subtypes: ['Mortal', 'Soldier'] };
+  const merge = (data: object, allowPrintedDifference: string[] = [], source = printed) => mergeConvertedCards({
+    schemaVersion: 1, status: 'unreviewed', refused: [], cards: [{ cardId: 'small', name: 'Synthetic small', facts: data }],
+  }, source, pool, { allowPrintedDifference });
+  const merged = merge(right);
+  assert.deepEqual([merged.pool.get('small')!.definition, merged.printedDifferences.size], [right, 0]);
+  for (const [change, message] of [
+    [{ manaCost: 0 }, /source manaCost/], [{ attack: 9 }, /source attack/], [{ ordinary: undefined }, /source ordinary/],
+    [{ subtypes: ['Soldier'] }, /source subtypes/], [{ elements: ['water'] }, /source elements/], [{ subtypes: undefined }, /source mortal/],
+  ] as const) {
+    const wrong = Object.fromEntries(Object.entries({ ...right, ...change }).filter(([, value]) => value !== undefined));
+    assert.throws(() => merge(wrong), message);
+    assert.deepEqual([...merge(wrong, ['Synthetic small']).printedDifferences], ['small']);
+  }
+  assert.throws(() => merge(right, ['Synthetic small']), /not a converted card that differs/);
+  assert.throws(() => merge(facts.site!, ['Synthetic small']), /source/);
+  const keyword: PrivateCardSnapshot = { ...printed, cards: printed.cards.map((card) => card.stableId === 'small'
+    ? { ...card, officialDetails: { keywords: ['Airborne'], umbrellas: [] } as unknown as NonNullable<typeof card.officialDetails> } : card) };
+  assert.throws(() => merge(right, ['Synthetic small'], keyword), /official keywords/);
 });
 
 test('a stopped game is isolated with its cause and the other games still count', async () => {

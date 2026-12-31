@@ -142,6 +142,8 @@ reviewed ones. Nobody has compared those cards with their text yet, so the repor
 reviewed entry. `--keep-reviewed "Card Name"` (repeatable) plays that older entry on purpose, and
 the report lists it under `refusedButKept`. A card the file doesn't mention keeps its reviewed
 entry and is listed under `notInConvertedFile`, which should be empty for a deck the file covers.
+Printed facts are still compared with the card snapshot. `--allow-printed-difference "Card Name"`
+(repeatable) accepts a card whose newer printing the snapshot doesn't have yet, listed under `printedDifferences`.
 
 The report's `passed` is true only when all of these hold:
 

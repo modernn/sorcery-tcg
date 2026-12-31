@@ -390,6 +390,12 @@ test('shutting down while a new session fails to start still closes the failed o
     start.mock.restore();
     assert.equal(close.mock.callCount(), 1);
     await close.mock.calls[0]!.result;
+
+    // A Reset that comes up only after shutdown starts nothing.
+    const late = test.mock.method(RustSessionClient, 'start');
+    assert.equal((await http(server, 'POST', '/api/reset', { seed: 31, presetId: 'synthetic', opponent: 'manual' })).status, 503);
+    late.mock.restore();
+    assert.equal(late.mock.callCount(), 0);
   } finally { mocked.mock.restore(); }
 });
 

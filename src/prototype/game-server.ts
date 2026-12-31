@@ -451,6 +451,8 @@ export function createGamePrototypeServer(
   let opponent = initialOpponent;
   let manifest = reseedManifest(selectedPreset.manifest, initialSeed ?? selectedPreset.manifest.seed);
   let clientPromise = RustSessionClient.start();
+  // Each request reports a failed start itself. Until one comes, the failure must not end the process.
+  clientPromise.catch(() => undefined);
   let shutDown = false;
   let binding: 'uninitialized' | 'bound' | 'unknown' = 'uninitialized';
   let integrity: 'coherent' | 'unsupported' | 'unknown' = 'coherent';
@@ -582,6 +584,8 @@ export function createGamePrototypeServer(
 
   /** A failed session refuses every later request, so only a new one can hold the replacement match. */
   async function restart(failed: RustSessionClient): Promise<RustSessionClient> {
+    // A Reset that was still queued when the server closed must not leave a new engine behind.
+    if (shutDown) throw new Error('the server has shut down');
     clientPromise = RustSessionClient.start();
     try {
       const started = await clientPromise;
