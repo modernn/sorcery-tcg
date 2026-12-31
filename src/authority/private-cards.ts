@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 
 import { parseJsonWithDuplicateKeyCheck, type JsonValue } from './canonical-json.ts';
+import { loadCorrectedCards, type CorrectedCards } from './card-corrections.ts';
 import { identityHash } from './hash.ts';
 import {
   canonicalArtifactSchema,
@@ -34,6 +35,8 @@ function revisionIdFromScenario(value: JsonValue): string {
 export type PrivateCardSnapshot = Readonly<{
   authorityHash: Hash;
   cards: readonly NormalizedCard[];
+  /** Set when reviewed corrections were applied on top of the official snapshot. */
+  corrections?: NonNullable<CorrectedCards['corrections']>;
   format: FormatDefinition;
   revisionId: string;
 }>;
@@ -77,9 +80,14 @@ export async function loadPrivateCardSnapshot(
     )[0];
   if (!selected) throw new Error('private authority has no Constructed format');
 
+  const { authorityHash, cards, corrections } = await loadCorrectedCards(
+    resolve(repositoryRoot, '.local', 'authority'),
+    { authorityHash: artifact.contentHash, revisionId, cards: snapshot.cards },
+  );
   return {
-    authorityHash: artifact.contentHash,
-    cards: snapshot.cards,
+    authorityHash,
+    cards,
+    ...(corrections === null ? {} : { corrections }),
     format: selected.identity.payload,
     revisionId,
   };
