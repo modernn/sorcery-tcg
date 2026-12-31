@@ -505,6 +505,7 @@ pub struct MinionFacts {
     pub deathrite_lose_life_per_nearby_site_controlled: bool,
     pub deathrite_mill_sites: bool,
     pub deathrite_mill_spells: bool,
+    pub activated_program: Option<ActivatedAbility>,
     pub deathrite_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub defense: u8,
     /// Artifact card IDs to create as unsuppressible carried entry equipment.
@@ -1207,6 +1208,7 @@ const MINION_FIELDS: &[&str] = &[
     "deathriteLoseLifePerNearbySiteControlled",
     "deathriteMillSites",
     "deathriteMillSpells",
+    "activatedProgram",
     "deathriteProgram",
     "defense",
     "entersCarrying",
@@ -2515,6 +2517,92 @@ fn parse_turn_program(
     Ok(Some(std::sync::Arc::new(program)))
 }
 
+/// One printed activated ability: what its controller pays, how often, and what it does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActivatedAbility {
+    /// Taps the minion itself.
+    pub taps: bool,
+    /// Mana paid.
+    pub mana: u8,
+    /// Usable once each turn by the same object.
+    pub once_per_turn: bool,
+    pub program: std::sync::Arc<crate::ability::AbilityProgram>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawActivatedAbility {
+    #[serde(default)]
+    cost: Vec<RawActivationCost>,
+    #[serde(default)]
+    limit: Option<RawActivationLimit>,
+    program: crate::ability::AbilityProgram,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "cost", rename_all = "kebab-case", deny_unknown_fields)]
+enum RawActivationCost {
+    Tap {},
+    Mana { amount: u8 },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RawActivationLimit {
+    OncePerTurn,
+}
+
+fn parse_activated_program(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<ActivatedAbility>, FactError> {
+    let Some(value) = object.get("activatedProgram") else {
+        return Ok(None);
+    };
+    let error = |message: String| FactError::new(format!("{path}.activatedProgram"), message);
+    if object.contains_key("tapToDamageEachUnitAtAdjacentLocation") {
+        return Err(error(
+            "cannot be mixed with the legacy area damage activation".to_owned(),
+        ));
+    }
+    let raw: RawActivatedAbility =
+        serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
+    let mut ability = ActivatedAbility {
+        taps: false,
+        mana: 0,
+        once_per_turn: raw.limit.is_some(),
+        program: std::sync::Arc::new(raw.program),
+    };
+    for cost in raw.cost {
+        match cost {
+            RawActivationCost::Tap {} if !ability.taps => ability.taps = true,
+            RawActivationCost::Mana { amount }
+                if ability.mana == 0 && (1..=20).contains(&amount) =>
+            {
+                ability.mana = amount;
+            }
+            RawActivationCost::Tap {} | RawActivationCost::Mana { .. } => {
+                return Err(error(
+                    "cost must list tap at most once and one mana payment of 1-20".to_owned(),
+                ));
+            }
+        }
+    }
+    if !ability.taps && ability.mana == 0 && !ability.once_per_turn {
+        return Err(error("needs a cost or a once-per-turn limit".to_owned()));
+    }
+    ability.program.validate().map_err(error)?;
+    if ability.program.optional_selection {
+        return Err(error(
+            "optional target declaration is unsupported".to_owned(),
+        ));
+    }
+    if ability.program.uses_bearer() {
+        return Err(error("bearer requires an artifact source".to_owned()));
+    }
+    Ok(Some(ability))
+}
+
 /// Admits only the operations whose behaviour inside a Deathrite is settled. A Deathrite
 /// resolves while its source and every other dying minion are still in the realm, so
 /// operations that enter, move or settle realm objects stay closed until they are proved here.
@@ -3019,6 +3107,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         )?,
         deathrite_mill_sites: optional_bool(object, "deathriteMillSites", path)?,
         deathrite_mill_spells: optional_bool(object, "deathriteMillSpells", path)?,
+        activated_program: parse_activated_program(object, path)?,
         deathrite_program: parse_deathrite_program(object, path)?,
         defense: compact_u8(required_nonnegative_integer(
             object,

@@ -1633,6 +1633,7 @@ impl Game {
                 self.push_action(actions, descriptor, label);
             }
         }
+        self.append_activated_program_actions(actions, seat)?;
         self.append_area_damage_actions(actions, seat);
         self.append_discard_random_damage_actions(actions, seat);
         self.append_discard_to_gain_control_actions(actions, seat)?;
@@ -2123,6 +2124,7 @@ impl Game {
                 || unit.tapped
                 || unit.summoning_sickness
                 || self.minion_abilities_lost(unit)
+                || self.printed_activated_ability(unit).is_some()
             {
                 continue;
             }

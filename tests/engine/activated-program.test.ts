@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { canonicalJson } from '../../src/authority/canonical-json.ts';
+import { RustSessionClient } from '../../src/engine/rust-engine.ts';
+import {
+  createGameManifest,
+  type GameCardDefinition,
+  type GameDeckSpec,
+  type GameManifestInput,
+} from '../../src/engine/game.ts';
+
+const authority = {
+  contentHash: 'sha256:1111111111111111111111111111111111111111111111111111111111111111' as const,
+  mode: 'synthetic' as const,
+  revisionId: 'synthetic-activated-program-test',
+};
+
+function deck(seat: 'north' | 'south'): GameDeckSpec {
+  return {
+    atlas: [`${seat}-site-1`, `${seat}-site-2`, `${seat}-site-3`],
+    avatar: `${seat}-avatar`,
+    spellbook: [`${seat}-spell-1`, `${seat}-spell-2`, `${seat}-spell-3`],
+  };
+}
+
+function input(
+  activatedProgram: NonNullable<Extract<GameCardDefinition, { cardType: 'minion' }>['activatedProgram']>,
+): GameManifestInput {
+  const decks = { north: deck('north'), south: deck('south') };
+  const cards: Record<string, GameCardDefinition> = {};
+  for (const current of Object.values(decks)) {
+    cards[current.avatar] = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
+    for (const site of current.atlas) cards[site] = { cardType: 'site', elements: ['earth'] };
+    for (const spell of current.spellbook) {
+      cards[spell] = {
+        attack: 1,
+        cardType: 'minion',
+        defense: 1,
+        manaCost: 1,
+        thresholds: { air: 0, earth: 1, fire: 0, water: 0 },
+      };
+    }
+  }
+  cards['north-spell-1'] = {
+    attack: 1,
+    cardType: 'minion',
+    defense: 1,
+    activatedProgram,
+    manaCost: 1,
+    thresholds: { air: 0, earth: 1, fire: 0, water: 0 },
+  };
+  return { authority, cards, decks, firstSeat: 'north', seed: 77 };
+}
+
+test('activated programs are cloned at the manifest boundary', () => {
+  const effects = [{ op: 'draw-card' as const }];
+  const cost = [{ cost: 'tap' as const }, { amount: 2, cost: 'mana' as const }];
+  const activatedProgram = { cost, limit: 'once-per-turn' as const, program: { effects } };
+  const manifest = createGameManifest(input(activatedProgram));
+  effects.push({ op: 'draw-card' });
+  cost.pop();
+
+  const stored = manifest.cards['north-spell-1'];
+  assert.ok(stored?.cardType === 'minion');
+  assert.deepEqual(stored.activatedProgram, {
+    cost: [{ cost: 'tap' }, { amount: 2, cost: 'mana' }],
+    limit: 'once-per-turn',
+    program: { effects: [{ op: 'draw-card' }] },
+  });
+});
+
+test('activated programs are admitted by Rust', async () => {
+  const manifest = createGameManifest(input({
+    cost: [{ cost: 'tap' }],
+    program: { effects: [{ op: 'draw-card' }] },
+  }));
+  const client = await RustSessionClient.start();
+  try {
+    await client.newSession(canonicalJson(manifest));
+    assert.ok((await client.legalActions('north')).length > 0);
+    assert.equal(await client.verifyReplay(), true);
+  } finally {
+    await client.close();
+  }
+});
+
+test('activated programs refuse what Rust refuses', () => {
+  const program = { effects: [{ op: 'draw-card' }] };
+  const refused: readonly (readonly [unknown, RegExp])[] = [
+    [{ program }, /needs a cost/],
+    [{ cost: [{ cost: 'sacrifice' }], program }, /must be tap or mana/],
+    [{ cost: [{ cost: 'tap' }, { cost: 'tap' }], program }, /repeats a cost/],
+    [{ cost: [{ amount: -1, cost: 'mana' }], program }, /from 1 to 20/],
+    [{ cost: [{ amount: 1, cost: 'tap' }], program }, /unknown field/],
+    [{ cost: null, limit: 'once-per-turn', program }, /cost must be an array/],
+    [{ limit: null, program }, /needs a cost/],
+    [{ limit: 'once-per-turn', program: { ...program, note: 'x' } }, /note is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'win' }] } }, /op is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'toString' }] } }, /op is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'draw-card', count: 2 }] } }, /count is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'tap', recipients: 'bearer' }] } }, /artifact source/],
+    [{ limit: 'twice', program }, /must be once-per-turn/],
+    [{ condition: 'x', limit: 'once-per-turn', program }, /unknown field/],
+  ];
+  for (const [ability, reason] of refused) {
+    assert.throws(() => createGameManifest(input(ability as Parameters<typeof input>[0])), reason);
+  }
+  createGameManifest(input({ cost: [{ cost: 'tap' }], limit: null, program: { effects: [{ op: 'draw-card' }] } }));
+});
