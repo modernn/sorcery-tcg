@@ -129,6 +129,8 @@ struct LocationBinding {
 enum EffectSettlement {
     Region,
     StaticPower,
+    /// Everything a change of control can set off, repeated until nothing changes.
+    Consequences,
 }
 
 impl EffectSettlement {
@@ -136,6 +138,7 @@ impl EffectSettlement {
         match self {
             Self::Region => "region",
             Self::StaticPower => "static-power",
+            Self::Consequences => "consequences",
         }
     }
 }
@@ -759,6 +762,9 @@ impl Game {
                             || self.realm_units() != units_before)
                             .then_some(EffectSettlement::Region)
                     }
+                    EffectSettlement::Consequences => self
+                        .settle_consequences(outcomes)?
+                        .then_some(EffectSettlement::Consequences),
                 };
                 if self.position.pending_deathrites.is_some() {
                     return self.continue_resolution(
@@ -785,7 +791,7 @@ impl Game {
                 if frame.entry == AbilityEntry::Activated && frame.cursor == program.effects.len() {
                     frame.cursor += 1;
                     if self.end_activation_stealth(&frame, outcomes)? {
-                        frame.pending_settlement = Some(EffectSettlement::Region);
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                     continue;
                 }
@@ -1117,19 +1123,21 @@ impl Game {
                         AbilityEntry::StartOfControllerTurn => "start-turn-damage-allocated",
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
-                    let (casualties, damage_dealt) = self.apply_reported_area_damage(
+                    let any_recipient = !targets.is_empty();
+                    let casualties = self.apply_area_damage(
                         targets,
                         amount,
                         frame.source.damage,
                         (allocated, &frame.source.instance_id),
                         outcomes,
                     )?;
-                    // Dealing damage ends the activating minion's Stealth before any Deathrite.
-                    if damage_dealt
+                    // Its damage ends the activating minion's Stealth before any Deathrite, even
+                    // when all of it is prevented.
+                    if any_recipient
                         && frame.entry == AbilityEntry::Activated
                         && self.end_activation_stealth(&frame, outcomes)?
                     {
-                        frame.pending_settlement = Some(EffectSettlement::Region);
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                     if frame.entry == AbilityEntry::Deathrite {
                         self.record_deathrite_casualties(&frame, &casualties, outcomes)?;

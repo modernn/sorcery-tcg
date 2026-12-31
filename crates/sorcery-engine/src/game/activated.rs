@@ -29,7 +29,9 @@ impl Game {
             || unit.controller != seat
             || unit.death_marked
             || self.minion_abilities_lost(unit)
-            || (ability.taps && (unit.tapped || unit.summoning_sickness))
+            || (ability.taps
+                && (unit.tapped
+                    || (unit.summoning_sickness && !self.minion_has_active_charge(unit))))
             || u16::from(ability.mana) > self.position.players[seat_index(seat)].mana
             || (ability.once_per_turn
                 && unit.last_activated_turn == Some(self.position.turn_number))
@@ -255,6 +257,8 @@ impl Game {
         Ok(())
     }
 
+    /// Freeze every recipient's defenses before allocating or applying any damage. Deaths are
+    /// returned to the invoking ability, which owns the phase and suspended continuation.
     pub(super) fn apply_area_damage(
         &mut self,
         targets: Vec<(IdentityHash, UnitKind, Seat)>,
@@ -263,21 +267,6 @@ impl Game {
         allocated: (&'static str, &IdentityHash),
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageCasualties, GameError> {
-        self.apply_reported_area_damage(targets, amount, source, allocated, outcomes)
-            .map(|(casualties, _)| casualties)
-    }
-
-    /// Freeze every recipient's defenses before allocating or applying any damage. Deaths are
-    /// returned to the invoking ability, which owns the phase and suspended continuation. Also
-    /// reports whether any recipient took damage that was not prevented.
-    pub(super) fn apply_reported_area_damage(
-        &mut self,
-        targets: Vec<(IdentityHash, UnitKind, Seat)>,
-        amount: u16,
-        source: UnitDamageSource,
-        allocated: (&'static str, &IdentityHash),
-        outcomes: &mut OutcomeLog<'_>,
-    ) -> Result<(DamageCasualties, bool), GameError> {
         let (allocated_event, source_instance_id) = allocated;
         let targets = targets
             .into_iter()
@@ -296,7 +285,6 @@ impl Game {
             });
         }
         let mut casualties = DamageCasualties::default();
-        let mut damage_dealt = false;
         for (target_instance_id, kind, target_seat, status) in targets {
             let result = self.apply_simple_damage_with_status(
                 kind,
@@ -307,7 +295,6 @@ impl Game {
                 status,
                 outcomes,
             )?;
-            damage_dealt |= result.dealt_by_source.iter().any(|dealt| *dealt > 0);
             if result.lethal_damage_dealt {
                 casualties.minions.push(target_instance_id);
             }
@@ -315,8 +302,7 @@ impl Game {
                 casualties.avatars.push(target_seat);
             }
         }
-        let casualties = self.finish_damage_group(casualties.minions, casualties.avatars)?;
-        Ok((casualties, damage_dealt))
+        self.finish_damage_group(casualties.minions, casualties.avatars)
     }
 
     /// Damages every unit standing at one location and settles the deaths it caused.

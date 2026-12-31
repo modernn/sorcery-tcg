@@ -1017,6 +1017,7 @@ type UnitInstance = Readonly<CardInstance & {
   damage: number;
   disableEffects?: readonly DisableEffect[];
   disabledUntilDamaged?: true;
+  lastActivatedTurn?: number;
   lastDroppedArtifactsTurn?: number;
   lastInteractedTurn?: number;
   lastPickedUpArtifactsTurn?: number;
@@ -1991,6 +1992,46 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
     }
   });
+}
+
+function validateActivatedProgram(value: unknown, path: string): asserts value is ActivatedProgram {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new RangeError(`${path} must be an object`);
+  }
+  const ability = value as Record<string, unknown>;
+  if (Object.keys(ability).some((field) => !['cost', 'limit', 'program'].includes(field))) {
+    throw new RangeError(`${path} contains an unknown field`);
+  }
+  if (ability.limit !== undefined && ability.limit !== 'once-per-turn') {
+    throw new RangeError(`${path}.limit must be once-per-turn`);
+  }
+  const costs: unknown = ability.cost ?? [];
+  if (!Array.isArray(costs)) throw new RangeError(`${path}.cost must be an array`);
+  const paid = new Set<unknown>();
+  for (const [index, entry] of (costs as readonly unknown[]).entries()) {
+    const at = `${path}.cost[${index}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new RangeError(`${at} must be an object`);
+    }
+    const { amount, cost, ...unknown } = entry as Record<string, unknown>;
+    if (cost !== 'tap' && cost !== 'mana') throw new RangeError(`${at}.cost must be tap or mana`);
+    if (Object.keys(unknown).length > 0 || (cost === 'tap' && amount !== undefined)) {
+      throw new RangeError(`${at} contains an unknown field`);
+    }
+    if (cost === 'mana'
+      && (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 20)) {
+      throw new RangeError(`${at}.amount must be an integer from 1 to 20`);
+    }
+    if (paid.has(cost)) throw new RangeError(`${at} repeats a cost`);
+    paid.add(cost);
+  }
+  if (paid.size === 0 && ability.limit === undefined) {
+    throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
+  }
+  validateEffectProgram(ability.program, `${path}.program`);
+  if (ability.program.optionalSelection) {
+    throw new RangeError(`${path}.program optional target declaration is unsupported`);
+  }
 }
 
 function cloneEffectProgram(program: EffectProgram): EffectProgram {
@@ -3262,10 +3303,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.activatedProgram !== undefined) {
-    if (typeof card.activatedProgram !== 'object' || card.activatedProgram === null) {
-      throw new RangeError(`${path}.activatedProgram must be an activated ability`);
+    validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+    if (card.tapToDamageEachUnitAtAdjacentLocation !== undefined) {
+      throw new RangeError(
+        `${path}.activatedProgram cannot be mixed with the legacy area damage activation`,
+      );
     }
-    validateEffectProgram(card.activatedProgram.program, `${path}.activatedProgram.program`);
   }
   if (card.atEndOfControllerTurnProgram !== undefined) {
     validateEffectProgram(card.atEndOfControllerTurnProgram, `${path}.atEndOfControllerTurnProgram`);

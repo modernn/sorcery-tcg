@@ -9,6 +9,7 @@ use common::{
     opened, others_here, position, state, summon, types, unit,
 };
 use serde_json::{Value, json};
+use sorcery_engine::canonical::{canonical_json, identity_hash};
 use sorcery_engine::contract::Receipt;
 use sorcery_engine::session::Session;
 
@@ -238,7 +239,7 @@ fn stealth_ends_at_the_damage_before_deathrites() {
 }
 
 #[test]
-fn prevented_damage_leaves_stealth_until_the_ability_ends() {
+fn prevented_damage_still_ends_stealth_at_the_damage() {
     for protection in [json!({"ward":true}), json!({"takesLessDamage":1})] {
         let mut cards = json!({
             "source":with(minion(&ability(&json!([]), true,
@@ -252,8 +253,120 @@ fn prevented_damage_leaves_stealth_until_the_ability_ends() {
         let victim = summon(&mut session, "victim");
         let receipt = activate(&mut session, &id);
         assert_eq!(unit(&session, &victim).unwrap()["damage"], 0);
-        assert!(position(&receipt, "spell-drawn") < position(&receipt, "stealth-lost"));
+        assert!(position(&receipt, "damage-dealt") < position(&receipt, "stealth-lost"));
+        assert!(position(&receipt, "stealth-lost") < position(&receipt, "spell-drawn"));
     }
+}
+
+#[test]
+fn damage_with_nobody_to_hit_leaves_stealth_until_the_ability_ends() {
+    let mut cards = json!({"source":with(minion(&ability(&json!([]), true,
+        &effects(&json!([damage_others_here(1), draw_spell()])))), &json!({"stealth":true}))});
+    cards["source"]["activatedProgram"]["program"]["effects"][0]["recipients"]["query"]["kind"] =
+        json!("minion");
+    let mut session = opened(&["source", "plain", "plain"], &cards);
+    let id = summon(&mut session, "source");
+    let receipt = activate(&mut session, &id);
+    assert!(position(&receipt, "spell-drawn") < position(&receipt, "stealth-lost"));
+}
+
+#[test]
+fn charge_lets_a_new_minion_pay_a_tap_cost() {
+    let cards = json!({"source":with(minion(&ability(&json!([{"cost":"tap"}]), false,
+        &effects(&json!([draw_spell()])))), &json!({"charge":true}))});
+    let mut session = opened(&["source", "plain", "plain"], &cards);
+    let id = summon(&mut session, "source");
+    activate(&mut session, &id);
+    assert_eq!(uses(&session, &id), 0, "tapped");
+}
+
+#[test]
+fn the_public_view_shows_a_spent_use() {
+    let cards = json!({"source":minion(&ability(&json!([]), true,
+        &effects(&json!([draw_spell()]))))});
+    let mut session = opened(&["source", "plain", "plain"], &cards);
+    let id = summon(&mut session, "source");
+    activate(&mut session, &id);
+    let turn = state(&session)["turnNumber"].clone();
+    for seat in ["north", "south"] {
+        let view = session
+            .public_view(serde_json::from_value(json!(seat)).unwrap())
+            .unwrap();
+        let shown = view["realm"]["units"].as_array().unwrap();
+        assert_eq!(shown[0]["lastActivatedTurn"], turn);
+    }
+}
+
+/// Two stolen minions stay only while they have Stealth. The first one's damage ends its own, so
+/// it goes home and strips the second, which must be gone before the next hit.
+#[test]
+fn a_returning_source_strips_its_neighbour_before_the_next_step() {
+    let hits = json!({"op":"damage","amount":1,"recipients":{"query":{
+        "area":"source","kind":"minion","controller":"allied","excludeSource":true}}});
+    let seer = with(
+        minion(&ability(&json!([]), true, &effects(&json!([hits, hits])))),
+        &json!({"defense":5,"nearbyEnemiesPermanentlyLoseStealth":true}),
+    );
+    let steal = json!({"cardType":"magic","manaCost":0,
+        "gainControlOfTargetEnemyMinionUntilStealthLost":true,
+        "thresholds":{"air":0,"earth":0,"fire":0,"water":0}});
+    let cards = json!({"seer":seer,"steal":steal,"plain":minion(&json!({"defense":5}))});
+    // Both decks hold the same cards, so South can field the pair that North steals.
+    let (mut session, seer, other) = (1..=400)
+        .find_map(|seed| {
+            let mut value: Value =
+                serde_json::from_str(&manifest(seed, &["steal", "steal", "steal"], &cards))
+                    .unwrap();
+            value["decks"]["south"]["spellbook"] =
+                json!(["seer", "seer", "plain", "plain", "seer", "plain"]);
+            value.as_object_mut().unwrap().remove("manifestId");
+            value["manifestId"] = json!(identity_hash(&value).unwrap());
+            let mut session = Session::new(&canonical_json(&value).unwrap()).unwrap();
+            for _ in 0..2 {
+                act(&mut session, |d| {
+                    d["kind"] == "mulligan"
+                        && d["atlasOrder"] == json!([])
+                        && d["spellbookOrder"] == json!([])
+                });
+            }
+            act(&mut session, |d| {
+                d["kind"] == "play-site" && d["cell"] == "C4"
+            });
+            end_turn(&mut session);
+            draw(&mut session, "spellbook");
+            act(&mut session, |d| d["kind"] == "play-site");
+            let mut field = |card: &str| {
+                let held = state(&session)["players"]["south"]["hand"]["spellbook"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|held| held["cardId"] == card);
+                held.then(|| summon(&mut session, card))
+            };
+            let (seer, other) = (field("seer")?, field("plain")?);
+            end_turn(&mut session);
+            draw(&mut session, "atlas");
+            Some((session, seer, other))
+        })
+        .expect("a seed that deals South both minions");
+    for id in [&seer, &other] {
+        act(&mut session, |d| {
+            d["cardId"] == "steal" && d["target"]["instanceId"] == *id
+        });
+    }
+    let receipt = activate(&mut session, &seer);
+    for id in [&seer, &other] {
+        assert_eq!(unit(&session, id).unwrap()["controller"], "south");
+    }
+    assert_eq!(unit(&session, &other).unwrap()["damage"], 1);
+    assert_eq!(
+        types(&receipt)
+            .iter()
+            .filter(|kind| **kind == "damage-dealt")
+            .count(),
+        1
+    );
+    checkpoint(&mut session);
 }
 
 #[test]
@@ -340,7 +453,10 @@ fn unsupported_shapes_are_refused_at_load() {
             ability(&json!([{"cost":"tap","amount":1}]), false, &draws),
             "unknown field",
         ),
-        (ability(&tap, false, &stealth), "giving Stealth during"),
+        (
+            ability(&tap, false, &stealth),
+            "give its own minion Stealth",
+        ),
         (extra, "unknown field"),
         (
             with(
@@ -350,6 +466,10 @@ fn unsupported_shapes_are_refused_at_load() {
             "cannot be mixed",
         ),
     ];
+    let mut others = stealth.clone();
+    others["effects"][0]["recipients"]["query"]["excludeSource"] = json!(true);
+    let cards = json!({"source":minion(&ability(&tap, false, &others))});
+    Session::new(&manifest(1, &["source", "plain", "plain"], &cards)).unwrap();
     for (facts, expected) in refused {
         let cards = json!({"source":minion(&facts)});
         let error = Session::new(&manifest(1, &["source", "plain", "plain"], &cards))
@@ -373,7 +493,7 @@ fn a_token_that_gives_stealth_is_refused_inside_an_activated_ability() {
         .err()
         .expect("refused")
         .to_string();
-    assert!(error.contains("giving Stealth during"), "{error}");
+    assert!(error.contains("give its own minion Stealth"), "{error}");
 }
 
 #[test]

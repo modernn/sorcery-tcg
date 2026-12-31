@@ -2459,6 +2459,9 @@ impl Game {
                 if self.minion_is_silenced(unit) {
                     value["silenced"] = json!(true);
                 }
+                if let Some(turn) = unit.last_activated_turn {
+                    value["lastActivatedTurn"] = json!(turn);
+                }
                 if unit.carried_lance_count > 0 {
                     value["carriedLanceCount"] = json!(unit.carried_lance_count);
                 }
@@ -2860,12 +2863,18 @@ fn referenced_manifest_cards<'a>(
             };
             if let CardFacts::Minion(minion) = &facts[card_id] {
                 // Activating ends the source's Stealth. Whether a mark it gains meanwhile
-                // survives is unsettled.
+                // survives is unsettled, so only a group without the source may gain one.
+                let source_may_gain = |effect: &crate::ability::Effect| {
+                    !matches!(effect, crate::ability::Effect::GiveStealth {
+                        recipients: crate::ability::UnitSet::Query(query),
+                    } if query.exclude_source)
+                        && gives_stealth(effect)
+                };
                 if let Some(ability) = &minion.activated_program
-                    && ability.program.effects.iter().any(gives_stealth)
+                    && ability.program.effects.iter().any(source_may_gain)
                 {
                     return Err(invalid(format!(
-                        "cards.{card_id}: giving Stealth during an activated ability is unsupported"
+                        "cards.{card_id}: an activated ability that may give its own minion Stealth is unsupported"
                     )));
                 }
                 if let Some(program) = &minion.genesis_program {

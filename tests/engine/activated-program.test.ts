@@ -83,3 +83,19 @@ test('activated programs are admitted by Rust', async () => {
     await client.close();
   }
 });
+
+test('activated programs refuse what Rust refuses', () => {
+  const program = { effects: [{ op: 'draw-card' }] };
+  const refused: readonly (readonly [unknown, RegExp])[] = [
+    [{ program }, /needs a cost/],
+    [{ cost: [{ cost: 'sacrifice' }], program }, /must be tap or mana/],
+    [{ cost: [{ cost: 'tap' }, { cost: 'tap' }], program }, /repeats a cost/],
+    [{ cost: [{ amount: -1, cost: 'mana' }], program }, /from 1 to 20/],
+    [{ cost: [{ amount: 1, cost: 'tap' }], program }, /unknown field/],
+    [{ limit: 'twice', program }, /must be once-per-turn/],
+    [{ condition: 'x', limit: 'once-per-turn', program }, /unknown field/],
+  ];
+  for (const [ability, reason] of refused) {
+    assert.throws(() => createGameManifest(input(ability as Parameters<typeof input>[0])), reason);
+  }
+});
