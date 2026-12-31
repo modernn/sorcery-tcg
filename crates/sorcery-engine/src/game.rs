@@ -1633,12 +1633,6 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
                     .as_ref()
                     .map(|ability| &ability.program),
             )
-            .chain(
-                minion
-                    .activated_program
-                    .as_ref()
-                    .map(|ability| &ability.program),
-            )
             .chain(&minion.at_end_of_controller_turn_program)
             .chain(&minion.at_start_of_controller_turn_program)
             .map(std::sync::Arc::as_ref)
