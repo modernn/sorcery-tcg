@@ -41,8 +41,27 @@ impl AbilityProgram {
         let mut previous_choice = None;
         let mut location_chosen = false;
         let mut bound_sets = std::collections::BTreeMap::new();
+        // Damage and banish can take the source out of the realm, after which it has no
+        // footprint to count sites around.
+        let mut source_may_have_left = false;
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
+            if source_may_have_left
+                && let Effect::Damage {
+                    amount: Quantity::Sites { sites },
+                    ..
+                }
+                | Effect::LoseLife {
+                    amount: Quantity::Sites { sites },
+                    ..
+                } = effect
+                && sites.area == SiteDestinationArea::NearSource
+            {
+                return Err(format!(
+                    "{path}.amount cannot count near-source sites after damage or banish"
+                ));
+            }
+            source_may_have_left |= matches!(effect, Effect::Damage { .. } | Effect::Banish { .. });
             match effect {
                 Effect::Damage { recipients, amount } => {
                     match *amount {
@@ -1154,6 +1173,34 @@ mod tests {
         ] {
             let program = serde_json::from_str::<AbilityProgram>(invalid).expect(invalid);
             assert!(program.validate().is_err(), "{invalid}");
+        }
+        // Nothing that can remove the source may come before a near-source count.
+        let near = r#"{"sites":{"area":"near-source","controller":"allied"}}"#;
+        let here = r#"{"query":{"area":"source","kind":"minion"}}"#;
+        let removers = [
+            format!(r#"{{"op":"banish","recipients":{here}}}"#),
+            format!(r#"{{"op":"damage","amount":1,"recipients":{here}}}"#),
+        ];
+        let counters = [
+            format!(r#"{{"op":"lose-life","who":"each","amount":{near}}}"#),
+            format!(r#"{{"op":"damage","amount":{near},"recipients":{here}}}"#),
+        ];
+        for remover in &removers {
+            for counter in &counters {
+                let after = format!(r#"{{"effects":[{remover},{counter}]}}"#);
+                let program = serde_json::from_str::<AbilityProgram>(&after).expect(&after);
+                assert!(program.validate().is_err(), "{after}");
+                // Counting first is fine.
+                let before = format!(r#"{{"effects":[{counter},{remover}]}}"#);
+                let program = serde_json::from_str::<AbilityProgram>(&before).expect(&before);
+                program.validate().expect(&before);
+            }
+            // So is a later count that does not use the source's footprint.
+            let realm = format!(
+                r#"{{"effects":[{remover},{{"op":"lose-life","who":"each","amount":{{"sites":{{"area":"realm","controller":"allied"}}}}}}]}}"#
+            );
+            let program = serde_json::from_str::<AbilityProgram>(&realm).expect(&realm);
+            program.validate().expect(&realm);
         }
         for malformed in [r#"{"effects":[{"op":"lose-life","who":"target","amount":1}]}"#] {
             assert!(serde_json::from_str::<AbilityProgram>(malformed).is_err());

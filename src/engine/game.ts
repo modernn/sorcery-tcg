@@ -75,8 +75,8 @@ type EffectProgramSiteQuery = Readonly<{
   controller: 'any' | 'allied' | 'enemy';
 }>;
 type EffectProgramQuantity = number
-  | Readonly<{ count: EffectProgramUnitCohort }>
-  | Readonly<{ sites: EffectProgramSiteQuery }>;
+  | Readonly<{ count: EffectProgramUnitCohort; sites?: never }>
+  | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>;
 type EffectProgramRecipients = 'target' | 'chosen' | 'bearer'
   | Readonly<{ query: EffectProgramUnitCohort }>
   | Readonly<{ bound: number }>;
