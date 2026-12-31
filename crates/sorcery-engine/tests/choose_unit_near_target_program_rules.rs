@@ -281,3 +281,73 @@ fn flyers_count_and_an_earlier_choice_is_forgotten() {
         });
     }
 }
+
+/// The TypeScript loader reads the same file in choose-unit-near-target-program.test.ts.
+#[test]
+fn the_shared_magic_programs_are_accepted_and_refused_as_in_typescript() {
+    let shared: Value = serde_json::from_str(include_str!(
+        "../../../tests/engine/fixtures/magic-program-admission.json"
+    ))
+    .unwrap();
+    for (verdict, wanted) in [("accepted", true), ("refused", false)] {
+        for (name, program) in shared[verdict].as_object().unwrap() {
+            let cards = json!({"drag":spell("magic", &json!({"effectProgram":program}))});
+            let loaded = Game::from_manifest_json(&manifest(
+                1,
+                &cards,
+                &["land"; 6],
+                &["drag", "plain", "plain"],
+            ));
+            assert_eq!(loaded.is_ok(), wanted, "{name}: {:?}", loaded.err());
+        }
+    }
+}
+
+#[test]
+fn a_large_unit_is_offered_once_however_many_of_its_squares_are_near() {
+    let cards = cards(&json!({"whale":minion(&json!({"occupiesSquareArea":2}))}));
+    scenario(&cards, &LONG, &["drag", "whale", "plain"], |session| {
+        play_site(session, "lake", "C4")?;
+        for (theirs, mine) in [("C1", "C3"), ("C2", "B4"), ("B1", "B3")] {
+            pass(session, "atlas")?;
+            play_site(session, "land", theirs)?;
+            pass(session, "atlas")?;
+            play_site(session, "land", mine)?;
+        }
+        let (whale, _) = act(session, |d| {
+            d["kind"] == "summon-minion" && d["cardId"] == "whale" && d["cells"][3] == "C4"
+        })?;
+        act(session, |d| {
+            d["kind"] == "cast-magic" && d["targetLocation"]["cell"] == "C4"
+        })?;
+        let offered = units(session);
+        let whale = &whale["cardInstanceId"];
+        assert_eq!(offered.iter().filter(|id| *id == whale).count(), 1);
+        act(session, |d| d["target"]["instanceId"] == *whale)?;
+        assert_eq!(unit(session, whale)?["damage"], 1);
+        checkpoint(session);
+        Some(())
+    });
+}
+
+#[test]
+fn the_casters_own_ward_does_not_protect_the_place() {
+    let cards = cards(&json!({
+        "bless":spell("magic", &json!({"wardNearbyMinionOrSite":true}))}));
+    scenario(&cards, &MIXED, &["drag", "bless", "plain"], |session| {
+        play_site(session, "lake", "C4")?;
+        let site = state(session)["realm"]["sites"]["C4"]["instanceId"].clone();
+        act(session, |d| {
+            d["cardId"] == "bless" && d.to_string().contains(site.as_str().unwrap())
+        })?;
+        let mine = summon(session, "plain", "C4", None)?;
+        act(session, |d| {
+            d["kind"] == "cast-magic" && d["targetLocation"]["cell"] == "C4"
+        })?;
+        assert!(units(session).contains(&mine));
+        let (_, events) = act(session, |d| d["target"]["instanceId"] == mine)?;
+        assert!(event(&events, "ward-broken").is_none());
+        assert_eq!(unit(session, &mine)?["damage"], 1);
+        Some(())
+    });
+}
