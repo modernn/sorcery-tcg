@@ -238,6 +238,7 @@ const READING = `How to read a move:
 - "Engine log" is what the program says it did. It can be wrong too.
 - Neither list gives engine bookkeeping: version numbers, random state, the hidden order of the decks, and which decision comes next when it isn't shown. "Board before" gives the main facts. A lesser fact appears only when it changes.
 - An automatic change of step or of the player who decides next is normal.
+- "Summoning sick" only marks a minion that entered this turn. One with Charge can still act.
 - Power is written attack/defence.`;
 
 export const INSTRUCTIONS = `You check moves from a simulated game of Sorcery: Contested Realm for rule mistakes.
