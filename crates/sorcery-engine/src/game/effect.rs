@@ -1117,8 +1117,7 @@ impl Game {
                         AbilityEntry::StartOfControllerTurn => "start-turn-damage-allocated",
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
-                    let any_damaged = !targets.is_empty();
-                    let casualties = self.apply_area_damage(
+                    let (casualties, damage_dealt) = self.apply_reported_area_damage(
                         targets,
                         amount,
                         frame.source.damage,
@@ -1126,7 +1125,7 @@ impl Game {
                         outcomes,
                     )?;
                     // Dealing damage ends the activating minion's Stealth before any Deathrite.
-                    if any_damaged
+                    if damage_dealt
                         && frame.entry == AbilityEntry::Activated
                         && self.end_activation_stealth(&frame, outcomes)?
                     {

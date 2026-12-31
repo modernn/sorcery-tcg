@@ -1601,6 +1601,12 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
                     .as_ref()
                     .map(|ability| &ability.program),
             )
+            .chain(
+                minion
+                    .activated_program
+                    .as_ref()
+                    .map(|ability| &ability.program),
+            )
             .chain(&minion.at_end_of_controller_turn_program)
             .chain(&minion.at_start_of_controller_turn_program)
             .map(std::sync::Arc::as_ref)
@@ -2788,6 +2794,8 @@ fn referenced_manifest_cards<'a>(
     let mut depths = BTreeMap::<&str, usize>::new();
     // Cards whose Genesis destroys something, itself or through a token it summons.
     let mut genesis_destroys = BTreeSet::<&str>::new();
+    // The same for a Genesis that gives Stealth.
+    let mut genesis_gives_stealth = BTreeSet::<&str>::new();
     let mut visiting = BTreeSet::new();
     let mut pending = Vec::new();
     for deck in [&decks.north, &decks.south] {
@@ -2814,13 +2822,35 @@ fn referenced_manifest_cards<'a>(
                     .check_source_location_after(destroys)
                     .map_err(|problem| invalid(format!("cards.{card_id}: {problem}")))?;
             }
-            if let CardFacts::Minion(minion) = &facts[card_id]
-                && minion
-                    .genesis_program
-                    .as_ref()
-                    .is_some_and(|program| program.effects.iter().any(destroys))
-            {
-                genesis_destroys.insert(card_id);
+            let gives_stealth = |effect: &crate::ability::Effect| match effect {
+                crate::ability::Effect::GiveStealth { .. } => true,
+                crate::ability::Effect::SummonToken { token, .. } => {
+                    genesis_gives_stealth.contains(token.as_str())
+                }
+                _ => false,
+            };
+            if let CardFacts::Minion(minion) = &facts[card_id] {
+                // Activating ends the source's Stealth. Whether a mark it gains meanwhile
+                // survives is unsettled.
+                if let Some(ability) = &minion.activated_program
+                    && ability.program.effects.iter().any(gives_stealth)
+                {
+                    return Err(invalid(format!(
+                        "cards.{card_id}: giving Stealth during an activated ability is unsupported"
+                    )));
+                }
+                if let Some(program) = &minion.genesis_program {
+                    let (destroys, gives_stealth) = (
+                        program.effects.iter().any(destroys),
+                        program.effects.iter().any(gives_stealth),
+                    );
+                    if destroys {
+                        genesis_destroys.insert(card_id);
+                    }
+                    if gives_stealth {
+                        genesis_gives_stealth.insert(card_id);
+                    }
+                }
             }
             let depth = token_references(&facts[card_id])
                 .into_iter()

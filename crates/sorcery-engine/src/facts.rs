@@ -2565,17 +2565,6 @@ fn parse_activated_program(
     if ability.program.uses_bearer() {
         return Err(error("bearer requires an artifact source".to_owned()));
     }
-    // Activating ends the source's Stealth. Whether a mark it just gained survives is unsettled.
-    if ability
-        .program
-        .effects
-        .iter()
-        .any(|effect| matches!(effect, crate::ability::Effect::GiveStealth { .. }))
-    {
-        return Err(error(
-            "give-stealth is unsupported for activated programs".to_owned(),
-        ));
-    }
     Ok(Some(ability))
 }
 

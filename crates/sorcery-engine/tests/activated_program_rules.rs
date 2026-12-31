@@ -238,6 +238,25 @@ fn stealth_ends_at_the_damage_before_deathrites() {
 }
 
 #[test]
+fn prevented_damage_leaves_stealth_until_the_ability_ends() {
+    for protection in [json!({"ward":true}), json!({"takesLessDamage":1})] {
+        let mut cards = json!({
+            "source":with(minion(&ability(&json!([]), true,
+                &effects(&json!([damage_others_here(1), draw_spell()])))), &json!({"stealth":true})),
+            "victim":minion(&protection),
+        });
+        cards["source"]["activatedProgram"]["program"]["effects"][0]["recipients"]["query"]["kind"] =
+            json!("minion");
+        let mut session = opened(&["source", "victim", "plain"], &cards);
+        let id = summon(&mut session, "source");
+        let victim = summon(&mut session, "victim");
+        let receipt = activate(&mut session, &id);
+        assert_eq!(unit(&session, &victim).unwrap()["damage"], 0);
+        assert!(position(&receipt, "spell-drawn") < position(&receipt, "stealth-lost"));
+    }
+}
+
+#[test]
 fn a_source_that_dies_midway_still_finishes_its_ability() {
     let program = effects(&json!([
         {"op":"damage","amount":3,"recipients":{"query":{"area":"source","kind":"minion"}}},
@@ -321,10 +340,7 @@ fn unsupported_shapes_are_refused_at_load() {
             ability(&json!([{"cost":"tap","amount":1}]), false, &draws),
             "unknown field",
         ),
-        (
-            ability(&tap, false, &stealth),
-            "give-stealth is unsupported",
-        ),
+        (ability(&tap, false, &stealth), "giving Stealth during"),
         (extra, "unknown field"),
         (
             with(
@@ -342,6 +358,22 @@ fn unsupported_shapes_are_refused_at_load() {
             .to_string();
         assert!(error.contains(expected), "{expected}: {error}");
     }
+}
+
+#[test]
+fn a_token_that_gives_stealth_is_refused_inside_an_activated_ability() {
+    let mut give = others_here("give-stealth");
+    give["recipients"]["query"]["kind"] = json!("minion");
+    let cards = json!({
+        "token":with(minion(&json!({"genesisProgram":{"effects":[give]}})),
+            &json!({"token":true,"manaCost":null})),
+        "source":minion(&ability(&json!([]), true, &effects(&json!([make_token()])))),
+    });
+    let error = Session::new(&manifest(1, &["source", "plain", "plain"], &cards))
+        .err()
+        .expect("refused")
+        .to_string();
+    assert!(error.contains("giving Stealth during"), "{error}");
 }
 
 #[test]
