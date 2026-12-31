@@ -2731,6 +2731,16 @@ fn parse_activated_program(
             "healing the source by its damage requires a minion source".to_owned(),
         ));
     }
+    if card_type != Some("minion")
+        && matches!(
+            ability.program.selection,
+            Some(crate::ability::SelectionSpec::Unit { power: Some(_), .. })
+        )
+    {
+        return Err(error(
+            "a target with less power than the source requires a minion source".to_owned(),
+        ));
+    }
     // The rules do not say what happens to such a flood once its source has left the realm.
     if ability.program.floods_until_used_again() && card_type != Some("avatar") {
         return Err(error(

@@ -472,6 +472,52 @@ fn a_unit_on_several_numbered_squares_takes_damage_from_each() {
 }
 
 #[test]
+fn a_site_destroying_grid_also_damages_from_each_square() {
+    let cards = json!({
+        "crater":{"cardType":"magic","manaCost":0,"destroyTargetSite":true,
+            "discardSiteAsAdditionalCost":true,
+            "damageUnitsAboveAndBelowTargetSiteByManhattanDistance":[7,5,3,1,1],
+            "thresholds":{"air":0,"earth":0,"fire":0,"water":0}},
+        "giant":minion(&json!({"occupiesSquareArea":2,"defense":40,"takesLessDamage":1})),
+        "plain":minion(&json!({})),
+    });
+    let mut session = Session::new(&manifest(&cards, &["crater"; 3], &["giant"; 3])).unwrap();
+    for _ in 0..2 {
+        act(&mut session, |d| {
+            d["kind"] == "mulligan"
+                && d["atlasOrder"] == json!([])
+                && d["spellbookOrder"] == json!([])
+        });
+    }
+    for cell in ["C4", "C1", "C3", "C2", "B3", "B2"] {
+        play_site(&mut session, cell);
+        if cell != "B2" {
+            end_turn(&mut session);
+        }
+    }
+    let giant = summon_giant(&mut session, "giant", &["B2", "B3", "C2", "C3"]);
+    pass_to_draw(&mut session);
+    let site = state(&session)["realm"]["sites"]["C3"]["instanceId"].clone();
+    assert!(site.is_string());
+    let receipt = act(&mut session, |d| {
+        d["kind"] == "cast-magic"
+            && d["cardId"] == "crater"
+            && d.to_string().contains(site.as_str().unwrap())
+    });
+    let hit = receipt
+        .events
+        .iter()
+        .find(|event| {
+            event.event_type == "magic-damage-allocated"
+                && event.payload["targetInstanceId"] == giant
+        })
+        .unwrap();
+    assert_eq!(hit.payload["amount"], 20);
+    // Each square's damage is reduced on its own: 6, 4, 4 and 2.
+    assert_eq!(unit(&session, &giant)["damage"], 16);
+}
+
+#[test]
 fn a_source_on_several_squares_picks_one_and_may_burn_itself_but_a_caster_may_not() {
     let open = |card: Value| {
         let cards = json!({"spell":magic(&json!([aim(), cone()])),

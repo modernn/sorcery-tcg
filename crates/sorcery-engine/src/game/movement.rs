@@ -1349,17 +1349,17 @@ impl Game {
         &self,
         cell: Cell,
         grid: [u8; 5],
-    ) -> Vec<(IdentityHash, UnitKind, Seat, u16)> {
+    ) -> Vec<(IdentityHash, UnitKind, Seat, Vec<u16>)> {
         let mut targets = Vec::new();
         for seat in [Seat::North, Seat::South] {
             let avatar = &self.position.players[seat_index(seat)].avatar;
-            let amount = Self::grid_damage(grid, cell, std::slice::from_ref(&avatar.location));
-            if amount > 0 {
+            let amounts = Self::grid_damage(grid, cell, std::slice::from_ref(&avatar.location));
+            if !amounts.is_empty() {
                 targets.push((
                     avatar.card.instance_id.clone(),
                     UnitKind::Avatar,
                     seat,
-                    amount,
+                    amounts,
                 ));
             }
         }
@@ -1368,13 +1368,13 @@ impl Game {
             if unit.region == Region::Void {
                 continue;
             }
-            let amount = Self::grid_damage(grid, cell, Self::unit_occupied_cells(unit));
-            if amount > 0 {
+            let amounts = Self::grid_damage(grid, cell, Self::unit_occupied_cells(unit));
+            if !amounts.is_empty() {
                 targets.push((
                     unit.card.instance_id.clone(),
                     UnitKind::Minion,
                     unit.controller,
-                    amount,
+                    amounts,
                 ));
             }
         }
@@ -1382,17 +1382,19 @@ impl Game {
         targets
     }
 
-    /// Sums the grid entry for every occupied cell within two files and two ranks of the centre.
-    pub(super) fn grid_damage(grid: [u8; 5], center: Cell, occupied: &[Cell]) -> u16 {
-        occupied.iter().fold(0_u16, |total, cell| {
-            let files = center.file_index().abs_diff(cell.file_index());
-            let ranks = center.rank_index().abs_diff(cell.rank_index());
-            if files <= 2 && ranks <= 2 {
-                total.saturating_add(u16::from(grid[usize::from(files + ranks)]))
-            } else {
-                total
-            }
-        })
+    /// The grid entry of every occupied cell within two files and two ranks of the centre. Each
+    /// is damage of its own, which only prevention can tell from one sum.
+    pub(super) fn grid_damage(grid: [u8; 5], center: Cell, occupied: &[Cell]) -> Vec<u16> {
+        occupied
+            .iter()
+            .filter_map(|cell| {
+                let files = center.file_index().abs_diff(cell.file_index());
+                let ranks = center.rank_index().abs_diff(cell.rank_index());
+                (files <= 2 && ranks <= 2)
+                    .then(|| u16::from(grid[usize::from(files + ranks)]))
+                    .filter(|amount| *amount > 0)
+            })
+            .collect()
     }
 
     pub(super) fn location_exists_in_region(&self, cell: Cell, region: Region) -> bool {
