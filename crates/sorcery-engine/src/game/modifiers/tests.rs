@@ -212,8 +212,13 @@ fn silence_suppresses_printed_first_strike_and_keeps_a_granted_one() {
     let printed_id = printed.card.instance_id.clone();
     game.position.units = vec![printed.clone()];
     assert!(
-        game.combatant_strikes_first(UnitKind::Minion, Seat::South, &printed_id, true)
-            .expect("printed first strike before silence")
+        game.combatant_strikes_first(
+            UnitKind::Minion,
+            Seat::South,
+            &printed_id,
+            Some(crate::game::combat::FightRole::Attacker)
+        )
+        .expect("printed first strike before silence")
     );
     printed = game.position.units.pop().expect("printed unit");
     printed
@@ -226,7 +231,7 @@ fn silence_suppresses_printed_first_strike_and_keeps_a_granted_one() {
                 UnitKind::Minion,
                 Seat::South,
                 &game.position.units[0].card.instance_id,
-                true,
+                Some(crate::game::combat::FightRole::Attacker),
             )
             .expect("printed first strike")
     );
@@ -243,7 +248,7 @@ fn silence_suppresses_printed_first_strike_and_keeps_a_granted_one() {
             UnitKind::Minion,
             Seat::South,
             &game.position.units[0].card.instance_id,
-            true,
+            Some(crate::game::combat::FightRole::Attacker),
         )
         .expect("granted first strike before silence")
     );
@@ -258,7 +263,7 @@ fn silence_suppresses_printed_first_strike_and_keeps_a_granted_one() {
             UnitKind::Minion,
             Seat::South,
             &game.position.units[0].card.instance_id,
-            true,
+            Some(crate::game::combat::FightRole::Attacker),
         )
         .expect("granted first strike survives silence")
     );
@@ -270,7 +275,7 @@ fn silence_suppresses_printed_first_strike_and_keeps_a_granted_one() {
                 UnitKind::Minion,
                 Seat::South,
                 &game.position.units[0].card.instance_id,
-                true,
+                Some(crate::game::combat::FightRole::Attacker),
             )
             .expect("granted first strike while disabled")
     );
@@ -283,7 +288,7 @@ fn silence_suppresses_printed_first_strike_and_keeps_a_granted_one() {
             UnitKind::Minion,
             Seat::South,
             &game.position.units[0].card.instance_id,
-            true,
+            Some(crate::game::combat::FightRole::Attacker),
         )
         .expect("granted first strike after silence removal")
     );
@@ -305,8 +310,10 @@ fn fight(
         cell: Cell::parse("C3").unwrap(),
         combatants: Vec::new(),
         defenders: Vec::new(),
+        origin: crate::game::FightOrigin::Attack,
         original_target: None,
         region: Region::Surface,
+        struck_first: Vec::new(),
         target_removed: false,
     });
     game.begin_fight(vec![defender], &mut OutcomeLog::Ignore)
@@ -355,6 +362,15 @@ fn silenced_printed_first_strike_trades_simultaneously_on_either_side_of_a_fight
                     instance_id: other.card.instance_id.clone(),
                     seat: Seat::South,
                 };
+                let cell = first.location;
+                let card = game.position.players[0].hand_atlas.remove(0);
+                // Without a site there the survivor would die between the two strike windows.
+                game.position.sites[cell.index()] = Some(crate::game::SitePosition {
+                    card,
+                    controller: Seat::North,
+                    last_flight_turn: None,
+                    warded: false,
+                });
                 game.position.units = vec![first, other];
                 if attacking {
                     fight(&mut game, &first_target, other_target);

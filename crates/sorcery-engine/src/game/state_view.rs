@@ -816,6 +816,13 @@ impl Game {
         if pending.region != Region::Surface {
             value["region"] = json!(pending.region);
         }
+        // Written only where they say something new, so older states keep their hashes.
+        if pending.origin == FightOrigin::Effect {
+            value["origin"] = json!("effect");
+        }
+        if !pending.struck_first.is_empty() {
+            value["struckFirst"] = json!(pending.struck_first);
+        }
         value
     }
 

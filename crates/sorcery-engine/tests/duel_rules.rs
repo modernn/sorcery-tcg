@@ -486,7 +486,7 @@ fn underground_duel_manifest(seed: u32) -> String {
                 "attack": 2,
                 "burrowing": true,
                 "defense": 10,
-                "strikesFirstWhileAttacking": true,
+                "lanceCount": 1,
             })),
             "north-avatar": avatar(),
             "north-burrow": burrow_all(),
@@ -967,15 +967,16 @@ fn rule_catalog_0712_underground_duel_checkpoints_terminal_sequential_deathrites
             "fight-started",
             "strike-damage-allocated",
             "damage-dealt",
+            "lance-broken",
             "site-drawn",
             "minion-died",
             "game-ended"
         ]
     );
-    assert_eq!(cast.events[4].payload["sourceInstanceId"], target_ids[0]);
-    assert_eq!(cast.events[5].payload["instanceId"], target_ids[0]);
+    assert_eq!(cast.events[5].payload["sourceInstanceId"], target_ids[0]);
+    assert_eq!(cast.events[6].payload["instanceId"], target_ids[0]);
     assert_eq!(
-        cast.events[6].payload,
+        cast.events[7].payload,
         json!({
             "loser": "south", "reason": "deck_empty", "winner": "north"
         })
@@ -1751,4 +1752,37 @@ fn rule_catalog_1988_second_duel_fights_a_newly_summoned_enemy() {
     assert!(event_types(&receipt).contains(&"minion-died"));
     assert!(realm_unit(&state(&session), &enemy_id).is_none());
     assert_exact_replay(&session);
+}
+
+#[test]
+fn abilities_for_attacking_and_defending_do_nothing_in_a_duel() {
+    let first_strike = json!({
+        "attack": 3,
+        "defense": 3,
+        "strikesFirstWhileAttacking": true,
+        "strikesFirstWhileDefending": true,
+    });
+    let plain = json!({ "attack": 3, "defense": 3 });
+    for (ally, enemy) in [(&first_strike, &plain), (&plain, &first_strike)] {
+        let encoded = (0..512)
+            .map(|seed| {
+                let mut value: Value =
+                    serde_json::from_str(&duel_manifest(seed, false)).expect("Duel manifest");
+                value
+                    .as_object_mut()
+                    .expect("manifest")
+                    .remove("manifestId");
+                value["cards"]["north-ally"] = minion(ally.clone());
+                value["cards"]["south-enemy"] = minion(enemy.clone());
+                finish_manifest(value)
+            })
+            .find(|candidate| try_setup_duel(candidate).is_some())
+            .expect("bounded seed with complete Duel setup");
+        let (mut session, ally_id, caster_id, enemy_id) = setup_duel(&encoded);
+        cast_duel(&mut session, &ally_id, &caster_id, &enemy_id);
+        let after = state(&session);
+        assert!(realm_unit(&after, &ally_id).is_none());
+        assert!(realm_unit(&after, &enemy_id).is_none());
+        assert_exact_replay(&session);
+    }
 }
