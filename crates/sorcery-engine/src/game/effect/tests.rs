@@ -190,6 +190,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         },
         Effect::Draw { .. }
         | Effect::Heal { .. }
+        | Effect::LoseLife { .. }
         | Effect::Mill { .. }
         | Effect::DrawCard
         | Effect::If { .. }
@@ -5059,5 +5060,75 @@ fn heal_and_mill_name_a_player_relative_to_the_controller() {
             .filter(|event| event.0 == "avatar-healed")
             .count(),
         1
+    );
+}
+
+#[test]
+fn each_player_loses_life_for_their_own_sites_near_the_source_north_first() {
+    let mut game = fixture_game();
+    for (cell, seat, label) in [
+        ("C3", Seat::North, "near-own"),
+        ("B2", Seat::South, "near-diagonal"),
+        ("C4", Seat::South, "near-border"),
+        ("A1", Seat::South, "far"),
+    ] {
+        let mut site = card(&game, "south-site-1", seat, label);
+        site.enter_realm().unwrap();
+        game.position.sites[Cell::parse(cell).unwrap().index()] =
+            Some(super::super::SitePosition {
+                card: site,
+                controller: seat,
+                last_flight_turn: None,
+                warded: false,
+            });
+    }
+    // Rubble near the source is not a site anyone controls.
+    game.position.rubble[Cell::parse("D3").unwrap().index()] =
+        Some(identity_hash(&json!({"effect-test": "near-rubble"})).unwrap());
+    let unit = minion(&game, "south-spell-3", Seat::South, "life-source", false);
+    assert_eq!(unit.location, Cell::parse("C3").unwrap());
+    let effect_source = source_for_unit(
+        &unit,
+        Seat::South,
+        0,
+        Some(RealmReference::from_card(&unit.card)),
+    );
+    game.position.units = vec![unit];
+    let life =
+        [Seat::North, Seat::South].map(|seat| game.position.players[seat_index(seat)].avatar.life);
+    let magic = install(
+        &mut game,
+        vec![Effect::LoseLife {
+            who: crate::ability::PlayerSet::Each,
+            amount: crate::ability::Quantity::Sites {
+                sites: crate::ability::SiteDestinationQuery {
+                    area: crate::ability::SiteDestinationArea::NearSource,
+                    controller: ControllerRelation::Allied,
+                },
+            },
+        }],
+    );
+    let frame = game
+        .effect_frame(magic, AbilityEntry::Magic, effect_source, None, None, None)
+        .unwrap();
+    let mut events = Vec::new();
+    game.run_effect_frame(frame, &mut OutcomeLog::Record(&mut events))
+        .unwrap();
+    assert_eq!(
+        game.position.players[seat_index(Seat::North)].avatar.life,
+        life[0] - 1
+    );
+    assert_eq!(
+        game.position.players[seat_index(Seat::South)].avatar.life,
+        life[1] - 2
+    );
+    let lost: Vec<_> = events
+        .iter()
+        .filter(|event| event.0 == "avatar-life-lost")
+        .map(|event| (event.1["seat"].clone(), event.1["amount"].clone()))
+        .collect();
+    assert_eq!(
+        lost,
+        vec![(json!("north"), json!(1)), (json!("south"), json!(2))]
     );
 }

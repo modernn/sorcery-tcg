@@ -67,8 +67,17 @@ type EffectProgramUnitCohort = Readonly<{
   controller?: 'any' | 'allied' | 'enemy';
   excludeSource?: boolean;
   relation?: EffectProgramRelation | null;
+  subtype?: string | null;
+  orSubtype?: string | null;
 }>;
-type EffectProgramRecipients = 'target' | 'chosen'
+type EffectProgramSiteQuery = Readonly<{
+  area: 'realm' | 'near-controller-avatar' | 'near-source';
+  controller: 'any' | 'allied' | 'enemy';
+}>;
+type EffectProgramQuantity = number
+  | Readonly<{ count: EffectProgramUnitCohort; sites?: never }>
+  | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>;
+type EffectProgramRecipients = 'target' | 'chosen' | 'bearer'
   | Readonly<{ query: EffectProgramUnitCohort }>
   | Readonly<{ bound: number }>;
 type EffectDuration = 'this-turn' | 'until-your-next-turn';
@@ -90,8 +99,22 @@ type EffectProgramModifier =
   | 'movement' | 'power' | 'ranged' | 'silence';
 type EffectProgramEffect =
   | Readonly<{ id: number; op: 'bind-unit-set'; query: EffectProgramUnitCohort }>
-  | Readonly<{ amount: number; op: 'damage'; recipients: EffectProgramRecipients }>
+  | Readonly<{ amount: EffectProgramQuantity; op: 'damage'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'untap'; recipients: EffectProgramRecipients }>
+  | Readonly<{ op: 'tap'; recipients: EffectProgramRecipients }>
+  | Readonly<{ op: 'banish'; recipients: EffectProgramRecipients }>
+  | Readonly<{ amount: number; op: 'heal'; who: 'controller' | 'opponent' }>
+  | Readonly<{ count: number; op: 'mill'; who: 'controller' | 'opponent'; zone: DeckZone }>
+  | Readonly<{
+    amount: number | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>;
+    op: 'lose-life';
+    who: 'controller' | 'opponent' | 'each';
+  }>
+  | Readonly<{
+    condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>;
+    op: 'if';
+    then: number;
+  }>
   | Readonly<{ count: number; op: 'draw'; zone: DeckZone }>
   | SummonTokenEffect
   | ConjureTokenEffect
