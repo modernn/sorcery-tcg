@@ -2380,7 +2380,7 @@ fn card_prefix(action: &ActionDescriptor) -> (&str, &IdentityHash) {
 const fn action_kind(action: &ActionDescriptor) -> u8 {
     match action {
         ActionDescriptor::ActivateAreaDamage { .. } => 0,
-        ActionDescriptor::ActivateProgram { .. } => 53,
+        ActionDescriptor::ActivateProgram { .. } => 54,
         ActionDescriptor::ActivateArtifactDamage { .. } => 1,
         ActionDescriptor::ActivateArtifactDiscardAreaDamage { .. } => 2,
         ActionDescriptor::ActivateArtifactRollDamage { .. } => 3,
