@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -7,8 +7,9 @@ import test, { type TestContext } from 'node:test';
 import { canonicalJson, type JsonValue } from '../../src/authority/canonical-json.ts';
 import { identityHash, sha256 } from '../../src/authority/hash.ts';
 import { adaptOfficialCardApiSnapshot } from '../../src/authority/official-card-api-adapter.ts';
-import { AuthorityValidationError, type AuthorityBundle } from '../../src/authority/schemas.ts';
+import { AuthorityValidationError, type AuthorityBundle, type NormalizedCard } from '../../src/authority/schemas.ts';
 import { importAuthority } from '../../src/commands/import-authority.ts';
+import { assertPrintedCardFacts } from '../../src/ingestion/preset-card-pool.ts';
 import {
   refreshCardSnapshot,
   runRefreshCardSnapshotCommand,
@@ -63,13 +64,13 @@ async function fileMap(root: string): Promise<Record<string, string>> {
 }
 
 /** A base revision of `count` made-up cards, plus arguments that refresh it with `next`. */
-async function workspace(t: TestContext, count: number, next: unknown[], base: unknown[] = cards(count)) {
+async function workspace(t: TestContext, count: number, next: unknown[], base: unknown[] = cards(count), prettyFormats = false) {
   const root = await mkdtemp(join(tmpdir(), 'sorcery-refresh-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const encode = (value: unknown) => new TextEncoder().encode(canonicalJson(value as JsonValue));
   const cardsBytes = encode(base);
   const page = encode('synthetic rulebook');
-  const formatsBytes = encode({
+  const formatsBytes = (prettyFormats ? (value: unknown) => new TextEncoder().encode(JSON.stringify(value, null, 2)) : encode)({
     formats: [{
       stableId: 'format:synthetic', sourceId: 'source:formats-synthetic',
       definition: {
@@ -97,7 +98,8 @@ async function workspace(t: TestContext, count: number, next: unknown[], base: u
   await writeFile(join(baseInput, 'formats.json'), formatsBytes);
   await writeFile(join(baseInput, 'sources.json'), sourcesBytes);
   await writeFile(join(baseInput, 'input-lock.json'), canonicalJson({ schemaVersion: 1, files, inputRootHash }));
-  const outputRoot = join(root, 'revisions');
+  const privateRoot = join(root, '.local', 'authority');
+  const outputRoot = join(privateRoot, 'revisions');
   const baseRevision = await importAuthority({
     inputRoot: baseInput, inputLockPath: 'input-lock.json', expectedInputRootHash: inputRootHash,
     outputRoot, revisionId: BASE_ID,
@@ -110,7 +112,7 @@ async function workspace(t: TestContext, count: number, next: unknown[], base: u
     expectedCardCount: next.length,
     baseRevisionPath: baseRevision.revisionPath,
     expectedBaseRootHash: baseRevision.bundleRootHash,
-    inputRoot: join(root, 'build-inputs', NEW_ID),
+    inputRoot: join(privateRoot, 'build-inputs', NEW_ID),
     outputRoot,
     revisionId: NEW_ID,
   };
@@ -139,7 +141,7 @@ async function assertNothingPublished(args: RefreshCardSnapshotArguments, before
 test('DATA-02 a larger card file refreshes the snapshot without a fixed card count', async (t) => {
   const next = cards(1_169);
   next[3] = card(3, 'Revised synthetic rules');
-  const { args, baseBefore } = await workspace(t, 1_100, next.reverse());
+  const { args, baseBefore, root } = await workspace(t, 1_100, next.reverse());
 
   const result = await refreshCardSnapshot(args);
 
@@ -162,7 +164,7 @@ test('DATA-02 a larger card file refreshes the snapshot without a fixed card cou
   const rebuilt = await importAuthority({
     inputRoot: args.inputRoot, inputLockPath: 'input-lock.json',
     expectedInputRootHash: result.verifiedInputRootHash,
-    outputRoot: join(args.outputRoot, 'rebuilt'), revisionId: NEW_ID,
+    outputRoot: join(root, 'rebuilt'), revisionId: NEW_ID,
   });
   assert.equal(rebuilt.bundleRootHash, result.bundleRootHash);
 });
@@ -263,19 +265,19 @@ test('DATA-02 the current API shape keeps the card identities of the older shape
   delete back.back;
   const next = [
     currentCard(1, [['008', LATE]], {
-      attack: 3, defense: null, elements: ['None'], subtypes: ['Spirit', 'Beast'],
+      attack: 3, defense: null, elements: ['None'], subtypes: ['Spirit', 'Beast'], keywords: ['Ward', 'Airborne'],
       back,
     }),
     currentCard(0, [['006', EARLY], ['999', LATE], ['008', LATE]]),
   ];
   const { args } = await workspace(t, 1, next, [old]);
 
-  const { changes, revisionPath, twoSided } = await refreshCardSnapshot(args);
+  const { changes, revisionPath } = await refreshCardSnapshot(args);
 
   assert.deepEqual(changes.added, ['Synthetic Card 1']);
   assert.deepEqual(changes.changed, [{ name: 'Synthetic Card 0', fields: ['printingSlugs'], lostFields: [] }]);
   assert.deepEqual(changes.attackWithoutDefense, ['Synthetic Card 1']);
-  assert.deepEqual(twoSided, ['Synthetic Card 1']);
+  assert.deepEqual(changes.twoSided, ['Synthetic Card 1']);
   const snapshot = (await readBundle(revisionPath)).identity.payload.artifacts
     .find(({ identity }) => identity.artifactKind === 'card-snapshot')!.identity.payload as unknown as {
       cards: Record<string, unknown>[];
@@ -287,7 +289,29 @@ test('DATA-02 the current API shape keeps the card identities of the older shape
     rarity: 'ordinary', manaCost: 1, attack: 3, defense: null, life: null,
     thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, rulesText: 'Line one\nLine two',
     subtypes: ['Beast', 'Spirit'], printingSlugs: ['008-synthetic_card_1-b-s'],
+    officialDetails: {
+      category: 'Spell', slot: 'Ordinary', keywords: ['Airborne', 'Ward'], umbrellas: [],
+      back: {
+        category: 'Spell', slot: 'Ordinary', keywords: [], umbrellas: [], cardType: 'minion', elements: ['fire'],
+        rarity: 'ordinary', manaCost: 1, attack: 1, defense: 1, life: null,
+        thresholds: { air: 0, earth: 0, fire: 1, water: 0 }, rulesText: 'Line one\nLine two', subtypes: [],
+      },
+    },
   });
+  assert.throws(
+    () => assertPrintedCardFacts({ stableId, ...added } as unknown as NormalizedCard, { cardType: 'minion' } as never, 'test'),
+    /unsupported second face/,
+  );
+
+  // A later refresh sees a change that touches only the back face.
+  const changedBack = structuredClone(next);
+  (changedBack[0]!.engine as unknown as { back: { rules: string } }).back.rules = 'Different';
+  await writeFile(args.cardsPath, JSON.stringify(changedBack));
+  const second = await refreshCardSnapshot({
+    ...args, baseRevisionPath: revisionPath, expectedBaseRootHash: (await readBundle(revisionPath)).contentHash,
+    retrievedAt: '2027-01-01T00:00:00Z', revisionId: 'second', inputRoot: `${args.inputRoot}-second`,
+  });
+  assert.deepEqual(second.changes.changed, [{ name: 'Synthetic Card 1', fields: ['officialDetails'], lostFields: [] }]);
 });
 
 test('DATA-02 the current API shape fails closed on anything unreviewed', () => {
@@ -314,6 +338,65 @@ test('DATA-02 the current API shape fails closed on anything unreviewed', () => 
   assert.deepEqual(codes(currentCard(0, [['001', EARLY]], { defense: undefined })), ['/0/engine/defense invalid_type']);
   assert.throws(() => adaptOfficialCardApiSnapshot([valid, card(1)]), AuthorityValidationError);
   assert.throws(() => adaptOfficialCardApiSnapshot([card(1), valid]), AuthorityValidationError);
+});
+
+test('DATA-02 a refresh writes only inside the private root and never inside a revision', async (t) => {
+  const { args, baseBefore, root } = await workspace(t, 2, cards(2));
+  const privateRoot = join(root, '.local', 'authority');
+  await mkdir(join(root, 'public'));
+  await symlink(join(root, 'public'), join(privateRoot, 'link'));
+  for (const destinations of [
+    { inputRoot: join(root, 'inputs') },
+    { inputRoot: join(privateRoot, 'link', 'inputs') },
+    { inputRoot: join(args.baseRevisionPath, 'inputs') },
+    { inputRoot: join(args.outputRoot, 'other', 'inputs') },
+    { inputRoot: privateRoot },
+    { outputRoot: join(root, 'public') },
+    { outputRoot: join(privateRoot, 'link') },
+    { outputRoot: args.baseRevisionPath },
+    { outputRoot: privateRoot },
+    { outputRoot: join(args.inputRoot, 'out') },
+  ]) {
+    await rejectsWith(() => refreshCardSnapshot({ ...args, ...destinations }), 'invalid_destination');
+  }
+  await assertNothingPublished(args, baseBefore);
+  assert.deepEqual(await readdir(join(root, 'public')), []);
+  assert.deepEqual((await readdir(privateRoot)).sort(), ['link', 'revisions']);
+});
+
+test('DATA-02 a refresh keeps base formats that were not written as canonical JSON', async (t) => {
+  const { args } = await workspace(t, 2, cards(2), undefined, true);
+  const { revisionPath } = await refreshCardSnapshot(args);
+  const definitions = async (path: string) => (await readBundle(path)).identity.payload.artifacts
+    .filter(({ identity }) => identity.artifactKind === 'format').map(({ identity }) => identity.payload);
+  assert.deepEqual(await definitions(revisionPath), await definitions(args.baseRevisionPath));
+  const { sources } = (await readBundle(revisionPath)).identity.payload;
+  const original = sources.find(({ sourceId }) => sourceId === 'source:formats-synthetic');
+  const canonical = sources.find(({ sourceId }) => sourceId === 'source:formats-synthetic.canonical');
+  assert.deepEqual(canonical?.derivation.parentByteHashes, [original?.byteHash]);
+});
+
+test('DATA-02 the commands never print text from the input in diagnostics', async (t) => {
+  const { args } = await workspace(t, 2, []);
+  const secret = 'Private rules sentence';
+  const run = async (contents: string) => {
+    await writeFile(args.cardsPath, contents);
+    const lines: string[] = [];
+    const io = { stdout: (line: string) => lines.push(line), stderr: (line: string) => lines.push(line) };
+    assert.equal(await runRefreshCardSnapshotCommand([
+      '--cards', args.cardsPath, '--retrieved-at', args.retrievedAt, '--expected-card-count', '1',
+      '--base-revision', args.baseRevisionPath, '--expected-base-root-hash', args.expectedBaseRootHash,
+      '--input-root', args.inputRoot, '--output-root', args.outputRoot, '--revision-id', args.revisionId,
+    ], io), 1);
+    assert.doesNotMatch(lines.join('\n'), /Private/);
+    return lines.map((line) => JSON.parse(line) as { path: string; code: string });
+  };
+  const [unknown] = await run(JSON.stringify([{ ...currentCard(0, [['001', EARLY]]), [secret]: 1 }]));
+  assert.deepEqual([unknown?.path, unknown?.code], ['/0/[redacted]', 'unrecognized_key']);
+  assert.equal((await run(`[{"${secret}":1,"${secret}":2}]`))[0]?.code, 'duplicate_key');
+  assert.equal((await run(`[{"${secret}": {"deep": oops}}]`))[0]?.code, 'invalid_json');
+  const [known] = await run(JSON.stringify([currentCard(0, [['001', EARLY]], { cost: secret })]));
+  assert.deepEqual([known?.path, known?.code], ['/0/engine/cost', 'invalid_type']);
 });
 
 test('DATA-02 a refresh refuses a wrong count, wrong base and existing revision', async (t) => {

@@ -11,7 +11,7 @@ import {
   DEFAULT_AUTHORITY_JSON_LIMITS,
   createCanonicalArtifact,
   parseAuthorityJson,
-  sortDiagnostics,
+  publicDiagnostics,
   validateFormatArtifact,
   validateSourceRecord,
   type CanonicalArtifact,
@@ -479,7 +479,7 @@ export async function runImportAuthorityCommand(
     const diagnostics: readonly Diagnostic[] = error instanceof AuthorityValidationError
       ? error.diagnostics
       : [{ path: '', code: 'internal_error', message: 'authority import failed' }];
-    for (const diagnostic of sortDiagnostics(diagnostics)) io.stderr(canonicalJson(diagnostic));
+    for (const diagnostic of publicDiagnostics(diagnostics)) io.stderr(canonicalJson(diagnostic));
     return 1;
   }
 }

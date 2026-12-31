@@ -1,17 +1,16 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { canonicalJson, type JsonValue } from '../authority/canonical-json.ts';
 import { identityHash, sha256 } from '../authority/hash.ts';
 import { normalizeCards } from '../authority/normalize-cards.ts';
-import { twoSidedOfficialCards } from '../authority/official-card-api-adapter.ts';
 import {
   AuthorityValidationError,
   DEFAULT_AUTHORITY_JSON_LIMITS,
   parseAuthorityJson,
-  sortDiagnostics,
+  publicDiagnostics,
   validateFormatArtifact,
   validateNormalizedCardSnapshot,
   validateSourceRecord,
@@ -44,11 +43,12 @@ export type RefreshCardSnapshotArguments = Readonly<{
   retrievedAt: string;
   /** Exact number of cards the file must contain, counted independently. */
   expectedCardCount: number;
-  /** The existing revision to refresh. It is read, never written. */
+  /** The existing revision to refresh, at `<private root>/revisions/<id>`. It is read, never written. */
   baseRevisionPath: string;
   expectedBaseRootHash: Hash;
-  /** New directory for the derived, locked importer inputs. */
+  /** New directory for the derived, locked importer inputs. Inside the private root, outside `revisions`. */
   inputRoot: string;
+  /** The private root's `revisions`, or a directory elsewhere inside the private root. */
   outputRoot: string;
   revisionId: string;
   /** Optional JSON list of further hand-downloaded documents, such as a new rulebook. */
@@ -68,13 +68,13 @@ export type CardSnapshotChanges = Readonly<{
   unchangedCount: number;
   /** Cards that print an attack but no defense. The blank is kept, never filled in. */
   attackWithoutDefense: readonly string[];
+  /** Cards with a second face. The snapshot holds it, but bindings to these cards are refused. */
+  twoSided: readonly string[];
 }>;
 
 export type RefreshCardSnapshotResult = ImportAuthorityResult & Readonly<{
   cardCount: number;
   changes: CardSnapshotChanges;
-  /** Cards with a second face, which the snapshot does not hold. */
-  twoSided: readonly string[];
 }>;
 
 function fail(path: string, code: string, message: string): never {
@@ -154,24 +154,95 @@ async function readAddedSources(path: string): Promise<readonly SourceRecord[]> 
   return sources;
 }
 
-/** Rebuilds the format input the base revision was made from and proves the bytes are the same. */
-function baseFormatInput(bundle: AuthorityBundle): Uint8Array {
+/** Carries the base formats forward, adding a source record when their bytes have to be re-serialised. */
+function baseFormatInput(bundle: AuthorityBundle): Readonly<{ bytes: Uint8Array; addedSource: SourceRecord | null }> {
   const { artifacts, sources } = bundle.identity.payload;
   const formats = artifacts
     .filter((artifact) => artifact.identity.artifactKind === 'format')
     .map((artifact) => validateFormatArtifact(artifact));
-  const bytes = new TextEncoder().encode(canonicalJson({
-    formats: formats.map(({ identity }) => ({
-      stableId: identity.stableId,
-      sourceId: identity.sourceRefs[0]!.sourceId,
-      definition: identity.payload,
-    })),
-  } as unknown as JsonValue));
-  const byteHash = sha256(bytes);
-  if (formats.length === 0 || !sources.some((source) => source.byteHash === byteHash)) {
-    fail('/baseRevision/formats', 'format_input_not_reproducible', 'base format input does not match its recorded source');
+  const sourceIds = new Set(formats.map(({ identity }) => identity.sourceRefs[0]?.sourceId));
+  const source = sources.find(({ sourceId }) => sourceIds.has(sourceId));
+  if (sourceIds.size !== 1 || source === undefined) {
+    fail('/baseRevision/formats', 'invalid_base_formats', 'base formats must share one recorded source');
   }
-  return bytes;
+  const serialize = (sourceId: string) => new TextEncoder().encode(canonicalJson({
+    formats: formats.map(({ identity }) => ({ stableId: identity.stableId, sourceId, definition: identity.payload })),
+  } as unknown as JsonValue));
+  const same = serialize(source.sourceId);
+  if (sha256(same) === source.byteHash) return { bytes: same, addedSource: null };
+
+  const sourceId = `${source.sourceId}.canonical`;
+  const bytes = serialize(sourceId);
+  const byteHash = sha256(bytes);
+  return {
+    bytes,
+    addedSource: validateSourceRecord({
+      sourceId,
+      url: source.url,
+      authorityClass: source.authorityClass,
+      retrievedAt: source.retrievedAt,
+      effectiveDate: source.effectiveDate,
+      mediaType: 'application/json',
+      byteHash,
+      derivation: {
+        method: 'normalized', parentByteHashes: [source.byteHash], notes: 'Same definitions in canonical JSON.',
+      },
+      licenseStatus: source.licenseStatus,
+      storageMode: 'manifest-only',
+      storagePolicy: 'prohibited',
+      durableLocator: `urn:${byteHash}`,
+      acquisitionProcedureHash: null,
+    }),
+  };
+}
+
+function isWithin(parent: string, candidate: string): boolean {
+  const difference = relative(parent, candidate);
+  return difference === '' || (difference !== '..' && !difference.startsWith(`..${sep}`) && !isAbsolute(difference));
+}
+
+/** Resolves links in the part of the path that exists, so a link can't lead out of the boundary. */
+async function realDestination(path: string): Promise<string> {
+  const absolute = resolve(path);
+  try {
+    return await realpath(absolute);
+  } catch (error: unknown) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT') || dirname(absolute) === absolute) {
+      fail('/outputRoot', 'path_unreadable', 'destination cannot be resolved');
+    }
+    return join(await realDestination(dirname(absolute)), basename(absolute));
+  }
+}
+
+/** Every byte written must stay under `.local/authority`, clear of existing revisions. */
+async function privateDestinations(
+  args: RefreshCardSnapshotArguments,
+): Promise<Readonly<{ baseRoot: string; inputRoot: string; outputRoot: string }>> {
+  let baseRoot: string;
+  try {
+    baseRoot = await realpath(args.baseRevisionPath);
+  } catch {
+    fail('/baseRevision', 'path_unreadable', 'base revision cannot be resolved');
+  }
+  const revisions = dirname(baseRoot);
+  const privateRoot = dirname(revisions);
+  if (basename(revisions) !== 'revisions' || basename(privateRoot) !== 'authority'
+    || basename(dirname(privateRoot)) !== '.local') {
+    fail('/baseRevision', 'outside_private_root', 'base revision must be under .local/authority/revisions');
+  }
+  const inputRoot = await realDestination(args.inputRoot);
+  const outputRoot = await realDestination(args.outputRoot);
+  if (!isWithin(privateRoot, inputRoot) || isWithin(revisions, inputRoot) || isWithin(inputRoot, revisions)) {
+    fail('/inputRoot', 'invalid_destination', 'input root must be under .local/authority and outside its revisions');
+  }
+  if (!isWithin(privateRoot, outputRoot) || (outputRoot !== revisions && isWithin(revisions, outputRoot))
+    || outputRoot === privateRoot) {
+    fail('/outputRoot', 'invalid_destination', 'output root must be the private revisions directory or separate from it');
+  }
+  if (isWithin(inputRoot, outputRoot) || isWithin(outputRoot, inputRoot)) {
+    fail('/outputRoot', 'invalid_destination', 'input and output roots may not overlap');
+  }
+  return { baseRoot, inputRoot, outputRoot };
 }
 
 function comparable(value: JsonValue): string {
@@ -208,7 +279,8 @@ export function compareCardSnapshots(
       continue;
     }
     const fields = (Object.keys(card) as (keyof NormalizedCard)[])
-      .filter((field) =>
+      // Details the older file never gave are new information about the card, not a change to it.
+      .filter((field) => field in previous &&
         comparable(card[field] as JsonValue) !== comparable(previous[field] as JsonValue))
       .sort(compareText);
     if (fields.length > 0) {
@@ -225,6 +297,7 @@ export function compareCardSnapshots(
       .filter(({ attack, defense }) => attack !== null && defense === null)
       .map(({ name }) => name)
       .sort(compareText),
+    twoSided: after.filter(({ officialDetails }) => officialDetails?.back).map(({ name }) => name).sort(compareText),
   };
 }
 
@@ -232,10 +305,10 @@ export function compareCardSnapshots(
 export async function refreshCardSnapshot(
   args: RefreshCardSnapshotArguments,
 ): Promise<RefreshCardSnapshotResult> {
+  const { baseRoot, inputRoot, outputRoot } = await privateDestinations(args);
   const cardsBytes = await readInput(args.cardsPath, DEFAULT_AUTHORITY_JSON_LIMITS.maxBytes, '/cards');
   const addedSources = args.addedSourcesPath === undefined ? [] : await readAddedSources(args.addedSourcesPath);
 
-  const baseRoot = resolve(args.baseRevisionPath);
   const { bundle } = await validateAuthorityBundle(baseRoot, 'bundle.json', {
     stableId: `bundle:${basename(baseRoot)}`,
     contentHash: args.expectedBaseRootHash,
@@ -256,23 +329,23 @@ export async function refreshCardSnapshot(
   if (cards.length !== args.expectedCardCount) {
     fail('/cards', 'unexpected_card_count', `card file holds ${cards.length} cards, not the expected ${args.expectedCardCount}`);
   }
-  const twoSided = twoSidedOfficialCards(parseAuthorityJson(cardsBytes, DEFAULT_AUTHORITY_JSON_LIMITS));
   const changes = compareCardSnapshots(
     validateNormalizedCardSnapshot(baseCards[0]!.identity.payload).cards,
     cards,
   );
 
-  const encoder = new TextEncoder();
+  const formats = baseFormatInput(bundle);
   const inputs = [
     { relativePath: 'cards.raw.json', storageMode: 'manifest-only', bytes: cardsBytes },
-    { relativePath: 'formats.json', storageMode: 'stored', bytes: baseFormatInput(bundle) },
+    { relativePath: 'formats.json', storageMode: 'stored', bytes: formats.bytes },
     {
       relativePath: 'sources.json',
       storageMode: 'stored',
-      bytes: encoder.encode(canonicalJson({
+      bytes: new TextEncoder().encode(canonicalJson({
         sources: [
           ...baseSources.filter(({ url }) => url !== OFFICIAL_CARD_API_URL),
           cardSource,
+          ...(formats.addedSource === null ? [] : [formats.addedSource]),
           ...addedSources,
         ].sort((left, right) => compareText(left.sourceId, right.sourceId)),
       } as unknown as JsonValue)),
@@ -283,7 +356,6 @@ export async function refreshCardSnapshot(
   }));
   const inputRootHash = identityHash(files);
 
-  const inputRoot = resolve(args.inputRoot);
   await mkdir(dirname(inputRoot), { recursive: true });
   try {
     await mkdir(inputRoot);
@@ -303,10 +375,10 @@ export async function refreshCardSnapshot(
       inputRoot,
       inputLockPath: 'input-lock.json',
       expectedInputRootHash: inputRootHash,
-      outputRoot: args.outputRoot,
+      outputRoot,
       revisionId: args.revisionId,
     });
-    return Object.freeze({ ...imported, cardCount: cards.length, changes, twoSided });
+    return Object.freeze({ ...imported, cardCount: cards.length, changes });
   } catch (error: unknown) {
     await rm(inputRoot, { recursive: true, force: true });
     throw error;
@@ -362,7 +434,7 @@ export async function runRefreshCardSnapshotCommand(
   },
 ): Promise<number> {
   try {
-    const { bundleId, bundleRootHash, cardCount, changes, twoSided, verifiedInputRootHash } =
+    const { bundleId, bundleRootHash, cardCount, changes, verifiedInputRootHash } =
       await refreshCardSnapshot(parseArguments(argv));
     const tally = (fields: readonly string[]): Record<string, number> => {
       const counts: Record<string, number> = {};
@@ -379,7 +451,7 @@ export async function runRefreshCardSnapshotCommand(
       changedFields: tally(changes.changed.flatMap(({ fields }) => fields)),
       inputRootHash: verifiedInputRootHash,
       lostFields: tally(changes.changed.flatMap(({ lostFields }) => lostFields)),
-      twoSidedCount: twoSided.length,
+      twoSidedCount: changes.twoSided.length,
       unchangedCount: changes.unchangedCount,
     }));
     return 0;
@@ -387,7 +459,7 @@ export async function runRefreshCardSnapshotCommand(
     const diagnostics: readonly Diagnostic[] = error instanceof AuthorityValidationError
       ? error.diagnostics
       : [{ path: '', code: 'internal_error', message: 'card snapshot refresh failed' }];
-    for (const diagnostic of sortDiagnostics(diagnostics)) io.stderr(canonicalJson(diagnostic));
+    for (const diagnostic of publicDiagnostics(diagnostics)) io.stderr(canonicalJson(diagnostic));
     return 1;
   }
 }

@@ -162,7 +162,8 @@ function adaptCard(card: OfficialCard): RawCard {
 
 /**
  * The card API changed shape after the 2026-08-27 snapshot: characteristics moved to `engine` and
- * every printing is a flat row. Fields we do not keep are still checked, so a further change fails.
+ * every printing is a flat row. Printing details we do not keep (artist, finish, flavor) are still
+ * checked, so a further change of shape fails.
  */
 const boundedText = z.string().max(1_000);
 const printingFinishSchema = {
@@ -235,39 +236,49 @@ function firstPrinting(card: CurrentCard): CurrentCard['printings'][number] {
       || compareText(left.slug, right.slug))[0]!;
 }
 
+type CurrentFace = Omit<CurrentCard['engine'], 'back'>;
+
+function adaptFace(face: CurrentFace) {
+  return {
+    cardType: cardTypeMap[face.type],
+    elements: face.elements.flatMap((element) => element === 'None' ? [] : [elementMap[element]]).sort(compareText),
+    rarity: face.rarity === null ? null : rarityMap[face.rarity],
+    manaCost: face.cost,
+    attack: face.attack,
+    defense: face.defense,
+    life: face.life,
+    thresholds: { air: face.air, earth: face.earth, fire: face.fire, water: face.water },
+    // The file mixes CRLF and LF from card to card, so only the words are kept as meaningful.
+    rulesText: face.rules.replaceAll('\r\n', '\n'),
+    subtypes: [...face.subtypes].sort(compareText),
+  };
+}
+
+function faceTags({ category, slot, keywords, umbrellas }: CurrentFace) {
+  return {
+    category, slot, keywords: [...keywords].sort(compareText), umbrellas: [...umbrellas].sort(compareText),
+  };
+}
+
 function adaptCurrentCard(card: CurrentCard): RawCard {
-  const { engine } = card;
   const first = firstPrinting(card);
+  const { back, ...front } = card.engine;
   return {
     sourceCardId: first.slug,
     name: card.name,
-    cardType: cardTypeMap[engine.type],
-    elements: engine.elements.flatMap((element) => element === 'None' ? [] : [elementMap[element]]),
-    rarity: engine.rarity === null ? null : rarityMap[engine.rarity],
-    manaCost: engine.cost,
-    attack: engine.attack,
-    defense: engine.defense,
-    life: engine.life,
-    thresholds: { air: engine.air, earth: engine.earth, fire: engine.fire, water: engine.water },
-    // The file mixes CRLF and LF from card to card, so only the words are kept as meaningful.
-    rulesText: engine.rules.replaceAll('\r\n', '\n'),
-    subtypes: [...engine.subtypes].sort(compareText),
+    ...adaptFace(front),
     printingSlugs: card.printings.map(({ slug }) => slug).sort(compareText),
     releasedAt: new Date(first.printedAt).toISOString().slice(0, 10),
+    officialDetails: {
+      ...faceTags(front),
+      back: back === null ? null : { ...faceTags(back), ...adaptFace(back) },
+    },
   };
 }
 
 function usesCurrentShape(input: unknown): boolean {
   const first: unknown = Array.isArray(input) ? input[0] : undefined;
   return typeof first === 'object' && first !== null && Object.hasOwn(first, 'engine');
-}
-
-/** Cards with a second face. The snapshot holds the front only, so callers must report these. */
-export function twoSidedOfficialCards(input: unknown): readonly string[] {
-  if (!usesCurrentShape(input)) return [];
-  const parsed = currentCardApiSchema.safeParse(input);
-  if (!parsed.success) raiseZodValidationError(parsed.error);
-  return parsed.data.filter(({ engine }) => engine.back !== null).map(({ name }) => name).sort(compareText);
 }
 
 export function adaptOfficialCardApiSnapshot(input: unknown): RawCardSnapshot {

@@ -23,6 +23,10 @@ export function assertPrintedCardFacts(
   definition: GameCardDefinition,
   context: string,
 ): void {
+  // The engine has no second face, so binding only the front would silently drop printed rules.
+  if (source.officialDetails?.back) {
+    throw new Error(`${context} needs an unsupported second face: ${source.stableId}`);
+  }
   const fields = ['cardType', ...(source.cardType === 'site' ? ['elements']
     : source.cardType === 'avatar' ? ['attack', 'defense', 'life']
       : source.cardType === 'minion' ? ['attack', 'defense', 'manaCost', 'thresholds']

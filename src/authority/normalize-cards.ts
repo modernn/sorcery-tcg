@@ -52,6 +52,7 @@ function normalizeCard(card: RawCard, source: SourceMetadata): NormalizedCard {
     rulesText: card.rulesText,
     subtypes: [...card.subtypes].sort(compareText),
     printingSlugs: [...card.printingSlugs].sort(compareText),
+    ...(card.officialDetails === undefined ? {} : { officialDetails: card.officialDetails }),
   };
 }
 
