@@ -2471,6 +2471,13 @@ impl Game {
             cell: origin_cell,
             region: Region::Surface,
         };
+        // An ally sharing the shooter's square is behind the shot, whatever else it covers.
+        let ignored = |unit: &UnitPosition| {
+            unit.controller == seat
+                && Self::unit_occupied_cells(unit)
+                    .iter()
+                    .any(|cell| Self::unit_occupies_cell(shooter, *cell))
+        };
         let mut options = Vec::new();
         for direction in [
             ProjectileDirection::East,
@@ -2504,7 +2511,7 @@ impl Game {
                                 && unit.region == Region::Surface
                                 && Self::unit_occupies_cell(unit, location.cell)
                                 && !self.minion_has_active_stealth(unit)
-                                && (!on_own_footprint || unit.controller != seat)
+                                && !ignored(unit)
                         })
                         .map(|unit| UnitTarget::Minion {
                             instance_id: unit.card.instance_id.clone(),
