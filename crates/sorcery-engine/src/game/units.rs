@@ -218,6 +218,8 @@ impl Game {
             if unit.controller == effect.revert_to {
                 continue;
             }
+            // The unit that leaves may be what switches a late trigger on.
+            self.reject_late_turn_triggers()?;
             let from_seat = unit.controller;
             let instance_id = effect.instance_id.clone();
             let revert_to = effect.revert_to;

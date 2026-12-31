@@ -637,6 +637,62 @@ fn start_turn_program_gained_between_uncompiled_triggers_fails_closed() {
     );
 }
 
+/// The borrowed spellcaster switches the program on where it lands, then loses Stealth there and
+/// goes back to its owner, which switches the program off again within the same action.
+#[test]
+fn start_turn_program_gained_and_lost_within_one_action_fails_closed() {
+    let late = minion(&json!({"disabledUnlessAdjacentAlliedSpellcaster":true,
+        "atStartOfControllerTurnProgram":{"effects":[
+            {"op":"draw","zone":"spellbook","count":1}]}}));
+    let caster = minion(&json!({"spellcaster":true,"voidwalk":true,
+        "atStartOfControllerTurnTeleportToRandomSiteOrVoid":true}));
+    let hound = minion(&json!({"defense":5,"nearbyEnemiesPermanentlyLoseStealth":true}));
+    let healer = minion(&json!({"atStartOfControllerTurnControllerGainsLife":1}));
+    scenario(
+        &[
+            ("late", late),
+            ("caster", caster),
+            ("hound", hound),
+            ("healer", healer),
+            ("steal", steal()),
+        ],
+        &["late", "steal", "healer"],
+        &["caster", "hound", "caster", "hound"],
+        20,
+        |session| {
+            site(session, "C4")?;
+            pass(session, "atlas")?;
+            site(session, "C1")?;
+            let caster = summon(session, "caster", "C4")?;
+            summon(session, "hound", "C1")?;
+            pass(session, "atlas")?;
+            cast_at(session, "steal", &caster)?;
+            summon(session, "late", "C1")?;
+            summon(session, "healer", "C4")?;
+            pass(session, "atlas")?;
+            act(session, |d| d["kind"] == "end-turn")?;
+            let action = session
+                .legal_actions()
+                .unwrap()
+                .into_iter()
+                .find(|action| {
+                    action.descriptor["kind"] == "resolve-start-turn-trigger"
+                        && action.descriptor["sourceInstanceId"] == caster
+                })?;
+            let error = session
+                .step(ActionRequest {
+                    action_id: action.action_id.to_string(),
+                    seat: action.seat,
+                    state_version: action.state_version,
+                })
+                .err()?
+                .to_string();
+            assert!(error.contains("gained during the start phase"), "{error}");
+            Some(())
+        },
+    );
+}
+
 /// Resolves the start-of-turn trigger of `source`.
 fn start_trigger(session: &mut Session, source: &Value) -> Option<Events> {
     act(session, |d| {

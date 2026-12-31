@@ -180,6 +180,7 @@ impl Game {
                 .collect::<Vec<_>>()
         };
         loop {
+            self.reject_late_turn_triggers()?;
             let before = marks(self);
             self.settle_region_occupancy(outcomes)?;
             self.settle_nearby_enemy_stealth(outcomes)?;
