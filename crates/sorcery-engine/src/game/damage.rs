@@ -122,6 +122,7 @@ impl Game {
                         "ordering Ward and other damage prevention".to_owned(),
                     ));
                 }
+                let recovers = self.recovers_from_damage(&self.position.units[index]);
                 let unit = &mut self.position.units[index];
                 let ward_broken = unwarded > 0 && unit.warded;
                 if ward_broken {
@@ -137,6 +138,9 @@ impl Game {
                 let awakened = dealt > 0 && unit.disabled_until_damaged;
                 if awakened {
                     unit.disabled_until_damaged = false;
+                }
+                if recovers && dealt > 0 {
+                    self.position.damage_to_recover.push(instance_id.clone());
                 }
                 outcomes.push("damage-dealt", || {
                     let mut payload = json!({
@@ -467,10 +471,13 @@ impl Game {
 
     /// Finish the entire simultaneous event before testing current defense. Recipient
     /// transactions retain only positive Lethal evidence, never a frozen power verdict.
+    /// Closes a group of damage once every change that came with it is made, such as Stealth and
+    /// control ending: names its dead, and lets the survivors that heal do so.
     pub(super) fn finish_damage_group(
-        &self,
+        &mut self,
         lethal_recipients: Vec<IdentityHash>,
         avatars: Vec<Seat>,
+        outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageCasualties, GameError> {
         let mut minions = self.static_power_death_ids()?;
         for instance_id in lethal_recipients {
@@ -478,7 +485,43 @@ impl Game {
                 minions.push(instance_id);
             }
         }
+        self.recover_from_damage(&minions, outcomes)?;
         Ok(DamageCasualties { minions, avatars })
+    }
+
+    /// Whether the minion now has an ability for surviving damage. One that is only awake again
+    /// because of the damage did not have it when it was hurt.
+    fn recovers_from_damage(&self, unit: &UnitPosition) -> bool {
+        matches!(
+            &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+            CardFacts::Minion(facts) if facts.after_surviving_damage_program.is_some()
+        ) && !self.minion_abilities_lost(unit)
+    }
+
+    /// Heals each hurt minion of all its damage when it survived the group and has an ability
+    /// for that.
+    fn recover_from_damage(
+        &mut self,
+        dead: &[IdentityHash],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        for instance_id in std::mem::take(&mut self.position.damage_to_recover) {
+            let Some(unit) = self
+                .position
+                .units
+                .iter()
+                .find(|unit| unit.card.instance_id == instance_id)
+            else {
+                continue;
+            };
+            if unit.death_marked || dead.contains(&instance_id) || !self.recovers_from_damage(unit)
+            {
+                continue;
+            }
+            let (seat, damage) = (unit.controller, unit.damage);
+            self.apply_heal_target_minion(&instance_id, seat, damage, &instance_id, outcomes)?;
+        }
+        Ok(())
     }
 
     pub(super) fn static_power_death_ids(&self) -> Result<Vec<IdentityHash>, GameError> {

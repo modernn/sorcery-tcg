@@ -1567,6 +1567,8 @@ impl Game {
             ("aura-end-turn-damage-allocated", source_instance_id),
             outcomes,
         )?;
+        let casualties =
+            self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)?;
         if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
             self.begin_minion_deaths(
                 &casualties.minions,

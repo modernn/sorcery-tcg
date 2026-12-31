@@ -89,6 +89,11 @@ impl Game {
     /// Do not commit a settled decision whose required strike cannot be enumerated.
     /// Check after settlement, inside borrowed rollback or before returning an owned game.
     pub(super) fn ensure_supported_decision(&self) -> Result<(), GameError> {
+        if !self.position.damage_to_recover.is_empty() {
+            return Err(GameError::UnsupportedMechanic(
+                "a group of damage was never closed".to_owned(),
+            ));
+        }
         if self.position.phase == Phase::Allocate {
             let pending = self
                 .position
