@@ -41,16 +41,8 @@ impl AbilityProgram {
         let mut previous_choice = None;
         let mut location_chosen = false;
         let mut bound_sets = std::collections::BTreeMap::new();
-        let mut destroyed = false;
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
-            // Any destroy may take the source with it, directly or by ending a power bonus that
-            // kept it alive, and where a departed source counts as being is unresolved.
-            if destroyed && effect.needs_source_location() {
-                return Err(format!(
-                    "{path} needs the source's location after a destroy"
-                ));
-            }
             // The source is only known to be in the realm when the program starts: any
             // earlier operation, or a pause for a choice, may end with it gone, and then it
             // has no footprint to count sites around.
@@ -110,7 +102,6 @@ impl AbilityProgram {
                 }
                 Effect::Banish { recipients } | Effect::Destroy { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
-                    destroyed |= matches!(effect, Effect::Destroy { .. });
                     if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
                         return Err(format!(
                             "{path}.recipients requires a minion-only recipient"
@@ -312,7 +303,29 @@ impl AbilityProgram {
                 }
             }
         }
-        Ok(())
+        self.check_source_location_after(|effect| matches!(effect, Effect::Destroy { .. }))
+    }
+
+    /// Refuses a step that needs the source's location after one that `destroys`. Any destroy may
+    /// take the source with it, directly or by ending a power bonus that kept it alive, and where
+    /// a departed source counts as being is unresolved.
+    pub(crate) fn check_source_location_after(
+        &self,
+        destroys: impl Fn(&Effect) -> bool,
+    ) -> Result<(), String> {
+        let Some(first) = self.effects.iter().position(destroys) else {
+            return Ok(());
+        };
+        match self.effects[first + 1..]
+            .iter()
+            .position(Effect::needs_source_location)
+        {
+            Some(offset) => Err(format!(
+                "effects[{}] needs the source's location after a destroy",
+                first + 1 + offset
+            )),
+            None => Ok(()),
+        }
     }
 
     fn validate_recipients(

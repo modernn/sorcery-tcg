@@ -1582,20 +1582,11 @@ const fn card_kind(facts: &CardFacts) -> CardKind {
     }
 }
 
-fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequirement)> {
+/// Every program a card's data carries, in a fixed order.
+fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> {
     match facts {
-        CardFacts::Site(site) => site
-            .genesis_pay_one_mana_to_summon_token
-            .as_deref()
-            .into_iter()
-            .map(|id| (id, crate::ability::TokenRequirement::Minion))
-            .collect(),
         CardFacts::Magic(magic) => match &magic.effect {
-            MagicEffect::SummonTokenToAlliedMinionThenDrawSpell(id)
-            | MagicEffect::SummonTokenToEachControlledSiteBorderingEnemySite(id) => {
-                vec![(id, crate::ability::TokenRequirement::Minion)]
-            }
-            MagicEffect::Program(program) => program.token_references().collect(),
+            MagicEffect::Program(program) => vec![program],
             _ => Vec::new(),
         },
         CardFacts::Minion(minion) => minion
@@ -1604,16 +1595,39 @@ fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequir
             .chain(&minion.deathrite_program)
             .chain(&minion.at_end_of_controller_turn_program)
             .chain(&minion.at_start_of_controller_turn_program)
-            .flat_map(|program| program.token_references())
-            .chain(minion.enters_carrying.iter().map(|id| {
-                (
-                    id.as_str(),
-                    crate::ability::TokenRequirement::Artifact { carried: true },
-                )
-            }))
+            .map(std::sync::Arc::as_ref)
             .collect(),
         _ => Vec::new(),
     }
+}
+
+fn token_references(facts: &CardFacts) -> Vec<(&str, crate::ability::TokenRequirement)> {
+    let mut references: Vec<_> = authored_programs(facts)
+        .into_iter()
+        .flat_map(crate::ability::AbilityProgram::token_references)
+        .collect();
+    match facts {
+        CardFacts::Site(site) => references.extend(
+            site.genesis_pay_one_mana_to_summon_token
+                .as_deref()
+                .map(|id| (id, crate::ability::TokenRequirement::Minion)),
+        ),
+        CardFacts::Magic(magic) => {
+            if let MagicEffect::SummonTokenToAlliedMinionThenDrawSpell(id)
+            | MagicEffect::SummonTokenToEachControlledSiteBorderingEnemySite(id) = &magic.effect
+            {
+                references.push((id, crate::ability::TokenRequirement::Minion));
+            }
+        }
+        CardFacts::Minion(minion) => references.extend(minion.enters_carrying.iter().map(|id| {
+            (
+                id.as_str(),
+                crate::ability::TokenRequirement::Artifact { carried: true },
+            )
+        })),
+        _ => {}
+    }
+    references
 }
 
 fn unsupported_selfplay_fact(facts: &CardFacts) -> Option<&'static str> {
@@ -2763,6 +2777,8 @@ fn referenced_manifest_cards<'a>(
         }
     }
     let mut depths = BTreeMap::<&str, usize>::new();
+    // Cards whose Genesis destroys something, itself or through a token it summons.
+    let mut genesis_destroys = BTreeSet::<&str>::new();
     let mut visiting = BTreeSet::new();
     let mut pending = Vec::new();
     for deck in [&decks.north, &decks.south] {
@@ -2777,6 +2793,26 @@ fn referenced_manifest_cards<'a>(
     while let Some((card_id, finished)) = pending.pop() {
         if finished {
             visiting.remove(card_id);
+            let destroys = |effect: &crate::ability::Effect| match effect {
+                crate::ability::Effect::Destroy { .. } => true,
+                crate::ability::Effect::SummonToken { token, .. } => {
+                    genesis_destroys.contains(token.as_str())
+                }
+                _ => false,
+            };
+            for program in authored_programs(&facts[card_id]) {
+                program
+                    .check_source_location_after(destroys)
+                    .map_err(|problem| invalid(format!("cards.{card_id}: {problem}")))?;
+            }
+            if let CardFacts::Minion(minion) = &facts[card_id]
+                && minion
+                    .genesis_program
+                    .as_ref()
+                    .is_some_and(|program| program.effects.iter().any(destroys))
+            {
+                genesis_destroys.insert(card_id);
+            }
             let depth = token_references(&facts[card_id])
                 .into_iter()
                 .map(|(id, _)| depths[id])
