@@ -265,6 +265,7 @@ export class Table {
     // The kind of these actions says which deck is drawn from.
     if (action.descriptor.kind === 'draw-site') found.add('zone:atlas');
     if (action.descriptor.kind === 'draw-spell') found.add('zone:spellbook');
+    if (action.descriptor.kind === 'choose-ability-draw-split') found.add(`split:${String(action.descriptor.sites)}-${String(action.descriptor.spells)}`);
     const visit = (value: JsonValue, key: string): void => {
       if (Array.isArray(value)) { value.forEach((item) => visit(item, key)); return; }
       if (typeof value === 'object' && value !== null) {

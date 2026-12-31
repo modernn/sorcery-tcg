@@ -404,6 +404,18 @@ describe('card checks against the engine', () => {
     }
   });
 
+  it('should split a draw between the decks in one answer', async () => {
+    const study: Json = { cardType: 'magic', manaCost: 0, thresholds: NONE, effectProgram: { effects: [{ op: 'draw-card', count: 2 }] } };
+    const spent = { 'subject.zone': { to: 'cemetery' }, 'north.cemetery': { by: 1 } };
+    for (const [picks, then] of [
+      [['split:2-0'], { 'north.atlas': { by: -2 }, 'north.hand-sites': { by: 2 }, 'north.hand-spells': { by: -1 } }],
+      [['split:1-1', 'zone:spellbook'], { 'north.atlas': { by: -1 }, 'north.hand-sites': { by: 1 }, 'north.spellbook': { by: -1 } }],
+    ] as const) {
+      const result = await runScenario(client, scene({ hand: ['subject'], when: [{ act: 'play', card: 'subject', picks: [...picks] }], then: { ...spent, ...then } }), study);
+      assert.deepEqual([result.status, result.problems], ['pass', []]);
+    }
+  });
+
   it('should give south the elements that its own cards need', async () => {
     const result = await runScenario(client, scene({
       mana: 2, cards: { foe: minion({ thresholds: { ...NONE, air: 1 }, elements: ['air'] }) },
