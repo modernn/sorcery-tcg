@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { canonicalJson, parseJsonWithDuplicateKeyCheck, type JsonValue } from '../authority/canonical-json.ts';
 import { loadPrivateCardSnapshot } from '../authority/private-cards.ts';
 import { readBoundedWithinAuthorityRoot, resolveWithinAuthorityRoot } from '../authority/validate-bundle.ts';
+import { validateCardDefinition, type GameCardDefinition } from '../engine/game.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
 import { assertPrintedCardFacts, buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
@@ -40,6 +41,8 @@ export async function engineRefusal(client: RustSessionClient, facts: Json): Pro
     affinity: {}, avatars: avatar ? { north: 'card' } : {}, cards: {}, hand: avatar ? [] : ['card'], mana: 0, realm: [], subject: 'card',
   }, facts, {});
   try {
+    // The TypeScript side has its own field table, and the game commands read cards through it.
+    validateCardDefinition(facts as unknown as GameCardDefinition, 'card');
     await client.newSession(canonicalJson(manifest));
     return undefined;
   } catch (error) {
