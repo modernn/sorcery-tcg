@@ -2840,10 +2840,14 @@ fn may_give_stealth<'a>(
     };
     let includes = |index: usize, recipients: &UnitSet| {
         match recipients {
-        // The source is no enemy of its controller until something can change who that is.
+        // The source is no enemy of its controller until something can change who that is, and
+        // targeting already can: it may break a Ward.
         UnitSet::Query(query) => {
             query_includes(query)
-                && !(own && index == 0 && query.controller == ControllerRelation::Enemy)
+                && !(own
+                    && index == 0
+                    && program.selection.is_none()
+                    && query.controller == ControllerRelation::Enemy)
         }
         UnitSet::Bound(set) => program.effects.iter().any(|effect| {
             matches!(effect, Effect::BindUnitSet { id, query } if id == set && query_includes(query))
