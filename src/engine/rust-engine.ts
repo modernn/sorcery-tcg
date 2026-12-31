@@ -756,7 +756,10 @@ export class RustSessionClient {
     if (!line) return;
     let parsed: unknown;
     try {
-      parsed = parseJsonWithDuplicateKeyCheck(line, { maxNodes: MAX_SESSION_REPLY_NODES });
+      parsed = parseJsonWithDuplicateKeyCheck(line, {
+        maxNodes: MAX_SESSION_REPLY_NODES,
+        maxStringBytes: MAX_OUTPUT_BYTES,
+      });
     } catch (error) {
       this.failAll(error instanceof Error ? error : new Error('invalid session-json response'));
       return;

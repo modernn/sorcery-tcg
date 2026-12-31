@@ -249,3 +249,26 @@ createInterface({input:process.stdin}).on('line',line=>{
     } finally { await client.close(); }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test('a position offering thousands of long multi-step moves is read in full', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sorcery-wide-client-'));
+  const executablePath = join(directory, 'session-json');
+  await writeFile(executablePath, `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+const path=Array.from({length:8},()=>({cell:'C4',region:'surface'}));
+createInterface({input:process.stdin}).on('line',line=>{
+ const actions=Array.from({length:5000},(_,i)=>({actionId:'sha256:'+i.toString(16).padStart(64,'0'),
+  descriptor:{kind:'move-and-attack',path,unitInstanceId:'x'.repeat(300)},label:'Move '+i,seat:'north',stateVersion:1}));
+ process.stdout.write(JSON.stringify({id:JSON.parse(line).id,schemaVersion:1,result:{actions}})+'\\n');
+});
+`);
+  await chmod(executablePath, 0o755);
+  const expectedSha256 = createHash('sha256').update(await readFile(executablePath)).digest('hex');
+  const client = await RustSessionClient.start({ executablePath, expectedSha256 });
+  try {
+    assert.equal((await client.legalActions('north')).length, 5_000);
+  } finally {
+    await client.close();
+    await rm(directory, { force: true, recursive: true });
+  }
+});
