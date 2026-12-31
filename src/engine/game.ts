@@ -129,6 +129,11 @@ type StaticEffect = Readonly<{
 }> | Readonly<{
   op: 'flood';
   site: 'source';
+}> | Readonly<{
+  from?: Readonly<{ site: Readonly<{ subtype: string }> }>;
+  limit?: 'first-each-turn';
+  op: 'prevent-damage';
+  recipients: 'self';
 }>;
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward';
@@ -2529,7 +2534,7 @@ function validateContinuousControl(cards: readonly (readonly [string, GameCardDe
   for (const [cardId, card] of cards) {
     if (card.cardType !== 'minion') continue;
     const effect = card.staticProgram?.effects.find(({ op }) => op === 'gain-control');
-    if (effect === undefined || effect.recipients === 'self') continue;
+    if (effect?.op !== 'gain-control') continue;
     const subtype = effect.recipients.subtype!;
     controlled ??= subtype;
     if (controlled !== subtype) {
@@ -2571,6 +2576,10 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
     throw new RangeError(`${path}.effects must contain 1-8 continuous effects`);
   }
+  if (candidate.effects.filter((effect: unknown) =>
+    (effect as { op?: unknown } | null)?.op === 'prevent-damage').length > 1) {
+    throw new RangeError(`${path}.effects can prevent damage only once`);
+  }
   candidate.effects.forEach((effect: unknown, index: number) => {
     const effectPath = `${path}.effects[${index}]`;
     if (effect === null || typeof effect !== 'object' || Array.isArray(effect)) {
@@ -2578,7 +2587,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     }
     const value = effect as Record<string, unknown>;
     if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
-      && value.op !== 'cannot' && value.op !== 'flood') {
+      && value.op !== 'cannot' && value.op !== 'flood' && value.op !== 'prevent-damage') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
@@ -2671,6 +2680,27 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       }
       return;
     }
+    if (value.op === 'prevent-damage') {
+      onlyKeys(value, ['op', 'recipients', 'from', 'limit'], effectPath);
+      if (value.recipients !== 'self') throw new RangeError(`${effectPath}.recipients must be self`);
+      if (value.limit !== undefined && value.limit !== 'first-each-turn') {
+        throw new RangeError(`${effectPath}.limit must be first-each-turn`);
+      }
+      if (value.from !== undefined) {
+        if (!isRecord(value.from) || !isRecord(value.from.site)
+          || typeof value.from.site.subtype !== 'string') {
+          throw new RangeError(`${effectPath}.from must name a site subtype`);
+        }
+        onlyKeys(value.from, ['site'], `${effectPath}.from`);
+        onlyKeys(value.from.site, ['subtype'], `${effectPath}.from.site`);
+        subtypeName(value.from.site.subtype, `${effectPath}.from.site.subtype`);
+        if (value.limit !== undefined) throw new RangeError(`${effectPath} cannot use both from and limit`);
+      }
+      if (candidate.condition != null) {
+        throw new RangeError(`${effectPath} cannot depend on a condition`);
+      }
+      return;
+    }
     if (value.op === 'grant-keyword') {
       const extra = Object.keys(value).find((key) => !['op', 'recipients', 'keyword'].includes(key));
       if (extra !== undefined) throw new RangeError(`${effectPath}.${extra} is unsupported`);
@@ -2758,16 +2788,28 @@ function validateSiteGenesisProgram(
   if (program.optionalSelection === true) {
     throw new RangeError(`${path}.optionalSelection is unsupported for site Genesis programs`);
   }
+  const { relation } = program.selection;
+  if (typeof relation === 'object' && (Object.keys(relation).length !== 1
+    || !Number.isInteger(relation.measured) || relation.measured < 1 || relation.measured > 255)) {
+    throw new RangeError(`${path}.selection.relation must measure 1-255`);
+  }
+  if (program.effects.length < 1 || program.effects.length > 64) {
+    throw new RangeError(`${path}.effects must contain 1-64 operations`);
+  }
   program.effects.forEach((effect, index) => {
     const query = effect.op === 'damage' && typeof effect.amount === 'number'
       && Number.isInteger(effect.amount) && effect.amount >= 1 && effect.amount <= 255
       && typeof effect.recipients === 'object' && 'query' in effect.recipients
       ? effect.recipients.query : undefined;
     const extra = Object.keys(query ?? {}).find((key) =>
-      !['area', 'controller', 'excludeSource', 'excludeCaster', 'kind', 'relation', 'subtype'].includes(key));
+      !['area', 'controller', 'excludeCaster', 'excludeSource', 'kind', 'orSubtype', 'relation', 'subtype',
+        'withoutKeyword'].includes(key));
     if (extra) throw new RangeError(`${path}.effects[${index}].recipients.query.${extra} is unsupported`);
     if (query?.area !== 'location' || query.kind !== 'minion' || query.relation != null
-      || query.subtype != null || query.excludeSource === true) {
+      || query.subtype != null || query.orSubtype != null || query.withoutKeyword != null
+      || (query.excludeSource !== undefined && query.excludeSource !== false)
+      || (query.controller !== undefined
+        && !['any', 'allied', 'enemy'].includes(query.controller))) {
       throw new RangeError(`${path}.effects[${index}] is unsupported for site Genesis programs`);
     }
   });

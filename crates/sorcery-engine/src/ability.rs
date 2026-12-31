@@ -2160,6 +2160,61 @@ pub enum StaticEffect {
         /// Always the source itself.
         recipients: StaticSelf,
     },
+    /// Prevents damage to the source itself.
+    PreventDamage {
+        /// Always the source.
+        recipients: StaticSelf,
+        /// Which damage is prevented, or all of it when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PreventedSource>,
+        /// How often it is prevented, or always when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<PreventionLimit>,
+    },
+}
+
+/// Damage told apart by the card that deals it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreventedSource {
+    /// Damage dealt by a site itself, never by something standing there.
+    pub site: PreventedSite,
+}
+
+/// The sites whose damage is prevented, whoever controls them.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreventedSite {
+    /// The printed subtype the site must have.
+    pub subtype: SubtypeName,
+}
+
+/// How often damage is prevented.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum PreventionLimit {
+    /// The first time in each turn, any player's, that the source would be dealt damage.
+    FirstEachTurn,
+}
+
+impl TryFrom<String> for PreventionLimit {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "first-each-turn" {
+            Ok(Self::FirstEachTurn)
+        } else {
+            Err("limit must be \"first-each-turn\"".to_owned())
+        }
+    }
+}
+
+impl From<PreventionLimit> for String {
+    fn from(limit: PreventionLimit) -> Self {
+        match limit {
+            PreventionLimit::FirstEachTurn => "first-each-turn".to_owned(),
+        }
+    }
 }
 
 /// Who a continuous effect applies to.
@@ -2245,9 +2300,11 @@ impl StaticProgram {
                             "area"
                                 | "cemetery"
                                 | "count"
+                                | "from"
                                 | "per"
                                 | "realm"
                                 | "recipients"
+                                | "site"
                                 | "sites"
                         )
                     }) =>
@@ -2309,7 +2366,18 @@ impl StaticProgram {
             }
             StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
-            StaticEffect::Flood { .. } | StaticEffect::Cannot { .. } => false,
+            StaticEffect::Flood { .. }
+            | StaticEffect::Cannot { .. }
+            | StaticEffect::PreventDamage { .. } => false,
+        })
+    }
+
+    /// What the program prevents of the damage to its own source. It has at most one such effect.
+    #[must_use]
+    pub fn damage_prevention(&self) -> Option<(Option<PreventedSource>, Option<PreventionLimit>)> {
+        self.effects.iter().find_map(|effect| match effect {
+            StaticEffect::PreventDamage { from, limit, .. } => Some((*from, *limit)),
+            _ => None,
         })
     }
 
@@ -2443,7 +2511,23 @@ impl StaticProgram {
                     }
                 }
                 StaticEffect::Cannot { .. } => {}
+                StaticEffect::PreventDamage { from, limit, .. } => {
+                    // "The first time" of some damage or of any damage is not settled.
+                    if from.is_some() && limit.is_some() {
+                        return Err(format!("{path} cannot use both from and limit"));
+                    }
+                    if self.condition.is_some() {
+                        return Err(format!("{path} cannot depend on a condition"));
+                    }
+                }
             }
+        }
+        let preventions = self
+            .effects
+            .iter()
+            .filter(|effect| matches!(effect, StaticEffect::PreventDamage { .. }));
+        if preventions.count() > 1 {
+            return Err("effects can prevent damage only once".to_owned());
         }
         Ok(())
     }

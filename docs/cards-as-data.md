@@ -159,6 +159,12 @@ strike window of a fight it entered by being attacked or by defending. Its attac
 strikes it. It strikes as usual when it attacks or intercepts, and in a fight an effect made.
 The answer is read again at each window, so a source silenced between them strikes in the later one.
 
+`prevent-damage` stops damage to the minion itself: all of it, only what a site of one
+subtype deals (`from`), or everything the first time it is damaged each turn (`limit`).
+Prevented damage is no damage, so it is never Lethal and triggers nothing. A card that names
+a site subtype loads only if every site in the game lists its subtypes. A Ward or a second
+kind of prevention on the same damage is refused as unsupported.
+
 ## Site Genesis programs
 
 `genesisProgram` on a site runs when the site enters the realm, by being played or by replacing

@@ -9,6 +9,7 @@ use common::{
     scenario, spell, state, summon, unit, with,
 };
 use serde_json::{Value, json};
+use sorcery_engine::contract::Seat;
 use sorcery_engine::game::Game;
 use sorcery_engine::session::Session;
 
@@ -243,6 +244,86 @@ fn a_flood_ends_with_its_site_and_rubble_can_be_flooded() {
             assert_eq!(floods(session), 0);
             Some(())
         });
+    }
+}
+
+#[test]
+fn a_source_in_the_void_can_flood_a_site_beside_it() {
+    let program = json!({"limit":"once-per-turn","program":{"effects":[
+        {"op":"choose-site","area":"adjacent-to-source"},
+        {"op":"flood-site","site":"chosen","duration":"this-turn"}]}});
+    let cards = json!({"walker":minion(&json!({"voidwalk":true,"activatedProgram":program}))});
+    scenario(&cards, &LAND, &["walker", "plain", "plain"], |session| {
+        play_site(session, "land", "C4")?;
+        summon(session, "walker", "C3", Some("void"))?;
+        activate(session)?;
+        assert_eq!(offered(session), ["C4"]);
+        choose(session, "C4")?;
+        for seat in [Seat::North, Seat::South] {
+            let site = &session.public_view(seat).unwrap()["realm"]["sites"]["C4"];
+            assert_eq!(site["floods"][0]["duration"], "this-turn");
+        }
+        checkpoint(session);
+        Some(())
+    });
+}
+
+#[test]
+fn destroying_flooded_rubble_dries_it() {
+    let mut breaker = lake();
+    breaker["sacrificeToDestroyNearbySite"] = json!(true);
+    let cards = json!({"avatar":plain_flooder(), "breaker":breaker,
+        "swimmer":swimmer(&json!({"defense":9,"charge":true})),
+        "wreck":spell("magic", &json!({"destroyTargetSite":true})),
+        "crater":spell("magic", &json!({"destroyTargetSite":true,
+            "damageUnitsAboveAndBelowTargetSiteByManhattanDistance":[1, 1, 1, 1, 1],
+            "discardSiteAsAdditionalCost":true}))});
+    let atlas = ["breaker", "land", "breaker", "land", "breaker", "land"];
+    for by_site in [true, false] {
+        scenario(
+            &cards,
+            &atlas,
+            &["swimmer", "wreck", "crater", "plain"],
+            |session| {
+                play_site(session, "breaker", "C4")?;
+                pass(session, "atlas")?;
+                play_site(session, "land", "C1")?;
+                pass(session, "atlas")?;
+                play_site(session, "land", "C3")?;
+                act(session, |d| {
+                    d["kind"] == "cast-magic"
+                        && d["cardId"] == "wreck"
+                        && d.to_string().contains("\"C3\"")
+                })?;
+                activate(session)?;
+                choose(session, "C3")?;
+                let below = summon(session, "swimmer", "C4", Some("underwater"))?;
+                act(session, |d| {
+                    d["kind"] == "move-and-attack"
+                        && d["unitInstanceId"] == below
+                        && d["to"] == json!({"cell":"C3","region":"underwater"})
+                })
+                .expect("flooded Rubble is water");
+                act(session, |d| d["kind"] == "decline-attack")?;
+                assert_eq!(floods(session), 1);
+                let (_, events) = act(session, |d| {
+                    let kind = if by_site {
+                        d["kind"] == "activate-site-destruction"
+                    } else {
+                        d["kind"] == "cast-magic" && d["cardId"] == "crater"
+                    };
+                    kind && d.to_string().contains("\"C3\"")
+                })?;
+                assert!(event(&events, "site-destroyed").is_some());
+                assert_eq!(floods(session), 0);
+                assert!(
+                    unit(session, &below).is_none(),
+                    "nothing swims in dry Rubble"
+                );
+                checkpoint(session);
+                Some(())
+            },
+        );
     }
 }
 

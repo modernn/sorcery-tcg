@@ -784,6 +784,9 @@ impl Game {
         if unit.temporary_modifiers.has(TemporaryModifierKind::Silence) {
             object.insert("silenced".to_owned(), json!(true));
         }
+        if let Some(turn) = unit.last_damaged_turn {
+            object.insert("lastDamagedTurn".to_owned(), json!(turn));
+        }
         if unit.skips_next_untap {
             object.insert("skipsNextUntap".to_owned(), json!(true));
         }

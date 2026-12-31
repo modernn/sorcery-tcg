@@ -45,12 +45,12 @@ export function heldCards(value: JsonValue): ReadonlySet<string> {
 export function readNotes(value: JsonValue): (row: VerifiedCard) => NoteMeaning | undefined {
   if (!isObject(value)) throw new Error('the file of read notes is not an object');
   for (const entry of Object.values(value)) {
-    if (!isObject(entry) || entry.means !== 'squares-at-once' || Object.keys(entry).length !== 2) throw new Error('unknown meaning for a note');
+    if (!isObject(entry) || (entry.means !== 'squares-at-once' && entry.means !== 'nothing-more') || Object.keys(entry).length !== 2) throw new Error('unknown meaning for a note');
   }
   return ({ name, notes }) => {
     const entry = value[name];
     const hash = createHash('sha256').update(JSON.stringify(notes) ?? '').digest('hex');
-    return isObject(entry) && entry.notesSha256 === hash ? 'squares-at-once' : undefined;
+    return isObject(entry) && entry.notesSha256 === hash ? entry.means as NoteMeaning : undefined;
   };
 }
 
@@ -77,7 +77,7 @@ export type ConvertedCards = Readonly<{
   schemaVersion: 1;
   sources: Json;
   cards: readonly ConvertedCard[];
-  refused: readonly Readonly<{ name: string; reasons: readonly string[] }>[];
+  refused: readonly Readonly<{ cardId: string; name: string; reasons: readonly string[] }>[];
 }>;
 
 export async function convertCards(
@@ -88,14 +88,14 @@ export async function convertCards(
   held: ReadonlySet<string> = new Set(),
 ): Promise<Pick<ConvertedCards, 'cards' | 'refused'>> {
   const cards: ConvertedCard[] = [];
-  const refused: { name: string; reasons: readonly string[] }[] = [];
+  const refused: { cardId: string; name: string; reasons: readonly string[] }[] = [];
   for (const row of rows) {
     const result = convertCard(row, extensions, notes(row));
     const reasons = result.status === 'refused' ? result.reasons
       : held.has(row.name) ? ['on hold: its agreed shape still has open rules points']
       : [await engineRefusal(client, result.facts)].filter((reason) => reason !== undefined);
     if (result.status === 'converted' && reasons.length === 0) cards.push({ cardId: row.cardId, facts: result.facts, name: row.name });
-    else refused.push({ name: row.name, reasons });
+    else refused.push({ cardId: row.cardId, name: row.name, reasons });
   }
   return { cards, refused };
 }
@@ -166,6 +166,8 @@ export async function main(argv: readonly string[]): Promise<string> {
     differsFromSnapshot: snapshot,
     outputPath: relative(REPOSITORY_ROOT, path).replaceAll('\\', '/'),
     refused: Object.fromEntries(result.refused.map(({ name, reasons }) => [name, reasons])),
+    // An older entry must not stand in for these: nobody has shown that it agrees with the verified data.
+    refusedWithOlderEntry: result.refused.filter(({ cardId }) => pool.has(cardId)).map(({ name }) => name),
     status: 'unreviewed',
   } as unknown as JsonValue);
 }

@@ -13,7 +13,7 @@ const PADDING = { attack: 1, cardType: 'minion', defense: 1, manaCost: 0, thresh
 /** Rubble is made as a game makes it: a site is played there and destroyed. */
 const BREAKER = { cardType: 'magic', destroyTargetSite: true, manaCost: 0, thresholds: FREE };
 const MAX_SETUP_TURNS = 40;
-const SPARE_CARDS = 3;
+const SPARE_CARDS = 1;
 const MAX_CHOICE_DEPTH = 4;
 /** Roles that say who acts, not what the player picked. */
 const ACTOR_KEYS = new Set([
@@ -79,7 +79,7 @@ export function scenarioManifest(
     }
     // A named home site has to be in the opening hand, so that atlas stays small.
     const home = scenario.realm.some((entry) => entry.seat === seat && entry.at === (seat === 'north' ? 'C4' : 'C1') && isSite(entry.name));
-    for (let index = 0; index < lands + (home ? 0 : 8); index += 1) {
+    for (let index = 0; index < lands + (home || mine.some(isSite) ? 0 : 8); index += 1) {
       const name = `${seat}-land-${index}`;
       atlas.push(name);
       cards[name] = { cardType: 'site', elements: [] };
@@ -444,7 +444,7 @@ export class Table {
         const needsSpell = names(player.spellbook).some((name) => wanted.has(name));
         const owned = Object.values(record(record(state.realm).sites)).filter((site) => record(site).controller === seat).length;
         const shortOfLand = names(record(player.hand).atlas).length === 0 && owned < (seat === 'north' ? mana + unbroken.length : 2);
-        const spare = list(player.spellbook).length > Math.max(SPARE_CARDS, list(player.atlas).length) ? 'spellbook' : 'atlas';
+        const spare = list(player.spellbook).length > list(player.atlas).length ? 'spellbook' : 'atlas';
         const zone = shortOfLand ? 'atlas' : needsSpell ? 'spellbook' : spare;
         await this.take(actions.find(({ descriptor }) => descriptor.zone === zone) ?? first);
         continue;

@@ -1964,6 +1964,9 @@ impl Game {
                             defeated_avatars.push(target_seat);
                         }
                     }
+                    if target_site.is_none() {
+                        self.end_floods_on_destroyed_rubble(cell);
+                    }
                     if let Some(site) = target_site.filter(|_| !target_protected) {
                         let (cards, rubble) =
                             self.destroy_sites_into_rubble(vec![(cell, site)], card_instance_id)?;
