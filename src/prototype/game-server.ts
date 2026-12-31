@@ -451,6 +451,7 @@ export function createGamePrototypeServer(
   let opponent = initialOpponent;
   let manifest = reseedManifest(selectedPreset.manifest, initialSeed ?? selectedPreset.manifest.seed);
   let clientPromise = RustSessionClient.start();
+  let shutDown = false;
   let binding: 'uninitialized' | 'bound' | 'unknown' = 'uninitialized';
   let integrity: 'coherent' | 'unsupported' | 'unknown' = 'coherent';
   let blocked = false;
@@ -588,6 +589,7 @@ export function createGamePrototypeServer(
       return started;
     } catch (error) {
       clientPromise = Promise.resolve(failed);
+      if (shutDown) void failed.close();
       throw error;
     }
   }
@@ -782,7 +784,11 @@ export function createGamePrototypeServer(
         ? 'Invalid checkpoint request' : 'Invalid request' });
     }
   });
-  server.on('close', () => { void clientPromise.then((client) => client.close()); });
+  server.on('close', () => {
+    shutDown = true;
+    // A client that could not start has nothing to close. `restart` closes the one it goes back to.
+    void clientPromise.then((client) => client.close(), () => undefined);
+  });
   return server;
 }
 

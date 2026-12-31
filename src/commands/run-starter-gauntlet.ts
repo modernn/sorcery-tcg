@@ -582,7 +582,12 @@ export function rustBatchRunner(workers: number, behaviorVersion: number, batchM
     });
     const result = await runProcess('cargo', ['run', ...cargo, '--', 'batch-json'], request + '\n',
       { milliseconds: batchMinutes * 60_000 });
-    if (result.code !== 0) return { error: result.stderr.trim() || `the engine exited with code ${result.code}`, ok: false };
+    if (result.code !== 0) {
+      // The engine reports an ordinary refusal with code 1. Any other code is worth naming beside its message.
+      const said = result.stderr.trim();
+      const status = `the engine exited with code ${result.code}`;
+      return { error: said === '' ? status : result.code === 1 ? said : `${status}: ${said}`, ok: false };
+    }
     return { ok: true, reports: parseBatchReports(result.stdout, jobs) };
   };
 }
