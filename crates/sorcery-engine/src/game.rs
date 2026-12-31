@@ -154,6 +154,7 @@ pub struct Position {
     pending_cemetery_summon: Option<PendingCemeterySummon>,
     pending_discard_cards: Option<PendingDiscardCards>,
     pending_filtered_site_play: Option<PendingFilteredSitePlay>,
+    pending_artifact_entry: Option<Box<PendingArtifactEntry>>,
     pending_chain_magic: PendingField<PendingChainMagic>,
     pending_combat: Option<PendingCombat>,
     pending_deathrites: Option<PendingDeathrites>,
@@ -1168,6 +1169,13 @@ struct PendingFilteredSitePlay {
     water: bool,
 }
 
+/// An Artifact being cast, unpaid until the opponent says where it enters.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PendingArtifactEntry {
+    seat: Seat,
+    cast: ActionDescriptor,
+}
+
 /// The free placement a cemetery summon owes after its public random selection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PendingCemeterySummon {
@@ -1221,6 +1229,7 @@ enum Phase {
     Draw,
     EndTurnAura,
     FilteredSitePlay,
+    ArtifactEntry,
     Genesis,
     Intercept,
     Main,
@@ -1270,6 +1279,7 @@ impl Phase {
             Self::Draw => "draw",
             Self::EndTurnAura => "end-turn-aura",
             Self::FilteredSitePlay => "filtered-site-play",
+            Self::ArtifactEntry => "artifact-entry",
             Self::Genesis => "genesis",
             Self::Intercept => "intercept",
             Self::Main => "main",
@@ -2157,6 +2167,7 @@ impl Game {
                 pending_cemetery_summon: None,
                 pending_discard_cards: None,
                 pending_filtered_site_play: None,
+                pending_artifact_entry: None,
                 pending_chain_magic: PendingField::Absent,
                 pending_combat: None,
                 pending_deathrites: None,

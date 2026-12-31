@@ -184,6 +184,12 @@ impl Game {
                     }),
                 );
             }
+            if let Some(pending) = &self.position.pending_artifact_entry {
+                object.insert(
+                    "pendingArtifactEntry".to_owned(),
+                    json!({"cast": pending.cast, "seat": pending.seat}),
+                );
+            }
             if let Some(pending) = &self.position.pending_filtered_site_play {
                 object.insert(
                     "pendingFilteredSitePlay".to_owned(),

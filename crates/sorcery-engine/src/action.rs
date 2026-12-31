@@ -594,6 +594,13 @@ pub enum ActionDescriptor {
         /// Authoritative Ranged minion identity.
         unit_instance_id: IdentityHash,
     },
+    /// Pick the site where an Artifact the opponent casts enters.
+    ChooseArtifactEntry {
+        /// The Artifact being cast.
+        artifact_instance_id: IdentityHash,
+        /// The site it enters under.
+        cell: Cell,
+    },
     /// Decline the extra land or water site play granted after drawing a site.
     DeclineFilteredSitePlay,
     /// Decline to attack after moving or tapping in place.
@@ -892,7 +899,7 @@ impl ActionDescriptor {
                         short_identity(bearer.instance_id())
                     ),
                     (None, Some(cell)) => format!("uncarried at {cell}"),
-                    (None, None) => return None,
+                    (None, None) => "where the opponent chooses".to_owned(),
                 };
                 Some(format!("Cast {card_id} {destination} ({mana_cost} mana)"))
             }
@@ -989,6 +996,13 @@ impl ActionDescriptor {
                 direction_name(*direction),
                 projectile_target_label(hit.as_ref()),
                 if *fight_on_arrival { " and fight" } else { "" }
+            )),
+            Self::ChooseArtifactEntry {
+                artifact_instance_id,
+                cell,
+            } => Some(format!(
+                "Place artifact {}… underwater at {cell}",
+                short_identity(artifact_instance_id)
             )),
             Self::DeclineFilteredSitePlay => Some("Decline the extra site play".to_owned()),
             Self::DeclineAttack => Some("Decline attack".to_owned()),
@@ -1934,6 +1948,16 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                         .then_with(|| left_direction.cmp(right_direction))
                         .then_with(|| left.cmp(right)),
                     (
+                        ActionDescriptor::ChooseArtifactEntry {
+                            artifact_instance_id: left,
+                            cell: left_cell,
+                        },
+                        ActionDescriptor::ChooseArtifactEntry {
+                            artifact_instance_id: right,
+                            cell: right_cell,
+                        },
+                    ) => left.cmp(right).then_with(|| left_cell.cmp(right_cell)),
+                    (
                         ActionDescriptor::ChooseAbilityMay {
                             accept: left_accept,
                             source_instance_id: left,
@@ -2438,6 +2462,7 @@ const fn action_kind(action: &ActionDescriptor) -> u8 {
         // Never offered beside another kind, so its place among them decides nothing.
         ActionDescriptor::ChooseAbilityMay { .. } => 55,
         ActionDescriptor::ChooseAbilityDrawSplit { .. } => 56,
+        ActionDescriptor::ChooseArtifactEntry { .. } => 57,
         ActionDescriptor::ActivateArtifactDamage { .. } => 1,
         ActionDescriptor::ActivateArtifactDiscardAreaDamage { .. } => 2,
         ActionDescriptor::ActivateArtifactRollDamage { .. } => 3,
