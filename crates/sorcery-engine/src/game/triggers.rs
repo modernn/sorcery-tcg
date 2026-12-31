@@ -22,7 +22,7 @@ pub(super) enum GenesisTrigger {
 }
 
 impl GenesisTrigger {
-    fn card_id(&self) -> CardId {
+    pub(super) fn card_id(&self) -> CardId {
         match self {
             Self::Compiled(frame) => frame.card_id,
             Self::Legacy { card_id, .. } | Self::ReturnArtifact { card_id, .. } => *card_id,
@@ -153,6 +153,7 @@ impl Game {
         &mut self,
         pending: Box<PendingTriggerOrder>,
         outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
         if let Some(sources) = pending.batch.pending_order() {
             self.position.phase = if sources.len() == 1 {
@@ -179,7 +180,11 @@ impl Game {
             .collect::<Vec<_>>();
         steps.extend(continuation);
         // Each nested death chain finalizes its corpses before the next queued Genesis.
-        self.continue_resolution(ResolutionContinuation::Sequence(steps), outcomes)
+        self.continue_resolution_with_draws(
+            ResolutionContinuation::Sequence(steps),
+            outcomes,
+            random_draws,
+        )
     }
 
     pub(super) fn resolve_genesis_trigger(
@@ -416,7 +421,7 @@ impl Game {
         self.declare_effect_target(frame, target)?;
         pending.batch.commit(&trigger_instance_id)?;
         Self::emit_ability_choice(seat, source_instance_id, target, outcomes);
-        self.drive_trigger_batch(pending, outcomes)?;
+        self.drive_trigger_batch(pending, outcomes, None)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -469,7 +474,7 @@ impl Game {
             }
             payload
         });
-        self.drive_trigger_batch(pending, outcomes)?;
+        self.drive_trigger_batch(pending, outcomes, random_draws)?;
         self.position.state_version += 1;
         Ok(())
     }

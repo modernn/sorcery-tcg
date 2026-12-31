@@ -8622,11 +8622,10 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "When one minion carries both end-of-controller-turn Avatar life gain and life loss, the End Phase resolves them in order on that minion before here-area damage: gain first, then loss. Both pulses apply to the controller Avatar and net together.",
+      "plainLanguage": "When one ability of a minion carries both end-of-controller-turn Avatar life gain and life loss, the End Phase resolves them in order on that minion before here-area damage: gain first, then loss. Both pulses apply to the controller Avatar and net together.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnControllerLosesLife"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn"
@@ -8647,11 +8646,10 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "When one minion carries both end-of-controller-turn Avatar life gain and here-area damage, the End Phase resolves life gain first, then here-area damage through the existing end-turn continuation path.",
+      "plainLanguage": "When one ability of a minion carries both end-of-controller-turn Avatar life gain and here-area damage, the End Phase resolves life gain first, then here-area damage through the existing end-turn continuation path.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn"
@@ -8672,12 +8670,10 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "When one minion carries all three end-of-controller-turn pulses—Avatar life gain, Avatar life loss, and here-area damage—the End Phase resolves them in order on that minion: gain first, then loss on the controller Avatar, then here-area damage through the existing end-turn continuation path.",
+      "plainLanguage": "When one ability of a minion carries all three end-of-controller-turn pulses—Avatar life gain, Avatar life loss, and here-area damage—the End Phase resolves them in order on that minion: gain first, then loss on the controller Avatar, then here-area damage through the existing end-turn continuation path.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn"
@@ -8699,12 +8695,10 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "When a minion carrying all three end-of-controller-turn pulses is Disabled, none of those pulses fire at end of turn: life gain and loss are skipped in the controller-life resolver and here-area damage is omitted from the end-turn continuation path.",
+      "plainLanguage": "When a minion whose one ability carries all three end-of-controller-turn pulses is Disabled, none of those pulses fire at end of turn: life gain and loss are skipped in the controller-life resolver and here-area damage is omitted from the end-turn continuation path.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere",
+        "atEndOfControllerTurnProgram",
         "genesisDisableSelfUntilDamaged"
       ],
       "actionHints": [
@@ -20883,11 +20877,10 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "When one minion carries both end-of-controller-turn Avatar life loss and here-area damage, the End Phase resolves life loss first, then here-area damage through the existing end-turn continuation path.",
+      "plainLanguage": "When one ability of a minion carries both end-of-controller-turn Avatar life loss and here-area damage, the End Phase resolves life loss first, then here-area damage through the existing end-turn continuation path.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn"
@@ -21134,11 +21127,10 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "When one minion carries both end-of-controller-turn Avatar life gain and life loss while the controller Avatar is already at printed life, the End Phase resolves gain first as a cap no-op, then life loss still applies.",
+      "plainLanguage": "When one ability of a minion carries both end-of-controller-turn Avatar life gain and life loss while the controller Avatar is already at printed life, the End Phase resolves gain first as a cap no-op, then life loss still applies.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnControllerLosesLife"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn"
@@ -21380,11 +21372,10 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "When one minion carries both end-of-controller-turn Avatar life gain and here-area damage while the controller Avatar is below printed life, partial life gain resolves first up to the printed cap, then here-area damage.",
+      "plainLanguage": "When one ability of a minion carries both end-of-controller-turn Avatar life gain and here-area damage while the controller Avatar is below printed life, partial life gain resolves first up to the printed cap, then here-area damage.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn"
@@ -21623,12 +21614,10 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "When one minion carries end-of-controller-turn Avatar life gain, Avatar life loss, and here-area damage while the controller Avatar is below printed life, partial life gain resolves first up to the printed cap, then life loss, then here-area damage.",
+      "plainLanguage": "When one ability of a minion carries end-of-controller-turn Avatar life gain, Avatar life loss, and here-area damage while the controller Avatar is below printed life, partial life gain resolves first up to the printed cap, then life loss, then here-area damage.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn"
@@ -27712,8 +27701,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred loss-then-here-damage end-turn pulse is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",
@@ -27735,8 +27723,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred gain-then-here-damage end-turn pulse is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",
@@ -27758,9 +27745,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred triple-pulse end-turn trigger—Avatar life gain, Avatar life loss, and here-area damage—is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",
@@ -27897,8 +27882,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred partial-gain-then-here-damage end-turn pulse is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",
@@ -27920,9 +27904,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred loss-gain-then-here-damage end-turn pulse is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",
@@ -28081,8 +28063,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred heavy-loss-then-here-damage end-turn pulse is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",
@@ -28104,8 +28085,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred minimal-gain-then-here-damage end-turn pulse is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",
@@ -28127,9 +28107,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred light-loss-heavy-gain-then-here-damage end-turn pulse is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerLosesLife",
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",
@@ -28912,8 +28890,7 @@
       "plainLanguage": "While the game is in deathrite-order phase during the End Phase, a deferred heavy life-gain-then-here-damage stacked end-turn pulse is withheld until the pending Deathrite chain completes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
-        "atEndOfControllerTurnControllerGainsLife",
-        "atEndOfControllerTurnDamageEachOtherUnitHere"
+        "atEndOfControllerTurnProgram"
       ],
       "actionHints": [
         "end-turn",

@@ -396,7 +396,11 @@ impl Game {
         }
         let mut steps = vec![ResolutionContinuation::Effect(pending.frame)];
         steps.extend(pending.continuation);
-        self.continue_resolution(ResolutionContinuation::Sequence(steps), outcomes)
+        self.continue_resolution_with_draws(
+            ResolutionContinuation::Sequence(steps),
+            outcomes,
+            random_draws,
+        )
     }
 
     /// Settlement may remove every eligible unit while an interrupted choice is pending.

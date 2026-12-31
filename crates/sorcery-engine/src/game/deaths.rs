@@ -563,7 +563,7 @@ impl Game {
                 // not to the ordering prompt that was open when it was enqueued.
                 pending.return_phase = return_phase;
                 pending.return_decision_seat = return_decision_seat;
-                self.drive_trigger_batch(pending, outcomes)
+                self.drive_trigger_batch(pending, outcomes, random_draws)
             }
             ResolutionContinuation::Genesis(trigger) => {
                 restore();
@@ -571,8 +571,13 @@ impl Game {
             }
             ResolutionContinuation::Sequence(steps) => {
                 restore();
+                let mut random_draws = random_draws;
                 for step in steps {
-                    self.continue_resolution(step, outcomes)?;
+                    self.continue_resolution_with_draws(
+                        step,
+                        outcomes,
+                        random_draws.as_deref_mut(),
+                    )?;
                 }
                 Ok(())
             }
@@ -626,9 +631,8 @@ impl Game {
             }
             ResolutionContinuation::EndTurn(continuation) => {
                 let mut local = Vec::new();
-                self.continue_end_turn_effects(
+                self.continue_end_turn_deaths(
                     continuation.seat,
-                    &continuation.remaining_here_damage_ids,
                     &continuation.remaining_instance_ids,
                     outcomes,
                     Some(match random_draws {
