@@ -387,10 +387,7 @@ impl Game {
             } => self.apply_ability_direction_choice_action(
                 action.seat,
                 source_instance_id,
-                super::effect::ShotDirection {
-                    origin: *origin,
-                    direction: *shot_direction,
-                },
+                (*origin, *shot_direction),
                 outcomes,
                 random_draws,
             ),

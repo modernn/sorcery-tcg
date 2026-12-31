@@ -1,0 +1,477 @@
+import { canonicalJson, type JsonValue } from '../../authority/canonical-json.ts';
+import { identityHash } from '../../authority/hash.ts';
+import type { RustLegalAction, RustSessionClient, RustStateChange } from '../../engine/rust-engine.ts';
+import type { Move, Scenario } from './scenario.ts';
+
+type Json = Readonly<Record<string, JsonValue>>;
+type Seat = 'north' | 'south';
+export type Observation = Readonly<Record<string, JsonValue>>;
+
+const FREE = { air: 0, earth: 0, fire: 0, water: 0 };
+const PLAIN_AVATAR = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
+const PADDING = { attack: 1, cardType: 'minion', defense: 1, manaCost: 0, thresholds: FREE };
+const MAX_SETUP_TURNS = 40;
+const MAX_CHOICE_DEPTH = 4;
+/** Roles that say who acts, not what the player picked. */
+const ACTOR_KEYS = new Set([
+  'artifactInstanceId', 'auraInstanceId', 'cardInstanceId', 'casterInstanceId', 'minionInstanceId', 'shooterInstanceId',
+  'sourceInstanceId', 'sourceSiteInstanceId', 'unitInstanceId',
+]);
+const PLAY_KINDS = new Set(['begin-chain-magic', 'cast-artifact', 'cast-aura', 'cast-magic', 'play-site', 'summon-minion']);
+const ACTIVATE_KIND = /^(?:activate-|shoot-|fly-site$|draw-site$|draw-spell$|replace-rubble)/u;
+const DECLINE_KIND = /^(?:decline-|resolve-chain-magic$|close-)/u;
+const MAIN_KINDS = new Set(['end-turn']);
+
+export class SetupError extends Error {}
+/** Seen before anything was played, so another shuffle costs almost nothing. */
+export class OpeningHandError extends SetupError {}
+
+function record(value: JsonValue | undefined): Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Json : {};
+}
+
+function list(value: JsonValue | undefined): readonly JsonValue[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function column(cell: string): number { return cell.charCodeAt(0) - 65; }
+function distance(left: string, right: string): number {
+  return Math.abs(column(left) - column(right)) + Math.abs(Number(left[1]) - Number(right[1]));
+}
+
+export function scenarioManifest(
+  scenario: Pick<Scenario, 'affinity' | 'avatars' | 'cards' | 'hand' | 'mana' | 'realm' | 'subject'>,
+  subject: Json | undefined,
+  tokens: Readonly<Record<string, Json>>,
+  seed = 1,
+): Json {
+  const cards: Record<string, JsonValue> = { padding: PADDING, ...tokens };
+  for (const [name, definition] of Object.entries(scenario.cards)) cards[name] = definition as Json;
+  if (scenario.subject !== undefined) {
+    if (subject === undefined) throw new SetupError('the card under test has no engine data');
+    cards[scenario.subject] = subject;
+  }
+  // Small decks: everything named is drawn within a few turns, whatever the shuffle.
+  const lands = scenario.mana + 8;
+  const isSite = (name: string): boolean => record(cards[name]).cardType === 'site';
+  const deck = (seat: Seat): JsonValue => {
+    const avatar = scenario.avatars[seat] ?? `${seat}-avatar`;
+    if (cards[avatar] === undefined) cards[avatar] = PLAIN_AVATAR;
+    const mine = [...scenario.realm.filter((entry) => entry.seat === seat).map(({ name }) => name),
+      ...(seat === 'north' ? scenario.hand : [])];
+    const atlas = mine.filter(isSite);
+    const spells = mine.filter((name) => !isSite(name));
+    for (let index = 0; index < lands; index += 1) {
+      const name = `${seat}-land-${index}`;
+      atlas.push(name);
+      cards[name] = { cardType: 'site', elements: [] };
+    }
+    while (spells.length < 8) spells.push('padding');
+    return { atlas: atlas.sort(), avatar, spellbook: spells.sort() };
+  };
+  // Give the first lands exactly the affinity asked for.
+  const north = deck('north');
+  const south = deck('south');
+  const ordered = Object.entries(scenario.affinity).map(([name, count]) => [name, count ?? 0] as const);
+  for (let index = 0; index < lands; index += 1) {
+    const elements = ordered.filter(([, count]) => index < count).map(([name]) => name);
+    cards[`north-land-${index}`] = { cardType: 'site', elements };
+  }
+  const body = {
+    authority: { contentHash: identityHash({ fixture: 'card-check-v1' }), mode: 'synthetic', revisionId: 'card-check-v1' },
+    cards,
+    decks: { north, south },
+    engineVersion: 'sorcery-core-v1',
+    firstSeat: 'north',
+    schemaVersion: 1,
+    seed,
+  } as JsonValue;
+  return { ...record(body), manifestId: identityHash(body) };
+}
+
+/** Where the engine keeps a player's observed number, when the name differs. */
+const PLAYER_FIELDS: Readonly<Record<string, string>> = {
+  'at-deaths-door': 'avatar', 'hand-sites': 'hand', 'hand-spells': 'hand', life: 'avatar',
+};
+
+/** Names what the engine reports. It reads state; it never decides what should have happened. */
+export class Table {
+  readonly client: RustSessionClient;
+  readonly scenario: Scenario;
+  private readonly names = new Map<string, string>();
+  private readonly entities: ReadonlySet<string>;
+  private readonly changes: RustStateChange[] = [];
+
+  constructor(client: RustSessionClient, scenario: Scenario) {
+    this.client = client;
+    this.scenario = scenario;
+    this.entities = new Set([
+      ...Object.keys(scenario.cards), ...(scenario.subject === undefined ? [] : [scenario.subject]),
+      scenario.avatars.north ?? 'north-avatar', scenario.avatars.south ?? 'south-avatar',
+    ]);
+  }
+
+  async open(manifest: Json): Promise<void> {
+    await this.client.newSession(canonicalJson(manifest));
+    this.learn(await this.state());
+  }
+
+  async state(): Promise<Json> {
+    return record(record(await this.client.exportSession() as JsonValue).state);
+  }
+
+  private learn(value: JsonValue): void {
+    if (Array.isArray(value)) { value.forEach((item) => this.learn(item)); return; }
+    if (typeof value !== 'object' || value === null) return;
+    const row = value as Json;
+    if (typeof row.instanceId === 'string' && typeof row.cardId === 'string') this.names.set(row.instanceId, row.cardId);
+    Object.values(row).forEach((item) => this.learn(item));
+  }
+
+  async actions(): Promise<readonly RustLegalAction[]> {
+    const north = await this.client.legalActions('north');
+    return north.length > 0 ? north : await this.client.legalActions('south');
+  }
+
+  async take(action: RustLegalAction): Promise<void> {
+    const step = await this.client.step({ actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion });
+    if (!step.accepted) throw new Error('the engine rejected an action it had issued');
+  }
+
+  /** As `take`, keeping the engine's own account of what caused each change. */
+  private async takeWatched(action: RustLegalAction): Promise<void> {
+    const step = await this.client.stepExplained({ actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion });
+    if (!step.accepted) throw new Error('the engine rejected an action it had issued');
+    this.changes.push(...step.causes?.changes ?? []);
+  }
+
+  /** The cards and steps that touched this entity or player since the first move, to help find a fault. */
+  causes(path: string): readonly string[] {
+    const name = path.slice(0, path.indexOf('.'));
+    const seat = (['north', 'south'] as const).find((item) => name === item || name === (this.scenario.avatars[item] ?? `${item}-avatar`));
+    const field = path.slice(path.indexOf('.') + 1);
+    const found = new Set<string>();
+    for (const { path: keys, rule, step } of this.changes) {
+      const about = keys.some((key) => this.names.get(key) === name)
+        || (seat !== undefined && keys.includes(seat) && (name !== seat ? keys.includes('avatar') : keys.includes(PLAYER_FIELDS[field] ?? field)));
+      if (!about) continue;
+      if (step) found.add(`${step.cardId}'s ${step.ability}, step ${step.position + 1} (${step.operation})`);
+      else if (rule !== undefined) found.add(rule);
+      else found.add('the move itself, not a card step');
+    }
+    return [...found];
+  }
+
+  private actor(action: RustLegalAction): string | undefined {
+    for (const key of ['cardInstanceId', 'sourceInstanceId', 'sourceSiteInstanceId', 'artifactInstanceId',
+      'shooterInstanceId', 'minionInstanceId', 'unitInstanceId', 'auraInstanceId']) {
+      const id = action.descriptor[key];
+      if (typeof id === 'string') return this.names.get(id);
+    }
+    const kind = String(action.descriptor.kind);
+    if (kind === 'draw-site' || kind === 'draw-spell') return this.scenario.avatars[action.seat] ?? `${action.seat}-avatar`;
+    return undefined;
+  }
+
+  /** Every entity, cell and region the player commits to by taking this action. */
+  private picks(action: RustLegalAction): ReadonlySet<string> {
+    const found = new Set<string>();
+    const visit = (value: JsonValue, key: string): void => {
+      if (Array.isArray(value)) { value.forEach((item) => visit(item, key)); return; }
+      if (typeof value === 'object' && value !== null) {
+        const row = value as Json;
+        if (typeof row.cell === 'string' && typeof row.region === 'string') found.add(`${row.cell}:${row.region}`);
+        for (const [name, item] of Object.entries(row)) visit(item, name);
+        return;
+      }
+      if (typeof value !== 'string') return;
+      const name = this.names.get(value);
+      if (name !== undefined) found.add(name);
+      else if (/^[A-E][1-4]$/u.test(value)) found.add(value);
+      else if (key === 'zone' || key === 'drawZone') found.add(`zone:${value}`);
+      else if (key === 'direction') found.add(`direction:${value}`);
+      else if (key === 'choice') found.add(`choice:${value}`);
+    };
+    for (const [key, value] of Object.entries(action.descriptor)) {
+      if (key !== 'kind' && key !== 'cardId' && key !== 'path' && key !== 'from' && key !== 'hit' && !ACTOR_KEYS.has(key)) visit(value, key);
+    }
+    return found;
+  }
+
+  private opens(action: RustLegalAction, move: Move): boolean {
+    const kind = String(action.descriptor.kind);
+    if (move.card !== undefined && this.actor(action) !== move.card) return false;
+    switch (move.act) {
+      case 'play': return PLAY_KINDS.has(kind) && (move.at === undefined || this.picks(action).has(move.at));
+      case 'activate': return ACTIVATE_KIND.test(kind);
+      case 'move': return kind === 'move-and-attack' && record(action.descriptor.to).cell === move.at;
+      case 'attack': return kind === 'declare-attack';
+      case 'choose': return !PLAY_KINDS.has(kind) && !ACTIVATE_KIND.test(kind) && !MAIN_KINDS.has(kind);
+      case 'decline': return DECLINE_KIND.test(kind)
+        || (kind === 'choose-ability' && action.descriptor.target === undefined);
+      case 'end-turn': return kind === 'end-turn';
+      case 'draw': return kind === 'draw';
+    }
+  }
+
+  private continues(action: RustLegalAction): boolean {
+    const kind = String(action.descriptor.kind);
+    return !PLAY_KINDS.has(kind) && !ACTIVATE_KIND.test(kind) && !MAIN_KINDS.has(kind)
+      && kind !== 'move-and-attack' && kind !== 'mulligan' && kind !== 'draw';
+  }
+
+  /** Finds the issued actions that make this move, following the choices the engine asks for. */
+  async route(move: Move): Promise<readonly RustLegalAction[] | null> {
+    const start = await this.client.checkpoint() as JsonValue;
+    const search = async (at: JsonValue, left: readonly string[], depth: number): Promise<RustLegalAction[] | null> => {
+      const candidates = (await this.actions())
+        .filter((action) => depth === 0 ? this.opens(action, move) : this.continues(action))
+        .map((action) => ({ action, picks: this.picks(action) }))
+        .filter(({ picks }) => this.onlyAsked(picks, move))
+        .map(({ action, picks }) => ({ action, left: left.filter((pick) => !picks.has(pick)) }))
+        .filter((candidate) => depth === 0 || candidate.left.length < left.length)
+        .sort((a, b) => a.left.length - b.left.length);
+      const done = candidates.find((candidate) => candidate.left.length === 0);
+      if (done) return [done.action];
+      if (depth >= MAX_CHOICE_DEPTH) return null;
+      for (const candidate of candidates) {
+        await this.take(candidate.action);
+        const rest = await search(await this.client.checkpoint() as JsonValue, candidate.left, depth + 1);
+        await this.client.resume(at);
+        if (rest) return [candidate.action, ...rest];
+      }
+      return null;
+    };
+    try {
+      return await search(start, move.picks, 0);
+    } finally {
+      await this.client.resume(start);
+    }
+  }
+
+  /** An action that also picks another named entity is a different move. */
+  private onlyAsked(picks: ReadonlySet<string>, move: Move): boolean {
+    return [...picks].every((pick) => !this.entities.has(pick) || move.picks.includes(pick));
+  }
+
+  async perform(move: Move): Promise<void> {
+    const route = await this.route(move);
+    if (route === null) throw new Error(`the play is not available: ${JSON.stringify(move)}`);
+    // Replaying from the same checkpoint issues identical action IDs.
+    for (const action of route) await this.takeWatched(action);
+    this.learn(await this.state());
+  }
+
+  /** After a move the engine asks about an attack even when there is nothing to attack. Declining is then the only action. */
+  async settle(): Promise<void> {
+    for (let step = 0; step < MAX_CHOICE_DEPTH; step += 1) {
+      const actions = await this.actions();
+      if (actions.length !== 1 || !/^decline-/u.test(String(actions[0]!.descriptor.kind))) return;
+      await this.takeWatched(actions[0]!);
+    }
+  }
+
+  /** Names every pending choice, so an unscripted prompt is reported and never answered silently. */
+  async pendingChoice(): Promise<string | null> {
+    const actions = await this.actions();
+    if (actions.length === 0 || !actions.every((action) => this.continues(action))) return null;
+    return [...new Set(actions.map((action) => String(action.descriptor.kind)))].sort().join(', ');
+  }
+
+  async observe(): Promise<Observation> {
+    const state = await this.state();
+    this.learn(state);
+    const seen: Record<string, JsonValue> = {};
+    const put = (name: string, fields: Json): void => {
+      for (const [key, value] of Object.entries(fields)) seen[`${name}.${key}`] = value;
+    };
+    const others: string[] = [];
+    for (const seat of ['north', 'south'] as const) {
+      const player = record(record(state.players)[seat]);
+      const avatar = record(player.avatar);
+      const hand = record(player.hand);
+      put(seat, {
+        life: avatar.life ?? null, mana: player.mana ?? null,
+        atlas: list(player.atlas).length, spellbook: list(player.spellbook).length,
+        'hand-sites': list(hand.atlas).length, 'hand-spells': list(hand.spellbook).length,
+        cemetery: list(player.cemetery).length, 'at-deaths-door': (avatar.deathDoorTurn ?? null) !== null,
+      });
+      put(this.scenario.avatars[seat] ?? `${seat}-avatar`, {
+        zone: 'realm', at: avatar.location ?? null, region: avatar.region ?? null, tapped: avatar.tapped ?? null,
+        ...this.extras(avatar),
+      });
+      for (const [zone, cards] of [['atlas', player.atlas], ['spellbook', player.spellbook], ['hand', hand.atlas],
+        ['hand', hand.spellbook], ['cemetery', player.cemetery]] as const) {
+        for (const card of list(cards)) {
+          const name = String(record(card).cardId);
+          if (this.entities.has(name)) put(name, { zone });
+        }
+      }
+    }
+    const realm = record(state.realm);
+    for (const [zone, value] of Object.entries(realm)) {
+      if (zone === 'sites') {
+        for (const [cell, site] of Object.entries(record(value))) {
+          const row = record(site);
+          const name = String(row.cardId);
+          if (this.entities.has(name)) put(name, { zone: 'realm', at: cell, controller: row.controller ?? null, ...this.extras(row) });
+          else if (!/-land-\d+$/u.test(name)) others.push(`${name}@${cell}`);
+        }
+        continue;
+      }
+      for (const unit of list(value)) {
+        const row = record(unit);
+        const name = String(row.cardId);
+        const at = row.location ?? row.cell ?? null;
+        if (!this.entities.has(name)) { others.push(`${name}@${String(at)}/${String(row.controller)}`); continue; }
+        put(name, {
+          zone: 'realm', at, region: row.region ?? null, controller: row.controller ?? null,
+          damage: row.damage ?? 0, tapped: row.tapped ?? false, stealth: row.stealthed ?? false, ward: row.warded ?? false,
+          ...this.extras(row),
+        });
+      }
+    }
+    seen['realm.tokens'] = others.sort();
+    seen['game.turn'] = state.activeSeat ?? null;
+    seen['game.result'] = record(state.terminal).status === 'finished' ? record(state.terminal).winner ?? 'draw' : null;
+    return seen;
+  }
+
+  /** Engine fields without a rules-level name still count as changes. */
+  private extras(row: Json): Json {
+    const known = new Set(['card', 'cardId', 'cell', 'controller', 'damage', 'deathDoorTurn', 'instanceId', 'lastInteractedTurn',
+      'life', 'location', 'owner', 'realmEntry', 'region', 'source', 'stealthed', 'summoningSickness', 'tapped', 'warded']);
+    const named = (value: JsonValue): JsonValue => {
+      if (typeof value === 'string') return this.names.get(value) ?? value;
+      if (Array.isArray(value)) return value.map(named);
+      if (typeof value === 'object' && value !== null) {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, named(item)]));
+      }
+      return value;
+    };
+    return Object.fromEntries(Object.entries(row).filter(([key]) => !known.has(key)).map(([key, value]) => [key, named(value)]));
+  }
+
+  /** Reaches the starting board through legal play only, then waits a full round so everything is ready. */
+  async setUp(): Promise<void> {
+    const { realm, hand, mana } = this.scenario;
+    const waiting = new Map(realm.map((entry) => [entry.name, entry]));
+    let turns = 0;
+    let busy = true;
+    const opening = await this.state();
+    for (const [seat, home] of [['north', 'C4'], ['south', 'C1']] as const) {
+      const needed = realm.find((entry) => entry.seat === seat && entry.at === home && this.scenario.cards[entry.name]?.cardType === 'site');
+      const lands = list(record(record(record(opening.players)[seat]).hand).atlas).map((card) => record(card).cardId);
+      if (needed && !lands.includes(needed.name)) throw new OpeningHandError('a named home site was not in the opening hand');
+    }
+    while (turns <= MAX_SETUP_TURNS) {
+      const actions = await this.actions();
+      const kinds = new Set(actions.map(({ descriptor }) => String(descriptor.kind)));
+      const first = actions[0];
+      if (!first) throw new SetupError('no legal action while setting up');
+      if (kinds.has('mulligan')) {
+        const keep = actions.find(({ descriptor }) =>
+          list(descriptor.atlasOrder).length === 0 && list(descriptor.spellbookOrder).length === 0);
+        await this.take(keep ?? first);
+        continue;
+      }
+      const { seat } = first;
+      const state = await this.state();
+      const player = record(record(state.players)[seat]);
+      const names = (cards: JsonValue | undefined): string[] => list(cards).map((card) => String(record(card).cardId));
+      if (kinds.has('draw')) {
+        const wanted = new Set([...waiting.keys(), ...(seat === 'north' ? hand : [])]);
+        const needsSpell = names(player.spellbook).some((name) => wanted.has(name));
+        const owned = Object.values(record(record(state.realm).sites)).filter((site) => record(site).controller === seat).length;
+        const shortOfLand = names(record(player.hand).atlas).length === 0 && owned < (seat === 'north' ? mana : 2);
+        const zone = shortOfLand ? 'atlas' : needsSpell ? 'spellbook' : 'atlas';
+        await this.take(actions.find(({ descriptor }) => descriptor.zone === zone) ?? first);
+        continue;
+      }
+      if (!kinds.has('end-turn') && !kinds.has('play-site')) {
+        // One issued action is not a choice, for example a trigger with nothing to affect.
+        if (actions.length === 1) { await this.take(first); continue; }
+        throw new SetupError(`unexpected choice while setting up: ${[...kinds].join(', ')}`);
+      }
+      const held = [...names(record(player.hand).spellbook), ...names(record(player.hand).atlas)];
+      const mine = Object.entries(record(record(state.realm).sites))
+        .filter(([, site]) => record(site).controller === seat).map(([at]) => at);
+      const richPlaced = Object.values(record(record(state.realm).sites))
+        .filter((site) => seat === 'north' && this.isAffinityLand(String(record(site).cardId))).length;
+      const ready = waiting.size === 0 && mine.length === mana && hand.every((name) => held.includes(name));
+      if (seat === 'north' && ready && !busy) return;
+      if (seat === 'north') busy = false;
+      const next = this.setupAction(actions, seat, waiting, mine, richPlaced);
+      if (next) {
+        const name = String(next.descriptor.cardId);
+        waiting.delete(name);
+        busy = true;
+        await this.take(next);
+        continue;
+      }
+      if (seat === 'north' && !ready) busy = true;
+      const pass = actions.find(({ descriptor }) => descriptor.kind === 'end-turn');
+      if (!pass) {
+        // A player's first site is compulsory.
+        const land = actions.filter(({ descriptor }) => /-land-/u.test(String(descriptor.cardId)))
+          .sort((a, b) => Number(this.isAffinityLand(String(b.descriptor.cardId))) - Number(this.isAffinityLand(String(a.descriptor.cardId))))[0];
+        if (!land) throw new SetupError('the opening site is one the check needs elsewhere');
+        await this.take(land);
+        busy = true;
+        continue;
+      }
+      await this.take(pass);
+      turns += 1;
+    }
+    throw new SetupError(`the starting board was not reached: waiting for ${[...waiting.keys()].join(', ') || 'mana or hand'}`);
+  }
+
+  private isAffinityLand(name: string): boolean {
+    const index = /^north-land-(\d+)$/u.exec(name)?.[1];
+    return index !== undefined && Number(index) < Math.max(0, ...Object.values(this.scenario.affinity).map((count) => count ?? 0));
+  }
+
+  private setupAction(
+    actions: readonly RustLegalAction[],
+    seat: Seat,
+    waiting: ReadonlyMap<string, Scenario['realm'][number]>,
+    mine: readonly string[],
+    richPlaced: number,
+  ): RustLegalAction | undefined {
+    const plays = actions.filter(({ descriptor }) => PLAY_KINDS.has(String(descriptor.kind)));
+    const named = plays.find(({ descriptor }) => {
+      const entry = waiting.get(String(descriptor.cardId));
+      return entry !== undefined && entry.seat === seat && descriptor.cell === entry.at && descriptor.region === undefined;
+    });
+    if (named) return named;
+    const lands = plays.filter(({ descriptor }) => descriptor.kind === 'play-site'
+      && String(descriptor.cardId).startsWith(`${seat}-land-`));
+    const isSite = (name: string): boolean => record((this.scenario.cards[name] ?? {}) as Json).cardType === 'site';
+    const open = [...waiting.values()].filter((entry) => entry.seat === seat);
+    const reserved = new Set([...this.scenario.clear, ...[...waiting.values()].filter(({ name }) => isSite(name)).map(({ at }) => at)]);
+    const covered = [...waiting.values()].filter(({ name }) => !isSite(name));
+    const budget = seat === 'north' ? this.scenario.mana - mine.length - open.filter(({ name }) => isSite(name)).length
+      : open.length > 0 ? 1 : 0;
+    if (budget <= 0) return undefined;
+    // Walk toward a cell that still needs ground, else stay on the home row and out of the way.
+    const goals = [...open.map(({ at }) => at), ...(seat === 'north' ? covered.map(({ at }) => at) : [])]
+      .filter((at) => !mine.includes(at));
+    const home = seat === 'north' ? '4' : '1';
+    const cost = (action: RustLegalAction): number => {
+      const cell = String(action.descriptor.cell);
+      const goal = goals.length === 0 ? (cell[1] === home ? 0 : 10) + Math.abs(column(cell) - 2)
+        : Math.min(...goals.map((at) => distance(cell, at)));
+      return goal * 100 + (seat === 'north' && !this.isAffinityLand(String(action.descriptor.cardId)) ? 1 : 0);
+    };
+    const choices = lands.filter(({ descriptor }) => !reserved.has(String(descriptor.cell)));
+    const affinityLeft = seat === 'north' && Object.values(this.scenario.affinity).some((count) => (count ?? 0) > 0);
+    const plain = choices.filter(({ descriptor }) => !this.isAffinityLand(String(descriptor.cardId)));
+    const rich = choices.filter(({ descriptor }) => this.isAffinityLand(String(descriptor.cardId)));
+    const richTotal = Math.max(0, ...Object.values(this.scenario.affinity).map((count) => count ?? 0));
+    // Only as many plain lands as leave room for every affinity land.
+    const pool = !affinityLeft ? choices : rich.length > 0 ? rich
+      : budget > richTotal - richPlaced ? plain : [];
+    const best = [...pool].sort((a, b) => cost(a) - cost(b))[0];
+    return best;
+  }
+}

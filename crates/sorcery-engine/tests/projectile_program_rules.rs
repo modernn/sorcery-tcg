@@ -678,6 +678,9 @@ fn malformed_or_misplaced_projectiles_are_rejected_at_load() {
         json!([shot(1), aim()]),
         json!([aim(), shot(0)]),
         json!([aim(), {"op":"projectile"}]),
+        json!([aim(), {"op":"if","then":3,"condition":{"exists":{"atLeast":1,
+            "query":{"area":{"realm":{}}}}}}, {"op":"if","then":1,"condition":{"exists":{"atLeast":1,
+            "query":{"area":{"realm":{}}}}}}, {"op":"draw","zone":"atlas","count":1}, shot(1)]),
         json!([aim(), {"op":"projectile","amount":256}]),
         json!([aim(), {"op":"projectile","amount":1,"range":2}]),
         json!([aim(), {"op":"projectile","amount":[3,2,1]}]),
@@ -695,7 +698,7 @@ fn malformed_or_misplaced_projectiles_are_rejected_at_load() {
     ] {
         assert!(load(magic(&effects)).is_err(), "{effects}");
     }
-    for element in [json!("metal"), json!({"fire":null})] {
+    for element in [json!("metal"), json!({"fire":null}), Value::Null] {
         let effects = json!([aim(), {"op":"projectile","amount":1,"element":element}]);
         assert!(load(genesis(&effects, &json!({}))).is_err(), "{effects}");
     }
@@ -728,4 +731,91 @@ fn an_activated_projectile_ends_stealth_on_its_hit_before_deathrites() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_minion_that_dies_of_a_returning_shooters_lost_bonus_joins_the_death_wave() {
+    // North steals the archer, whose bonus keeps the frail ally alive through the hit. Its
+    // Stealth ends with the damage, it goes home, and the ally dies with the martyr.
+    let cards = json!({
+        "steal":{"cardType":"magic","manaCost":0,"gainControlOfTargetEnemyMinionUntilStealthLost":true,
+            "thresholds":{"air":0,"earth":0,"fire":0,"water":0}},
+        "archer":minion(&json!({            "staticProgram":{"effects":[{"op":"mod-power","amount":3,"recipients":{
+                "area":"source","relation":"nearby","controller":"allied","excludeSource":true}}]},
+            "activatedProgram":{"cost":[],"limit":"once-per-turn","program":{"effects":[aim(),
+                {"op":"projectile","amount":2,"piercing":true}]}}})),
+        "frail":minion(&json!({"defense":1,"deathriteProgram":{"effects":[
+            {"op":"draw","zone":"atlas","count":1}]}})),
+        "martyr":minion(&json!({"defense":1,"deathriteProgram":{"effects":[
+            {"op":"draw","zone":"atlas","count":1}]}})),
+    });
+    let (mut session, foes) = board(
+        &cards,
+        &["steal", "frail", "plain"],
+        &[("archer", "C3"), ("martyr", "C1")],
+    );
+    act(&mut session, |d| {
+        d["cardId"] == "steal" && d["target"]["instanceId"] == *foes[0]
+    });
+    let frail = summon(&mut session, "frail", "C2");
+    act(&mut session, |d| d["kind"] == "activate-program");
+    shoot(&mut session, "south");
+    let receipt = pick(&mut session, &foes[1]);
+    assert_eq!(
+        allocated(&receipt),
+        [(frail.clone(), 2), (foes[1].clone(), 2)]
+    );
+    assert_eq!(unit(&session, &foes[0])["controller"], "south");
+    assert_eq!(unit(&session, &frail), Value::Null);
+    // One wave: both Deathrites resolve before either minion leaves.
+    let last = &types(&receipt)[types(&receipt).len() - 4..];
+    assert_eq!(
+        last,
+        ["site-drawn", "site-drawn", "minion-died", "minion-died"]
+    );
+    checkpoint(&mut session);
+}
+
+#[test]
+fn a_hit_whose_damage_is_declined_still_ends_the_shooters_stealth() {
+    let cards = json!({"archer":genesis(&json!([aim(),
+        {"op":"projectile","amount":2,"piercing":true,"optionalDamage":true}]),
+        &json!({"stealth":true}))});
+    let (mut session, _) = board(&cards, &["archer"; 3], &[("plain", "C2")]);
+    let archer = summon(&mut session, "archer", "C3");
+    let mut receipt = shoot(&mut session, "south");
+    while state(&session)["phase"] == "ability-choice" {
+        checkpoint(&mut session);
+        receipt = act(&mut session, |d| {
+            d["kind"] == "choose-ability" && d["target"].is_null()
+        });
+    }
+    assert_eq!(allocated(&receipt), []);
+    assert_eq!(unit(&session, &archer)["stealthed"], false);
+}
+
+#[test]
+fn a_large_ally_is_passed_for_the_whole_flight_only_when_it_shares_the_starting_square() {
+    let cards = json!({
+        "giant":minion(&json!({"occupiesSquareArea":2,"defense":9})),
+        "archer":genesis(&json!([aim(), shot(2)]), &json!({})),
+        "plain":minion(&json!({})),
+    });
+    // The giant covers C2 and C3. From C3 it is beside the shooter; from C4 it is in the way.
+    for (from, hits_ally) in [("C3", false), ("C4", true)] {
+        let (mut session, _) = board(&cards, &["giant", "archer", "plain"], &[]);
+        play_site(&mut session, "B3");
+        pass_to_draw(&mut session);
+        play_site(&mut session, "B2");
+        pass_to_draw(&mut session);
+        let giant = summon_giant(&mut session, "giant", &["B2", "B3", "C2", "C3"]);
+        summon(&mut session, "archer", from);
+        let receipt = shoot(&mut session, "south");
+        let target = if hits_ally {
+            giant
+        } else {
+            avatar_id(&session, "south")
+        };
+        assert_eq!(allocated(&receipt), [(target, 2)], "{from}");
+    }
 }
