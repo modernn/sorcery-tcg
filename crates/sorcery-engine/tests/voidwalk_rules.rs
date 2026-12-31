@@ -692,10 +692,16 @@ fn rule_catalog_0836_waterbound_voidwalk_stops_at_inhospitable_void() {
     pass_turn(&mut session);
     play_site(&mut session, "C1");
     pass_turn(&mut session);
+    // Waterbound disables it in the void, so no path leads on from there.
+    assert!(!session.legal_actions().unwrap().iter().any(|action| {
+        action.descriptor["kind"] == "move-and-attack"
+            && action.descriptor["unitInstanceId"] == walker_id.as_str()
+            && path_locations(&action.descriptor).len() > 2
+    }));
     let (_, receipt) = accept_where(&mut session, |descriptor| {
         descriptor["kind"] == "move-and-attack"
             && descriptor["unitInstanceId"] == walker_id.as_str()
-            && path_locations(descriptor) == ["C4/surface", "B4/void", "A4/void"]
+            && path_locations(descriptor) == ["C4/surface", "B4/void"]
     });
     assert_eq!(
         event_types(&receipt),

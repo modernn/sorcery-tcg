@@ -38,7 +38,7 @@ fn token(attack: u8, tower_bonus: bool) -> Value {
     let mut value = json!({
         "attack": attack,
         "cardType": "minion",
-        "defense": 1,
+        "defense": attack,
         "manaCost": 0,
         "thresholds": { "air": 0, "earth": 0, "fire": 0, "water": 0 },
         "token": true,

@@ -42,7 +42,7 @@ fn heavy() -> Value {
         "attack": 3,
         "cardType": "minion",
         "charge": true,
-        "defense": 2,
+        "defense": 3,
         "manaCost": 0,
         "thresholds": { "air": 0, "earth": 0, "fire": 0, "water": 0 },
     })
