@@ -131,6 +131,13 @@ describe('card checks against the engine', () => {
     }
   });
 
+  it('should name the card and step behind a wrong result', async () => {
+    const { results } = await checkCard(start, spell, templates, spark(3));
+    const problems = results.flatMap(({ problems: found }) => found).filter((problem) => problem.startsWith('foe.damage'));
+    assert.ok(problems.length > 0);
+    for (const problem of problems) assert.match(problem, /expected 2, got 3.*Changed by: subject's .*step 1 \(damage\)$/u);
+  });
+
   it('should call missing or refused engine data unsupported', async () => {
     assert.equal((await checkCard(start, spell, templates, undefined)).status, 'unsupported');
     assert.equal((await checkCard(start, spell, templates, { ...spark(2), inventedRule: true })).status, 'unsupported');

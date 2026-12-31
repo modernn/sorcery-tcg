@@ -1,6 +1,6 @@
 import { canonicalJson, type JsonValue } from '../../authority/canonical-json.ts';
 import { identityHash } from '../../authority/hash.ts';
-import type { RustLegalAction, RustSessionClient } from '../../engine/rust-engine.ts';
+import type { RustLegalAction, RustSessionClient, RustStateChange } from '../../engine/rust-engine.ts';
 import type { Move, Scenario } from './scenario.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
@@ -89,12 +89,18 @@ export function scenarioManifest(
   return { ...record(body), manifestId: identityHash(body) };
 }
 
+/** Where the engine keeps a player's observed number, when the name differs. */
+const PLAYER_FIELDS: Readonly<Record<string, string>> = {
+  'at-deaths-door': 'avatar', 'hand-sites': 'hand', 'hand-spells': 'hand', life: 'avatar',
+};
+
 /** Names what the engine reports. It reads state; it never decides what should have happened. */
 export class Table {
   readonly client: RustSessionClient;
   readonly scenario: Scenario;
   private readonly names = new Map<string, string>();
   private readonly entities: ReadonlySet<string>;
+  private readonly changes: RustStateChange[] = [];
 
   constructor(client: RustSessionClient, scenario: Scenario) {
     this.client = client;
@@ -130,6 +136,30 @@ export class Table {
   async take(action: RustLegalAction): Promise<void> {
     const step = await this.client.step({ actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion });
     if (!step.accepted) throw new Error('the engine rejected an action it had issued');
+  }
+
+  /** As `take`, keeping the engine's own account of what caused each change. */
+  private async takeWatched(action: RustLegalAction): Promise<void> {
+    const step = await this.client.stepExplained({ actionId: action.actionId, seat: action.seat, stateVersion: action.stateVersion });
+    if (!step.accepted) throw new Error('the engine rejected an action it had issued');
+    this.changes.push(...step.causes?.changes ?? []);
+  }
+
+  /** The cards and steps that touched this entity or player since the first move, to help find a fault. */
+  causes(path: string): readonly string[] {
+    const name = path.slice(0, path.indexOf('.'));
+    const seat = (['north', 'south'] as const).find((item) => name === item || name === (this.scenario.avatars[item] ?? `${item}-avatar`));
+    const field = path.slice(path.indexOf('.') + 1);
+    const found = new Set<string>();
+    for (const { path: keys, rule, step } of this.changes) {
+      const about = keys.some((key) => this.names.get(key) === name)
+        || (seat !== undefined && keys.includes(seat) && (name !== seat ? keys.includes('avatar') : keys.includes(PLAYER_FIELDS[field] ?? field)));
+      if (!about) continue;
+      if (step) found.add(`${step.cardId}'s ${step.ability}, step ${step.position + 1} (${step.operation})`);
+      else if (rule !== undefined) found.add(rule);
+      else found.add('the move itself, not a card step');
+    }
+    return [...found];
   }
 
   private actor(action: RustLegalAction): string | undefined {
@@ -228,7 +258,7 @@ export class Table {
     const route = await this.route(move);
     if (route === null) throw new Error(`the play is not available: ${JSON.stringify(move)}`);
     // Replaying from the same checkpoint issues identical action IDs.
-    for (const action of route) await this.take(action);
+    for (const action of route) await this.takeWatched(action);
     this.learn(await this.state());
   }
 
@@ -237,7 +267,7 @@ export class Table {
     for (let step = 0; step < MAX_CHOICE_DEPTH; step += 1) {
       const actions = await this.actions();
       if (actions.length !== 1 || !/^decline-/u.test(String(actions[0]!.descriptor.kind))) return;
-      await this.take(actions[0]!);
+      await this.takeWatched(actions[0]!);
     }
   }
 

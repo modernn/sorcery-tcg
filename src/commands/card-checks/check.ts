@@ -108,7 +108,10 @@ export async function runScenario(
       }
       const pending = await table.pendingChoice();
       if (pending !== null) problems.push(`the engine asks for a choice nothing predicts: ${pending}`);
-      problems.push(...compare(before, await table.observe(), scenario.then));
+      for (const problem of compare(before, await table.observe(), scenario.then)) {
+        const causes = table.causes(problem.slice(0, problem.indexOf(': ')));
+        problems.push(causes.length === 0 ? problem : `${problem}. Changed by: ${causes.join('; ')}`);
+      }
       if (!await client.verifyReplay()) problems.push('the check did not replay identically');
     }
     return finish(problems.length === 0 ? 'pass' : 'fail', problems);
