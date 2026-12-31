@@ -2574,6 +2574,10 @@ fn parse_enters_place(
         return Ok(None);
     };
     let error = |message: String| FactError::new(format!("{path}.atEntersPlaceProgram"), message);
+    // Both could trigger from one arrival, and nothing tells the two apart when ordering them.
+    if object.keys().any(|field| field.starts_with("genesis")) {
+        return Err(error("cannot be combined with Genesis effects".to_owned()));
+    }
     let ability: crate::ability::EntersPlaceAbility =
         serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
     ability.program.validate().map_err(error)?;

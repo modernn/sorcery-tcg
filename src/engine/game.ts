@@ -4434,8 +4434,16 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (value.who !== 'self') throw new RangeError(`${entryPath}.who must be self`);
     if (value.place !== 'corner') throw new RangeError(`${entryPath}.place must be corner`);
     if (value.limit !== 'first-per-place') throw new RangeError(`${entryPath}.limit must be first-per-place`);
+    if (Object.keys(card).some((field) => field.startsWith('genesis'))) {
+      throw new RangeError(`${entryPath} cannot be combined with Genesis effects`);
+    }
     const program: unknown = value.program;
     validateEffectProgram(program, `${entryPath}.program`, undefined, 'enters-place');
+    if (program.effects.length > 64 || program.effects.some((effect) => effect.op === 'draw'
+      && (!Number.isInteger(effect.count) || effect.count < 1 || effect.count > 32
+        || !['atlas', 'spellbook'].includes(effect.zone)))) {
+      throw new RangeError(`${entryPath}.program is malformed`);
+    }
     if (program.selection || program.optionalSelection || program.effects.length < 1
       || program.effects.some((effect) => !['may', 'draw', 'draw-card'].includes(effect.op))) {
       throw new RangeError(`${entryPath}.program only draws are supported`);
