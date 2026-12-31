@@ -534,6 +534,7 @@ impl Game {
             }
         }
         self.position.players[seat_index(seat)].mana = 0;
+        self.position.players[seat_index(seat)].mana_deficit = 0;
         let lost_abilities: Vec<_> = self
             .position
             .units
@@ -764,6 +765,7 @@ impl Game {
         let next_player = &mut self.position.players[seat_index(next_seat)];
         next_player.avatar.tapped = false;
         next_player.mana = next_mana;
+        next_player.mana_deficit = 0;
         self.settle_nearby_enemy_stealth(outcomes)?;
         let turn_number = self.position.turn_number;
         outcomes.push("turn-started", || {

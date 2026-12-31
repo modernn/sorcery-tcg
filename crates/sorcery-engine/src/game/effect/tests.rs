@@ -3789,6 +3789,76 @@ mod site_token_proofs {
     }
 
     #[test]
+    fn losing_a_site_lowers_the_active_players_mana_at_once_and_new_mana_repays_what_was_spent() {
+        for seat in [Seat::North, Seat::South] {
+            let other = super::super::super::other_seat(seat);
+            let mut game = fixture(seat);
+            let site_id = |game: &Game, at: &str| {
+                game.position.sites[cell(seat, at).index()]
+                    .as_ref()
+                    .unwrap()
+                    .card
+                    .instance_id
+                    .clone()
+            };
+            let mana = |game: &Game, seat: Seat| {
+                let player = &game.position.players[seat_index(seat)];
+                (player.mana, player.mana_deficit)
+            };
+            let source = identity_hash(&json!({"mana-proof": "source"})).unwrap();
+            game.position.players[seat_index(seat)].mana = 1;
+            game.position.players[seat_index(other)].mana = 0;
+
+            // An opponent's site leaving changes nobody's mana on this turn.
+            let enemy = site_id(&game, "D3");
+            game.apply_destroy_target_site(
+                cell(seat, "D3"),
+                &enemy,
+                &source,
+                &mut OutcomeLog::Ignore,
+            )
+            .unwrap();
+            assert_eq!((mana(&game, seat), mana(&game, other)), ((1, 0), (0, 0)));
+
+            // Losing a site takes unspent mana first.
+            let own = site_id(&game, "E4");
+            game.apply_destroy_target_site(
+                cell(seat, "E4"),
+                &own,
+                &source,
+                &mut OutcomeLog::Ignore,
+            )
+            .unwrap();
+            assert_eq!(mana(&game, seat), (0, 0));
+
+            // With nothing unspent, the loss is owed, whether the site is destroyed or returned.
+            let own = site_id(&game, "A4");
+            game.apply_return_target_site_to_owner_hand(
+                cell(seat, "A4"),
+                &own,
+                &source,
+                &mut OutcomeLog::Ignore,
+            )
+            .unwrap();
+            assert_eq!(mana(&game, seat), (0, 1));
+            assert_eq!(
+                game.player_value(&game.position.players[seat_index(seat)])["manaDeficit"],
+                json!(1)
+            );
+            let cloned = game.clone();
+            assert_eq!(cloned.state_hash().unwrap(), game.state_hash().unwrap());
+
+            // New mana repays what is owed before any of it can be spent.
+            let player = &mut game.position.players[seat_index(seat)];
+            player.gain_mana(1).unwrap();
+            assert_eq!((player.mana, player.mana_deficit), (0, 0));
+            player.lose_mana(2).unwrap();
+            player.gain_mana(3).unwrap();
+            assert_eq!((player.mana, player.mana_deficit), (1, 0));
+        }
+    }
+
+    #[test]
     fn non_target_geometry_layers_ward_cohort_identity_and_both_seats() {
         for seat in [Seat::North, Seat::South] {
             let mut game = fixture(seat);
