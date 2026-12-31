@@ -158,7 +158,20 @@ impl Game {
         settle_regions: bool,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        if self.settle_within_turn_programs(outcomes)? {
+        // Settling waited while a large arrival chose where its equipment goes.
+        let chose_equipment = sources.iter().any(|(_, reference, card_id)| {
+            self.compiled_ability(*card_id, super::AbilityEntry::Entry)
+                .is_some()
+                && self
+                    .position
+                    .units
+                    .iter()
+                    .any(|unit| reference.matches(&unit.card) && unit.occupied_cells.is_some())
+        });
+        if (chose_equipment || self.turn_programs_resolving())
+            && self.position.pending_deathrites.is_none()
+            && self.settle_consequences(outcomes)?
+        {
             return self.continue_resolution(
                 ResolutionContinuation::EntryGenesis {
                     sources,
