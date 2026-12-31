@@ -351,6 +351,7 @@ impl Game {
             }
         }
         let expired_modifiers = self.take_expired_modifiers(None);
+        let floods_ended = self.end_this_turn_floods(outcomes);
         self.settle_nearby_enemy_stealth(outcomes)?;
         let counted_auras = self.count_controller_turn_on_auras(seat);
         let expired_aura_ids: BTreeSet<_> = counted_auras
@@ -399,6 +400,9 @@ impl Game {
             "turn-ended",
             || json!({ "seat": seat, "turnNumber": ended_turn }),
         );
+        if floods_ended {
+            self.settle_consequences(outcomes)?;
+        }
         self.position.turn_controller = None;
         self.return_artifacts_after_turn(
             seat,
@@ -538,6 +542,13 @@ impl Game {
             })
             .collect::<Result<Vec<_>, GameError>>()?;
         let Some(batch) = TriggerBatch::new(triggers, active_seat) else {
+            // The end of a flood can leave Deathrites to resolve before the next turn starts.
+            if self.position.pending_deathrites.is_some() {
+                return self.continue_resolution(
+                    ResolutionContinuation::EndTurnStart(continuation),
+                    outcomes,
+                );
+            }
             return self.finish_end_turn_start(continuation, outcomes);
         };
         self.continue_resolution(

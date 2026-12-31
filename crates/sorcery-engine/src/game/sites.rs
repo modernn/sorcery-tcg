@@ -514,6 +514,7 @@ impl Game {
             last_flight_turn: None,
             warded: false,
         });
+        self.drop_departed_site_floods();
         self.settle_covered_layers(cell, replacing_rubble_with_water);
         self.settle_overlay_layers(std::slice::from_ref(&cell));
         self.position.state_version += 1;
@@ -1057,6 +1058,7 @@ impl Game {
             last_flight_turn: None,
             warded: false,
         });
+        self.drop_departed_site_floods();
         self.settle_covered_layers(target_cell, replacing_with_water);
         self.settle_overlay_layers(std::slice::from_ref(&target_cell));
         self.position.state_version += 1;
@@ -1381,6 +1383,7 @@ impl Game {
             destroyed_cards.push(site.card);
             rubble.push((cell, rubble_instance_id));
         }
+        self.drop_departed_site_floods();
         flooded.retain(|cell| !self.is_water_site(*cell));
         for unit in &mut self.position.units {
             if unit.region == Region::Underwater
@@ -1570,6 +1573,7 @@ impl Game {
         self.forget_site_entry_usage(&card);
         self.site_left_control(target_site.controller)?;
         self.position.sites[cell.index()] = None;
+        self.drop_departed_site_floods();
         self.position.players[seat_index(owner)]
             .hand_atlas
             .push(card);
