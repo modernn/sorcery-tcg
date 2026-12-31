@@ -281,6 +281,21 @@ describe('card checks against the engine', () => {
     assert.match(wrong.problems.join(), /should be refused before .*B3/u);
   });
 
+  it('should bring in last a card that asks something at the end of the turn', async () => {
+    const card = minion({ attack: 1, atEndOfControllerTurnProgram: {
+      selection: { kind: 'unit', relation: 'adjacent' }, optionalSelection: true, effects: [
+        { op: 'if', condition: { 'target-declared': true }, then: 1 }, { op: 'strike', striker: 'source', recipients: 'target' },
+      ],
+    } });
+    const result = await runScenario(client, scene({
+      cards: { foe: minion({ defense: 1 }) }, realm: [{ name: 'subject', seat: 'north', at: 'C4' }, { name: 'foe', seat: 'south', at: 'C3' }],
+      when: [{ act: 'end-turn' }, { act: 'choose', card: 'subject', picks: ['foe'] }],
+      then: { 'foe.zone': { to: 'cemetery' }, 'game.turn': { to: 'south' } },
+    }), card);
+    assert.deepEqual(result.problems.filter((problem) => /foe|available|asks/u.test(problem)), []);
+    assert.notEqual(result.status, 'not-checked');
+  });
+
   it('should leave cards to draw for a check over several turns', async () => {
     const result = await runScenario(client, scene({
       mana: 6, cards: { near: minion(), far: minion() }, hand: ['subject'],

@@ -413,7 +413,7 @@ export class Table {
   async setUp(): Promise<void> {
     const { realm, hand, mana, subject, when } = this.scenario;
     // A card tested at the end of the turn comes in last. Waiting a round would set it off during setup.
-    const last = when.length > 0 && when.every(({ act }) => act === 'end-turn') && realm.some(({ name, seat }) => name === subject && seat === 'north')
+    const last = when[0]?.act === 'end-turn' && realm.some(({ name, seat }) => name === subject && seat === 'north')
       ? subject : undefined;
     const richTotal = Math.max(0, ...Object.values(this.affinity));
     const blank = mana - realm.filter((entry) => entry.seat === 'north' && this.isSite(entry.name)).length;

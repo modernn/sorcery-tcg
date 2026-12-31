@@ -122,6 +122,7 @@ turns verified rows into engine data and writes `.local/authority/converted-card
 - `--notes` names the notes a person has read, `{"<card>": {"notesSha256", "means"}}`. `means` is `squares-at-once`, or
   `nothing-more` when the note only says what the abilities already say. Damage written
   square by square becomes one operation only with that note.
+- `--hold <card>`, once per card, keeps back a card whose checks haven't passed yet. It is listed as refused.
 - Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
 - Whatever loads this file must not fall back to an older entry for a card in `refused`. The command lists the
   refused cards that have one under `refusedWithOlderEntry`. Such an entry loads only if a person names the card.

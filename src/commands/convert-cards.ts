@@ -92,7 +92,7 @@ export async function convertCards(
   for (const row of rows) {
     const result = convertCard(row, extensions, notes(row));
     const reasons = result.status === 'refused' ? result.reasons
-      : held.has(row.name) ? ['on hold: its agreed shape still has open rules points']
+      : held.has(row.name) ? ['on hold: a rules point or a check is still open']
       : [await engineRefusal(client, result.facts)].filter((reason) => reason !== undefined);
     if (result.status === 'converted' && reasons.length === 0) cards.push({ cardId: row.cardId, facts: result.facts, name: row.name });
     else refused.push({ cardId: row.cardId, name: row.name, reasons });
@@ -112,7 +112,7 @@ export async function main(argv: readonly string[]): Promise<string> {
   const { values } = parseArgs({
     args: [...argv], allowPositionals: false, strict: true,
     options: {
-      cards: { type: 'string' }, engine: { type: 'string' }, extensions: { type: 'string' }, notes: { type: 'string' }, 'output-id': { type: 'string' },
+      cards: { type: 'string' }, engine: { type: 'string' }, extensions: { type: 'string' }, hold: { type: 'string', multiple: true }, notes: { type: 'string' }, 'output-id': { type: 'string' },
     },
   });
   if (values.cards === undefined) throw new TypeError('--cards must name a verified card file under .local/authority');
@@ -131,13 +131,16 @@ export async function main(argv: readonly string[]): Promise<string> {
   const rows = (await read(values.cards, 'cards')).split('\n').filter((line) => line.trim() !== '')
     .map((line) => parseJsonWithDuplicateKeyCheck(line) as unknown as VerifiedCard & { cardId: string });
   const shapes = values.extensions === undefined ? { shapes: {} } : parseJsonWithDuplicateKeyCheck(await read(values.extensions, 'extensions'));
+  const hold = values.hold ?? [];
+  const unknown = hold.find((name) => !rows.some((row) => row.name === name));
+  if (unknown !== undefined) throw new Error(`--hold names no card in the file: ${unknown}`);
   const notes = values.notes === undefined ? undefined : readNotes(parseJsonWithDuplicateKeyCheck(await read(values.notes, 'notes')));
   const engine = await pinned(values.engine);
   if (engine) hashes.engine = createHash('sha256').update(await readFile(engine.executablePath)).digest('hex');
   const client = await RustSessionClient.start(engine);
   let result: Pick<ConvertedCards, 'cards' | 'refused'>;
   try {
-    result = await convertCards(client, rows, settledExtensions(shapes), notes, heldCards(shapes));
+    result = await convertCards(client, rows, settledExtensions(shapes), notes, new Set([...heldCards(shapes), ...hold]));
   } finally {
     await client.close();
   }
