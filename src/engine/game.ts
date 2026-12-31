@@ -215,6 +215,9 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   if (card.cardType === 'minion' && card.atEndOfControllerTurnProgram !== undefined) {
     addProgramRequirements(card.atEndOfControllerTurnProgram.effects);
   }
+  if (card.cardType === 'minion' && card.atStartOfControllerTurnProgram !== undefined) {
+    addProgramRequirements(card.atStartOfControllerTurnProgram.effects);
+  }
   if (card.cardType === 'minion' && card.entersCarrying !== undefined) {
     for (const cardId of card.entersCarrying) {
       requirements.push({ cardId, kind: 'artifact', placement: 'carried' });
@@ -862,6 +865,7 @@ export type GameCardDefinition =
     atEndOfControllerTurnControllerLosesLife?: number;
     atEndOfControllerTurnDamageEachOtherUnitHere?: number;
     atEndOfControllerTurnProgram?: EffectProgram;
+    atStartOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnControllerGainsLife?: number;
     atStartOfControllerTurnControllerGainsMana?: number;
     atStartOfControllerTurnControllerLosesLife?: number;
@@ -1824,7 +1828,7 @@ const SUPPORTED_CARD_FIELDS = {
     teleportNearbyAllyThenDrawCard teleportTargetMinionArtifactOrAuraOneDiagonal thresholds untapTargetMinion untapTargetMinionAfterDamage
   `.trim().split(/\s+/)),
   minion: new Set(`
-    disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
+    disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
     charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
@@ -3246,6 +3250,20 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       );
     }
   }
+  if (card.atStartOfControllerTurnProgram !== undefined) {
+    validateEffectProgram(card.atStartOfControllerTurnProgram, `${path}.atStartOfControllerTurnProgram`);
+    if (card.atStartOfControllerTurnProgram.selection?.kind === 'location') {
+      throw new RangeError(
+        `${path}.atStartOfControllerTurnProgram location selection is unsupported for start-of-turn programs`,
+      );
+    }
+    if (Object.keys(card).some((field) =>
+      field.startsWith('atStartOf') && field !== 'atStartOfControllerTurnProgram')) {
+      throw new RangeError(
+        `${path}.atStartOfControllerTurnProgram cannot be mixed with legacy start-of-turn effects`,
+      );
+    }
+  }
   if (card.nearbyAvatarsMayDiscardCardToGainControlOfThis !== undefined
     && card.nearbyAvatarsMayDiscardCardToGainControlOfThis !== true) {
     throw new RangeError(
@@ -4156,6 +4174,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.disabledUnlessAdjacentAlliedSpellcaster === true ? { disabledUnlessAdjacentAlliedSpellcaster: true as const } : {}),
             ...(card.atEndOfControllerTurnProgram !== undefined
               ? { atEndOfControllerTurnProgram: cloneEffectProgram(card.atEndOfControllerTurnProgram) }
+              : {}),
+            ...(card.atStartOfControllerTurnProgram !== undefined
+              ? { atStartOfControllerTurnProgram: cloneEffectProgram(card.atStartOfControllerTurnProgram) }
               : {}),
             ...(card.deathriteProgram !== undefined
               ? { deathriteProgram: cloneEffectProgram(card.deathriteProgram) }

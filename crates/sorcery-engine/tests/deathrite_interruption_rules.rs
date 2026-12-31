@@ -532,6 +532,57 @@ fn large_token_keeps_its_equipment_choice_before_it_dies_underground() {
     );
 }
 
+#[test]
+fn start_of_turn_token_settles_the_death_it_causes_before_the_next_step() {
+    let hound = minion(&json!({"token":true,"defense":5,"manaCost":null,
+        "nearbyEnemiesPermanentlyLoseStealth":true}));
+    let maker = minion(
+        &json!({"defense":5,"atStartOfControllerTurnProgram":{"effects":[
+        {"op":"damage","amount":1,
+            "recipients":{"query":{"area":{"realm":{}},"kind":"minion"}}},
+        {"op":"summon-token","token":"hound","count":1,"destination":"source"},
+        {"op":"draw","zone":"spellbook","count":1}]}}),
+    );
+    for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
+        scenario(
+            &[
+                ("dying", dying),
+                ("provider", provider()),
+                ("steal", steal()),
+                ("hound", hound.clone()),
+                ("maker", maker.clone()),
+            ],
+            &["dying", "steal", "dying", "steal"],
+            &["provider", "maker", "provider", "maker"],
+            20,
+            |session| {
+                site(session, "C4")?;
+                pass(session, "atlas")?;
+                site(session, "C1")?;
+                let provider = summon(session, "provider", "C4")?;
+                summon(session, "maker", "C4")?;
+                pass(session, "spellbook")?;
+                summon(session, "dying", "C4")?;
+                cast_at(session, "steal", &provider)?;
+                let (_, mut events) = act(session, |d| d["kind"] == "end-turn")?;
+                if asks {
+                    assert_eq!(state(session)["phase"], "ability-choice");
+                    assert_eq!(state(session)["decisionSeat"], "north");
+                    assert!(!has(&events, "spell-drawn"));
+                    checkpoint(session);
+                    events = choose_site_draw(session);
+                }
+                assert_order(&events, &["site-drawn", "minion-died", "spell-drawn"]);
+                assert_eq!(state(session)["phase"], "draw");
+                assert_eq!(state(session)["activeSeat"], "south");
+                assert_settled(session);
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
 /// Resolves the start-of-turn trigger of `source`.
 fn start_trigger(session: &mut Session, source: &Value) -> Option<Events> {
     act(session, |d| {
