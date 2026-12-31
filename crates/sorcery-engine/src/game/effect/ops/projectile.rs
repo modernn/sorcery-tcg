@@ -6,27 +6,26 @@
 
 use super::super::{
     AbilityEntry, EffectFrame, EffectSettlement, Game, GameError, IdentityHash, Location,
-    OutcomeLog, RealmReference, ResolutionContinuation, Seat, UnitKind, UnitQuery, UnitTarget,
-    Value, json,
+    OutcomeLog, RealmReference, Region, Seat, UnitKind, UnitQuery, UnitTarget, Value, json,
 };
 use crate::ability::ProjectileAmount;
 use crate::action::ProjectileDirection;
 use crate::board::Cell;
-use crate::facts::ElementSet;
 use crate::game::choices::{AbilityChoiceSpec, PendingAbilityChoice};
-use crate::game::{DamageCasualties, DamageOrigin, EngineRandomDraw, IssuedAction, Phase};
+use crate::game::{DamageCasualties, EngineRandomDraw, IssuedAction, Phase};
 
 /// The direction every later projectile of the program takes, and the shooter's location it
 /// leaves from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::game) struct ShotDirection {
     pub(in crate::game) origin: Cell,
+    pub(in crate::game) region: Region,
     pub(in crate::game) direction: ProjectileDirection,
 }
 
 impl ShotDirection {
     pub(in crate::game) fn value(self) -> Value {
-        json!({ "origin": self.origin, "direction": self.direction })
+        json!({ "origin": self.origin, "region": self.region, "direction": self.direction })
     }
 }
 
@@ -70,7 +69,7 @@ pub(in crate::game) enum ProjectileStep {
 /// The operands of the projectile operation being executed.
 #[derive(Clone)]
 struct ProjectileOperands {
-    amount: ProjectileAmount,
+    amount: Option<ProjectileAmount>,
     piercing: bool,
     optional_damage: bool,
     element: Option<crate::ability::DamageElement>,
@@ -79,7 +78,7 @@ struct ProjectileOperands {
 impl ProjectileOperands {
     /// Amounts listed by location are dealt one location at a time, deaths included.
     const fn settles_each_location(&self) -> bool {
-        matches!(self.amount, ProjectileAmount::ByLocation(_))
+        matches!(self.amount, Some(ProjectileAmount::ByLocation(_)))
     }
 }
 
@@ -156,7 +155,7 @@ impl Game {
         // The rules do not say where a further projectile leaves from once its shooter has
         // moved or gone, so that case is refused rather than guessed.
         let (region, cells) = self.effect_anchor(&frame.source)?;
-        if !cells.contains(&shot.origin) {
+        if region != shot.region || !cells.contains(&shot.origin) {
             return Err(GameError::UnsupportedMechanic(
                 "a further projectile after its shooter moved is unresolved".to_owned(),
             ));
@@ -170,6 +169,7 @@ impl Game {
                 "sourceInstanceId": frame.source.instance_id,
             })
         });
+        frame.impact = None;
         frame.flight = Some(ProjectileFlight {
             location: Some(Location {
                 cell: shot.origin,
@@ -238,6 +238,7 @@ impl Game {
         let reference = self.unit_reference(target)?;
         let flight = frame.flight.as_mut().ok_or(GameError::IllegalAction)?;
         flight.struck.push(reference.clone());
+        frame.impact = flight.location;
         if operands.optional_damage {
             flight.deciding = Some(reference);
             return Ok(());
@@ -261,10 +262,12 @@ impl Game {
         let undealt = damaged
             .map(|reference| {
                 let amount = match &operands.amount {
-                    ProjectileAmount::Each(quantity) => {
+                    // Hitting without damage is still a hit.
+                    None => 0,
+                    Some(ProjectileAmount::Each(quantity)) => {
                         self.effect_quantity(frame, *quantity, frame.source.controller)?
                     }
-                    ProjectileAmount::ByLocation(amounts) => {
+                    Some(ProjectileAmount::ByLocation(amounts)) => {
                         u16::from(*amounts.get(passed).ok_or(GameError::IllegalAction)?)
                     }
                 };
@@ -277,7 +280,7 @@ impl Game {
         flight.undealt.extend(undealt);
         flight.deciding = None;
         flight.passed += 1;
-        let spent = matches!(&operands.amount, ProjectileAmount::ByLocation(amounts)
+        let spent = matches!(&operands.amount, Some(ProjectileAmount::ByLocation(amounts))
             if flight.passed >= amounts.len());
         flight.location = (!stopped && !spent)
             .then(|| Self::projectile_step(location.cell, shot.direction))
@@ -297,66 +300,34 @@ impl Game {
         operands: &ProjectileOperands,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageCasualties, GameError> {
-        let undealt = std::mem::take(
-            &mut frame
-                .flight
-                .as_mut()
-                .ok_or(GameError::IllegalAction)?
-                .undealt,
-        );
-        if undealt.is_empty() {
+        let flight = frame.flight.as_mut().ok_or(GameError::IllegalAction)?;
+        let undealt = std::mem::take(&mut flight.undealt);
+        if flight.struck.is_empty() {
             return Ok(DamageCasualties::default());
         }
-        if let Some(reference) = &frame.source.realm
-            && let Some((kind, seat)) = self.referenced_unit(reference)
-        {
-            frame.source.damage = self
-                .combatant_damage_stats(kind, seat, &reference.instance_id)?
-                .1;
-        }
-        let mut source = frame.source.damage;
-        if let Some(element) = operands.element {
-            source.origin = DamageOrigin::Ability(ElementSet::only(element.element()));
-        }
-        let mut hits = Vec::new();
-        for (reference, amount) in undealt {
-            // A counted amount can be zero: the unit is hit but no damage is dealt.
-            let Some((kind, seat)) = self.referenced_unit(&reference).filter(|_| amount > 0) else {
-                continue;
-            };
-            let id = reference.instance_id().clone();
-            let status = self.unit_damage_status(kind, seat, &id)?;
-            hits.push((id, kind, seat, amount, status));
-        }
-        for (id, _, _, amount, _) in &hits {
-            outcomes.push("projectile-damage-allocated", || {
-                let mut event = json!({
-                    "amount": amount,
-                    "sourceInstanceId": frame.source.instance_id,
-                    "targetInstanceId": id,
-                });
-                if let Some(element) = operands.element {
-                    event["element"] = json!(element);
-                }
-                event
-            });
-        }
-        let mut casualties = DamageCasualties::default();
-        for (id, kind, seat, amount, status) in hits {
-            let result = self.apply_simple_damage_with_status(
-                kind, seat, &id, amount, source, status, outcomes,
-            )?;
-            if result.lethal_damage_dealt {
-                casualties.minions.push(id);
-            }
-            if result.avatar_defeated && !casualties.avatars.contains(&seat) {
-                casualties.avatars.push(seat);
-            }
-        }
-        let mut casualties = self.finish_damage_group(casualties.minions, casualties.avatars)?;
-        // Hitting something is an interaction even when the damage is prevented; a miss is not.
+        // A counted amount can be zero: the unit is hit but no damage is dealt.
+        let hits = undealt
+            .into_iter()
+            .filter(|(_, amount)| *amount > 0)
+            .filter_map(|(reference, amount)| {
+                self.referenced_unit(&reference)
+                    .map(|(kind, seat)| (reference.instance_id().clone(), kind, seat, vec![amount]))
+            })
+            .collect();
+        let mut casualties = self.deal_damage_group(
+            frame,
+            hits,
+            operands.element,
+            "projectile-damage-allocated",
+            outcomes,
+        )?;
+        // Hitting something is an interaction even when the damage is prevented or declined; a miss
+        // is not.
         // A caster's own interaction belongs to casting the Magic.
-        self.end_stealth_after_damage(frame, &mut casualties, outcomes)?;
+        // A projectile that deals nothing itself leaves both to the grid at its impact.
+        if operands.amount.is_some() {
+            self.end_stealth_after_damage(frame, &mut casualties, outcomes)?;
+        }
         Ok(casualties)
     }
 
@@ -388,11 +359,11 @@ impl Game {
         if spec == AbilityChoiceSpec::Direction {
             frame.shot = None;
             (frame.source.region, frame.source.cells) = self.effect_anchor(&frame.source)?;
-            // A caster on several locations casts from one of them. Whether its projectile must
-            // leave from that one is not settled.
+            // A caster on several locations casts from one of them, fixed as it casts. Casting does
+            // not record which yet, so anything that starts there is refused.
             if frame.entry == AbilityEntry::Magic && frame.source.cells.len() > 1 {
                 return Err(GameError::UnsupportedMechanic(
-                    "a projectile from a caster on several locations is unresolved".to_owned(),
+                    "a direction from a caster on several locations is unresolved".to_owned(),
                 ));
             }
         }
@@ -497,7 +468,7 @@ impl Game {
         &mut self,
         seat: Seat,
         source: &IdentityHash,
-        shot: ShotDirection,
+        (origin, direction): (Cell, ProjectileDirection),
         outcomes: &mut OutcomeLog<'_>,
         random_draws: Option<&mut Vec<EngineRandomDraw>>,
     ) -> Result<(), GameError> {
@@ -510,7 +481,7 @@ impl Game {
             || seat != pending.frame.source.controller
             || source != &pending.frame.source.instance_id
             || pending.spec != AbilityChoiceSpec::Direction
-            || !pending.frame.source.cells.contains(&shot.origin)
+            || !pending.frame.source.cells.contains(&origin)
         {
             return Err(GameError::IllegalAction);
         }
@@ -519,35 +490,21 @@ impl Game {
             .pending_ability_choice
             .take()
             .expect("pending direction choice");
-        pending.frame.shot = Some(shot);
+        pending.frame.shot = Some(ShotDirection {
+            origin,
+            region: pending.frame.source.region,
+            direction,
+        });
         outcomes.push("ability-direction-choice-committed", || {
             json!({
                 "seat": seat,
                 "sourceInstanceId": source,
-                "direction": shot.direction,
-                "origin": shot.origin,
+                "direction": direction,
+                "origin": origin,
             })
         });
         self.resume_ability_choice(*pending, outcomes, random_draws)?;
         self.position.state_version += 1;
         Ok(())
-    }
-
-    /// Settles a projectile's deaths before the program's next operation.
-    pub(in crate::game) fn settle_projectile_deaths(
-        &mut self,
-        frame: EffectFrame,
-        casualties: &DamageCasualties,
-        outcomes: &mut OutcomeLog<'_>,
-    ) -> Result<(), GameError> {
-        self.begin_minion_deaths_with_continuation(
-            &casualties.minions,
-            &casualties.avatars,
-            self.position.phase,
-            self.position.active_seat,
-            Some(ResolutionContinuation::Effect(Box::new(frame))),
-            outcomes,
-            None,
-        )
     }
 }

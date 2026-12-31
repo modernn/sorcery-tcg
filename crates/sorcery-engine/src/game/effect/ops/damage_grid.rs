@@ -1,0 +1,136 @@
+//! Damage printed as a grid of numbered squares around one anchor.
+
+use super::super::{
+    BindingState, EffectFrame, Game, GameError, Location, OutcomeLog, UnitKind, UnitQuery,
+};
+use crate::ability::{GridAnchor, GridSquare};
+use crate::action::ProjectileDirection;
+use crate::board::Cell;
+use crate::game::{DamageCasualties, seat_index};
+
+/// Squares ahead of and to the right of the anchor, facing the direction.
+const fn offset(anchor: Cell, facing: ProjectileDirection, cell: Cell) -> (i8, i8) {
+    let east = cell.file_index() - anchor.file_index();
+    let north = cell.rank_index() - anchor.rank_index();
+    match facing {
+        ProjectileDirection::North => (north, east),
+        ProjectileDirection::East => (east, -north),
+        ProjectileDirection::South => (-north, -east),
+        ProjectileDirection::West => (-east, north),
+    }
+}
+
+impl Game {
+    /// Damages every unit on the grid as one group. Not a target, so Stealth does not matter,
+    /// and allies and the source itself are damaged too.
+    pub(in crate::game) fn op_damage_grid(
+        &mut self,
+        frame: &mut EffectFrame,
+        anchor: GridAnchor,
+        squares: &[GridSquare],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<DamageCasualties, GameError> {
+        let Some((location, facing)) = self.damage_grid_anchor(frame, anchor)? else {
+            return Ok(DamageCasualties::default());
+        };
+        let mut hits = Vec::new();
+        for (instance_id, kind, seat) in self.query_units(UnitQuery {
+            region: Some(location.region),
+            cells: None,
+            kind: None,
+            controller: None,
+            exclude: None,
+        }) {
+            let cells = match kind {
+                UnitKind::Avatar => {
+                    std::slice::from_ref(&self.position.players[seat_index(seat)].avatar.location)
+                }
+                UnitKind::Minion => self
+                    .position
+                    .units
+                    .iter()
+                    .find(|unit| unit.card.instance_id == instance_id)
+                    .map(Self::unit_occupied_cells)
+                    .ok_or(GameError::IllegalAction)?,
+            };
+            // The rules do not say outright whether a unit on several numbered squares takes one
+            // summed damage or one from each. Damage at each location reads as the latter, which
+            // only prevention can tell apart.
+            let amounts: Vec<_> = cells
+                .iter()
+                .filter_map(|cell| {
+                    let place = offset(location.cell, facing, *cell);
+                    squares
+                        .iter()
+                        .find(|square| (square.forward, square.side) == place)
+                })
+                .map(|square| u16::from(square.amount))
+                .collect();
+            if !amounts.is_empty() {
+                hits.push((instance_id, kind, seat, amounts));
+            }
+        }
+        hits.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        let any_recipient = !hits.is_empty();
+        let mut casualties =
+            self.deal_damage_group(frame, hits, None, "grid-damage-allocated", outcomes)?;
+        // Dealing damage is an interaction, and so was the hit that left this impact.
+        if any_recipient || anchor == GridAnchor::Impact {
+            self.end_stealth_after_damage(frame, &mut casualties, outcomes)?;
+        }
+        Ok(casualties)
+    }
+
+    /// The anchor and the way its grid faces, or `None` when there is nothing to spread from.
+    fn damage_grid_anchor(
+        &self,
+        frame: &EffectFrame,
+        anchor: GridAnchor,
+    ) -> Result<Option<(Location, ProjectileDirection)>, GameError> {
+        if anchor == GridAnchor::Target {
+            let binding = frame.location.as_ref().ok_or(GameError::IllegalAction)?;
+            // Admission only accepts grids here and at an impact that look alike from every side.
+            return Ok((binding.state == BindingState::Active)
+                .then_some((binding.location, ProjectileDirection::North)));
+        }
+        if anchor == GridAnchor::Impact {
+            return Ok(frame
+                .impact
+                .map(|location| (location, ProjectileDirection::North)));
+        }
+        let shot = frame.shot.ok_or(GameError::IllegalAction)?;
+        // Nothing says where a grid lies once its source has moved or gone, so that is refused.
+        let (region, cells) = self.effect_anchor(&frame.source)?;
+        if region != shot.region || !cells.contains(&shot.origin) {
+            return Err(GameError::UnsupportedMechanic(
+                "a damage grid after its source moved is unresolved".to_owned(),
+            ));
+        }
+        Ok(Some((
+            Location {
+                cell: shot.origin,
+                region,
+            },
+            shot.direction,
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn right_of_the_facing_turns_with_it() {
+        let cell = |name| Cell::parse(name).unwrap();
+        for (facing, ahead, right) in [
+            (ProjectileDirection::North, "C3", "D2"),
+            (ProjectileDirection::East, "D2", "C1"),
+            (ProjectileDirection::South, "C1", "B2"),
+            (ProjectileDirection::West, "B2", "C3"),
+        ] {
+            assert_eq!(offset(cell("C2"), facing, cell(ahead)), (1, 0));
+            assert_eq!(offset(cell("C2"), facing, cell(right)), (0, 1));
+        }
+    }
+}
