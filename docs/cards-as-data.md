@@ -69,14 +69,15 @@ tap proofs passed unchanged.
 ## Trigger entries
 
 `atEndOfControllerTurnProgram` on a minion runs an `AbilityProgram` at the end of its
-controller's turn, before end-phase cleanup. All such programs join one batch: the
-controller orders them, declares targets while ordering, and a source that has left
-the realm drops its waiting program.
+controller's turn, before end-phase cleanup. `atStartOfControllerTurnProgram` runs one
+at the start of that turn, after untapping and mana and before the draw. All programs
+due at one boundary join one batch: the controller orders them, declares targets while
+ordering, and a source that has left the realm drops its waiting program.
 
-The engine refuses to guess where the rules are silent or a legacy fact still resolves in
-a fixed slot. It reports an unsupported mechanic when a waiting source loses its
-ability or changes controller, when a trigger is gained during the end phase, and
-when a legacy end-of-turn trigger is due in the same end phase as an authored one.
+The engine refuses to guess where the rules are silent or a legacy fact still resolves
+outside the batch. It reports an unsupported mechanic when a waiting source loses its
+ability or changes controller, when a trigger is gained while the boundary's triggers
+resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
 ## Rules update of 2026-10-12
