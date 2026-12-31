@@ -429,13 +429,13 @@ fn rule_catalog_0781_ready_minion_taps_to_shoot_fixed_damage_at_first_visible_un
         event_types(&receipt),
         [
             "projectile-shot",
-            "stealth-lost",
             "projectile-damage-allocated",
             "damage-dealt",
+            "stealth-lost",
         ]
     );
     assert_eq!(
-        receipt.events[2].payload,
+        receipt.events[1].payload,
         json!({
             "amount": 4,
             "sourceInstanceId": setup.shooter_id,

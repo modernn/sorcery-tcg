@@ -2441,25 +2441,24 @@ impl Game {
             .collect())
     }
 
-    /// One or two cardinal steps: a range-bonus site under any occupied cell grants the longer shot.
+    /// One cardinal step, and one more for each range-bonus site the shooter is on.
     pub(super) fn ranged_projectile_range(&self, shooter: &UnitPosition) -> usize {
         if shooter.region != Region::Surface {
             return 1;
         }
-        if Self::unit_occupied_cells(shooter).iter().any(|cell| {
-            self.position.sites[cell.index()]
-                .as_ref()
-                .is_some_and(|site| {
-                    matches!(
-                        &self.rules.cards[usize::from(site.card.card_id.0)].facts,
-                        CardFacts::Site(site_facts) if site_facts.ranged_units_here_range_bonus
-                    ) && !self.site_abilities_lost(*cell)
-                })
-        }) {
-            2
-        } else {
-            1
-        }
+        1 + Self::unit_occupied_cells(shooter)
+            .iter()
+            .filter(|cell| {
+                self.position.sites[cell.index()]
+                    .as_ref()
+                    .is_some_and(|site| {
+                        matches!(
+                            &self.rules.cards[usize::from(site.card.card_id.0)].facts,
+                            CardFacts::Site(site_facts) if site_facts.ranged_units_here_range_bonus
+                        ) && !self.site_abilities_lost(**cell)
+                    })
+            })
+            .count()
     }
 
     pub(super) fn projectile_options(

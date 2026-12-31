@@ -4511,10 +4511,6 @@ pub fn rule_catalog_0736_supported_magic_effects_should_cover_every_admitted_var
             json!({ "burrowTargetAdjacentMinion": true }),
         ),
         (
-            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell,
-            json!({ "pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell": true }),
-        ),
-        (
             MagicEffect::ReturnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell,
             json!({ "returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell": true }),
         ),

@@ -331,7 +331,7 @@ fn absent_or_near_preserves_program_bytes_and_hash() {
 }
 
 #[test]
-fn casting_with_a_stolen_caster_reports_control_change_only_for_or_near() {
+fn a_stolen_caster_stays_stolen_until_its_spell_has_resolved() {
     for anchored in [false, true] {
         let mut fixture = cards();
         fixture["plain"]["spellcaster"] = json!(true);
@@ -364,13 +364,9 @@ fn casting_with_a_stolen_caster_reports_control_change_only_for_or_near() {
                 && d["casterInstanceId"] == caster
                 && d["targetLocation"]["cell"] == "C1"
         };
-        if anchored {
-            common::unsupported(&mut session, predicate, "changed controller");
-        } else {
-            act(&mut session, predicate);
-            assert_eq!(state(&session)["players"]["south"]["avatar"]["life"], 19);
-            checkpoint(&mut session);
-        }
+        act(&mut session, predicate);
+        assert_eq!(state(&session)["players"]["south"]["avatar"]["life"], 19);
+        checkpoint(&mut session);
     }
 }
 

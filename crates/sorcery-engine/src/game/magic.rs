@@ -68,7 +68,7 @@ impl Game {
             .air_thresholds_cast_this_turn
             .map(|cast_air| cast_air.checked_add(air).ok_or(GameError::IllegalAction))
             .transpose()?;
-        self.record_unit_interaction(caster_kind, seat, caster_instance_id, outcomes)?;
+        self.record_spellcast(caster_kind, seat, caster_instance_id)?;
         let instance_id = card.instance_id.clone();
         let owner = card.owner;
         let mut card = card;
@@ -591,7 +591,6 @@ impl Game {
             }
             payload
         });
-        // Bind the declared objects before casting reveals Stealth and may revert control.
         let compiled_frame = if compiled_magic {
             let mut source =
                 self.unit_effect_source(&self.recorded_caster(seat, caster_instance_id))?;
@@ -621,11 +620,10 @@ impl Game {
         } else {
             None
         };
-        self.record_unit_interaction(
+        self.record_spellcast(
             caster_kind.ok_or(GameError::IllegalAction)?,
             seat,
             caster_instance_id,
-            outcomes,
         )?;
         if let Some(frame) = compiled_frame {
             self.run_effect_frame(frame, outcomes)?;
@@ -640,7 +638,6 @@ impl Game {
                 | MagicEffect::DamageRandomUnitAtLocation(_)
                 | MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
                 | MagicEffect::DestroyMinionsAtWaterSiteWithinTwoSteps
-                | MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
                 | MagicEffect::ReturnTargetSiteToOwnerHand
                 | MagicEffect::TeleportAllyToTargetSite
                 | MagicEffect::WardEachAlliedMinionAtTargetWaterSite
@@ -651,45 +648,10 @@ impl Game {
             MagicEffect::LeapAttackAlly | MagicEffect::AllyStrikesEachEnemyAtItsLocation
         );
         // Both draw, and only then resolve, once the move's own Deathrites are settled.
-        let draws_after_move = matches!(
-            effect,
-            MagicEffect::TeleportNearbyAllyThenDrawCard
-                | MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell
-        );
+        let draws_after_move = matches!(effect, MagicEffect::TeleportNearbyAllyThenDrawCard);
         // A raised minion resolves its Magic from the free placement it still owes.
         let mut raising = false;
         match effect {
-            MagicEffect::PullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell => {
-                let zone = draw_zone.ok_or(GameError::IllegalAction)?;
-                let location = target_location.ok_or(GameError::IllegalAction)?;
-                // The draw does not depend on the site, so its Ward stops only the pull.
-                if let Some(pulled) = target.as_ref().filter(|_| !site_ward_stops) {
-                    if !self.unit_may_be_pulled_to_water_site(pulled, location)? {
-                        return Err(GameError::IllegalAction);
-                    }
-                    self.apply_ally_teleport(
-                        pulled,
-                        Location {
-                            region: Region::Surface,
-                            ..location
-                        },
-                        None,
-                        target_site_instance_id.as_ref(),
-                        card_instance_id,
-                        outcomes,
-                    )?;
-                }
-                self.draw_after_move(
-                    BlinkContinuation {
-                        card_id: card_id.clone(),
-                        instance_id: card_instance_id.clone(),
-                        owner,
-                        seat,
-                        zone,
-                    },
-                    outcomes,
-                );
-            }
             _ if site_ward_stops => {}
             MagicEffect::HealTargetMinion(amount) => {
                 let Some(UnitTarget::Minion {
