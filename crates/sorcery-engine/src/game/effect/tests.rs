@@ -200,6 +200,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::ChooseLocation { .. }
         | Effect::ChooseDirection {}
         | Effect::Projectile { .. }
+        | Effect::DamageGrid { .. }
         | Effect::ChooseUnit(_)
         | Effect::SummonToken { .. }
         | Effect::ConjureToken { .. } => None,
