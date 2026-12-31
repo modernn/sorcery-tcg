@@ -428,6 +428,16 @@ describe('card checks against the engine', () => {
     assert.notEqual(result.status, 'not-checked');
   });
 
+  it('should answer an ability that finds nobody', async () => {
+    const card = minion({ atStartOfControllerTurnLureNearbyEnemyMinion: true });
+    const result = await runScenario(client, scene({
+      realm: [{ name: 'subject', seat: 'north', at: 'C4' }], when: [{ act: 'end-turn' }, { act: 'draw', picks: ['zone:atlas'] }, { act: 'end-turn' }],
+      then: { 'south.atlas': { by: -1 }, 'south.hand-sites': { by: 1 } },
+    }), card);
+    assert.deepEqual(result.problems.filter((problem) => /asks|available/u.test(problem)), []);
+    assert.notEqual(result.status, 'not-checked');
+  });
+
   it('should split a draw between the decks in one answer', async () => {
     const study: Json = { cardType: 'magic', manaCost: 0, thresholds: NONE, effectProgram: { effects: [{ op: 'draw-card', count: 2 }] } };
     const spent = { 'subject.zone': { to: 'cemetery' }, 'north.cemetery': { by: 1 } };

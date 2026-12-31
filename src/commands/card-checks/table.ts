@@ -109,7 +109,7 @@ export function scenarioManifest(
     const built = scenario.realm.filter((entry) => entry.seat === seat && isSite(entry.name)).length;
     const dearest = Math.max(3, ...spells.map((name) => Number(record(cards[name]).manaCost ?? 0)));
     const wanted = seat === 'north' ? scenario.mana + scenario.rubble.length : dearest;
-    const blanks = home ? Math.max(0, wanted - built) + 3 + draws[seat]['zone:atlas'] : lands + (mine.some(isSite) ? 0 : 8);
+    const blanks = home ? Math.max(0, wanted - built) + 6 + draws[seat]['zone:atlas'] : lands + (mine.some(isSite) ? 0 : 8);
     for (let index = 0; index < blanks; index += 1) {
       const name = `${seat}-land-${index}`;
       atlas.push(name);
@@ -395,11 +395,20 @@ export class Table {
     this.learn(await this.state());
   }
 
-  /** After a move the engine asks about an attack even when there is nothing to attack. Declining is then the only action. */
-  async settle(): Promise<void> {
+  /**
+   * After a move the engine asks about an attack even when there is nothing to attack. Declining is then the only action.
+   * An ability that finds nobody is also announced, as one action that names nobody. Neither is a choice.
+   */
+  async settle(next?: Move): Promise<void> {
     for (let step = 0; step < MAX_CHOICE_DEPTH; step += 1) {
       const actions = await this.actions();
-      if (actions.length !== 1 || !/^decline-/u.test(String(actions[0]!.descriptor.kind))) return;
+      if (actions.length !== 1) return;
+      const kind = String(actions[0]!.descriptor.kind);
+      if (!/^decline-/u.test(kind)) {
+        if (!/^resolve-.*-trigger$/u.test(kind) || this.picks(actions[0]!).size > 0) return;
+        // The check may answer it in words of its own.
+        if (next && await this.route(next) !== null) return;
+      }
       await this.takeWatched(actions[0]!);
     }
   }
