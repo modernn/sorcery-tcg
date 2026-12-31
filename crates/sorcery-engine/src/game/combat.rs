@@ -366,9 +366,6 @@ impl Game {
                         })
                     }
                 });
-        if !attacker_exists || !target_exists {
-            return;
-        }
         pending.defenders.retain(|target| match target {
             UnitTarget::Avatar { instance_id, seat } => {
                 self.position.players[seat_index(*seat)]
@@ -383,6 +380,11 @@ impl Game {
                 .iter()
                 .any(|unit| unit.controller == *seat && unit.card.instance_id == *instance_id),
         });
+        // A defender that already joined still fights when what it defended is gone.
+        if !attacker_exists || !target_exists && pending.defenders.is_empty() {
+            return;
+        }
+        pending.target_removed |= !target_exists;
         self.position.pending_combat = Some(pending);
     }
 
@@ -1632,6 +1634,8 @@ impl Game {
             .as_ref()
             .ok_or(GameError::IllegalAction)?;
         let participation_is_legal = if matches!(target, CombatTarget::Site { .. }) {
+            !original_target_participates
+        } else if pending.target_removed {
             !original_target_participates
         } else if pending.defenders.is_empty() {
             original_target_participates

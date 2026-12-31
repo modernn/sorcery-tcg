@@ -1018,3 +1018,63 @@ fn an_attacker_disabled_after_it_attacked_does_not_strike_the_site() {
     assert_eq!(game.position.players[1].avatar.life, life_before);
     assert!(game.position.sites.iter().flatten().all(|site| site.warded));
 }
+
+#[test]
+fn a_defender_that_joined_still_fights_after_the_attacked_minion_is_gone() {
+    for joined in [true, false] {
+        let mut game = fixture();
+        let attacker = minion(&game, "attacker", Seat::North);
+        let defender = minion(&game, "defender", Seat::South);
+        let gone = minion(&game, "attacked", Seat::South);
+        let mut combat = pending(&attacker);
+        combat.original_target = Some(CombatTarget::Minion {
+            instance_id: gone.card.instance_id,
+            seat: Seat::South,
+        });
+        combat.combatants.clear();
+        combat.defenders = joined
+            .then(|| UnitTarget::Minion {
+                instance_id: defender.card.instance_id.clone(),
+                seat: Seat::South,
+            })
+            .into_iter()
+            .collect();
+        game.position.units = vec![attacker, defender];
+        game.position.pending_combat = Some(combat);
+        game.position.phase = Phase::Defend;
+        game.position.decision_seat = Seat::South;
+        game.reconcile_attack_window();
+        if !joined {
+            assert!(game.position.pending_combat.is_none());
+            continue;
+        }
+        let mut actions = Vec::new();
+        game.append_defend_actions(&mut actions)
+            .expect("defend window");
+        let closes: Vec<_> = actions
+            .iter()
+            .filter_map(|action| match action.descriptor {
+                super::ActionDescriptor::CloseDefend {
+                    original_target_participates,
+                } => Some(original_target_participates),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closes, [false]);
+        let mut events = Vec::new();
+        let log = &mut OutcomeLog::Record(&mut events);
+        assert!(
+            game.apply_close_defend_action(Seat::South, true, log)
+                .is_err()
+        );
+        game.apply_close_defend_action(Seat::South, false, log)
+            .expect("the defender fights alone");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|(kind, _)| kind == "damage-dealt")
+                .count(),
+            2
+        );
+    }
+}

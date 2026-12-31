@@ -470,13 +470,14 @@ impl Game {
                 self.push_action(actions, descriptor, label);
             }
         }
-        let choices: &[bool] = if matches!(target, CombatTarget::Site { .. }) {
-            &[false]
-        } else if pending.defenders.is_empty() {
-            &[true]
-        } else {
-            &[true, false]
-        };
+        let choices: &[bool] =
+            if pending.target_removed || matches!(target, CombatTarget::Site { .. }) {
+                &[false]
+            } else if pending.defenders.is_empty() {
+                &[true]
+            } else {
+                &[true, false]
+            };
         for original_target_participates in choices {
             let descriptor = ActionDescriptor::CloseDefend {
                 original_target_participates: *original_target_participates,
