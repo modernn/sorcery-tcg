@@ -338,6 +338,51 @@ impl Game {
         Ok(())
     }
 
+    /// Tokens enter while the dying minions are still in the realm. One that cannot survive where
+    /// it entered dies, or is banished, before any waiting Deathrite, and its body leaves with the
+    /// rest of the chain.
+    pub(super) fn enter_deathrite_tokens(
+        &mut self,
+        frame: &EffectFrame,
+        entries: Vec<TokenEntryContinuation>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        self.enter_token_group(entries, outcomes)?;
+        // Ongoing effects act on the arrival, and an arrival can switch on those of a dying
+        // minion, before anything else resolves or leaves. A control change can reveal more.
+        loop {
+            let marks_moved_control =
+                self.settle_lost_ability_marks_without_settlement(outcomes)?;
+            let stealth_moved_control =
+                self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+            if !marks_moved_control && !stealth_moved_control {
+                break;
+            }
+        }
+        let (mut deaths, mut banishments) = self.region_settlement_removals();
+        let marked = |id: &IdentityHash| {
+            self.position
+                .units
+                .iter()
+                .any(|unit| unit.death_marked && unit.card.instance_id == *id)
+        };
+        deaths.retain(|id| !marked(id));
+        banishments.retain(|id| !marked(id));
+        let (mut deaths, banishments) =
+            self.collect_region_settlement_removals(outcomes, (deaths, banishments));
+        self.banish_units(&banishments, outcomes)?;
+        for id in self.static_power_death_ids()? {
+            if !deaths.contains(&id) {
+                deaths.push(id);
+            }
+        }
+        let casualties = DamageCasualties {
+            minions: deaths,
+            avatars: Vec::new(),
+        };
+        self.record_deathrite_casualties(frame, &casualties, outcomes)
+    }
+
     /// Choosing or binding units is not a clause of its own.
     fn is_single_effect(&self, frame: &EffectFrame) -> bool {
         self.compiled_ability(frame.card_id, frame.entry)

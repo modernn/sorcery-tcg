@@ -25,6 +25,23 @@ pub(super) enum AbilityEntry {
     Deathrite,
 }
 
+impl AbilityEntry {
+    /// Keeps token identities apart when several abilities of one source create the same
+    /// token at one state version: a Genesis that kills its minion and then the Deathrite,
+    /// or a Genesis and the end-of-turn program that directly follows it.
+    const fn token_ordinal_base(self) -> usize {
+        let range = match self {
+            Self::Magic | Self::Genesis => 0,
+            Self::Deathrite => 1,
+            Self::EndOfControllerTurn => 2,
+            Self::Entry => 3,
+            Self::Activated => 4,
+            Self::StartOfControllerTurn => 5,
+        };
+        range << 20
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct RealmReference {
     instance_id: IdentityHash,
@@ -817,7 +834,10 @@ impl Game {
                                         token,
                                         &frame.source.instance_id,
                                         location,
-                                        2048 + (frame.cursor - 1) * 640 + index * 32,
+                                        frame.entry.token_ordinal_base()
+                                            + 2048
+                                            + (frame.cursor - 1) * 640
+                                            + index * 32,
                                         origin_state_version,
                                     )?,
                                     source_instance_id: frame.source.instance_id.clone(),
@@ -825,6 +845,10 @@ impl Game {
                                 })
                             })
                             .collect::<Result<Vec<_>, GameError>>()?;
+                        if frame.entry == AbilityEntry::Deathrite {
+                            self.enter_deathrite_tokens(&frame, entries, outcomes)?;
+                            continue;
+                        }
                         self.finish_token_entries(entries, outcomes)?;
                         if self.position.terminal.is_some()
                             || self.position.pending_deathrites.is_some()
@@ -916,7 +940,10 @@ impl Game {
                                         token,
                                         &frame.source.instance_id,
                                         location,
-                                        2048 + (frame.cursor - 1) * 640 + index * 32,
+                                        frame.entry.token_ordinal_base()
+                                            + 2048
+                                            + (frame.cursor - 1) * 640
+                                            + index * 32,
                                         plan.origin_state_version,
                                     )?,
                                     source_instance_id: frame.source.instance_id.clone(),
@@ -996,7 +1023,9 @@ impl Game {
                                             token,
                                             &frame.source.instance_id,
                                             location,
-                                            (frame.cursor - 1) * 32 + ordinal,
+                                            frame.entry.token_ordinal_base()
+                                                + (frame.cursor - 1) * 32
+                                                + ordinal,
                                             self.position.state_version,
                                         )?,
                                         source_instance_id: frame.source.instance_id.clone(),
@@ -1004,6 +1033,10 @@ impl Game {
                                     })
                                 })
                                 .collect::<Result<Vec<_>, GameError>>()?;
+                            if frame.entry == AbilityEntry::Deathrite {
+                                self.enter_deathrite_tokens(&frame, entries, outcomes)?;
+                                continue;
+                            }
                             self.finish_token_entries(entries, outcomes)?;
                             if self.position.terminal.is_some()
                                 || self.position.pending_deathrites.is_some()
@@ -1388,7 +1421,7 @@ impl Game {
                     token,
                     entry_source.as_ref().unwrap_or(&frame.source.instance_id),
                     location.cell,
-                    (frame.cursor - 1) * 32 + ordinal,
+                    frame.entry.token_ordinal_base() + (frame.cursor - 1) * 32 + ordinal,
                     self.position.state_version,
                 )?;
                 if !matches!(

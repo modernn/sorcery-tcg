@@ -60,11 +60,6 @@ impl Game {
         entries: Vec<TokenEntryContinuation>,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        if self.position.units.len().saturating_add(entries.len()) > 4096 {
-            return Err(GameError::UnsupportedMechanic(
-                "token entry exceeds the supported realm unit capacity".to_owned(),
-            ));
-        }
         let sources = entries
             .iter()
             .map(|entry| {
@@ -75,14 +70,29 @@ impl Game {
                 )
             })
             .collect::<Vec<_>>();
+        self.enter_token_group(entries, outcomes)?;
+        self.begin_entry_equipment(sources, true, outcomes)
+    }
+
+    /// Places every member of a simultaneous token group, then its sites' entry effects.
+    pub(super) fn enter_token_group(
+        &mut self,
+        entries: Vec<TokenEntryContinuation>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if self.position.units.len().saturating_add(entries.len()) > 4096 {
+            return Err(GameError::UnsupportedMechanic(
+                "token entry exceeds the supported realm unit capacity".to_owned(),
+            ));
+        }
+        let entered = entries
+            .iter()
+            .map(|entry| entry.token.card.instance_id.clone())
+            .collect::<Vec<_>>();
         for entry in entries {
             self.enter_token_unit(entry, outcomes)?;
         }
-        self.apply_summoned_minion_site_entry_effect_group(
-            sources.iter().map(|(_, instance_id, _)| instance_id),
-            outcomes,
-        )?;
-        self.begin_entry_equipment(sources, true, outcomes)
+        self.apply_summoned_minion_site_entry_effect_group(&entered, outcomes)
     }
 
     /// Entry equipment is created for the whole group before collecting suppressible Genesis.
