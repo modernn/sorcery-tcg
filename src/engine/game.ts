@@ -1996,7 +1996,7 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
   });
 }
 
-/** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
+/** Mirrors the Rust `parse_play_program`: where a site may be played besides the ordinary squares. */
 function validatePlayProgram(program: unknown, path: string): void {
   const onlyField = (value: unknown, field: string, at: string): unknown => {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -2015,6 +2015,7 @@ function validatePlayProgram(program: unknown, path: string): void {
   }
 }
 
+/** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
 function validateStaticProgram(program: unknown, path: string): asserts program is StaticProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
