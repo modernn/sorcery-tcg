@@ -729,3 +729,46 @@ fn an_activated_projectile_ends_stealth_on_its_hit_before_deathrites() {
         1
     );
 }
+
+#[test]
+fn a_minion_that_dies_of_a_returning_shooters_lost_bonus_joins_the_death_wave() {
+    // North steals the archer, whose bonus keeps the frail ally alive through the hit. Its
+    // Stealth ends with the damage, it goes home, and the ally dies with the martyr.
+    let cards = json!({
+        "steal":{"cardType":"magic","manaCost":0,"gainControlOfTargetEnemyMinionUntilStealthLost":true,
+            "thresholds":{"air":0,"earth":0,"fire":0,"water":0}},
+        "archer":minion(&json!({            "staticProgram":{"effects":[{"op":"mod-power","amount":3,"recipients":{
+                "area":"source","relation":"nearby","controller":"allied","excludeSource":true}}]},
+            "activatedProgram":{"cost":[],"limit":"once-per-turn","program":{"effects":[aim(),
+                {"op":"projectile","amount":2,"piercing":true}]}}})),
+        "frail":minion(&json!({"defense":1,"deathriteProgram":{"effects":[
+            {"op":"draw","zone":"atlas","count":1}]}})),
+        "martyr":minion(&json!({"defense":1,"deathriteProgram":{"effects":[
+            {"op":"draw","zone":"atlas","count":1}]}})),
+    });
+    let (mut session, foes) = board(
+        &cards,
+        &["steal", "frail", "plain"],
+        &[("archer", "C3"), ("martyr", "C1")],
+    );
+    act(&mut session, |d| {
+        d["cardId"] == "steal" && d["target"]["instanceId"] == *foes[0]
+    });
+    let frail = summon(&mut session, "frail", "C2");
+    act(&mut session, |d| d["kind"] == "activate-program");
+    shoot(&mut session, "south");
+    let receipt = pick(&mut session, &foes[1]);
+    assert_eq!(
+        allocated(&receipt),
+        [(frail.clone(), 2), (foes[1].clone(), 2)]
+    );
+    assert_eq!(unit(&session, &foes[0])["controller"], "south");
+    assert_eq!(unit(&session, &frail), Value::Null);
+    // One wave: both Deathrites resolve before either minion leaves.
+    let last = &types(&receipt)[types(&receipt).len() - 4..];
+    assert_eq!(
+        last,
+        ["site-drawn", "site-drawn", "minion-died", "minion-died"]
+    );
+    checkpoint(&mut session);
+}
