@@ -363,7 +363,10 @@ impl Game {
             }
             payload
         });
+        self.record_arrival(&card_instance_id)?;
+        self.settle_continuous_control(outcomes)?;
         self.apply_summoned_minion_site_entry_effects(&card_instance_id, outcomes)?;
+        let seat = self.settled_controller(seat, &card_instance_id);
         if lance_count > 0 {
             outcomes.push("lance-gained", || {
                 json!({

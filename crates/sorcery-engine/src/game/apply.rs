@@ -485,6 +485,7 @@ impl Game {
             .as_ref()
             .is_some_and(|pending| pending.frame.entry == AbilityEntry::Entry);
         if !still_arriving {
+            self.settle_continuous_control(outcomes)?;
             self.settle_region_occupancy(outcomes)?;
             self.settle_nearby_enemy_stealth(outcomes)?;
             self.settle_static_power_deaths(outcomes)?;

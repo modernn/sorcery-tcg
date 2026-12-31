@@ -247,6 +247,7 @@ impl Game {
         loop {
             self.reject_late_turn_triggers()?;
             let before = marks(self);
+            self.settle_continuous_control(outcomes)?;
             self.settle_region_occupancy(outcomes)?;
             self.settle_nearby_enemy_stealth(outcomes)?;
             self.settle_static_power_deaths(outcomes)?;
