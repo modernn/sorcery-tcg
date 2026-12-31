@@ -3013,6 +3013,21 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     .map(compact_u8);
     let token = true_only(object, "token", path)?;
     let enters_carrying = parse_reference_list(object, "entersCarrying", path, 32)?;
+    if static_program.is_some()
+        && object.contains_key("disabledUnlessAdjacentAlliedSpellcaster")
+        && !spellcaster
+        && (burrowing
+            || submerge
+            || !enters_carrying.is_empty()
+            || gains_power_ranged_and_spellcaster_atop_tower)
+    {
+        // The region it enters, the Tower it lands on and what it carries each decide whether it
+        // enters disabled, and the entry forecast knows none of them.
+        return Err(FactError::new(
+            format!("{path}.staticProgram"),
+            "a minion that needs a Spellcaster must have one way to enter",
+        ));
+    }
     let voidwalk = optional_bool(object, "voidwalk", path)?;
     let landbound = optional_bool(object, "landbound", path)?;
     let waterbound = optional_bool(object, "waterbound", path)?;

@@ -108,6 +108,30 @@ fn a_word_is_never_written_as_an_object() {
     assert!(error.contains("must be a word"), "{error}");
 }
 
+#[test]
+fn a_minion_that_needs_a_spellcaster_must_have_one_way_to_enter() {
+    let needy = |extra: &Value| {
+        let mut card = minion(&json!({"disabledUnlessAdjacentAlliedSpellcaster":true,
+            "staticProgram":{"effects":[{"op":"mod-power","amount":1,"recipients":"self"}]}}));
+        card.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        load(&card, &minion(&json!({})))
+    };
+    needy(&json!({})).unwrap();
+    for extra in [
+        json!({"burrowing":true}),
+        json!({"submerge":true}),
+        json!({"gainsPowerRangedAndSpellcasterAtopTower":2}),
+        json!({"entersCarrying":["other"]}),
+    ] {
+        let error = needy(&extra).unwrap_err();
+        assert!(error.contains("one way to enter"), "{error}");
+    }
+    // Its own Spellcaster answers the question wherever it lands.
+    needy(&json!({"submerge":true,"spellcaster":true})).unwrap();
+}
+
 /// Whether north may summon a one-power minion with +1 power of its own at C2 and at C4, when
 /// every site keeps out power 2 and that minion is disabled away from an allied Spellcaster.
 #[test]

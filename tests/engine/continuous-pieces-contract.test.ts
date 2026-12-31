@@ -70,3 +70,18 @@ test('power may count the body of water of a source on one site', () => {
     /switches off/u,
   );
 });
+
+test('a minion that needs a Spellcaster must have one way to enter', () => {
+  const needy = {
+    disabledUnlessAdjacentAlliedSpellcaster: true,
+    staticProgram: { effects: [{ amount: 1, op: 'mod-power', recipients: 'self' }] },
+  };
+  createGameManifest(input(needy));
+  createGameManifest(input({ ...needy, spellcaster: true, submerge: true }));
+  for (const extra of [
+    { burrowing: true }, { submerge: true }, { gainsPowerRangedAndSpellcasterAtopTower: 2 },
+    { entersCarrying: ['minion'] },
+  ]) {
+    assert.throws(() => createGameManifest(input({ ...needy, ...extra })), /one way to enter/u);
+  }
+});
