@@ -1258,6 +1258,17 @@ impl Game {
             return Err(invalid("cemetery minion candidate lacks minion facts"));
         };
         let dead_card_name = dead_definition.id.clone();
+        // Placement is asked as if the minion had already left the cemetery, which
+        // continuous effects learn from the pending summon.
+        self.position.pending_cemetery_summon = Some(PendingCemeterySummon {
+            card_instance_id: dead_instance_id.clone(),
+            card_owner,
+            caster_instance_id: caster_instance_id.clone(),
+            seat,
+            source_magic_card_id,
+            source_magic_instance_id: card_instance_id.clone(),
+            source_magic_owner,
+        });
         let placements = self.free_summon_destinations(seat, facts);
         outcomes.push("dead-minion-selected", || {
             json!({
@@ -1278,17 +1289,9 @@ impl Game {
                     "sourceInstanceId": card_instance_id,
                 })
             });
+            self.position.pending_cemetery_summon = None;
             return Ok(false);
         }
-        self.position.pending_cemetery_summon = Some(PendingCemeterySummon {
-            card_instance_id: dead_instance_id,
-            card_owner,
-            caster_instance_id: caster_instance_id.clone(),
-            seat,
-            source_magic_card_id,
-            source_magic_instance_id: card_instance_id.clone(),
-            source_magic_owner,
-        });
         self.position.phase = Phase::CemeterySummon;
         Ok(true)
     }

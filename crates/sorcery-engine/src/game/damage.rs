@@ -297,6 +297,16 @@ impl Game {
         else {
             return Err(GameError::IllegalAction);
         };
+        Self::facts_subtype_membership(facts, required, legacy_flags)
+    }
+
+    /// [`Self::minion_subtype_membership`] for printed facts, which also answers for a minion
+    /// that is not in the realm yet.
+    pub(super) fn facts_subtype_membership(
+        facts: &crate::facts::MinionFacts,
+        required: &str,
+        legacy_flags: bool,
+    ) -> Result<bool, GameError> {
         let Some(subtypes) = facts.subtypes.as_deref() else {
             return match required {
                 "Demon" if legacy_flags => Ok(facts.demon),

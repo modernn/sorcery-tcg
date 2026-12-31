@@ -68,6 +68,7 @@ mod site_entry_tests;
 mod site_transition;
 mod sites;
 mod state_view;
+mod statics;
 mod summon;
 mod trigger_order;
 #[cfg(test)]
@@ -1964,6 +1965,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         ordinary: _,
         other_controlled_mortals_power_bonus: _,
         other_nearby_allies_power_bonus: _,
+        static_program: _,
         nearby_damage_prevention: _,
         provides: _,
         ranged: _,
@@ -2797,6 +2799,40 @@ fn validate_manifest(
     Ok(facts)
 }
 
+/// A continuous effect is read at any time, so everything it can ask must be answerable
+/// for every card this game can hold.
+fn static_programs_answerable<'a>(
+    cards: impl Iterator<Item = &'a str> + Clone,
+    facts: &BTreeMap<String, CardFacts>,
+) -> Result<(), GameError> {
+    let complete_subtypes = cards.clone().all(|id| match &facts[id] {
+        CardFacts::Minion(minion) => minion.subtypes.is_some(),
+        _ => true,
+    });
+    for id in cards {
+        let CardFacts::Minion(minion) = &facts[id] else {
+            continue;
+        };
+        let Some(program) = minion.static_program.as_deref() else {
+            continue;
+        };
+        if program.reads_subtypes() && !complete_subtypes {
+            return Err(invalid(
+                "a continuous effect that reads subtypes requires subtype metadata on every minion",
+            ));
+        }
+        // A card that is not in this game has no copies; one that is must print subtypes.
+        if program.cemetery_subtyped_card_ids().any(|card_id| {
+            matches!(facts.get(card_id), Some(CardFacts::Minion(counted)) if counted.subtypes.is_none())
+        }) {
+            return Err(invalid(
+                "a continuous effect that reads subtypes requires subtype metadata on the counted card",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn referenced_manifest_cards<'a>(
     decks: &'a Decks,
     facts: &'a BTreeMap<String, CardFacts>,
@@ -2911,6 +2947,7 @@ fn referenced_manifest_cards<'a>(
                         || token.stealth
                         || token.other_nearby_allies_power_bonus
                         || token.other_controlled_mortals_power_bonus
+                        || token.static_program.is_some()
                         || token.nearby_enemies_permanently_lose_stealth)
                 {
                     return Err(invalid(
@@ -2921,6 +2958,7 @@ fn referenced_manifest_cards<'a>(
             }
         }
     }
+    static_programs_answerable(depths.keys().copied(), facts)?;
     Ok(depths.into_keys().collect())
 }
 
