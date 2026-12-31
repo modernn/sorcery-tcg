@@ -215,6 +215,23 @@ impl Game {
         self.finish_end_turn_cleanup(seat, outcomes)
     }
 
+    /// Settles between the steps of an authored end-of-turn batch, nested Genesis included.
+    ///
+    /// Outside such a batch, and inside a death chain that settles for itself, this does nothing.
+    pub(super) fn settle_within_turn_programs(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<bool, GameError> {
+        let resolving = self
+            .position
+            .end_turn_programs
+            .as_ref()
+            .is_some_and(|programs| programs.batched);
+        Ok(resolving
+            && self.position.pending_deathrites.is_none()
+            && self.settle_turn_trigger_consequences(outcomes)?)
+    }
+
     /// Settles what the last turn trigger changed before the turn moves past it.
     ///
     /// Cleanup removes damage, so a death that a trigger caused has to happen first. Returns

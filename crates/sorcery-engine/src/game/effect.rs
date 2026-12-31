@@ -750,10 +750,7 @@ impl Game {
                 continue;
             }
             // Cleanup and later triggers read the realm this operation leaves behind.
-            if frame.entry == AbilityEntry::EndOfControllerTurn
-                && frame.cursor > 0
-                && self.settle_turn_trigger_consequences(outcomes)?
-            {
+            if frame.cursor > 0 && self.settle_within_turn_programs(outcomes)? {
                 return self.continue_resolution(
                     ResolutionContinuation::Effect(Box::new(frame)),
                     outcomes,

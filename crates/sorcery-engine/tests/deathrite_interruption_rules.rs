@@ -404,13 +404,21 @@ fn end_of_turn_token_settles_the_death_it_causes_before_anything_else() {
         {"op":"draw","zone":"spellbook","count":1}]}}),
     );
     for (dying, asks) in [(draws_site(), false), (draws_either(), true)] {
-        for (batched, draws_itself) in [(false, false), (true, false), (false, true)] {
+        for drawer_is in [
+            None,
+            Some("another trigger"),
+            Some("the maker"),
+            Some("the token"),
+        ] {
+            let batched = drawer_is == Some("another trigger");
             let mut maker = maker.clone();
-            if draws_itself {
-                maker["atEndOfControllerTurnProgram"]["effects"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"op":"draw","zone":"spellbook","count":1}));
+            let mut hound = hound.clone();
+            let draw = json!({"op":"draw","zone":"spellbook","count":1});
+            if drawer_is == Some("the maker") {
+                let effects = &mut maker["atEndOfControllerTurnProgram"]["effects"];
+                effects.as_array_mut().unwrap().push(draw);
+            } else if drawer_is == Some("the token") {
+                hound["genesisProgram"] = json!({"effects":[draw]});
             }
             scenario(
                 &[
@@ -447,7 +455,7 @@ fn end_of_turn_token_settles_the_death_it_causes_before_anything_else() {
                         events = choose_site_draw(session);
                     }
                     assert_order(&events, &["site-drawn", "minion-died", "turn-ended"]);
-                    if batched || draws_itself {
+                    if drawer_is.is_some() {
                         assert_order(&events, &["minion-died", "spell-drawn", "turn-ended"]);
                     }
                     assert_eq!(state(session)["phase"], "draw");
