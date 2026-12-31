@@ -3120,6 +3120,22 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let voidwalk = optional_bool(object, "voidwalk", path)?;
     let landbound = optional_bool(object, "landbound", path)?;
     let waterbound = optional_bool(object, "waterbound", path)?;
+    if static_program
+        .as_ref()
+        .is_some_and(|program| program.floods_own_site())
+        && (burrowing
+            || occupies_square_area_two
+            || landbound
+            || waterbound
+            || object.contains_key("disabledUnlessAdjacentAlliedSpellcaster"))
+    {
+        // Which of several sites it floods is unsettled, and so is terrain that would decide
+        // whether its own source has abilities.
+        return Err(FactError::new(
+            format!("{path}.staticProgram"),
+            "a flood needs a source that occupies one site, cannot burrow, and does not depend on where it is",
+        ));
+    }
     if landbound && waterbound {
         return Err(FactError::new(
             path,

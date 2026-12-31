@@ -146,6 +146,13 @@ unit in the realm, an Avatar, and a minion about to enter. A card cannot mix the
 source's own site, whoever controls them, flooded Rubble included, and zero off water. The
 source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
 
+`{"op": "flood", "site": "source"}` makes the site or Rubble the source is on or under a water
+site in addition to what it was, whoever controls it. The flood moves with the source and is not
+an attached flood: it stops when the source leaves, is silenced or disabled, and it does nothing
+at a site that cannot be modified. Its age among the Flood and Drought effects is when the source
+entered the realm, even after it moves (`position.flood_sources`). It must be the only effect. The
+source occupies one site, cannot burrow, and cannot depend on the terrain to have its abilities.
+
 `{"op": "gain-control", "recipients": {"area": {"realm": {}}, "kind": "minion", "subtype": "..."}}`
 gives the source's controller every minion of that subtype, on either side and in any region,
 itself included. `game/control.rs` works the controllers out again between events, before

@@ -28,26 +28,156 @@ impl SiteFlood {
     }
 }
 
+/// A minion that floods the site it is at, with its age among the terrain Auras. Whether it
+/// floods anything, and what, is read from the realm each time.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct FloodSource {
+    unit: RealmReference,
+    /// The terrain Auras that were in the realm when it entered.
+    older_auras: Vec<RealmReference>,
+}
+
+impl FloodSource {
+    pub(super) fn value(&self) -> Value {
+        json!({
+            "olderAuras": self.older_auras.iter().map(RealmReference::value).collect::<Vec<_>>(),
+            "unit": self.unit.value(),
+        })
+    }
+}
+
+/// One flooding minion as if it stood elsewhere, for the later steps of its own path.
+#[derive(Clone, Copy)]
+pub(super) struct MovedFlood<'a> {
+    source: &'a RealmReference,
+    at: Cell,
+}
+
+pub(super) fn floods_own_site(facts: &CardFacts) -> bool {
+    matches!(facts, CardFacts::Minion(facts)
+        if facts.static_program.as_deref().is_some_and(crate::ability::StaticProgram::floods_own_site))
+}
+
 impl Game {
-    /// How many of the current Auras are older than each flood on `cell`.
-    pub(super) fn site_flood_ages(&self, cell: Cell) -> Vec<usize> {
+    /// Records the age of a flooding minion that has just entered.
+    pub(super) fn record_flood_source(&mut self, instance_id: &IdentityHash) {
+        if !self.rules.has_continuous_flood {
+            return;
+        }
+        let units = &self.position.units;
         self.position
+            .flood_sources
+            .retain(|source| units.iter().any(|unit| source.unit.matches(&unit.card)));
+        let Some(unit) = units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .filter(|unit| {
+                floods_own_site(&self.rules.cards[usize::from(unit.card.card_id.0)].facts)
+            })
+            .map(|unit| RealmReference::from_card(&unit.card))
+        else {
+            return;
+        };
+        let older_auras = self.terrain_aura_references();
+        self.position
+            .flood_sources
+            .push(FloodSource { unit, older_auras });
+    }
+
+    fn terrain_aura_references(&self) -> Vec<RealmReference> {
+        self.position
+            .auras
+            .iter()
+            .filter(|aura| self.aura_changes_site_water(aura))
+            .map(|aura| RealmReference::from_card(&aura.card))
+            .collect()
+    }
+
+    /// Brings the layers below every site up to date with the floods minions carry. Nothing else
+    /// has to happen when such a flood starts, moves or ends, because terrain is read live.
+    pub(super) fn settle_carried_flood_layers(&mut self) {
+        if self.rules.has_continuous_flood {
+            self.settle_overlay_layers(&Cell::ALL);
+        }
+    }
+
+    /// The flood that `seat`'s minion at `start` takes along when it moves.
+    pub(super) fn carried_flood(&self, start: Location, seat: Seat) -> Option<&RealmReference> {
+        self.position
+            .flood_sources
+            .iter()
+            .map(|source| &source.unit)
+            .find(|source| {
+                self.position.units.iter().any(|unit| {
+                    source.matches(&unit.card)
+                        && unit.controller == seat
+                        && unit.location == start.cell
+                        && unit.region == start.region
+                })
+            })
+    }
+
+    /// Whether `location` exists for a minion that has already walked to `at` with its flood.
+    pub(super) fn location_exists_along_flood(
+        &self,
+        source: Option<&RealmReference>,
+        at: Cell,
+        location: Location,
+    ) -> bool {
+        let moved = source.map(|source| MovedFlood { source, at });
+        match (moved, location.region) {
+            (Some(_), Region::Underwater) => self.is_water_site_with(location.cell, moved),
+            (Some(_), Region::Underground) => {
+                self.surface_location_exists(location.cell)
+                    && !self.is_water_site_with(location.cell, moved)
+            }
+            _ => self.location_exists_in_region(location.cell, location.region),
+        }
+    }
+
+    /// The ages of the floods that minions on or under `cell` give it.
+    fn carried_flood_ages(&self, cell: Cell, moved: Option<MovedFlood<'_>>) -> Vec<usize> {
+        self.position
+            .flood_sources
+            .iter()
+            .filter(|source| {
+                self.position
+                    .units
+                    .iter()
+                    .find(|unit| source.unit.matches(&unit.card))
+                    .is_some_and(|unit| {
+                        let at = moved
+                            .filter(|moved| *moved.source == source.unit)
+                            .map_or(unit.location, |moved| moved.at);
+                        at == cell
+                            && unit.region != Region::Void
+                            && !self.minion_abilities_lost(unit)
+                    })
+            })
+            .map(|source| self.age_after(&source.older_auras))
+            .collect()
+    }
+
+    /// How many of the current Auras come before something that is newer than `older` only.
+    fn age_after(&self, older: &[RealmReference]) -> usize {
+        self.position
+            .auras
+            .iter()
+            .rposition(|aura| older.iter().any(|older| older.matches(&aura.card)))
+            .map_or(0, |index| index + 1)
+    }
+
+    /// How many of the current Auras are older than each flood on `cell`.
+    pub(super) fn site_flood_ages(&self, cell: Cell, moved: Option<MovedFlood<'_>>) -> Vec<usize> {
+        let mut ages = self.carried_flood_ages(cell, moved);
+        let attached = self
+            .position
             .site_floods
             .iter()
             .filter(|flood| self.site_destination_cell(&flood.site) == Some(cell))
-            .map(|flood| {
-                self.position
-                    .auras
-                    .iter()
-                    .rposition(|aura| {
-                        flood
-                            .older_auras
-                            .iter()
-                            .any(|older| older.matches(&aura.card))
-                    })
-                    .map_or(0, |index| index + 1)
-            })
-            .collect()
+            .map(|flood| self.age_after(&flood.older_auras));
+        ages.extend(attached);
+        ages
     }
 
     /// The sites an ability may choose as it resolves, Rubble included.
@@ -113,13 +243,7 @@ impl Game {
             }),
             FloodDuration::ThisTurn => Vec::new(),
         };
-        let older_auras = self
-            .position
-            .auras
-            .iter()
-            .filter(|aura| self.aura_changes_site_water(aura))
-            .map(|aura| RealmReference::from_card(&aura.card))
-            .collect();
+        let older_auras = self.terrain_aura_references();
         self.position.site_floods.push(SiteFlood {
             site: site.clone(),
             source: source.clone(),
