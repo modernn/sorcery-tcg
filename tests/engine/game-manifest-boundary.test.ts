@@ -3790,48 +3790,22 @@ test('RULE-06 the manifest accepts only exact deck-scoped supported card facts',
       && endTurnLifeLossManifest.cards[firstSpell].atEndOfControllerTurnControllerLosesLife,
     2,
   );
-  const endTurnLifeGainLossManifest = createGameManifest({
-    ...input,
-    cards: {
-      ...cards,
-      [firstSpell]: {
-        ...cards[firstSpell]!,
-        atEndOfControllerTurnControllerGainsLife: 2,
-        atEndOfControllerTurnControllerLosesLife: 2,
-      } as GameCardDefinition,
-    },
-  });
-  assert.equal(
-    endTurnLifeGainLossManifest.cards[firstSpell]?.cardType === 'minion'
-      && endTurnLifeGainLossManifest.cards[firstSpell].atEndOfControllerTurnControllerGainsLife,
-    2,
-  );
-  assert.equal(
-    endTurnLifeGainLossManifest.cards[firstSpell]?.cardType === 'minion'
-      && endTurnLifeGainLossManifest.cards[firstSpell].atEndOfControllerTurnControllerLosesLife,
-    2,
-  );
-  const endTurnLifeGainHereDamageManifest = createGameManifest({
-    ...input,
-    cards: {
-      ...cards,
-      [firstSpell]: {
-        ...cards[firstSpell]!,
-        atEndOfControllerTurnControllerGainsLife: 2,
-        atEndOfControllerTurnDamageEachOtherUnitHere: 1,
-      } as GameCardDefinition,
-    },
-  });
-  assert.equal(
-    endTurnLifeGainHereDamageManifest.cards[firstSpell]?.cardType === 'minion'
-      && endTurnLifeGainHereDamageManifest.cards[firstSpell].atEndOfControllerTurnControllerGainsLife,
-    2,
-  );
-  assert.equal(
-    endTurnLifeGainHereDamageManifest.cards[firstSpell]?.cardType === 'minion'
-      && endTurnLifeGainHereDamageManifest.cards[firstSpell].atEndOfControllerTurnDamageEachOtherUnitHere,
-    1,
-  );
+  for (const second of [
+    { atEndOfControllerTurnControllerLosesLife: 2 },
+    { atEndOfControllerTurnDamageEachOtherUnitHere: 1 },
+  ]) {
+    assert.throws(() => createGameManifest({
+      ...input,
+      cards: {
+        ...cards,
+        [firstSpell]: {
+          ...cards[firstSpell]!,
+          atEndOfControllerTurnControllerGainsLife: 2,
+          ...second,
+        } as GameCardDefinition,
+      },
+    }), /end-of-turn life and damage facts cannot be combined/);
+  }
   assert.throws(() => createGameManifest({
     ...input,
     cards: {

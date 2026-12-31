@@ -3,16 +3,28 @@
 use super::ability::{AbilityProgram, Effect, SelectionSpec, UnitSet};
 use super::{
     CardFacts, CardId, CardInstance, Cell, DeferredMagicResolved, Game, GameError, IdentityHash,
-    Location, OutcomeLog, Region, ResolutionContinuation, Seat, UnitDamageSource, UnitKind,
-    UnitQuery, UnitTarget, Value, json, seat_index,
+    Location, OutcomeLog, ProgramStep, Region, ResolutionContinuation, Seat, UnitDamageSource,
+    UnitKind, UnitQuery, UnitTarget, Value, json, seat_index,
 };
 use crate::ability::{
     ArtifactTokenPlacement, ControllerRelation, EffectDuration, SiteDestinationArea,
     SiteDestinationQuery, TokenDestination,
 };
 
+mod ops;
 #[cfg(test)]
 mod tests;
+
+pub(super) use ops::ShotDirection;
+use ops::{ProjectileFlight, ProjectileStep};
+
+/// The operation's own name in card data.
+fn effect_name(effect: &Effect) -> String {
+    serde_json::to_value(effect)
+        .ok()
+        .and_then(|value| value.get("op")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "unnamed".to_owned())
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AbilityEntry {
@@ -26,6 +38,18 @@ pub(super) enum AbilityEntry {
 }
 
 impl AbilityEntry {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Magic => "magic",
+            Self::Genesis => "genesis",
+            Self::Entry => "entry",
+            Self::Activated => "activated",
+            Self::EndOfControllerTurn => "end-of-controller-turn",
+            Self::StartOfControllerTurn => "start-of-controller-turn",
+            Self::Deathrite => "deathrite",
+        }
+    }
+
     /// Keeps token identities apart when several abilities of one source create the same
     /// token at one state version: a Genesis that kills its minion and then the Deathrite,
     /// or a Genesis and the end-of-turn program that directly follows it.
@@ -129,6 +153,8 @@ struct LocationBinding {
 enum EffectSettlement {
     Region,
     StaticPower,
+    /// Everything a change of control can set off, repeated until nothing changes.
+    Consequences,
 }
 
 impl EffectSettlement {
@@ -136,6 +162,7 @@ impl EffectSettlement {
         match self {
             Self::Region => "region",
             Self::StaticPower => "static-power",
+            Self::Consequences => "consequences",
         }
     }
 }
@@ -188,8 +215,13 @@ pub(super) struct EffectFrame {
     pub(super) token_location: Option<ResolvedTokenLocation>,
     site_tokens: Option<SiteTokenPlacement>,
     location: Option<LocationBinding>,
+    /// Chosen by `choose-direction` and reused by every later projectile.
+    shot: Option<ShotDirection>,
+    flight: Option<ProjectileFlight>,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
+    /// Thresholds of the cards banished to pay for the ability, in canonical element order.
+    pub(super) banished_thresholds: Option<[u64; 4]>,
 }
 
 impl EffectFrame {
@@ -257,7 +289,7 @@ impl Game {
         .as_ref()
     }
 
-    fn referenced_unit(&self, reference: &RealmReference) -> Option<(UnitKind, Seat)> {
+    pub(super) fn referenced_unit(&self, reference: &RealmReference) -> Option<(UnitKind, Seat)> {
         for seat in [Seat::North, Seat::South] {
             if reference.matches(&self.position.players[seat_index(seat)].avatar.card) {
                 return Some((UnitKind::Avatar, seat));
@@ -423,8 +455,11 @@ impl Game {
                     .map(|site| RealmReference::from_card(&site.card)),
                 state: BindingState::Active,
             }),
+            shot: None,
+            flight: None,
             magic,
             pending_settlement: None,
+            banished_thresholds: None,
         })
     }
 
@@ -434,6 +469,7 @@ impl Game {
         let selection = self
             .compiled_ability(frame.card_id, frame.entry)
             .and_then(|ability| ability.selection);
+        let mut ward_broken = false;
         if let Some(binding) = &mut frame.target {
             let selected = match selection {
                 Some(SelectionSpec::Unit { kind, relation }) => self
@@ -467,6 +503,8 @@ impl Game {
                         .expect("resolved target");
                     if unit.warded {
                         unit.warded = false;
+                        // Power that depended on the Ward is gone before the first operation.
+                        ward_broken = true;
                         binding.state = BindingState::Protected;
                         outcomes.push(
                             "ward-broken",
@@ -476,6 +514,9 @@ impl Game {
                 }
                 Some(_) => {}
             }
+        }
+        if ward_broken {
+            frame.pending_settlement = Some(EffectSettlement::StaticPower);
         }
         if let Some(binding) = &mut frame.location {
             let selected = match selection {
@@ -703,11 +744,22 @@ impl Game {
         Ok(true)
     }
 
+    pub(super) fn run_effect_frame(
+        &mut self,
+        frame: EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let interrupted = outcomes.enter_step(|| self.authoritative_state_without_cards(), || None);
+        let result = self.run_effect_steps(frame, outcomes);
+        outcomes.enter_step(|| self.authoritative_state_without_cards(), || interrupted);
+        result
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one ordered operation dispatch owns suspension and settlement"
     )]
-    pub(super) fn run_effect_frame(
+    fn run_effect_steps(
         &mut self,
         mut frame: EffectFrame,
         outcomes: &mut OutcomeLog<'_>,
@@ -759,6 +811,9 @@ impl Game {
                             || self.realm_units() != units_before)
                             .then_some(EffectSettlement::Region)
                     }
+                    EffectSettlement::Consequences => self
+                        .settle_consequences(outcomes)?
+                        .then_some(EffectSettlement::Consequences),
                 };
                 if self.position.pending_deathrites.is_some() {
                     return self.continue_resolution(
@@ -781,8 +836,28 @@ impl Game {
             }
             let effect = program.effects.get(frame.cursor);
             let Some(effect) = effect else {
+                // The cursor stands one past the end once the activation itself is over.
+                if frame.entry == AbilityEntry::Activated && frame.cursor == program.effects.len() {
+                    frame.cursor += 1;
+                    if self.end_activation_stealth(&frame, outcomes)? {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                    continue;
+                }
                 break;
             };
+            outcomes.enter_step(
+                || self.authoritative_state_without_cards(),
+                || {
+                    Some(ProgramStep {
+                        ability: frame.entry.as_str().to_owned(),
+                        card_id: self.rules.cards[usize::from(frame.card_id.0)].id.clone(),
+                        instance_id: frame.source.instance_id.clone(),
+                        operation: effect_name(effect),
+                        position: frame.cursor,
+                    })
+                },
+            );
             frame.cursor += 1;
             match *effect {
                 Effect::SummonToken {
@@ -1109,13 +1184,28 @@ impl Game {
                         AbilityEntry::StartOfControllerTurn => "start-turn-damage-allocated",
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
-                    let casualties = self.apply_area_damage(
+                    let any_recipient = !targets.is_empty();
+                    let mut casualties = self.apply_area_damage(
                         targets,
                         amount,
                         frame.source.damage,
                         (allocated, &frame.source.instance_id),
                         outcomes,
                     )?;
+                    // Its damage ends the activating minion's Stealth before any Deathrite, even
+                    // when all of it is prevented.
+                    if any_recipient
+                        && frame.entry == AbilityEntry::Activated
+                        && self.end_activation_stealth(&frame, outcomes)?
+                    {
+                        // Minions that went home can take a power bonus with them.
+                        for id in self.static_power_death_ids()? {
+                            if !casualties.minions.contains(&id) {
+                                casualties.minions.push(id);
+                            }
+                        }
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
                     if frame.entry == AbilityEntry::Deathrite {
                         self.record_deathrite_casualties(&frame, &casualties, outcomes)?;
                     } else if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
@@ -1130,6 +1220,26 @@ impl Game {
                         );
                     }
                 }
+                Effect::ChooseDirection {} => {
+                    return self.begin_projectile_choice(
+                        frame,
+                        super::choices::AbilityChoiceSpec::Direction,
+                    );
+                }
+                Effect::Projectile { .. } => match self.op_projectile(&mut frame, outcomes)? {
+                    ProjectileStep::ChooseHit => {
+                        return self.begin_projectile_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::ProjectileHit,
+                        );
+                    }
+                    ProjectileStep::Landed(casualties)
+                        if !casualties.minions.is_empty() || !casualties.avatars.is_empty() =>
+                    {
+                        return self.settle_projectile_deaths(frame, &casualties, outcomes);
+                    }
+                    ProjectileStep::Landed(_) => {}
+                },
                 Effect::Untap { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
                         match kind {
@@ -1157,6 +1267,25 @@ impl Game {
                             &frame.source.instance_id,
                             outcomes,
                         )?;
+                    }
+                }
+                Effect::SkipNextUntap { recipients } => {
+                    for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
+                        if kind != UnitKind::Minion {
+                            return Err(GameError::IllegalAction);
+                        }
+                        let unit = self
+                            .position
+                            .units
+                            .iter_mut()
+                            .find(|unit| unit.card.instance_id == id)
+                            .ok_or(GameError::IllegalAction)?;
+                        if !std::mem::replace(&mut unit.skips_next_untap, true) {
+                            let source = &frame.source.instance_id;
+                            outcomes.push("minion-skips-next-untap", || {
+                                json!({"instanceId": id, "seat": seat, "sourceInstanceId": source})
+                            });
+                        }
                     }
                 }
                 Effect::LoseLife { who, amount } => {
@@ -1303,11 +1432,11 @@ impl Game {
                         )?;
                     }
                 }
-                Effect::Draw { zone, count } => {
-                    self.apply_genesis_draws(
+                Effect::Draw { zone, count, from } => {
+                    self.apply_draws_from(
                         frame.source.controller,
                         &frame.source.instance_id,
-                        zone,
+                        (zone, from),
                         count,
                         outcomes,
                     );
@@ -1320,6 +1449,34 @@ impl Game {
         Ok(())
     }
 
+    /// The number of site cards at or near any of `cells`, in every region, that stand in
+    /// `controller` relation to `side`. Rubble is not a site.
+    pub(super) fn sites_near_cells(
+        &self,
+        cells: &[Cell],
+        controller: ControllerRelation,
+        side: Seat,
+    ) -> usize {
+        let mut nearby = std::collections::BTreeSet::new();
+        for cell in cells {
+            nearby.insert(*cell);
+            nearby.extend(cell.bordering(false));
+            nearby.extend(cell.diagonals(false));
+        }
+        nearby
+            .into_iter()
+            .filter(|cell| {
+                self.position.sites[cell.index()]
+                    .as_ref()
+                    .is_some_and(|site| match controller {
+                        ControllerRelation::Any => true,
+                        ControllerRelation::Allied => site.controller == side,
+                        ControllerRelation::Enemy => site.controller != side,
+                    })
+            })
+            .count()
+    }
+
     /// Reads an amount. Sites are counted from `side`: its allied sites are the ones that
     /// player controls. Units are always counted from the source controller's side.
     fn effect_quantity(
@@ -1330,6 +1487,11 @@ impl Game {
     ) -> Result<u16, GameError> {
         let count = match amount {
             crate::ability::Quantity::Fixed(amount) => return Ok(amount),
+            crate::ability::Quantity::Banished { banished_threshold } => {
+                let thresholds = frame.banished_thresholds.ok_or(GameError::IllegalAction)?;
+                return u16::try_from(thresholds[banished_threshold.index()])
+                    .map_err(|_| GameError::IllegalAction);
+            }
             crate::ability::Quantity::Count { count } => {
                 self.effect_recipients(frame, UnitSet::Query(count))?.len()
             }
@@ -1338,24 +1500,7 @@ impl Game {
             {
                 // A site is counted wherever it is nearby, whatever region the source is in.
                 let (_, cells) = self.effect_anchor(&frame.source)?;
-                let mut nearby = std::collections::BTreeSet::new();
-                for cell in cells {
-                    nearby.insert(cell);
-                    nearby.extend(cell.bordering(false));
-                    nearby.extend(cell.diagonals(false));
-                }
-                nearby
-                    .into_iter()
-                    .filter(|cell| {
-                        self.position.sites[cell.index()]
-                            .as_ref()
-                            .is_some_and(|site| match sites.controller {
-                                ControllerRelation::Any => true,
-                                ControllerRelation::Allied => site.controller == side,
-                                ControllerRelation::Enemy => site.controller != side,
-                            })
-                    })
-                    .count()
+                self.sites_near_cells(&cells, sites.controller, side)
             }
             crate::ability::Quantity::Sites { sites } => self
                 .site_destination_cells(sites, side)
@@ -1601,7 +1746,11 @@ impl Game {
         Ok(())
     }
 
-    fn site_destination_cells(&self, query: SiteDestinationQuery, controller: Seat) -> Vec<Cell> {
+    pub(super) fn site_destination_cells(
+        &self,
+        query: SiteDestinationQuery,
+        controller: Seat,
+    ) -> Vec<Cell> {
         let anchor = self.position.players[seat_index(controller)]
             .avatar
             .location;
@@ -1739,9 +1888,18 @@ impl Game {
             "location": frame.location.as_ref().map(|binding| json!({ "location": binding.location, "site": binding.site.as_ref().map(RealmReference::value), "state": binding.state.as_str() })),
             "magic": frame.magic.as_ref().map(|card| self.card_value(card)),
         });
+        if let Some(thresholds) = frame.banished_thresholds {
+            value["banishedThresholds"] = json!(thresholds);
+        }
         if let Some(plan) = &frame.site_tokens {
             value["siteTokens"] = json!({"sites": plan.sites.iter().map(SiteDestinationReference::value).collect::<Vec<_>>(),
                 "locations": plan.locations, "next": plan.next, "originStateVersion": plan.origin_state_version});
+        }
+        if let Some(shot) = frame.shot {
+            value["shot"] = shot.value();
+        }
+        if let Some(flight) = &frame.flight {
+            value["flight"] = flight.value();
         }
         if !frame.bound_sets.is_empty() {
             value["boundUnitSets"] = json!(frame.bound_sets.iter().map(|(id, references)| json!({

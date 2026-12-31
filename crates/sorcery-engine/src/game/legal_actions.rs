@@ -1080,7 +1080,6 @@ impl Game {
         else {
             return Err(invalid("player Avatar lacks Avatar facts"));
         };
-        let cells = self.legal_site_cells(seat);
         for card in &player.hand_atlas {
             let definition = &self.rules.cards[usize::from(card.card_id.0)];
             let card_id = &definition.id;
@@ -1092,6 +1091,7 @@ impl Game {
             }) {
                 continue;
             }
+            let cells = self.legal_site_cells(seat, site_facts);
             let creates_rubble = avatar.earth_site_play_creates_adjacent_rubble
                 && site_facts.elements.contains(Element::Earth);
             for cell in &cells {
@@ -1632,6 +1632,7 @@ impl Game {
                 self.push_action(actions, descriptor, label);
             }
         }
+        self.append_activated_program_actions(actions, seat)?;
         self.append_area_damage_actions(actions, seat);
         self.append_discard_random_damage_actions(actions, seat);
         self.append_discard_to_gain_control_actions(actions, seat)?;
@@ -2122,6 +2123,11 @@ impl Game {
                 || unit.tapped
                 || unit.summoning_sickness
                 || self.minion_abilities_lost(unit)
+                || !matches!(
+                    &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                    CardFacts::Minion(facts)
+                        if facts.tap_to_damage_each_unit_at_adjacent_location
+                )
             {
                 continue;
             }

@@ -1,0 +1,412 @@
+//! Continuous effects read from card data.
+//!
+//! A continuous effect never resolves. Each time the engine computes a value that such an
+//! effect can change, it asks every source in the realm that still has its abilities. The
+//! legacy continuous facts are lowered into the same effects here, so there is one rule for
+//! who is affected.
+
+use super::{Game, GameError, IdentityHash, Seat, UnitKind, UnitPosition};
+use crate::ability::{
+    ControllerRelation, SiteDestinationArea, SpatialRelation, StaticCondition, StaticCount,
+    StaticEffect, StaticKeyword, StaticRecipients, SubtypeName, UnitArea, UnitCohort,
+};
+use crate::board::{Cell, Region};
+use crate::facts::{CardFacts, MinionFacts};
+
+/// A unit, or a minion about to enter, as a continuous effect sees it.
+#[derive(Clone, Copy)]
+pub(super) struct StaticSubject<'a> {
+    /// Absent for a minion that is not in the realm yet, which is never its own source.
+    pub(super) instance_id: Option<&'a IdentityHash>,
+    pub(super) kind: UnitKind,
+    pub(super) controller: Seat,
+    pub(super) region: Region,
+    pub(super) cells: &'a [Cell],
+    /// Printed minion facts, absent for an Avatar.
+    pub(super) minion: Option<&'a MinionFacts>,
+    /// The cell of a site entering together with a minion that is about to enter.
+    pub(super) incoming_site: Option<Cell>,
+}
+
+/// A source of continuous effects: a minion in the realm, or the minion about to enter.
+#[derive(Clone, Copy)]
+struct StaticSource<'a> {
+    instance_id: Option<&'a IdentityHash>,
+    controller: Seat,
+    region: Region,
+    cells: &'a [Cell],
+    facts: &'a MinionFacts,
+    warded: bool,
+    abilities_lost: bool,
+}
+
+impl<'a> StaticSource<'a> {
+    /// The authored effects whose program condition holds, then the lowered legacy ones.
+    fn effects(self) -> impl Iterator<Item = StaticEffect> + 'a {
+        let authored = self
+            .facts
+            .static_program
+            .as_deref()
+            .filter(|program| match program.condition {
+                None => true,
+                Some(StaticCondition::SourceHasWard) => self.warded,
+            })
+            .map_or(&[][..], |program| &program.effects);
+        authored
+            .iter()
+            .cloned()
+            .chain(lowered_effects(self.facts).into_iter().flatten())
+            .filter(move |_| !self.abilities_lost)
+    }
+
+    fn is(self, subject: StaticSubject<'_>) -> bool {
+        self.instance_id == subject.instance_id
+    }
+}
+
+/// The effects lowered from legacy facts, which no card data can author with these
+/// legacy subtype semantics.
+fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
+    let allies = |area, relation, kind, subtype: Option<&str>| StaticEffect::ModPower {
+        per: None,
+        recipients: StaticRecipients::Query(UnitCohort {
+            area,
+            relation,
+            kind,
+            controller: ControllerRelation::Allied,
+            exclude_source: true,
+            subtype: subtype.map(|name| SubtypeName::new(name).expect("short subtype name")),
+            or_subtype: None,
+            legacy_subtype_flags: subtype.is_some(),
+        }),
+        amount: 1,
+    };
+    [
+        facts
+            .other_nearby_allies_power_bonus
+            .then(|| allies(UnitArea::Source, Some(SpatialRelation::Nearby), None, None)),
+        facts.other_controlled_mortals_power_bonus.then(|| {
+            allies(
+                UnitArea::Realm { region: None },
+                None,
+                Some(UnitKind::Minion),
+                Some("Mortal"),
+            )
+        }),
+    ]
+}
+
+impl Game {
+    /// Every source of continuous effects as `subject` sees the realm: the minions in it
+    /// and, when `subject` is a minion about to enter, that minion where it will stand.
+    fn static_sources<'a>(
+        &'a self,
+        subject: StaticSubject<'a>,
+    ) -> Result<Vec<StaticSource<'a>>, GameError> {
+        let mut sources = Vec::with_capacity(self.position.units.len() + 1);
+        for unit in &self.position.units {
+            let CardFacts::Minion(facts) =
+                &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+            else {
+                return Err(GameError::IllegalAction);
+            };
+            if facts.static_program.is_none()
+                && !facts.other_nearby_allies_power_bonus
+                && !facts.other_controlled_mortals_power_bonus
+            {
+                continue;
+            }
+            sources.push(StaticSource {
+                instance_id: Some(&unit.card.instance_id),
+                controller: unit.controller,
+                region: unit.region,
+                cells: Self::unit_occupied_cells(unit),
+                facts,
+                warded: unit.warded,
+                abilities_lost: self.minion_abilities_lost(unit),
+            });
+        }
+        if let (None, Some(facts)) = (subject.instance_id, subject.minion) {
+            // It enters with the Ward it prints unless Silence already covers where it
+            // lands. Silence there removes its printed continuous effects, and so does
+            // arriving disabled, away from the terrain it is bound to.
+            let view = super::continuous::EffectiveView::new(self);
+            let silenced = view.silenced_cells(subject.cells, subject.incoming_site);
+            // Only its own authored effects are in question: the lowered legacy bonuses
+            // never apply to their own source.
+            if (facts.waterbound || facts.landbound)
+                && facts.static_program.is_some()
+                && subject.incoming_site.is_some()
+            {
+                // What the arriving site is does not reach this question.
+                return Err(GameError::UnsupportedMechanic(
+                    "a terrain-bound minion entering with a site is unresolved".to_owned(),
+                ));
+            }
+            let disabled = (facts.waterbound
+                && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
+                || (facts.landbound && !subject.cells.iter().any(|cell| self.is_land_site(*cell)))
+                || (!silenced
+                    && view.enters_without_spellcaster(
+                        facts,
+                        subject.controller,
+                        subject.region,
+                        subject.cells,
+                    ));
+            sources.push(StaticSource {
+                instance_id: None,
+                controller: subject.controller,
+                region: subject.region,
+                cells: subject.cells,
+                facts,
+                warded: facts.damage_prevention == Some(crate::facts::DamagePrevention::Ward)
+                    && !silenced
+                    && !disabled,
+                abilities_lost: silenced || disabled,
+            });
+        }
+        Ok(sources)
+    }
+
+    /// The power continuous effects add to `subject`. A minion about to enter is asked as
+    /// if it already stood there: it is its own source and is counted by every count.
+    pub(super) fn static_power_bonus(&self, subject: StaticSubject<'_>) -> Result<u16, GameError> {
+        let mut bonus = 0_u16;
+        for source in self.static_sources(subject)? {
+            for effect in source.effects() {
+                let StaticEffect::ModPower {
+                    recipients,
+                    amount,
+                    per,
+                } = effect
+                else {
+                    continue;
+                };
+                if Self::static_recipient(source, &recipients, subject)? {
+                    let times = per
+                        .as_ref()
+                        .map_or(Ok(1), |per| self.static_count(source, per, subject))?;
+                    bonus = u16::from(amount)
+                        .checked_mul(times)
+                        .and_then(|added| bonus.checked_add(added))
+                        .ok_or(GameError::IllegalAction)?;
+                }
+            }
+        }
+        Ok(bonus)
+    }
+
+    fn static_recipient(
+        source: StaticSource<'_>,
+        recipients: &StaticRecipients,
+        subject: StaticSubject<'_>,
+    ) -> Result<bool, GameError> {
+        match recipients {
+            StaticRecipients::Source(_) => Ok(source.is(subject)),
+            StaticRecipients::Query(cohort) => {
+                Self::static_cohort_contains(source, cohort, subject)
+            }
+        }
+    }
+
+    /// Whether a continuous effect currently grants `keyword` to the minion `unit`. The
+    /// grant is not printed on the recipient, so the recipient's Silence leaves it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a recipient query cannot be answered, which manifest validation rules out.
+    pub(super) fn static_grants_keyword(
+        &self,
+        unit: &UnitPosition,
+        keyword: StaticKeyword,
+    ) -> Result<bool, GameError> {
+        let CardFacts::Minion(unit_facts) =
+            &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+        else {
+            return Err(GameError::IllegalAction);
+        };
+        let subject = StaticSubject {
+            instance_id: Some(&unit.card.instance_id),
+            kind: UnitKind::Minion,
+            controller: unit.controller,
+            region: unit.region,
+            cells: Self::unit_occupied_cells(unit),
+            minion: Some(unit_facts),
+            incoming_site: None,
+        };
+        for source in self.static_sources(subject)? {
+            for effect in source.effects() {
+                if let StaticEffect::GrantKeyword {
+                    recipients,
+                    keyword: granted,
+                } = effect
+                    && granted == keyword
+                    && Self::static_recipient(source, &recipients, subject)?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// What a counted continuous amount counts right now, relative to its source. A minion
+    /// about to enter (`entering`) is counted where it will stand.
+    fn static_count(
+        &self,
+        source: StaticSource<'_>,
+        per: &StaticCount,
+        entering: StaticSubject<'_>,
+    ) -> Result<u16, GameError> {
+        let count = match per {
+            StaticCount::Cemetery { cemetery } => {
+                // A minion being summoned from a cemetery has left it once it stands in the realm.
+                let leaving = entering
+                    .instance_id
+                    .is_none()
+                    .then_some(self.position.pending_cemetery_summon.as_ref())
+                    .flatten()
+                    .map(|pending| &pending.card_instance_id);
+                let mut matching = 0_usize;
+                for card in &self.position.players[super::seat_index(source.controller)].cemetery {
+                    if leaving == Some(&card.instance_id) {
+                        continue;
+                    }
+                    let definition = &self.rules.cards[usize::from(card.card_id.0)];
+                    if cemetery
+                        .card_id
+                        .as_deref()
+                        .is_some_and(|card_id| *definition.id != *card_id)
+                    {
+                        continue;
+                    }
+                    if let Some(subtype) = cemetery.subtype {
+                        let CardFacts::Minion(facts) = &definition.facts else {
+                            continue;
+                        };
+                        if !Self::facts_subtype_membership(facts, subtype.as_str(), false)? {
+                            continue;
+                        }
+                    }
+                    matching += 1;
+                }
+                matching
+            }
+            StaticCount::Count { count } => {
+                let mut matching = 0_usize;
+                for unit in &self.position.units {
+                    let CardFacts::Minion(facts) =
+                        &self.rules.cards[usize::from(unit.card.card_id.0)].facts
+                    else {
+                        return Err(GameError::IllegalAction);
+                    };
+                    matching += usize::from(Self::static_cohort_contains(
+                        source,
+                        count,
+                        StaticSubject {
+                            instance_id: Some(&unit.card.instance_id),
+                            kind: UnitKind::Minion,
+                            controller: unit.controller,
+                            region: unit.region,
+                            cells: Self::unit_occupied_cells(unit),
+                            minion: Some(facts),
+                            incoming_site: None,
+                        },
+                    )?);
+                }
+                for (seat, player) in [Seat::North, Seat::South]
+                    .into_iter()
+                    .zip(&self.position.players)
+                {
+                    matching += usize::from(Self::static_cohort_contains(
+                        source,
+                        count,
+                        StaticSubject {
+                            instance_id: Some(&player.avatar.card.instance_id),
+                            kind: UnitKind::Avatar,
+                            controller: seat,
+                            region: Region::Surface,
+                            cells: std::slice::from_ref(&player.avatar.location),
+                            minion: None,
+                            incoming_site: None,
+                        },
+                    )?);
+                }
+                if entering.instance_id.is_none() {
+                    matching += usize::from(Self::static_cohort_contains(source, count, entering)?);
+                }
+                matching
+            }
+            // Whose site is arriving, and whether it replaces one, does not reach this count.
+            StaticCount::Sites { .. } if entering.incoming_site.is_some() => {
+                return Err(GameError::UnsupportedMechanic(
+                    "a continuous site count while a site is entering is unresolved".to_owned(),
+                ));
+            }
+            // Nor does whether the arriving site is water and joins the body.
+            StaticCount::BodyOfWater { .. } if entering.incoming_site.is_some() => {
+                return Err(GameError::UnsupportedMechanic(
+                    "a body of water while a site is entering is unresolved".to_owned(),
+                ));
+            }
+            // A source about to enter is asked at the cell where it will stand.
+            StaticCount::BodyOfWater { .. } => match source.cells {
+                [cell] => self.body_of_water(*cell).len(),
+                _ => return Err(GameError::IllegalAction),
+            },
+            StaticCount::Sites { sites } if sites.area == SiteDestinationArea::NearSource => {
+                self.sites_near_cells(source.cells, sites.controller, source.controller)
+            }
+            StaticCount::Sites { sites } => self
+                .site_destination_cells(*sites, source.controller)
+                .into_iter()
+                .filter(|cell| self.position.sites[cell.index()].is_some())
+                .count(),
+        };
+        u16::try_from(count).map_err(|_| GameError::IllegalAction)
+    }
+
+    fn static_cohort_contains(
+        source: StaticSource<'_>,
+        cohort: &UnitCohort,
+        subject: StaticSubject<'_>,
+    ) -> Result<bool, GameError> {
+        if cohort.exclude_source && source.is(subject) {
+            return Ok(false);
+        }
+        if cohort.kind.is_some_and(|kind| kind != subject.kind) {
+            return Ok(false);
+        }
+        let allied = subject.controller == source.controller;
+        match cohort.controller {
+            ControllerRelation::Any => {}
+            ControllerRelation::Allied if allied => {}
+            ControllerRelation::Enemy if !allied => {}
+            ControllerRelation::Allied | ControllerRelation::Enemy => return Ok(false),
+        }
+        let in_area = match (cohort.area, cohort.relation) {
+            (UnitArea::Source, Some(SpatialRelation::Nearby)) => {
+                source.region == subject.region
+                    && Self::footprints_nearby(source.cells, subject.cells)
+            }
+            (UnitArea::Realm { region }, None) => {
+                region.is_none_or(|region| region == subject.region)
+            }
+            // Validation admits no other shape.
+            _ => return Err(GameError::IllegalAction),
+        };
+        if !in_area {
+            return Ok(false);
+        }
+        let Some(subtype) = cohort.subtype else {
+            return Ok(true);
+        };
+        let Some(minion) = subject.minion else {
+            return Ok(false);
+        };
+        let has = |name: SubtypeName| {
+            Self::facts_subtype_membership(minion, name.as_str(), cohort.legacy_subtype_flags)
+        };
+        Ok(has(subtype)? || cohort.or_subtype.map(has).transpose()?.unwrap_or(false))
+    }
+}

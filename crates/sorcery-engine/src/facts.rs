@@ -15,7 +15,8 @@ const MAX_DECK_CARDS: u64 = 200;
 const ELEMENT_FIELDS: [&str; 4] = ["earth", "fire", "water", "air"];
 
 /// An elemental threshold or affinity in canonical rules order.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 #[repr(u8)]
 pub enum Element {
     /// Earth.
@@ -31,7 +32,7 @@ pub enum Element {
 impl Element {
     const ALL: [Self; 4] = [Self::Earth, Self::Fire, Self::Water, Self::Air];
 
-    const fn index(self) -> usize {
+    pub(crate) const fn index(self) -> usize {
         self as usize
     }
 
@@ -131,12 +132,13 @@ pub enum CardFacts {
 }
 
 /// Avatar facts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "named normalized rule facts avoid invalid Option<bool> states"
 )]
 pub struct AvatarFacts {
+    pub activated_program: Option<ActivatedAbility>,
     pub damage_prevention: Option<DamagePrevention>,
     pub attack: u8,
     pub defense: u8,
@@ -227,6 +229,8 @@ pub struct SiteFacts {
     pub minions_here_gain_voidwalk_until_leaving_void: bool,
     pub ordinary: bool,
     pub ordinary_minion_mana_discount: bool,
+    /// This card may also be played at an empty corner of the realm.
+    pub playable_at_realm_corner: bool,
     pub prevents_units_with_power_at_least_from_entering: Option<u8>,
     pub ranged_units_here_range_bonus: bool,
     pub sacrifice_to_destroy_nearby_site: bool,
@@ -503,6 +507,7 @@ pub struct MinionFacts {
     pub deathrite_lose_life_per_nearby_site_controlled: bool,
     pub deathrite_mill_sites: bool,
     pub deathrite_mill_spells: bool,
+    pub activated_program: Option<ActivatedAbility>,
     pub deathrite_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub defense: u8,
     /// Artifact card IDs to create as unsuppressible carried entry equipment.
@@ -549,6 +554,8 @@ pub struct MinionFacts {
     pub ordinary: bool,
     pub other_controlled_mortals_power_bonus: bool,
     pub other_nearby_allies_power_bonus: bool,
+    /// Continuous effects authored as card data.
+    pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub provides: Option<Element>,
     pub ranged: bool,
     pub required_cast_region: Option<RequiredCastRegion>,
@@ -987,6 +994,7 @@ fn one_effect<T>(effects: impl IntoIterator<Item = Option<T>>, path: &str) -> Re
 }
 
 const AVATAR_FIELDS: &[&str] = &[
+    "activatedProgram",
     "attack",
     "cardType",
     "defense",
@@ -1024,6 +1032,7 @@ const SITE_FIELDS: &[&str] = &[
     "minionsHereGainVoidwalkUntilLeavingVoid",
     "ordinary",
     "ordinaryMinionManaDiscount",
+    "playProgram",
     "preventsUnitsWithPowerAtLeastFromEntering",
     "rangedUnitsHereRangeBonus",
     "sacrificeToDestroyNearbySite",
@@ -1202,6 +1211,7 @@ const MINION_FIELDS: &[&str] = &[
     "deathriteLoseLifePerNearbySiteControlled",
     "deathriteMillSites",
     "deathriteMillSpells",
+    "activatedProgram",
     "deathriteProgram",
     "defense",
     "entersCarrying",
@@ -1250,6 +1260,7 @@ const MINION_FIELDS: &[&str] = &[
     "ordinary",
     "otherControlledMortalsPowerBonus",
     "otherNearbyAlliesPowerBonus",
+    "staticProgram",
     "preventsDamageFromUnitsWithPowerAtLeast",
     "preventsDamageFrom",
     "nearbyDamagePrevention",
@@ -1308,6 +1319,7 @@ pub fn parse_card_definition(card_id: &str, value: &Value) -> Result<CardFacts, 
 fn parse_avatar(object: &Map<String, Value>, path: &str) -> Result<AvatarFacts, FactError> {
     reject_unknown(object, AVATAR_FIELDS, path)?;
     Ok(AvatarFacts {
+        activated_program: parse_activated_program(object, path)?,
         damage_prevention: parse_damage_prevention(object, path)?,
         attack: compact_u8(required_nonnegative_integer(
             object,
@@ -1449,6 +1461,34 @@ fn parse_site_affinity(
     clippy::too_many_lines,
     reason = "the site effect list intentionally mirrors the fail-closed Site contract"
 )]
+/// Extra places a site may be played, read from the card while it is in hand. The only one
+/// is `{"allow":[{"at":"realm-corner"}]}`.
+fn parse_play_program(card: &Map<String, Value>, path: &str) -> Result<bool, FactError> {
+    let Some(value) = card.get("playProgram") else {
+        return Ok(false);
+    };
+    let path = format!("{path}.playProgram");
+    let program = object(value, &path)?;
+    reject_unknown(program, &["allow"], &path)?;
+    let Some([permission]) = program
+        .get("allow")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return Err(FactError::new(
+            format!("{path}.allow"),
+            "must contain exactly one permission",
+        ));
+    };
+    let path = format!("{path}.allow[0]");
+    let permission = object(permission, &path)?;
+    reject_unknown(permission, &["at"], &path)?;
+    if permission.get("at").and_then(Value::as_str) != Some("realm-corner") {
+        return Err(FactError::new(format!("{path}.at"), "must be realm-corner"));
+    }
+    Ok(true)
+}
+
 fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, FactError> {
     reject_unknown(object, SITE_FIELDS, path)?;
     let elements = parse_elements(object, path)?;
@@ -1557,6 +1597,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
             1,
             path,
         )?,
+        playable_at_realm_corner: parse_play_program(object, path)?,
         prevents_units_with_power_at_least_from_entering: optional_bounded_integer(
             object,
             "preventsUnitsWithPowerAtLeastFromEntering",
@@ -1893,63 +1934,9 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
         program
             .validate()
             .map_err(|error| FactError::new(format!("{path}.effectProgram"), error))?;
-        if program.optional_selection {
-            return Err(FactError::new(
-                format!("{path}.effectProgram"),
-                "optional Magic target declaration is unsupported",
-            ));
-        }
-        if program.effects.iter().any(|effect| {
-            if matches!(effect, crate::ability::Effect::ChooseUnit(spec) if spec.exclude_source) {
-                return true;
-            }
-            let recipients = match effect {
-                crate::ability::Effect::Damage { recipients, .. }
-                | crate::ability::Effect::Untap { recipients }
-                | crate::ability::Effect::Tap { recipients }
-                | crate::ability::Effect::Banish { recipients }
-                | crate::ability::Effect::Destroy { recipients }
-                | crate::ability::Effect::GiveStealth { recipients }
-                | crate::ability::Effect::Disable { recipients, .. }
-                | crate::ability::Effect::Grant { recipients, .. } => Some(recipients),
-                _ => None,
-            };
-            let other_query = match effect {
-                crate::ability::Effect::Damage {
-                    amount: crate::ability::Quantity::Count { count },
-                    ..
-                } => Some(count),
-                crate::ability::Effect::If {
-                    condition: crate::ability::Condition::Exists { query, .. },
-                    ..
-                }
-                | crate::ability::Effect::BindUnitSet { query, .. } => Some(query),
-                _ => None,
-            };
-            other_query.is_some_and(|cohort| cohort.exclude_source)
-                || matches!(recipients, Some(crate::ability::UnitSet::Query(cohort)) if cohort.exclude_source)
-        }) {
-            return Err(FactError::new(format!("{path}.effectProgram"),
-                "excludeSource requires a realm unit source"));
-        }
-        if program.uses_bearer() {
-            return Err(FactError::new(
-                format!("{path}.effectProgram"),
-                "bearer requires an artifact source",
-            ));
-        }
-        if program.counts_sites_near_source() {
-            return Err(FactError::new(
-                format!("{path}.effectProgram"),
-                "near-source sites require a realm source",
-            ));
-        }
-        if program.summons_around_source() {
-            return Err(FactError::new(
-                format!("{path}.effectProgram"),
-                "each-adjacent-to-source requires a realm source",
-            ));
-        }
+        program
+            .admit(crate::ability::EntryContext::Magic)
+            .map_err(|error| FactError::new(format!("{path}.effectProgram"), error))?;
         Some(std::sync::Arc::new(program))
     } else {
         None
@@ -2448,6 +2435,7 @@ fn parse_turn_program(
     path: &str,
     field: &str,
     boundary: &str,
+    entry: crate::ability::EntryContext,
     is_legacy: impl Fn(&str) -> bool,
 ) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
     let Some(value) = object.get(field) else {
@@ -2465,19 +2453,118 @@ fn parse_turn_program(
     program
         .validate()
         .map_err(|error| FactError::new(path.clone(), error))?;
-    if program.uses_bearer() {
-        return Err(FactError::new(path, "bearer requires an artifact source"));
-    }
-    if matches!(
-        program.selection,
-        Some(crate::ability::SelectionSpec::Location { .. })
-    ) {
-        return Err(FactError::new(
-            path,
-            format!("location selection is unsupported for {boundary} programs"),
+    program
+        .admit(entry)
+        .map_err(|error| FactError::new(path, error))?;
+    Ok(Some(std::sync::Arc::new(program)))
+}
+
+/// One printed activated ability: what its controller pays, how often, and what it does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActivatedAbility {
+    /// Taps the unit itself.
+    pub taps: bool,
+    /// Mana paid.
+    pub mana: u8,
+    /// Usable once each turn by the same object.
+    pub once_per_turn: bool,
+    /// Banishes every dead minion of this element from its controller's own cemetery.
+    pub banishes_dead: Option<Element>,
+    pub program: std::sync::Arc<crate::ability::AbilityProgram>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawActivatedAbility {
+    #[serde(default)]
+    cost: Vec<RawActivationCost>,
+    #[serde(default)]
+    limit: Option<RawActivationLimit>,
+    program: crate::ability::AbilityProgram,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "cost", rename_all = "kebab-case", deny_unknown_fields)]
+enum RawActivationCost {
+    Tap {},
+    Mana {
+        amount: u8,
+    },
+    BanishDead {
+        kind: RawBanishedKind,
+        element: Element,
+    },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RawBanishedKind {
+    Minion,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RawActivationLimit {
+    OncePerTurn,
+}
+
+fn parse_activated_program(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<ActivatedAbility>, FactError> {
+    let Some(value) = object.get("activatedProgram") else {
+        return Ok(None);
+    };
+    let error = |message: String| FactError::new(format!("{path}.activatedProgram"), message);
+    if object.contains_key("tapToDamageEachUnitAtAdjacentLocation") {
+        return Err(error(
+            "cannot be mixed with the legacy area damage activation".to_owned(),
         ));
     }
-    Ok(Some(std::sync::Arc::new(program)))
+    let raw: RawActivatedAbility =
+        serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
+    let mut ability = ActivatedAbility {
+        taps: false,
+        mana: 0,
+        once_per_turn: raw.limit.is_some(),
+        banishes_dead: None,
+        program: std::sync::Arc::new(raw.program),
+    };
+    for cost in raw.cost {
+        match cost {
+            RawActivationCost::Tap {} if !ability.taps => ability.taps = true,
+            RawActivationCost::Mana { amount }
+                if ability.mana == 0 && (1..=20).contains(&amount) =>
+            {
+                ability.mana = amount;
+            }
+            RawActivationCost::BanishDead {
+                kind: RawBanishedKind::Minion,
+                element,
+            } if ability.banishes_dead.is_none() => ability.banishes_dead = Some(element),
+            _ => {
+                return Err(error(
+                    "cost must list each cost at most once, with a mana payment of 1-20".to_owned(),
+                ));
+            }
+        }
+    }
+    if !ability.taps
+        && ability.mana == 0
+        && ability.banishes_dead.is_none()
+        && !ability.once_per_turn
+    {
+        return Err(error("needs a cost or a once-per-turn limit".to_owned()));
+    }
+    ability
+        .program
+        .validate_paid_with(ability.banishes_dead)
+        .map_err(error)?;
+    ability
+        .program
+        .admit(crate::ability::EntryContext::Activated)
+        .map_err(error)?;
+    Ok(Some(ability))
 }
 
 /// Admits only the operations whose behaviour inside a Deathrite is settled. A Deathrite
@@ -2504,14 +2591,9 @@ fn parse_deathrite_program(
     let program: AbilityProgram =
         serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
     program.validate().map_err(error)?;
-    if program.selection.is_some() {
-        return Err(error(
-            "declared selection is unsupported for Deathrite programs".to_owned(),
-        ));
-    }
-    if program.uses_bearer() {
-        return Err(error("bearer requires an artifact source".to_owned()));
-    }
+    program
+        .admit(crate::ability::EntryContext::Deathrite)
+        .map_err(error)?;
     check_deathrite_steps(&program).map_err(error)?;
     Ok(Some(std::sync::Arc::new(program)))
 }
@@ -2623,6 +2705,27 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let demon = subtype_predicate(object, subtypes.as_deref(), "demon", "Demon", path)?;
     let mortal = subtype_predicate(object, subtypes.as_deref(), "mortal", "Mortal", path)?;
     let undead = subtype_predicate(object, subtypes.as_deref(), "undead", "Undead", path)?;
+    let static_program = if let Some(value) = object.get("staticProgram") {
+        // One representation per card: the legacy continuous power facts lower into the
+        // same effects, so a card that authors a program must author all of them there.
+        if [
+            "otherControlledMortalsPowerBonus",
+            "otherNearbyAlliesPowerBonus",
+        ]
+        .iter()
+        .any(|field| object.contains_key(*field))
+        {
+            return Err(FactError::new(
+                format!("{path}.staticProgram"),
+                "cannot be mixed with legacy continuous power effects",
+            ));
+        }
+        let program = crate::ability::StaticProgram::from_json(value)
+            .map_err(|error| FactError::new(format!("{path}.staticProgram"), error))?;
+        Some(std::sync::Arc::new(program))
+    } else {
+        None
+    };
     let genesis_program = if let Some(value) = object.get("genesisProgram") {
         if object
             .keys()
@@ -2638,21 +2741,9 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         program
             .validate()
             .map_err(|error| FactError::new(format!("{path}.genesisProgram"), error))?;
-        if program.uses_bearer() {
-            return Err(FactError::new(
-                format!("{path}.genesisProgram"),
-                "bearer requires an artifact source",
-            ));
-        }
-        if matches!(
-            program.selection,
-            Some(crate::ability::SelectionSpec::Location { .. })
-        ) {
-            return Err(FactError::new(
-                format!("{path}.genesisProgram"),
-                "location selection is unsupported for Genesis programs",
-            ));
-        }
+        program
+            .admit(crate::ability::EntryContext::Genesis)
+            .map_err(|error| FactError::new(format!("{path}.genesisProgram"), error))?;
         Some(std::sync::Arc::new(program))
     } else {
         None
@@ -2662,6 +2753,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         path,
         "atEndOfControllerTurnProgram",
         "end-of-turn",
+        crate::ability::EntryContext::TurnEnd,
         |field| LEGACY_END_OF_TURN_FIELDS.contains(&field),
     )?;
     let at_start_of_controller_turn_program = parse_turn_program(
@@ -2669,6 +2761,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         path,
         "atStartOfControllerTurnProgram",
         "start-of-turn",
+        crate::ability::EntryContext::TurnStart,
         |field| field.starts_with("atStartOf") && field != "atStartOfControllerTurnProgram",
     )?;
     let airborne = optional_bool(object, "airborne", path)?;
@@ -2697,6 +2790,23 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         path,
     )?
     .map(compact_u8);
+    if [
+        at_end_of_controller_turn_controller_gains_life,
+        at_end_of_controller_turn_controller_loses_life,
+        at_end_of_controller_turn_damage_each_other_unit_here,
+    ]
+    .into_iter()
+    .flatten()
+    .count()
+        > 1
+    {
+        // One printed ability resolves as one trigger; separate ones are ordered separately.
+        return Err(FactError::new(
+            path,
+            "end-of-turn life and damage facts cannot be combined: write one ability as \
+             atEndOfControllerTurnProgram",
+        ));
+    }
     let at_start_of_controller_turn_controller_gains_life = optional_bounded_integer(
         object,
         "atStartOfControllerTurnControllerGainsLife",
@@ -2803,6 +2913,17 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let may_step_after_ranged_strike = true_only(object, "mayStepAfterRangedStrike", path)?;
     let movement_restriction = parse_movement_restriction(object, path)?;
     let occupies_square_area_two = fixed_integer(object, "occupiesSquareArea", 2, path)?;
+    if occupies_square_area_two
+        && static_program
+            .as_ref()
+            .is_some_and(|program| program.counts_body_of_water())
+    {
+        // Its cells could touch two bodies of water, and no rule says which one counts.
+        return Err(FactError::new(
+            format!("{path}.staticProgram"),
+            "a body of water needs a source that occupies one site",
+        ));
+    }
     let ordinary = true_only(object, "ordinary", path)?;
     let ranged = optional_bool(object, "ranged", path)?;
     let shoots_drag_projectile = optional_bool(object, "shootsDragProjectile", path)?;
@@ -2935,6 +3056,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         )?,
         deathrite_mill_sites: optional_bool(object, "deathriteMillSites", path)?,
         deathrite_mill_spells: optional_bool(object, "deathriteMillSpells", path)?,
+        activated_program: parse_activated_program(object, path)?,
         deathrite_program: parse_deathrite_program(object, path)?,
         defense: compact_u8(required_nonnegative_integer(
             object,
@@ -3018,6 +3140,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             1,
             path,
         )?,
+        static_program,
         provides: parse_provides(object, path)?,
         ranged,
         required_cast_region,

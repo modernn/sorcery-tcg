@@ -14,7 +14,8 @@ use crate::counterfactual::{
     CounterfactualReport, run_counterfactual, run_counterfactual_with_workers,
 };
 use crate::game::{
-    Game, GameEndReason, GameError, GameOutcome, IssuedAction, Position, SeatObservation,
+    AppliedMove, Game, GameEndReason, GameError, GameOutcome, IssuedAction, MoveCauses, Position,
+    SeatObservation,
 };
 use crate::novelty::{NoveltyStep, probe_novelty};
 use crate::novelty_dispatch::{
@@ -65,6 +66,8 @@ pub enum SessionError {
     Json(serde_json::Error),
     /// A replayed action was rejected.
     ReplayRejected(RejectionCode),
+    /// A replayed action produced a different receipt.
+    ReplayDiverged,
     /// Request shape cannot be recorded in a V1 checkpoint.
     InvalidRequest(&'static str),
     /// The V1 request journal is full; no further steps can be recorded.
@@ -84,6 +87,7 @@ impl fmt::Display for SessionError {
             Self::Canonical(error) => error.fmt(formatter),
             Self::Json(error) => error.fmt(formatter),
             Self::ReplayRejected(code) => write!(formatter, "replay rejected action: {code:?}"),
+            Self::ReplayDiverged => formatter.write_str("replay produced a different receipt"),
             Self::InvalidRequest(message) => write!(formatter, "invalid action request: {message}"),
             Self::AttemptLimitReached => write!(
                 formatter,
@@ -103,6 +107,7 @@ impl Error for SessionError {
             Self::Canonical(error) => Some(error),
             Self::Json(error) => Some(error),
             Self::ReplayRejected(_)
+            | Self::ReplayDiverged
             | Self::InvalidRequest(_)
             | Self::AttemptLimitReached
             | Self::SequenceExhausted
@@ -345,6 +350,57 @@ impl Session {
     /// Receipt-construction errors after a successful engine transition retain their
     /// existing non-transactional behavior; only unsupported resolution aborts the session.
     pub fn step(&mut self, request: ActionRequest) -> Result<StepResult, SessionError> {
+        self.step_with(request, |game, action| {
+            let (outcomes, random_draws) = game.apply_action_recorded(action)?;
+            Ok((outcomes, random_draws, ()))
+        })
+        .map(|(result, _)| result)
+    }
+
+    /// Steps exactly as [`Self::step`] does and explains what an accepted action changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError`] for the same reasons as [`Self::step`].
+    pub fn step_explained(
+        &mut self,
+        request: ActionRequest,
+    ) -> Result<(StepResult, Option<MoveCauses>), SessionError> {
+        self.step_with(request, Game::apply_action_traced)
+    }
+
+    /// Replays this session's accepted actions and explains each one, in receipt order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SessionError`] when the replay fails or differs from this transcript.
+    pub fn explain(&self) -> Result<Vec<MoveCauses>, SessionError> {
+        let mut replayed = Self::new(&self.manifest_json)?;
+        let mut explained = Vec::with_capacity(self.transcript.len());
+        for receipt in &self.transcript {
+            let request = ActionRequest {
+                action_id: receipt.action_id.to_string(),
+                seat: replayed.acting_controller(),
+                state_version: replayed.game.position().state_version(),
+            };
+            match replayed.step_explained(request)? {
+                (StepResult::Accepted(again), Some(causes)) if again == *receipt => {
+                    explained.push(causes);
+                }
+                (StepResult::Rejected(rejection), _) => {
+                    return Err(SessionError::ReplayRejected(rejection.code));
+                }
+                _ => return Err(SessionError::ReplayDiverged),
+            }
+        }
+        Ok(explained)
+    }
+
+    fn step_with<T>(
+        &mut self,
+        request: ActionRequest,
+        apply: impl FnOnce(&mut Game, &IssuedAction) -> Result<AppliedMove<T>, GameError>,
+    ) -> Result<(StepResult, Option<T>), SessionError> {
         self.ensure_active()?;
         request.validate().map_err(SessionError::InvalidRequest)?;
         if self.attempts.len() >= SESSION_MAX_ATTEMPTS {
@@ -353,15 +409,19 @@ impl Session {
         let state_version = self.game.position().state_version();
         let state_hash = self.state_hash.clone();
         if request.state_version != state_version {
-            return self.reject(
-                request,
-                state_version,
-                state_hash,
-                RejectionCode::StaleVersion,
-            );
+            return self
+                .reject(
+                    request,
+                    state_version,
+                    state_hash,
+                    RejectionCode::StaleVersion,
+                )
+                .map(|result| (result, None));
         }
         if request.seat != self.game.acting_controller() {
-            return self.reject(request, state_version, state_hash, RejectionCode::WrongSeat);
+            return self
+                .reject(request, state_version, state_hash, RejectionCode::WrongSeat)
+                .map(|result| (result, None));
         }
         let mut selected = None;
         for action in self.game.legal_actions()? {
@@ -372,12 +432,14 @@ impl Session {
             }
         }
         let Some((action, action_id)) = selected else {
-            return self.reject(
-                request,
-                state_version,
-                state_hash,
-                RejectionCode::UnknownAction,
-            );
+            return self
+                .reject(
+                    request,
+                    state_version,
+                    state_hash,
+                    RejectionCode::UnknownAction,
+                )
+                .map(|result| (result, None));
         };
 
         let receipt_sequence = next_sequence(self.transcript.len())?;
@@ -386,8 +448,8 @@ impl Session {
             .event_count
             .checked_add(1)
             .ok_or(SessionError::SequenceExhausted)?;
-        let (outcomes, random_draws) =
-            self.game.apply_action_recorded(&action).map_err(|error| {
+        let (outcomes, random_draws, explanation) =
+            apply(&mut self.game, &action).map_err(|error| {
                 if let GameError::UnsupportedMechanic(reason) = &error {
                     self.unsupported_mechanic = Some(reason.clone());
                 }
@@ -430,7 +492,7 @@ impl Session {
         self.transcript.push(receipt.clone());
         self.event_count = next_event_count;
         self.state_hash = post_state_hash;
-        Ok(StepResult::Accepted(receipt))
+        Ok((StepResult::Accepted(receipt), Some(explanation)))
     }
 
     /// Replays action IDs from the same canonical manifest.

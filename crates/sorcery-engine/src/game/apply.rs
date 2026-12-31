@@ -49,6 +49,22 @@ impl Game {
         Ok((outcomes, random_draws))
     }
 
+    /// Applies an action exactly as [`Self::apply_action_recorded`] does and explains each change.
+    pub(crate) fn apply_action_traced(
+        &mut self,
+        action: &IssuedAction,
+    ) -> Result<AppliedMove<MoveCauses>, GameError> {
+        let mut trace = CauseTrace::new(self.authoritative_state_without_cards());
+        let mut random_draws = Vec::new();
+        self.apply_action_transaction(
+            action,
+            &mut OutcomeLog::Trace(&mut trace),
+            &mut random_draws,
+        )?;
+        let (outcomes, causes) = trace.finish(self.authoritative_state_without_cards());
+        Ok((outcomes, random_draws, causes))
+    }
+
     /// Costs and intermediate effects may precede an unsupported interaction. Keep the whole
     /// public transition atomic, including pending decisions and the PRNG held by Position.
     pub(super) fn apply_action_transaction(
@@ -177,6 +193,9 @@ impl Game {
         let applied = match &action.descriptor {
             ActionDescriptor::ChooseDamageModifier { modifier_index } => {
                 self.apply_damage_order_action(*modifier_index, outcomes)
+            }
+            ActionDescriptor::ActivateProgram { .. } => {
+                self.apply_activated_program_action(action, outcomes)
             }
             ActionDescriptor::ActivateAreaDamage { .. } => {
                 self.apply_area_damage_action(action, outcomes)
@@ -358,6 +377,20 @@ impl Game {
                 action.seat,
                 source_instance_id,
                 *location,
+                outcomes,
+                random_draws,
+            ),
+            ActionDescriptor::ChooseAbilityDirection {
+                origin,
+                shot_direction,
+                source_instance_id,
+            } => self.apply_ability_direction_choice_action(
+                action.seat,
+                source_instance_id,
+                super::effect::ShotDirection {
+                    origin: *origin,
+                    direction: *shot_direction,
+                },
                 outcomes,
                 random_draws,
             ),

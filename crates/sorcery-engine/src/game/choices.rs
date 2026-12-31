@@ -28,6 +28,8 @@ pub(super) enum AbilityChoiceSpec {
     TokenLocation(RealmReference),
     SiteTokenLocation,
     DrawCard,
+    Direction,
+    ProjectileHit,
 }
 
 impl Game {
@@ -249,6 +251,21 @@ impl Game {
                     self.push_ability_choice(actions, &pending.frame.source.instance_id, None);
                 }
             }
+            AbilityChoiceSpec::Direction => {
+                self.append_projectile_direction_actions(actions, &pending.frame);
+            }
+            AbilityChoiceSpec::ProjectileHit => {
+                for target in self.projectile_hit_choices(&pending.frame)? {
+                    self.push_ability_choice(
+                        actions,
+                        &pending.frame.source.instance_id,
+                        Some(target),
+                    );
+                }
+                if Self::projectile_damage_may_be_declined(&pending.frame) {
+                    self.push_ability_choice(actions, &pending.frame.source.instance_id, None);
+                }
+            }
             AbilityChoiceSpec::Location(_)
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::SiteTokenLocation => {
@@ -299,18 +316,23 @@ impl Game {
         let Some(pending) = &self.position.pending_ability_choice else {
             return self.apply_genesis_target_choice(seat, source, target, outcomes);
         };
-        let AbilityChoiceSpec::Unit(spec) = &pending.spec else {
-            return Err(GameError::IllegalAction);
+        let offered = match (&pending.spec, target) {
+            (AbilityChoiceSpec::Unit(spec), None) => spec.optional,
+            (AbilityChoiceSpec::Unit(spec), Some(target)) => self
+                .ability_unit_choices(&pending.frame.source, *spec)
+                .contains(target),
+            (AbilityChoiceSpec::ProjectileHit, Some(target)) => self
+                .projectile_hit_choices(&pending.frame)?
+                .contains(target),
+            (AbilityChoiceSpec::ProjectileHit, None) => {
+                Self::projectile_damage_may_be_declined(&pending.frame)
+            }
+            _ => false,
         };
         if self.position.phase != Phase::AbilityChoice
             || seat != pending.frame.source.controller
             || source != &pending.frame.source.instance_id
-            || match target {
-                None => !spec.optional,
-                Some(target) => !self
-                    .ability_unit_choices(&pending.frame.source, *spec)
-                    .contains(target),
-            }
+            || !offered
         {
             return Err(GameError::IllegalAction);
         }
@@ -319,7 +341,12 @@ impl Game {
             .pending_ability_choice
             .take()
             .expect("pending choice");
-        self.select_effect_unit(&mut pending.frame, target)?;
+        match (&pending.spec, target) {
+            (AbilityChoiceSpec::ProjectileHit, target) => {
+                self.answer_projectile_choice(&mut pending.frame, target)?;
+            }
+            _ => self.select_effect_unit(&mut pending.frame, target)?,
+        }
         Self::emit_ability_choice(seat, source, target, outcomes);
         self.resume_ability_choice(*pending, outcomes, random_draws)?;
         self.position.state_version += 1;
@@ -376,7 +403,7 @@ impl Game {
         Ok(())
     }
 
-    fn resume_ability_choice(
+    pub(super) fn resume_ability_choice(
         &mut self,
         pending: PendingAbilityChoice,
         outcomes: &mut OutcomeLog<'_>,
@@ -396,7 +423,11 @@ impl Game {
         }
         let mut steps = vec![ResolutionContinuation::Effect(pending.frame)];
         steps.extend(pending.continuation);
-        self.continue_resolution(ResolutionContinuation::Sequence(steps), outcomes)
+        self.continue_resolution_with_draws(
+            ResolutionContinuation::Sequence(steps),
+            outcomes,
+            random_draws,
+        )
     }
 
     /// Settlement may remove every eligible unit while an interrupted choice is pending.
@@ -422,7 +453,10 @@ impl Game {
             | AbilityChoiceSpec::SiteTokenLocation => self
                 .ability_location_choices(&pending.frame, &pending.spec)?
                 .is_empty(),
-            AbilityChoiceSpec::DrawCard => false,
+            AbilityChoiceSpec::ProjectileHit => {
+                self.projectile_hit_choices(&pending.frame)?.is_empty()
+            }
+            AbilityChoiceSpec::DrawCard | AbilityChoiceSpec::Direction => false,
         };
         if empty {
             let mut pending = self
@@ -439,7 +473,8 @@ impl Game {
                 AbilityChoiceSpec::TokenLocation(_) => {
                     pending.frame.token_location = Some(ResolvedTokenLocation { location: None });
                 }
-                AbilityChoiceSpec::DrawCard => {}
+                AbilityChoiceSpec::ProjectileHit => Self::reopen_projectile(&mut pending.frame),
+                AbilityChoiceSpec::DrawCard | AbilityChoiceSpec::Direction => {}
             }
             self.resume_ability_choice(*pending, outcomes, None)?;
         }
@@ -464,6 +499,8 @@ impl Game {
             "choice": match &pending.spec {
                 AbilityChoiceSpec::Unit(_) => "unit",
                 AbilityChoiceSpec::DrawCard => "draw-card",
+                AbilityChoiceSpec::Direction => "direction",
+                AbilityChoiceSpec::ProjectileHit => "projectile-hit",
                 AbilityChoiceSpec::Location(_) => "location",
                 AbilityChoiceSpec::TokenLocation(_) => "token-location",
                 AbilityChoiceSpec::SiteTokenLocation => "site-token-location",

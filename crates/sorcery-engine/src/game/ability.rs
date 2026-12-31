@@ -61,7 +61,10 @@ impl CompiledAbilities {
                     }).collect(),
                 })),
                 activated: compile_minion_activation(facts),
-                end_of_controller_turn: facts.at_end_of_controller_turn_program.clone(),
+                end_of_controller_turn: facts
+                    .at_end_of_controller_turn_program
+                    .clone()
+                    .or_else(|| compile_end_of_turn(facts)),
                 start_of_controller_turn: facts.at_start_of_controller_turn_program.clone(),
                 deathrite: compile_deathrite(facts),
             },
@@ -88,7 +91,19 @@ impl CompiledAbilities {
                 start_of_controller_turn: None,
                 deathrite: None,
             },
-            CardFacts::Avatar(_) | CardFacts::Aura(_) | CardFacts::Site(_) => Self {
+            CardFacts::Avatar(facts) => Self {
+                magic: None,
+                genesis: None,
+                entry: None,
+                activated: facts
+                    .activated_program
+                    .as_ref()
+                    .map(|ability| Arc::clone(&ability.program)),
+                end_of_controller_turn: None,
+                start_of_controller_turn: None,
+                deathrite: None,
+            },
+            CardFacts::Aura(_) | CardFacts::Site(_) => Self {
                 magic: None,
                 genesis: None,
                 entry: None,
@@ -149,6 +164,7 @@ fn ally_grant(
         effects.push(Effect::Draw {
             zone: DeckZone::Spellbook,
             count: 1,
+            from: crate::ability::DeckEnd::Top,
         });
     }
     Arc::new(AbilityProgram {
@@ -234,6 +250,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Effect::Draw {
                     zone: DeckZone::Spellbook,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 },
             ]));
         }
@@ -321,6 +338,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 Effect::Draw {
                     zone: DeckZone::Spellbook,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 },
             ]));
         }
@@ -361,6 +379,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::DrawSites(count) => Effect::Draw {
             zone: DeckZone::Atlas,
             count: *count,
+            from: crate::ability::DeckEnd::Top,
         },
         MagicEffect::HealController(amount) => Effect::Heal {
             who: crate::ability::PlayerRef::Controller,
@@ -369,6 +388,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::DrawSpells(count) => Effect::Draw {
             zone: DeckZone::Spellbook,
             count: *count,
+            from: crate::ability::DeckEnd::Top,
         },
         MagicEffect::DamageEachAbovegroundMinionOne => Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
@@ -409,7 +429,46 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
     Some(ability_with_selection(selection, [effect]))
 }
 
+/// An older end-of-turn life or damage fact is one trigger; admission refuses two on one card.
+fn compile_end_of_turn(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
+    let effect = if let Some(amount) = facts.at_end_of_controller_turn_controller_gains_life {
+        Effect::Heal {
+            who: crate::ability::PlayerRef::Controller,
+            amount: u16::from(amount),
+        }
+    } else if let Some(amount) = facts.at_end_of_controller_turn_controller_loses_life {
+        Effect::LoseLife {
+            who: crate::ability::PlayerSet::Controller,
+            amount: Quantity::Fixed(u16::from(amount)),
+        }
+    } else {
+        Effect::Damage {
+            recipients: UnitSet::Query(UnitCohort {
+                area: UnitArea::Source,
+                kind: None,
+                controller: ControllerRelation::Any,
+                relation: None,
+                exclude_source: true,
+                subtype: None,
+                or_subtype: None,
+                legacy_subtype_flags: false,
+            }),
+            amount: Quantity::Fixed(u16::from(
+                facts.at_end_of_controller_turn_damage_each_other_unit_here?,
+            )),
+        }
+    };
+    Some(Arc::new(AbilityProgram {
+        selection: None,
+        optional_selection: false,
+        effects: Box::new([effect]),
+    }))
+}
+
 fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
+    if let Some(ability) = &facts.activated_program {
+        return Some(Arc::clone(&ability.program));
+    }
     facts.tap_to_damage_each_unit_at_adjacent_location.then(|| {
         ability_with_selection(
             Some(SelectionSpec::Location {
@@ -458,12 +517,14 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
         return Some(ability([Effect::Draw {
             zone: DeckZone::Atlas,
             count: 1,
+            from: crate::ability::DeckEnd::Top,
         }]));
     }
     if let Some(count) = facts.genesis_draw_spells {
         return Some(ability([Effect::Draw {
             zone: DeckZone::Spellbook,
             count,
+            from: crate::ability::DeckEnd::Top,
         }]));
     }
     if facts.genesis_damage_each_other_unit_here {
@@ -532,7 +593,13 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             }),
             amount: Quantity::Fixed(u16::from(amount)),
         });
-    let draw = |enabled: bool, zone| enabled.then_some(Effect::Draw { zone, count: 1 });
+    let draw = |enabled: bool, zone| {
+        enabled.then_some(Effect::Draw {
+            zone,
+            count: 1,
+            from: crate::ability::DeckEnd::Top,
+        })
+    };
     let mill = |enabled: bool, zone| {
         enabled.then_some(Effect::Mill {
             who: PlayerRef::Controller,

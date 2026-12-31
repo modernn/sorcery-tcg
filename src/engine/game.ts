@@ -76,11 +76,34 @@ type EffectProgramSiteQuery = Readonly<{
 }>;
 type EffectProgramQuantity = number
   | Readonly<{ count: EffectProgramUnitCohort; sites?: never }>
-  | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>;
+  | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>
+  | EffectProgramBanishedQuantity;
+type EffectProgramBanishedQuantity = Readonly<{
+  banishedThreshold: GameElement;
+  count?: never;
+  sites?: never;
+}>;
 type EffectProgramRecipients = 'target' | 'chosen' | 'bearer'
   | Readonly<{ query: EffectProgramUnitCohort }>
   | Readonly<{ bound: number }>;
 type EffectDuration = 'this-turn' | 'until-your-next-turn';
+type StaticEffect = Readonly<{
+  amount: number;
+  op: 'mod-power';
+  per?: Readonly<{ bodyOfWater: 'source' }>
+    | Readonly<{ count: EffectProgramUnitCohort }>
+    | Readonly<{ sites: Readonly<{ area: string; controller: string }> }>
+    | Readonly<{ cemetery: Readonly<{ cardId?: string; subtype?: string }> }>;
+  recipients: 'self' | EffectProgramUnitCohort;
+}> | Readonly<{
+  keyword: 'airborne' | 'charge' | 'lethal';
+  op: 'grant-keyword';
+  recipients: 'self' | EffectProgramUnitCohort;
+}>;
+type StaticProgram = Readonly<{
+  condition?: 'source-has-ward';
+  effects: readonly StaticEffect[];
+}>;
 type SummonTokenEffect = Readonly<{
   controller?: 'controller' | 'opponent';
   count: number;
@@ -104,12 +127,14 @@ type EffectProgramEffect =
   | Readonly<{ amount: EffectProgramQuantity; op: 'damage'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'untap'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'tap'; recipients: EffectProgramRecipients }>
+  | Readonly<{ op: 'skip-next-untap'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'banish'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'destroy'; recipients: EffectProgramRecipients }>
   | Readonly<{ amount: number; op: 'heal'; who: 'controller' | 'opponent' }>
   | Readonly<{ count: number; op: 'mill'; who: 'controller' | 'opponent'; zone: DeckZone }>
   | Readonly<{
-    amount: number | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>;
+    amount: number | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>
+      | EffectProgramBanishedQuantity;
     op: 'lose-life';
     who: 'controller' | 'opponent' | 'each';
   }>
@@ -118,7 +143,15 @@ type EffectProgramEffect =
     op: 'if';
     then: number;
   }>
-  | Readonly<{ count: number; op: 'draw'; zone: DeckZone }>
+  | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
+  | Readonly<{ op: 'choose-direction' }>
+  | Readonly<{
+    amount: number | readonly number[];
+    element?: GameElement;
+    op: 'projectile';
+    optionalDamage?: boolean;
+    piercing?: boolean;
+  }>
   | SummonTokenEffect
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
@@ -148,6 +181,16 @@ type EffectProgram = Readonly<{
   effects: readonly EffectProgramEffect[];
   optionalSelection?: boolean;
   selection?: EffectProgramSelection | null;
+}>;
+
+type ActivatedProgram = Readonly<{
+  cost?: readonly (
+    | Readonly<{ cost: 'tap' }>
+    | Readonly<{ amount: number; cost: 'mana' }>
+    | Readonly<{ cost: 'banish-dead'; element: GameElement; kind: 'minion' }>
+  )[];
+  limit?: 'once-per-turn' | null;
+  program: EffectProgram;
 }>;
 
 type BearerUnitStrike = Readonly<{
@@ -217,6 +260,10 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   }
   if (card.cardType === 'minion' && card.deathriteProgram !== undefined) {
     addProgramRequirements(card.deathriteProgram.effects);
+  }
+  if ((card.cardType === 'minion' || card.cardType === 'avatar')
+    && card.activatedProgram !== undefined) {
+    addProgramRequirements(card.activatedProgram.program.effects);
   }
   if (card.cardType === 'minion' && card.atEndOfControllerTurnProgram !== undefined) {
     addProgramRequirements(card.atEndOfControllerTurnProgram.effects);
@@ -333,6 +380,7 @@ export type GameCardDefinition =
     attack: number;
     cardType: 'avatar';
     defense: number;
+    activatedProgram?: ActivatedProgram;
     drawSpell: boolean;
     earthSitePlayCreatesAdjacentRubble?: true;
     life: number;
@@ -606,6 +654,7 @@ export type GameCardDefinition =
     minionsHereGainVoidwalkUntilLeavingVoid?: true;
     ordinary?: true;
     ordinaryMinionManaDiscount?: 1;
+    playProgram?: Readonly<{ allow: readonly [Readonly<{ at: 'realm-corner' }>] }>;
     preventsUnitsWithPowerAtLeastFromEntering?: number;
     rangedUnitsHereRangeBonus?: 1;
     sacrificeToDestroyNearbySite?: true;
@@ -870,6 +919,7 @@ export type GameCardDefinition =
     atEndOfControllerTurnControllerGainsLife?: number;
     atEndOfControllerTurnControllerLosesLife?: number;
     atEndOfControllerTurnDamageEachOtherUnitHere?: number;
+    activatedProgram?: ActivatedProgram;
     atEndOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnControllerGainsLife?: number;
@@ -900,6 +950,7 @@ export type GameCardDefinition =
     occupiesSquareArea?: 2;
     otherControlledMortalsPowerBonus?: 1;
     otherNearbyAlliesPowerBonus?: 1;
+    staticProgram?: StaticProgram;
     preventsDamageFrom?: DamagePreventionSource;
     preventsDamageFromUnitsWithPowerAtLeast?: number;
     provides?: GameElement;
@@ -1007,6 +1058,7 @@ type UnitInstance = Readonly<CardInstance & {
   damage: number;
   disableEffects?: readonly DisableEffect[];
   disabledUntilDamaged?: true;
+  lastActivatedTurn?: number;
   lastDroppedArtifactsTurn?: number;
   lastInteractedTurn?: number;
   lastPickedUpArtifactsTurn?: number;
@@ -1296,6 +1348,7 @@ type PlayerState = Readonly<{
   avatar: Readonly<{
     card: CardInstance;
     deathDoorTurn: number | null;
+    lastActivatedTurn?: number;
     lastDroppedArtifactsTurn?: number;
     lastInteractedTurn?: number;
     lastPickedUpArtifactsTurn?: number;
@@ -1686,6 +1739,12 @@ type GameActionDescriptor =
   | Readonly<{ amount: number; kind: 'allocate-strike'; targetInstanceId: StateHash }>
   | Readonly<{ kind: 'choose-damage-modifier'; modifierIndex: number }>
   | Readonly<{
+    kind: 'activate-program';
+    sourceInstanceId: StateHash;
+    target?: GameUnitRef;
+    targetLocation?: GameLocation;
+  }>
+  | Readonly<{
     kind: 'activate-area-damage';
     sourceInstanceId: StateHash;
     targetLocation: GameLocation;
@@ -1732,6 +1791,12 @@ type GameActionDescriptor =
     kind: 'choose-ability-location';
     sourceInstanceId: StateHash;
     location: GameLocation;
+  }>
+  | Readonly<{
+    kind: 'choose-ability-direction';
+    origin: RealmCell;
+    shotDirection: 'east' | 'north' | 'south' | 'west';
+    sourceInstanceId: StateHash;
   }>
   | Readonly<{
     kind: 'choose-ability-draw';
@@ -1805,7 +1870,7 @@ const SUPPORTED_CARD_FIELDS = {
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
   `.trim().split(/\s+/)),
   avatar: new Set(`
-    attack cardType defense drawSpell earthSitePlayCreatesAdjacentRubble life
+    activatedProgram attack cardType defense drawSpell earthSitePlayCreatesAdjacentRubble life
     replaceAdjacentRubbleWithTopAtlasSite
     tapDamageRandomOtherUnitAtNearbyLocationPerAirThresholdCastThisTurn
     takesLessDamage
@@ -1836,7 +1901,7 @@ const SUPPORTED_CARD_FIELDS = {
     teleportNearbyAllyThenDrawCard teleportTargetMinionArtifactOrAuraOneDiagonal thresholds untapTargetMinion untapTargetMinionAfterDamage
   `.trim().split(/\s+/)),
   minion: new Set(`
-    disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
+    activatedProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
     charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
@@ -1849,7 +1914,7 @@ const SUPPORTED_CARD_FIELDS = {
     movesOnlyForward movesOnlySideways mustAttackAUnitIfAble
     mustBeCastBurrowed mustBeCastSubmerged mustBeCastToOuterColumn mustBeCastToWaterSite
     nearbyAvatarsMayDiscardCardToGainControlOfThis nearbyDamagePrevention nearbyEnemiesPermanentlyLoseStealth occupiesSquareArea ordinary otherControlledMortalsPowerBonus
-    otherNearbyAlliesPowerBonus preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
+    otherNearbyAlliesPowerBonus staticProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
     sacrificeMinionAtSummoningLocationForManaDiscount shootsDragProjectile siteProvidesNoThreshold
     spellcaster spellcasterElements stealth strikesFirstWhileAttacking strikesFirstWhileDefending submerge summonToAnySite
     tapToDamageEachUnitAtAdjacentLocation tapToShootProjectileDamage tapForMana takesLessDamage thresholds token
@@ -1863,7 +1928,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
     genesisReorderNextSpells
-    isTower ordinary ordinaryMinionManaDiscount rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
+    isTower ordinary ordinaryMinionManaDiscount playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
@@ -1877,11 +1942,43 @@ function rejectUnknownCardFields(card: GameCardDefinition, path: string): void {
   if (unknown) throw new RangeError(`${path}.${unknown} is unsupported`);
 }
 
-function validateEffectProgram(program: unknown, path: string): asserts program is EffectProgram {
+const EFFECT_FIELDS = {
+  'banish': ['recipients'],
+  'bind-unit-set': ['id', 'query'],
+  'choose-direction': [],
+  'choose-location': ['relation'],
+  'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
+  'conjure-token': ['count', 'destination', 'placement', 'token'],
+  'damage': ['amount', 'recipients'],
+  'destroy': ['recipients'],
+  'disable': ['duration', 'recipients'],
+  'draw': ['count', 'from', 'zone'],
+  'draw-card': [],
+  'give-stealth': ['recipients'],
+  'grant': ['amount', 'duration', 'modifier', 'recipients'],
+  'heal': ['amount', 'who'],
+  'if': ['condition', 'then'],
+  'lose-life': ['amount', 'who'],
+  'mill': ['count', 'who', 'zone'],
+  'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
+  'skip-next-untap': ['recipients'],
+  'summon-token': ['controller', 'count', 'destination', 'token'],
+  'tap': ['recipients'],
+  'untap': ['recipients'],
+} satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
+
+function validateEffectProgram(
+  program: unknown,
+  path: string,
+  banished?: GameElement,
+): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
   }
   const candidate = program as Record<string, unknown>;
+  const unknownProgramField = Object.keys(candidate)
+    .find((key) => key !== 'effects' && key !== 'optionalSelection' && key !== 'selection');
+  if (unknownProgramField) throw new RangeError(`${path}.${unknownProgramField} is unsupported`);
   if (!Array.isArray(candidate.effects)) throw new RangeError(`${path}.effects must be an array`);
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
@@ -1905,6 +2002,8 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
     }
   }
   let hasLocationChoice = false;
+  let hasDirectionChoice = false;
+  let guardedUntil = 0;
   const validateBindingId = (id: unknown, idPath: string): void => {
     if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id > 255) {
       throw new RangeError(`${idPath} must be an integer from 0 to 255`);
@@ -1917,6 +2016,25 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
     }
     const value = effect as Record<string, unknown>;
     if (typeof value.op !== 'string') throw new RangeError(`${effectPath}.op must be a string`);
+    const fields = EFFECT_FIELDS[value.op as keyof typeof EFFECT_FIELDS] as readonly string[] | undefined;
+    if (!fields || !Object.hasOwn(EFFECT_FIELDS, value.op)) {
+      if (value.op === 'grant-this-turn') {
+        throw new RangeError(`${effectPath}.op grant-this-turn is obsolete; use grant`);
+      }
+      throw new RangeError(`${effectPath}.op is unsupported`);
+    }
+    if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
+      const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
+      if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life')) {
+        throw new RangeError(`${effectPath}.amount is unsupported`);
+      }
+      if (banished === undefined || banishedThreshold !== banished) {
+        throw new RangeError(`${effectPath}.amount reads cards that the cost does not banish`);
+      }
+    }
+    if (value.op === 'skip-next-untap' && typeof value.recipients === 'string') {
+      throw new RangeError(`${effectPath}.recipients must be a group for a skipped untap`);
+    }
     if (value.op === 'bind-unit-set') {
       validateBindingId(value.id, `${effectPath}.id`);
       if (value.query === null || typeof value.query !== 'object' || Array.isArray(value.query)) {
@@ -1932,6 +2050,47 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
         throw new RangeError(`${effectPath}.recipients bound set has unsupported fields`);
       }
       validateBindingId(recipients.bound, `${effectPath}.recipients.bound`);
+    }
+    if (value.op === 'draw' && value.from !== undefined
+      && value.from !== 'top' && value.from !== 'bottom') {
+      throw new RangeError(`${effectPath}.from must be top or bottom`);
+    }
+    if (value.op === 'choose-direction' || value.op === 'projectile') {
+      if (index < guardedUntil) {
+        throw new RangeError(`${effectPath} cannot be guarded by a condition`);
+      }
+      const fields = value.op === 'projectile'
+        ? ['op', 'amount', 'piercing', 'optionalDamage', 'element'] : ['op'];
+      const unknown = Object.keys(value).find((key) => !fields.includes(key));
+      if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
+    }
+    if (value.op === 'if' && typeof value.then === 'number') guardedUntil = index + 1 + value.then;
+    if (value.op === 'choose-direction') hasDirectionChoice = true;
+    if (value.op === 'projectile') {
+      if (!hasDirectionChoice) {
+        throw new RangeError(`${effectPath} requires a preceding choose-direction`);
+      }
+      for (const flag of ['piercing', 'optionalDamage'] as const) {
+        if (value[flag] !== undefined && typeof value[flag] !== 'boolean') {
+          throw new RangeError(`${effectPath}.${flag} must be boolean`);
+        }
+      }
+      if (value.optionalDamage === true && value.piercing !== true) {
+        throw new RangeError(`${effectPath}.optionalDamage requires piercing`);
+      }
+      if (value.element !== undefined
+        && !['air', 'earth', 'fire', 'water'].includes(value.element as string)) {
+        throw new RangeError(`${effectPath}.element is unsupported`);
+      }
+      const listed = Array.isArray(value.amount);
+      if (listed && value.piercing !== true) {
+        throw new RangeError(`${effectPath}.amount by location requires piercing`);
+      }
+      const amounts: readonly unknown[] = Array.isArray(value.amount) ? value.amount : [value.amount];
+      if (amounts.length < 1 || amounts.length > 5 || amounts.some((amount) =>
+        typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255)) {
+        throw new RangeError(`${effectPath}.amount must be 1-255, or 1-5 such amounts by location`);
+      }
     }
     if (value.op === 'choose-location') {
       const relation = value.relation;
@@ -1963,9 +2122,8 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath}.destination chosen-location requires a preceding choose-location`);
     }
 
-    if (value.op === 'grant-this-turn') {
-      throw new RangeError(`${effectPath}.op grant-this-turn is obsolete; use grant`);
-    }
+    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
+    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
     if (value.op === 'grant'
       && value.duration !== 'this-turn'
       && value.duration !== 'until-your-next-turn') {
@@ -1973,6 +2131,211 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
     }
     if (value.op === 'disable' && value.duration !== 'until-your-next-turn') {
       throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
+    }
+  });
+}
+
+function validateActivatedProgram(value: unknown, path: string): asserts value is ActivatedProgram {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new RangeError(`${path} must be an object`);
+  }
+  const ability = value as Record<string, unknown>;
+  if (Object.keys(ability).some((field) => !['cost', 'limit', 'program'].includes(field))) {
+    throw new RangeError(`${path} contains an unknown field`);
+  }
+  const limited = ability.limit !== undefined && ability.limit !== null;
+  if (limited && ability.limit !== 'once-per-turn') {
+    throw new RangeError(`${path}.limit must be once-per-turn`);
+  }
+  const costs: unknown = ability.cost === undefined ? [] : ability.cost;
+  if (!Array.isArray(costs)) throw new RangeError(`${path}.cost must be an array`);
+  const paid = new Set<unknown>();
+  let banished: GameElement | undefined;
+  for (const [index, entry] of (costs as readonly unknown[]).entries()) {
+    const at = `${path}.cost[${index}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new RangeError(`${at} must be an object`);
+    }
+    const { cost, ...rest } = entry as Record<string, unknown>;
+    const allowed = cost === 'tap' ? [] : cost === 'mana' ? ['amount']
+      : cost === 'banish-dead' ? ['element', 'kind'] : undefined;
+    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana or banish-dead`);
+    if (Object.keys(rest).some((field) => !allowed.includes(field))) {
+      throw new RangeError(`${at} contains an unknown field`);
+    }
+    const { amount, element, kind } = rest;
+    if (cost === 'banish-dead') {
+      if (kind !== 'minion') throw new RangeError(`${at}.kind must be minion`);
+      if (element !== 'earth' && element !== 'fire' && element !== 'water' && element !== 'air') {
+        throw new RangeError(`${at}.element must be an element`);
+      }
+      banished = element;
+    }
+    if (cost === 'mana'
+      && (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 20)) {
+      throw new RangeError(`${at}.amount must be an integer from 1 to 20`);
+    }
+    if (paid.has(cost)) throw new RangeError(`${at} repeats a cost`);
+    paid.add(cost);
+  }
+  if (paid.size === 0 && !limited) {
+    throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
+  }
+  validateEffectProgram(ability.program, `${path}.program`, banished);
+  if (ability.program.optionalSelection) {
+    throw new RangeError(`${path}.program optional target declaration is unsupported`);
+  }
+  if (ability.program.effects.some((effect) => 'recipients' in effect && effect.recipients === 'bearer')) {
+    throw new RangeError(`${path}.program recipients bearer requires an artifact source`);
+  }
+}
+
+/** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
+function validatePlayProgram(program: unknown, path: string): void {
+  const onlyField = (value: unknown, field: string, at: string): unknown => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new RangeError(`${at} must be an object`);
+    }
+    const unknownField = Object.keys(value).find((key) => key !== field);
+    if (unknownField) throw new RangeError(`${at}.${unknownField} is unsupported`);
+    return (value as Record<string, unknown>)[field];
+  };
+  const allow = onlyField(program, 'allow', path);
+  if (!Array.isArray(allow) || allow.length !== 1) {
+    throw new RangeError(`${path}.allow must contain exactly one permission`);
+  }
+  if (onlyField(allow[0], 'at', `${path}.allow[0]`) !== 'realm-corner') {
+    throw new RangeError(`${path}.allow[0].at must be realm-corner`);
+  }
+}
+
+function validateStaticProgram(program: unknown, path: string): asserts program is StaticProgram {
+  if (program === null || typeof program !== 'object' || Array.isArray(program)) {
+    throw new RangeError(`${path} must be an object`);
+  }
+  const candidate = program as Record<string, unknown>;
+  const unknownField = Object.keys(candidate)
+    .find((key) => key !== 'effects' && key !== 'condition');
+  if (unknownField) throw new RangeError(`${path}.${unknownField} is unsupported`);
+  if (candidate.condition != null && candidate.condition !== 'source-has-ward') {
+    throw new RangeError(`${path}.condition is unsupported`);
+  }
+  if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
+    throw new RangeError(`${path}.effects must contain 1-8 continuous effects`);
+  }
+  candidate.effects.forEach((effect: unknown, index: number) => {
+    const effectPath = `${path}.effects[${index}]`;
+    if (effect === null || typeof effect !== 'object' || Array.isArray(effect)) {
+      throw new RangeError(`${effectPath} must be an object`);
+    }
+    const value = effect as Record<string, unknown>;
+    if (value.op !== 'mod-power' && value.op !== 'grant-keyword') {
+      throw new RangeError(`${effectPath}.op is unsupported`);
+    }
+    const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
+      candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate);
+    const onlyKeys = (record: Record<string, unknown>, keys: readonly string[], at: string): void => {
+      const extra = Object.keys(record).find((key) => !keys.includes(key));
+      if (extra) throw new RangeError(`${at}.${extra} is unsupported`);
+    };
+    const subtypeName = (name: unknown, at: string): void => {
+      if (name == null) return;
+      if (typeof name !== 'string' || name.length < 1 || new TextEncoder().encode(name).length > 32) {
+        throw new RangeError(`${at} must be 1-32 bytes`);
+      }
+    };
+    const controllers = ['any', 'allied', 'enemy'];
+    const validateCohort = (cohort: unknown, cohortPath: string): void => {
+      if (!isRecord(cohort)) throw new RangeError(`${cohortPath} must be an object`);
+      const query = cohort;
+      onlyKeys(query, ['area', 'relation', 'kind', 'controller', 'excludeSource', 'subtype',
+        'orSubtype'], cohortPath);
+      const nearSource = query.area === 'source' && query.relation === 'nearby';
+      let acrossRealm = false;
+      if (isRecord(query.area)) {
+        onlyKeys(query.area, ['realm'], `${cohortPath}.area`);
+        const realm = query.area.realm;
+        if (!isRecord(realm)) throw new RangeError(`${cohortPath}.area.realm must be an object`);
+        onlyKeys(realm, ['region'], `${cohortPath}.area.realm`);
+        if (realm.region != null
+          && !['surface', 'underground', 'underwater', 'void'].includes(realm.region as string)) {
+          throw new RangeError(`${cohortPath}.area.realm.region is unsupported`);
+        }
+        acrossRealm = query.relation == null;
+      }
+      if (!nearSource && !acrossRealm) {
+        throw new RangeError(`${cohortPath} must be nearby the source or across the realm`);
+      }
+      if (query.kind != null && query.kind !== 'minion' && query.kind !== 'avatar') {
+        throw new RangeError(`${cohortPath}.kind is unsupported`);
+      }
+      if (query.controller !== undefined && !controllers.includes(query.controller as string)) {
+        throw new RangeError(`${cohortPath}.controller is unsupported`);
+      }
+      if (query.excludeSource !== undefined && typeof query.excludeSource !== 'boolean') {
+        throw new RangeError(`${cohortPath}.excludeSource must be a boolean`);
+      }
+      subtypeName(query.subtype, `${cohortPath}.subtype`);
+      subtypeName(query.orSubtype, `${cohortPath}.orSubtype`);
+      if (query.orSubtype != null && query.subtype == null) {
+        throw new RangeError(`${cohortPath}.orSubtype requires subtype`);
+      }
+      if (query.subtype != null && query.kind !== 'minion') {
+        throw new RangeError(`${cohortPath}.subtype requires kind minion`);
+      }
+    };
+    if (value.op === 'grant-keyword') {
+      const extra = Object.keys(value).find((key) => !['op', 'recipients', 'keyword'].includes(key));
+      if (extra) throw new RangeError(`${effectPath}.${extra} is unsupported`);
+      if (!['airborne', 'charge', 'lethal'].includes(value.keyword as string)) {
+        throw new RangeError(`${effectPath}.keyword is unsupported`);
+      }
+      if (value.recipients !== 'self') {
+        validateCohort(value.recipients, `${effectPath}.recipients`);
+        if ((value.recipients as Record<string, unknown>).kind !== 'minion') {
+          throw new RangeError(`${effectPath}.recipients must be kind minion`);
+        }
+      }
+      return;
+    }
+    const unknown = Object.keys(value)
+      .find((key) => !['op', 'recipients', 'amount', 'per'].includes(key));
+    if (unknown) throw new RangeError(`${effectPath}.${unknown} is unsupported`);
+    if (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
+      || value.amount < 1 || value.amount > 100) {
+      throw new RangeError(`${effectPath}.amount must be 1-100`);
+    }
+    if (value.recipients !== 'self') validateCohort(value.recipients, `${effectPath}.recipients`);
+    if (value.per != null) {
+      const per = value.per;
+      const keys = isRecord(per) ? Object.keys(per) : [];
+      if (!isRecord(per) || keys.length !== 1) {
+        throw new RangeError(`${effectPath}.per must count units, sites or cemetery cards`);
+      }
+      if (keys[0] === 'count') {
+        validateCohort(per.count, `${effectPath}.per.count`);
+      } else if (keys[0] === 'sites') {
+        const sites = per.sites;
+        if (!isRecord(sites)) throw new RangeError(`${effectPath}.per.sites must be an object`);
+        onlyKeys(sites, ['area', 'controller'], `${effectPath}.per.sites`);
+        if (!['realm', 'near-controller-avatar', 'near-source'].includes(sites.area as string)
+          || !controllers.includes(sites.controller as string)) {
+          throw new RangeError(`${effectPath}.per.sites is unsupported`);
+        }
+      } else if (keys[0] === 'cemetery') {
+        const cemetery = per.cemetery;
+        if (!isRecord(cemetery)) {
+          throw new RangeError(`${effectPath}.per.cemetery must be an object`);
+        }
+        onlyKeys(cemetery, ['subtype', 'cardId'], `${effectPath}.per.cemetery`);
+        subtypeName(cemetery.subtype, `${effectPath}.per.cemetery.subtype`);
+        if (cemetery.cardId != null
+          && (typeof cemetery.cardId !== 'string' || cemetery.cardId.length === 0)) {
+          throw new RangeError(`${effectPath}.per.cemetery.cardId must be a card id`);
+        }
+      } else if (keys[0] !== 'bodyOfWater' || per.bodyOfWater !== 'source') {
+        throw new RangeError(`${effectPath}.per must count units, sites, cemetery cards or a body of water`);
+      }
     }
   });
 }
@@ -2168,6 +2531,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       && card.earthSitePlayCreatesAdjacentRubble !== true) {
       throw new RangeError(`${path}.earthSitePlayCreatesAdjacentRubble must be true when defined`);
     }
+    if (card.activatedProgram !== undefined) {
+      validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+    }
     if (card.replaceAdjacentRubbleWithTopAtlasSite !== undefined
       && card.replaceAdjacentRubbleWithTopAtlasSite !== true) {
       throw new RangeError(`${path}.replaceAdjacentRubbleWithTopAtlasSite must be true when defined`);
@@ -2324,6 +2690,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       && card.siteEntryEffect !== 'grantStealthToEnteringMinion') {
       throw new RangeError(`${path}.siteEntryEffect is unsupported`);
     }
+    if (card.playProgram !== undefined) validatePlayProgram(card.playProgram, `${path}.playProgram`);
     if (card.siteEntryUsage !== undefined && card.siteEntryUsage !== 'firstEntry') {
       throw new RangeError(`${path}.siteEntryUsage is unsupported`);
     }
@@ -2972,6 +3339,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.untapTargetMinion === true);
     if (card.effectProgram !== undefined) {
       validateEffectProgram(card.effectProgram, `${path}.effectProgram`);
+      if (card.effectProgram.effects.some((effect) =>
+        effect.op === 'projectile' && effect.element !== undefined)) {
+        throw new RangeError(`${path}.effectProgram element belongs to a source that is not Magic`);
+      }
       if (effectCount !== 0) {
         throw new RangeError(`${path}.effectProgram cannot be mixed with legacy Magic effects`);
       }
@@ -3230,6 +3601,19 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       );
     }
   }
+  if (card.staticProgram !== undefined) {
+    validateStaticProgram(card.staticProgram, `${path}.staticProgram`);
+    if (card.occupiesSquareArea !== undefined && card.staticProgram.effects.some((effect) =>
+      effect.op === 'mod-power' && effect.per != null && 'bodyOfWater' in effect.per)) {
+      throw new RangeError(`${path}.staticProgram a body of water needs a source that occupies one site`);
+    }
+    if (card.otherNearbyAlliesPowerBonus !== undefined
+      || card.otherControlledMortalsPowerBonus !== undefined) {
+      throw new RangeError(
+        `${path}.staticProgram cannot be mixed with legacy continuous power effects`,
+      );
+    }
+  }
   if (card.genesisProgram !== undefined) {
     validateEffectProgram(card.genesisProgram, `${path}.genesisProgram`);
     if (card.genesisProgram.selection?.kind === 'location') {
@@ -3242,6 +3626,14 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (hasLegacyGenesisField) {
       throw new RangeError(
         `${path}.genesisProgram cannot be mixed with legacy Genesis effects`,
+      );
+    }
+  }
+  if (card.activatedProgram !== undefined) {
+    validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+    if (card.tapToDamageEachUnitAtAdjacentLocation !== undefined) {
+      throw new RangeError(
+        `${path}.activatedProgram cannot be mixed with the legacy area damage activation`,
       );
     }
   }
@@ -3393,6 +3785,15 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       || card.atEndOfControllerTurnDamageEachOtherUnitHere > MAX_COMBAT_STAT)) {
     throw new RangeError(
       `${path}.atEndOfControllerTurnDamageEachOtherUnitHere must be a safe integer between 1 and ${MAX_COMBAT_STAT}`,
+    );
+  }
+  if ([
+    card.atEndOfControllerTurnControllerGainsLife,
+    card.atEndOfControllerTurnControllerLosesLife,
+    card.atEndOfControllerTurnDamageEachOtherUnitHere,
+  ].filter((fact) => fact !== undefined).length > 1) {
+    throw new RangeError(
+      `${path} end-of-turn life and damage facts cannot be combined: write one ability as atEndOfControllerTurnProgram`,
     );
   }
   if (card.atEndOfControllerTurnControllerGainsLife !== undefined
@@ -3719,6 +4120,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ? { earthSitePlayCreatesAdjacentRubble: true as const }
             : {}),
           life: card.life,
+          ...(card.activatedProgram !== undefined
+            ? { activatedProgram: structuredClone(card.activatedProgram) }
+            : {}),
           ...(card.replaceAdjacentRubbleWithTopAtlasSite === true
             ? { replaceAdjacentRubbleWithTopAtlasSite: true as const }
             : {}),
@@ -3872,6 +4276,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.sacrificeToDestroyNearbySite === true
               ? { sacrificeToDestroyNearbySite: true as const }
+              : {}),
+            ...(card.playProgram !== undefined
+              ? { playProgram: structuredClone(card.playProgram) }
               : {}),
             ...(card.siteEntryEffect === 'grantStealthToEnteringMinion'
               ? { siteEntryEffect: card.siteEntryEffect }
@@ -4180,6 +4587,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.burrowing === true ? { burrowing: true } : {}),
             cardType: 'minion' as const,
             ...(card.disabledUnlessAdjacentAlliedSpellcaster === true ? { disabledUnlessAdjacentAlliedSpellcaster: true as const } : {}),
+            ...(card.activatedProgram !== undefined
+              ? { activatedProgram: structuredClone(card.activatedProgram) }
+              : {}),
             ...(card.atEndOfControllerTurnProgram !== undefined
               ? { atEndOfControllerTurnProgram: cloneEffectProgram(card.atEndOfControllerTurnProgram) }
               : {}),
@@ -4191,6 +4601,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.genesisProgram !== undefined
               ? { genesisProgram: cloneEffectProgram(card.genesisProgram) }
+              : {}),
+            ...(card.staticProgram !== undefined
+              ? { staticProgram: structuredClone(card.staticProgram) }
               : {}),
             ...(card.cannotAttackSites === true ? { cannotAttackSites: true } : {}),
             ...(card.charge === true ? { charge: true } : {}),

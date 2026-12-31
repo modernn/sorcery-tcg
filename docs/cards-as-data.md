@@ -80,6 +80,62 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+## Activated abilities
+
+`activatedProgram` on a minion lists a `cost` (tap the minion, pay mana), an optional
+`once-per-turn` limit, and the `program` it runs. Its controller may use it on their own
+turn while nothing else is waiting. Only a tap cost waits for summoning sickness, and
+Charge lifts that. The minion's Stealth ends once the whole ability has resolved, or as
+soon as it damages something, even if all of that damage is prevented.
+
+An ability with neither a cost nor a limit is refused at load, and so is one that may give
+its own minion Stealth, because the rules do not say whether the minion would keep it. If
+the source leaves partway through, the remaining steps still happen, but the engine reports
+an unsupported mechanic for a step that needs the source's location.
+
+The end-of-turn life gain, life loss and "damage each other unit here" facts are lifted:
+each compiles into a program and joins the batch. A card cannot combine them, because
+they would not say whether they are one ability or several: write one combined ability as
+a program. When no authored program is due, the facts still outside the batch keep fixed
+places: site life loss before it, then deaths, Auras, untapping and Stealth after it.
+
+## Continuous effects
+
+`staticProgram` on a minion lists effects that never resolve. The engine reads them each
+time it computes the value they change, from every source in the realm that still has
+its printed abilities. The first effect is `mod-power`: each unit matching `recipients`
+has `amount` more power. `"recipients": "self"` means the source alone. With `per`
+(`{"count": <units>}` or `{"sites": <sites>}`) the amount is multiplied by what is counted
+at that moment; `{"cemetery": {"subtype"?, "cardId"?}}` counts cards in the cemetery of
+the source's controller. `grant-keyword` gives each matching minion `airborne`, `charge`
+or `lethal` as a granted ability: the recipient's Silence leaves it, the source's Silence
+ends it. A program-level `"condition": "source-has-ward"` switches every effect of the
+program on only while the source holds a Ward mark. Amounts are positive; lowering power
+waits for a rule on when a minion that falls to its damage dies. A minion about to enter is asked as if it already stood there: it is its own source and
+every count includes it. A minion that will arrive disabled or under Silence brings no effects, and
+one being summoned from a cemetery is no longer counted there. The manifest must make
+every query answerable: an effect that reads subtypes needs subtype metadata on every
+minion in the game, or only on the named card when a cemetery count gives a `cardId`. A
+`cardId` that is not in the game counts zero. Each shape has one spelling: no arrays in
+place of objects, no objects in place of words. A continuous effect has no declared location, so `recipients`
+is either near the source (`"area": "source", "relation": "nearby"`, the source's own
+region) or across the realm (`"area": {"realm": {...}}`).
+
+The legacy facts `otherNearbyAlliesPowerBonus` and `otherControlledMortalsPowerBonus`
+are lowered into the same effects when read, so one rule decides who is affected, for a
+unit in the realm, an Avatar, and a minion about to enter. A card cannot mix them with
+`staticProgram`.
+
+`per` may also be `{"bodyOfWater": "source"}`: the water sites joined edge to edge with the
+source's own site, whoever controls them, flooded Rubble included, and zero off water. The
+source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
+
+## Playing a site
+
+`"playProgram": {"allow": [{"at": "realm-corner"}]}` on a site lets that card also be played at
+an empty corner of the realm (void or Rubble), as a first site too. It is read from the card in
+hand, so it is not a continuous effect of a site in the realm.
+
 ## Rules update of 2026-10-12
 
 Mana availability, Silence, Stealth, Ward and Lance changed. Build or lift those

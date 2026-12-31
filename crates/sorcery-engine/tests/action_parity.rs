@@ -39,6 +39,7 @@ const NORTH_AVATAR: &str =
 fn descriptor_kind(descriptor: &ActionDescriptor) -> &'static str {
     match descriptor {
         ActionDescriptor::ChooseDamageModifier { .. } => "choose-damage-modifier",
+        ActionDescriptor::ActivateProgram { .. } => "activate-program",
         ActionDescriptor::ActivateAreaDamage { .. } => "activate-area-damage",
         ActionDescriptor::ActivateArtifactDamage { .. } => "activate-artifact-damage",
         ActionDescriptor::ActivateArtifactDiscardAreaDamage { .. } => {
@@ -85,6 +86,7 @@ fn descriptor_kind(descriptor: &ActionDescriptor) -> &'static str {
         ActionDescriptor::Intercept { .. } => "intercept",
         ActionDescriptor::OrderTriggers { .. } => "order-triggers",
         ActionDescriptor::ChooseAbility { .. } => "choose-ability",
+        ActionDescriptor::ChooseAbilityDirection { .. } => "choose-ability-direction",
         ActionDescriptor::ChooseAbilityDraw { .. } => "choose-ability-draw",
         ActionDescriptor::ChooseAbilityLocation { .. } => "choose-ability-location",
         ActionDescriptor::ShootProjectile { .. } => "shoot-projectile",

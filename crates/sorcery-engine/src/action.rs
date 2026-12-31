@@ -211,6 +211,17 @@ pub enum ActionDescriptor {
         /// Authoritative source minion identity.
         unit_instance_id: IdentityHash,
     },
+    /// Pay for a minion's printed activated ability and resolve its program.
+    ActivateProgram {
+        /// Authoritative source minion identity.
+        source_instance_id: IdentityHash,
+        /// Unit targeted, when the ability targets one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<UnitTarget>,
+        /// Location targeted, when the ability targets one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_location: Option<Location>,
+    },
     /// Tap one ready minion to damage every unit at one adjacent location.
     ActivateAreaDamage {
         /// Authoritative source minion identity.
@@ -650,6 +661,15 @@ pub enum ActionDescriptor {
         /// Existing realm location selected.
         location: Location,
     },
+    /// Choose where an ability's projectiles go, and which shooter location they leave from.
+    ChooseAbilityDirection {
+        /// The shooter's location the projectiles leave from.
+        origin: Cell,
+        /// The direction of every projectile the ability shoots.
+        shot_direction: ProjectileDirection,
+        /// Authoritative ability source identity.
+        source_instance_id: IdentityHash,
+    },
     /// Choose the deck from which an authored ability draws one card.
     ChooseAbilityDraw {
         /// Authoritative ability source identity.
@@ -1018,6 +1038,24 @@ impl ActionDescriptor {
                 Some(format!("Sacrifice site to destroy {target_cell}"))
             }
             Self::FlySite { target_cell, .. } => Some(format!("Fly site to {target_cell}")),
+            Self::ActivateProgram {
+                source_instance_id,
+                target,
+                target_location,
+            } => Some(match (target, target_location) {
+                (Some(target), _) => format!(
+                    "Activate {}… on {} {}…",
+                    short_identity(source_instance_id),
+                    target.kind(),
+                    short_identity(target.instance_id())
+                ),
+                (None, Some(location)) => format!(
+                    "Activate {}… at {}",
+                    short_identity(source_instance_id),
+                    location_label(*location)
+                ),
+                (None, None) => format!("Activate {}…", short_identity(source_instance_id)),
+            }),
             Self::ActivateAreaDamage {
                 source_instance_id,
                 target_location,
@@ -1102,6 +1140,15 @@ impl ActionDescriptor {
             } => Some(format!(
                 "Choose {} for ability from {}…",
                 location_label(*location),
+                short_identity(source_instance_id)
+            )),
+            Self::ChooseAbilityDirection {
+                origin,
+                shot_direction,
+                source_instance_id,
+            } => Some(format!(
+                "Shoot {} from {origin} for ability from {}…",
+                direction_name(*shot_direction),
                 short_identity(source_instance_id)
             )),
             Self::ChooseAbilityDraw {
@@ -1801,6 +1848,26 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                         },
                     ) => left.cmp(right),
                     (
+                        ActionDescriptor::ActivateProgram {
+                            source_instance_id: left,
+                            target: left_target,
+                            target_location: left_location,
+                        },
+                        ActionDescriptor::ActivateProgram {
+                            source_instance_id: right,
+                            target: right_target,
+                            target_location: right_location,
+                        },
+                    ) => left
+                        .cmp(right)
+                        .then_with(|| {
+                            compare_optional_unit_targets(
+                                left_target.as_ref(),
+                                right_target.as_ref(),
+                            )
+                        })
+                        .then_with(|| left_location.cmp(right_location)),
+                    (
                         ActionDescriptor::ChooseAbility {
                             source_instance_id: left,
                             target: left_target,
@@ -1819,6 +1886,21 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                         }),
                     (ActionDescriptor::ChooseAbilityLocation { source_instance_id: left, location: left_location },
                      ActionDescriptor::ChooseAbilityLocation { source_instance_id: right, location: right_location }) => left_location.cmp(right_location).then_with(|| left.cmp(right)),
+                    (
+                        ActionDescriptor::ChooseAbilityDirection {
+                            origin: left_origin,
+                            shot_direction: left_direction,
+                            source_instance_id: left,
+                        },
+                        ActionDescriptor::ChooseAbilityDirection {
+                            origin: right_origin,
+                            shot_direction: right_direction,
+                            source_instance_id: right,
+                        },
+                    ) => left_origin
+                        .cmp(right_origin)
+                        .then_with(|| left_direction.cmp(right_direction))
+                        .then_with(|| left.cmp(right)),
                     (
                         ActionDescriptor::ChooseAbilityDraw {
                             source_instance_id: left,
@@ -2298,58 +2380,60 @@ fn card_prefix(action: &ActionDescriptor) -> (&str, &IdentityHash) {
 const fn action_kind(action: &ActionDescriptor) -> u8 {
     match action {
         ActionDescriptor::ActivateAreaDamage { .. } => 0,
+        ActionDescriptor::ActivateProgram { .. } => 53,
         ActionDescriptor::ActivateArtifactDamage { .. } => 1,
         ActionDescriptor::ActivateArtifactDiscardAreaDamage { .. } => 2,
         ActionDescriptor::ActivateArtifactRollDamage { .. } => 3,
-        ActionDescriptor::ActivateArtifactSacrificeControl { .. } => 50,
-        ActionDescriptor::ActivateDiscardToGainControl { .. } => 51,
-        ActionDescriptor::DeclineFilteredSitePlay => 52,
+        ActionDescriptor::ActivateArtifactSacrificeControl { .. } => 51,
+        ActionDescriptor::ActivateDiscardToGainControl { .. } => 52,
+        ActionDescriptor::DeclineFilteredSitePlay => 53,
         ActionDescriptor::ActivateDiscardRandomDamage { .. } => 4,
         ActionDescriptor::ActivateMana { .. } => 5,
         ActionDescriptor::ActivateSiteDestruction { .. } => 6,
         ActionDescriptor::ActivateSparkmage { .. } => 7,
         ActionDescriptor::AllocateStrike { .. } => 8,
-        ActionDescriptor::ChooseDamageModifier { .. } => 16,
+        ActionDescriptor::ChooseDamageModifier { .. } => 17,
         ActionDescriptor::BeginChainMagic { .. } => 9,
         ActionDescriptor::CastArtifact { .. } => 10,
         ActionDescriptor::CastAura { .. } => 11,
         ActionDescriptor::CastMagic { .. } => 12,
-        ActionDescriptor::CloseDefend { .. } => 17,
-        ActionDescriptor::CloseIntercept {} => 18,
-        ActionDescriptor::ContinueBasicMovement { .. } => 19,
-        ActionDescriptor::DeclareAttack { .. } => 20,
-        ActionDescriptor::DeclineAttack => 21,
-        ActionDescriptor::Defend { .. } => 22,
-        ActionDescriptor::Draw { .. } => 23,
-        ActionDescriptor::DrawSite => 24,
-        ActionDescriptor::DrawSpell => 25,
-        ActionDescriptor::DropArtifacts { .. } => 26,
-        ActionDescriptor::EndTurn => 27,
-        ActionDescriptor::ResolveEndTurnAuraMove { .. } => 45,
-        ActionDescriptor::ResolveEndTurnAuraRandom { .. } => 46,
-        ActionDescriptor::ResolveRandomOutcome { .. } => 47,
-        ActionDescriptor::ResolveStartTurnTrigger { .. } => 48,
-        ActionDescriptor::DiscardCard { .. } => 49,
-        ActionDescriptor::ExtendChainMagic { .. } => 28,
-        ActionDescriptor::FlySite { .. } => 29,
-        ActionDescriptor::Intercept { .. } => 30,
-        ActionDescriptor::OrderTriggers { .. } => 31,
+        ActionDescriptor::CloseDefend { .. } => 18,
+        ActionDescriptor::CloseIntercept {} => 19,
+        ActionDescriptor::ContinueBasicMovement { .. } => 20,
+        ActionDescriptor::DeclareAttack { .. } => 21,
+        ActionDescriptor::DeclineAttack => 22,
+        ActionDescriptor::Defend { .. } => 23,
+        ActionDescriptor::Draw { .. } => 24,
+        ActionDescriptor::DrawSite => 25,
+        ActionDescriptor::DrawSpell => 26,
+        ActionDescriptor::DropArtifacts { .. } => 27,
+        ActionDescriptor::EndTurn => 28,
+        ActionDescriptor::ResolveEndTurnAuraMove { .. } => 46,
+        ActionDescriptor::ResolveEndTurnAuraRandom { .. } => 47,
+        ActionDescriptor::ResolveRandomOutcome { .. } => 48,
+        ActionDescriptor::ResolveStartTurnTrigger { .. } => 49,
+        ActionDescriptor::DiscardCard { .. } => 50,
+        ActionDescriptor::ExtendChainMagic { .. } => 29,
+        ActionDescriptor::FlySite { .. } => 30,
+        ActionDescriptor::Intercept { .. } => 31,
+        ActionDescriptor::OrderTriggers { .. } => 32,
         ActionDescriptor::ChooseAbility { .. } => 13,
-        ActionDescriptor::ChooseAbilityDraw { .. } => 14,
-        ActionDescriptor::ChooseAbilityLocation { .. } => 15,
-        ActionDescriptor::PickUpArtifacts { .. } => 32,
-        ActionDescriptor::ReplaceRubbleWithTopAtlasSite { .. } => 33,
-        ActionDescriptor::ResolveChainMagic => 34,
-        ActionDescriptor::ResolveGenesisSpell { .. } => 35,
-        ActionDescriptor::ResolveGenesisSpellOrder { .. } => 36,
-        ActionDescriptor::ResolveGenesisToken { .. } => 37,
-        ActionDescriptor::ResolveRangedStep { .. } => 38,
-        ActionDescriptor::Mulligan { .. } => 39,
-        ActionDescriptor::PlaySite { .. } => 40,
-        ActionDescriptor::ShootDamageProjectile { .. } => 41,
-        ActionDescriptor::ShootDragProjectile { .. } => 42,
-        ActionDescriptor::ShootProjectile { .. } => 43,
-        ActionDescriptor::SummonMinion { .. } | ActionDescriptor::MoveAndAttack { .. } => 44,
+        ActionDescriptor::ChooseAbilityDirection { .. } => 14,
+        ActionDescriptor::ChooseAbilityDraw { .. } => 15,
+        ActionDescriptor::ChooseAbilityLocation { .. } => 16,
+        ActionDescriptor::PickUpArtifacts { .. } => 33,
+        ActionDescriptor::ReplaceRubbleWithTopAtlasSite { .. } => 34,
+        ActionDescriptor::ResolveChainMagic => 35,
+        ActionDescriptor::ResolveGenesisSpell { .. } => 36,
+        ActionDescriptor::ResolveGenesisSpellOrder { .. } => 37,
+        ActionDescriptor::ResolveGenesisToken { .. } => 38,
+        ActionDescriptor::ResolveRangedStep { .. } => 39,
+        ActionDescriptor::Mulligan { .. } => 40,
+        ActionDescriptor::PlaySite { .. } => 41,
+        ActionDescriptor::ShootDamageProjectile { .. } => 42,
+        ActionDescriptor::ShootDragProjectile { .. } => 43,
+        ActionDescriptor::ShootProjectile { .. } => 44,
+        ActionDescriptor::SummonMinion { .. } | ActionDescriptor::MoveAndAttack { .. } => 45,
     }
 }
 
@@ -3046,6 +3130,9 @@ mod tests {
         let actions = [
             json!({"kind":"choose-ability", "sourceInstanceId":CARD_A}),
             json!({"kind":"choose-ability-draw", "sourceInstanceId":CARD_A, "zone":"atlas"}),
+            json!({"kind":"choose-ability-direction", "sourceInstanceId":CARD_A, "shotDirection":"east", "origin":"B1"}),
+            json!({"kind":"choose-ability-direction", "sourceInstanceId":CARD_B, "shotDirection":"east", "origin":"A2"}),
+            json!({"kind":"choose-ability-direction", "sourceInstanceId":CARD_A, "shotDirection":"west", "origin":"A1"}),
             json!({"kind":"choose-ability-location", "sourceInstanceId":CARD_A, "location":{"cell":"A1","region":"surface"}}),
             json!({"kind":"choose-ability-location", "sourceInstanceId":CARD_B, "location":{"cell":"A1","region":"surface"}}),
             json!({"kind":"choose-ability-location", "sourceInstanceId":CARD_A, "location":{"cell":"A1","region":"underground"}}),

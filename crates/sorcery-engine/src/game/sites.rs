@@ -15,7 +15,7 @@ impl Game {
         let player = &self.position.players[player_index];
         let avatar_can_draw_spell = matches!(
             self.rules.cards[usize::from(player.avatar.card.card_id.0)].facts,
-            CardFacts::Avatar(facts) if facts.draw_spell
+            CardFacts::Avatar(ref facts) if facts.draw_spell
         );
         if seat != self.position.active_seat
             || avatar_draw
@@ -34,7 +34,7 @@ impl Game {
                 player.avatar.last_interacted_turn = Some(self.position.turn_number);
             }
         }
-        if !self.draw_private_card(seat, zone) {
+        if !self.draw_private_card(seat, zone, crate::ability::DeckEnd::Top) {
             self.finish_deck_empty(seat, outcomes);
             self.position.state_version += 1;
             return Ok(());
@@ -51,13 +51,20 @@ impl Game {
         Ok(())
     }
 
-    pub(super) fn draw_private_card(&mut self, seat: Seat, zone: DeckZone) -> bool {
+    pub(super) fn draw_private_card(
+        &mut self,
+        seat: Seat,
+        zone: DeckZone,
+        end: crate::ability::DeckEnd,
+    ) -> bool {
         let player = &mut self.position.players[seat_index(seat)];
-        let card = match zone {
-            DeckZone::Atlas => (!player.atlas.is_empty()).then(|| player.atlas.remove(0)),
-            DeckZone::Spellbook => {
-                (!player.spellbook.is_empty()).then(|| player.spellbook.remove(0))
-            }
+        let deck = match zone {
+            DeckZone::Atlas => &mut player.atlas,
+            DeckZone::Spellbook => &mut player.spellbook,
+        };
+        let card = match end {
+            crate::ability::DeckEnd::Top => (!deck.is_empty()).then(|| deck.remove(0)),
+            crate::ability::DeckEnd::Bottom => deck.pop(),
         };
         let Some(card) = card else {
             return false;
@@ -371,9 +378,6 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        if !self.legal_site_cells(seat).contains(&cell) {
-            return Err(GameError::IllegalAction);
-        }
         let hand_index = self.position.players[player_index]
             .hand_atlas
             .iter()
@@ -389,6 +393,9 @@ impl Game {
         else {
             return Err(GameError::IllegalAction);
         };
+        if !self.legal_site_cells(seat, &facts).contains(&cell) {
+            return Err(GameError::IllegalAction);
+        }
         if extra_site_play
             .as_ref()
             .is_some_and(|pending| facts.elements.contains(Element::Water) != pending.water)
@@ -893,12 +900,14 @@ impl Game {
             death_marked: false,
             disable_effects: Vec::new(),
             disabled_until_damaged: false,
+            last_activated_turn: None,
             last_dropped_artifacts_turn: None,
             last_interacted_turn: None,
             last_picked_up_artifacts_turn: None,
             location: cell,
             occupied_cells,
             planar_gate_voidwalk: false,
+            skips_next_untap: false,
             region: location.region,
             stealthed: facts.stealth,
             summoning_sickness: true,

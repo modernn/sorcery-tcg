@@ -28,6 +28,18 @@ impl AbilityProgram {
         reason = "one ordered validation dispatch tracks preceding choices"
     )]
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_paid_with(None)
+    }
+
+    /// As [`Self::validate`], for an ability whose cost banishes dead cards of `banished`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of the first invalid operation.
+    pub fn validate_paid_with(
+        &self,
+        banished: Option<crate::facts::Element>,
+    ) -> Result<(), String> {
         if self.effects.is_empty() || self.effects.len() > 64 {
             return Err("effects must contain 1-64 operations".to_owned());
         }
@@ -40,6 +52,7 @@ impl AbilityProgram {
 
         let mut previous_choice = None;
         let mut location_chosen = false;
+        let mut direction_chosen = false;
         let mut bound_sets = std::collections::BTreeMap::new();
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
@@ -61,6 +74,20 @@ impl AbilityProgram {
                     "{path}.amount can count near-source sites only in the first operation"
                 ));
             }
+            if let Effect::Damage {
+                amount: Quantity::Banished { banished_threshold },
+                ..
+            }
+            | Effect::LoseLife {
+                amount: Quantity::Banished { banished_threshold },
+                ..
+            } = effect
+                && banished != Some(*banished_threshold)
+            {
+                return Err(format!(
+                    "{path}.amount reads cards that the cost does not banish"
+                ));
+            }
             match effect {
                 Effect::Damage { recipients, amount } => {
                     match *amount {
@@ -71,24 +98,32 @@ impl AbilityProgram {
                             &bound_sets,
                             &format!("{path}.amount"),
                         )?,
-                        Quantity::Sites { .. } => {}
+                        Quantity::Sites { .. } | Quantity::Banished { .. } => {}
                     }
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
                 Effect::Untap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
-                Effect::Tap { recipients } => {
+                Effect::Tap { recipients } | Effect::SkipNextUntap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
                         return Err(format!(
                             "{path}.recipients requires a minion-only recipient"
                         ));
                     }
+                    // How a chosen or targeted minion's Ward answers this is not settled.
+                    if matches!(effect, Effect::SkipNextUntap { .. })
+                        && !matches!(recipients, UnitSet::Query(_) | UnitSet::Bound(_))
+                    {
+                        return Err(format!(
+                            "{path}.recipients must be a group for a skipped untap"
+                        ));
+                    }
                 }
                 Effect::LoseLife { amount, .. } => match *amount {
                     Quantity::Fixed(amount) => validate_amount(amount, &path, "amount")?,
-                    Quantity::Sites { .. } => {}
+                    Quantity::Sites { .. } | Quantity::Banished { .. } => {}
                     // Units are counted from the source controller's side only.
                     Quantity::Count { .. } => {
                         return Err(format!("{path}.amount cannot count units for life loss"));
@@ -106,6 +141,38 @@ impl AbilityProgram {
                         return Err(format!(
                             "{path}.recipients requires a minion-only recipient"
                         ));
+                    }
+                }
+                Effect::ChooseDirection {} => direction_chosen = true,
+                Effect::Projectile {
+                    amount,
+                    piercing,
+                    optional_damage,
+                    element: _,
+                } => {
+                    if !direction_chosen {
+                        return Err(format!("{path} requires a preceding choose-direction"));
+                    }
+                    if *optional_damage && !piercing {
+                        return Err(format!("{path}.optionalDamage requires piercing"));
+                    }
+                    match amount {
+                        ProjectileAmount::Each(Quantity::Fixed(amount)) => {
+                            validate_amount(*amount, &path, "amount")?;
+                        }
+                        ProjectileAmount::Each(_) => {
+                            return Err(format!("{path}.amount cannot be counted"));
+                        }
+                        ProjectileAmount::ByLocation(amounts) => {
+                            if !piercing {
+                                return Err(format!("{path}.amount by location requires piercing"));
+                            }
+                            if amounts.is_empty() || amounts.len() > 5 || amounts.contains(&0) {
+                                return Err(format!(
+                                    "{path}.amount must list 1-5 amounts of 1-255"
+                                ));
+                            }
+                        }
                     }
                 }
                 Effect::Draw { count, .. } => {
@@ -137,6 +204,8 @@ impl AbilityProgram {
                             effect,
                             Effect::ChooseUnit(_)
                                 | Effect::ChooseLocation { .. }
+                                | Effect::ChooseDirection {}
+                                | Effect::Projectile { .. }
                                 | Effect::BindUnitSet { .. }
                                 | Effect::If { .. }
                         )
@@ -391,10 +460,12 @@ impl AbilityProgram {
             Quantity::Fixed(_) => false,
             Quantity::Count { count } => count.area == UnitArea::Source,
             Quantity::Sites { sites } => sites.area == SiteDestinationArea::NearSource,
+            Quantity::Banished { .. } => false,
         };
         self.effects.iter().any(|effect| match effect {
             Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
+            Effect::ChooseDirection {} | Effect::Projectile { .. } => true,
             Effect::BindUnitSet { query, .. }
             | Effect::If {
                 condition: Condition::Exists { query, .. },
@@ -410,6 +481,7 @@ impl AbilityProgram {
             Effect::LoseLife { amount, .. } => measured(amount),
             Effect::Untap { recipients }
             | Effect::Tap { recipients }
+            | Effect::SkipNextUntap { recipients }
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::Grant { recipients, .. }
@@ -442,6 +514,7 @@ impl AbilityProgram {
             Effect::Damage { recipients, .. }
             | Effect::Untap { recipients }
             | Effect::Tap { recipients }
+            | Effect::SkipNextUntap { recipients }
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
@@ -455,6 +528,8 @@ impl AbilityProgram {
             | Effect::If { .. }
             | Effect::BindUnitSet { .. }
             | Effect::ChooseLocation { .. }
+            | Effect::ChooseDirection {}
+            | Effect::Projectile { .. }
             | Effect::ChooseUnit(_)
             | Effect::SummonToken { .. }
             | Effect::ConjureToken { .. } => false,
@@ -492,6 +567,90 @@ impl AbilityProgram {
                 } if sites.area == SiteDestinationArea::NearSource
             )
         })
+    }
+
+    /// Whether any choice or query leaves the source itself out. Only a unit in the realm
+    /// can be left out of a set of units.
+    #[must_use]
+    pub fn excludes_source(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            if matches!(effect, Effect::ChooseUnit(spec) if spec.exclude_source) {
+                return true;
+            }
+            let recipients = match effect {
+                Effect::Damage { recipients, .. }
+                | Effect::Untap { recipients }
+                | Effect::Tap { recipients }
+                | Effect::SkipNextUntap { recipients }
+                | Effect::Banish { recipients }
+                | Effect::Destroy { recipients }
+                | Effect::GiveStealth { recipients }
+                | Effect::Disable { recipients, .. }
+                | Effect::Grant { recipients, .. } => Some(recipients),
+                _ => None,
+            };
+            let other_query = match effect {
+                Effect::Damage {
+                    amount: Quantity::Count { count },
+                    ..
+                } => Some(count),
+                Effect::If {
+                    condition: Condition::Exists { query, .. },
+                    ..
+                }
+                | Effect::BindUnitSet { query, .. } => Some(query),
+                _ => None,
+            };
+            other_query.is_some_and(|cohort| cohort.exclude_source)
+                || matches!(recipients, Some(UnitSet::Query(cohort)) if cohort.exclude_source)
+        })
+    }
+
+    /// Everything this program asks of the place it is written, in table order.
+    fn needs(&self) -> impl Iterator<Item = Need> + '_ {
+        ADMISSION
+            .iter()
+            .map(|row| row.need)
+            .filter(|need| match need {
+                Need::OptionalSelection => self.optional_selection,
+                Need::DeclaredSelection => self.selection.is_some(),
+                Need::LocationSelection => {
+                    matches!(self.selection, Some(SelectionSpec::Location { .. }))
+                }
+                Need::ExcludeSource => self.excludes_source(),
+                Need::Bearer => self.uses_bearer(),
+                Need::NamedElement => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Projectile {
+                            element: Some(_),
+                            ..
+                        }
+                    )
+                }),
+                Need::SitesNearSource => self.counts_sites_near_source(),
+                Need::AdjacentToSource => self.summons_around_source(),
+            })
+    }
+
+    /// Admits the program for one place a card can carry it, by the single table
+    /// [`ADMISSION`]. Operation-level limits of a context (a Deathrite's settled steps)
+    /// are checked by that context's own parser.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first need, in table order, that the context does not provide.
+    pub fn admit(&self, entry: EntryContext) -> Result<(), String> {
+        for need in self.needs() {
+            let row = ADMISSION
+                .iter()
+                .find(|row| row.need == need)
+                .expect("every need has a row");
+            if !row.allowed.contains(&entry) {
+                return Err(row.refusal.replace("{entry}", entry.name()));
+            }
+        }
+        Ok(())
     }
 
     /// Card definitions required by this program, including multiple token kinds.
@@ -744,6 +903,7 @@ impl Effect {
             }
             Self::Untap { recipients }
             | Self::Tap { recipients }
+            | Self::SkipNextUntap { recipients }
             | Self::Banish { recipients }
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
@@ -767,6 +927,7 @@ impl Effect {
             }
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Self::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
+            Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::Heal { .. }
             | Self::Mill { .. }
             | Self::LoseLife { .. }
@@ -890,6 +1051,13 @@ pub enum Quantity {
     Sites {
         /// The sites to count.
         sites: SiteDestinationQuery,
+    },
+    /// The total threshold of one element over the cards banished to pay for this ability,
+    /// fixed when they were paid.
+    Banished {
+        /// The element counted.
+        #[serde(rename = "banishedThreshold")]
+        banished_threshold: crate::facts::Element,
     },
 }
 
@@ -1022,6 +1190,539 @@ impl ArtifactTokenPlacement {
     }
 }
 
+/// The continuous effects of one card, in card data. Unlike an [`AbilityProgram`] nothing
+/// here resolves: each effect is read whenever the engine computes the value it changes,
+/// for as long as its source is in the realm with its abilities.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StaticProgram {
+    /// The effects, which apply independently and in any order.
+    pub effects: Box<[StaticEffect]>,
+    /// What must hold, each time a value is read, for any of the effects to apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<StaticCondition>,
+}
+
+/// A place on a card that can carry an [`AbilityProgram`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EntryContext {
+    /// A Magic spell's `effectProgram`: the source is a card that is not in the realm.
+    Magic,
+    /// A minion's `genesisProgram`.
+    Genesis,
+    /// A minion's `atStartOfControllerTurnProgram`.
+    TurnStart,
+    /// A minion's `atEndOfControllerTurnProgram`.
+    TurnEnd,
+    /// A minion's `activatedProgram`.
+    Activated,
+    /// A minion's `deathriteProgram`.
+    Deathrite,
+}
+
+impl EntryContext {
+    /// The name used in refusals.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Magic => "Magic",
+            Self::Genesis => "Genesis",
+            Self::TurnStart => "start-of-turn",
+            Self::TurnEnd => "end-of-turn",
+            Self::Activated => "activated",
+            Self::Deathrite => "Deathrite",
+        }
+    }
+}
+
+/// Something a program asks of the place it is written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Need {
+    OptionalSelection,
+    DeclaredSelection,
+    LocationSelection,
+    ExcludeSource,
+    Bearer,
+    NamedElement,
+    SitesNearSource,
+    AdjacentToSource,
+}
+
+/// One row of the admission table.
+struct Admission {
+    need: Need,
+    /// The contexts that provide it. A context that is not listed refuses the program.
+    allowed: &'static [EntryContext],
+    /// Why not; `{entry}` is the refusing context's name.
+    refusal: &'static str,
+}
+
+/// Which need is met where. A new selector, operation or entry context adds a row or a
+/// column here, and every parser reads it through [`AbilityProgram::admit`]. Rows are in
+/// the order refusals are reported.
+const ADMISSION: &[Admission] = {
+    use EntryContext::{Activated, Deathrite, Genesis, Magic, TurnEnd, TurnStart};
+    &[
+        Admission {
+            need: Need::OptionalSelection,
+            allowed: &[Genesis, TurnStart, TurnEnd, Deathrite],
+            refusal: "optional {entry} target declaration is unsupported",
+        },
+        Admission {
+            need: Need::DeclaredSelection,
+            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated],
+            refusal: "declared selection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::ExcludeSource,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            refusal: "excludeSource requires a realm unit source",
+        },
+        // No artifact carries a program yet.
+        Admission {
+            need: Need::Bearer,
+            allowed: &[],
+            refusal: "bearer requires an artifact source",
+        },
+        // Magic takes its element from the spell itself.
+        Admission {
+            need: Need::NamedElement,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            refusal: "element belongs to a source that is not Magic",
+        },
+        Admission {
+            need: Need::SitesNearSource,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            refusal: "near-source sites require a realm source",
+        },
+        Admission {
+            need: Need::AdjacentToSource,
+            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            refusal: "each-adjacent-to-source requires a realm source",
+        },
+        Admission {
+            need: Need::LocationSelection,
+            allowed: &[Magic, Activated, Deathrite],
+            refusal: "location selection is unsupported for {entry} programs",
+        },
+    ]
+};
+
+/// A fact about the source that switches its continuous effects on.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticCondition {
+    /// The source currently holds a Ward mark.
+    SourceHasWard,
+}
+
+/// A keyword a continuous effect can give.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticKeyword {
+    /// Airborne.
+    Airborne,
+    /// Charge.
+    Charge,
+    /// Lethal.
+    Lethal,
+}
+
+/// What a counted continuous amount counts, afresh each time it is read.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum StaticCount {
+    /// Distinct units matching a query relative to the source.
+    Count {
+        /// The units to count.
+        count: UnitCohort,
+    },
+    /// Site cards matching a query; Rubble is not a site.
+    Sites {
+        /// The sites to count.
+        sites: SiteDestinationQuery,
+    },
+    /// Cards in the cemetery of the source's controller.
+    Cemetery {
+        /// Which of those cards to count.
+        cemetery: CemeteryQuery,
+    },
+    /// Water sites in the body of water the source is in, flooded Rubble included; zero
+    /// when the source is not in water.
+    #[serde(rename_all = "camelCase")]
+    BodyOfWater {
+        /// Whose body of water, written `"source"`.
+        body_of_water: SourceWord,
+    },
+}
+
+/// A filter over the cards in one cemetery. With no filter every card counts.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CemeteryQuery {
+    /// Count only minion cards with this subtype.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<SubtypeName>,
+    /// Count only copies of the card with this id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_id: Option<Box<str>>,
+}
+
+/// One continuous effect.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum StaticEffect {
+    /// Each matching unit has this much more power, once or for each thing counted.
+    ModPower {
+        /// The units affected, relative to the source.
+        recipients: StaticRecipients,
+        /// The power added, or added per counted thing.
+        amount: u8,
+        /// What multiplies `amount`, counted afresh each time the power is read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per: Option<StaticCount>,
+    },
+    /// Each matching minion has this keyword as a granted ability.
+    GrantKeyword {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// The keyword given.
+        keyword: StaticKeyword,
+    },
+}
+
+/// Who a continuous effect applies to.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StaticRecipients {
+    /// The source itself, written `"self"`.
+    Source(StaticSelf),
+    /// The units matching a query relative to the source.
+    Query(UnitCohort),
+}
+
+/// Exactly the string `"source"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SourceWord;
+
+impl TryFrom<String> for SourceWord {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "source" {
+            Ok(Self)
+        } else {
+            Err("bodyOfWater must be \"source\"".to_owned())
+        }
+    }
+}
+
+impl From<SourceWord> for String {
+    fn from(_: SourceWord) -> Self {
+        "source".to_owned()
+    }
+}
+
+/// The spelling of [`StaticRecipients::Source`]: exactly the string `"self"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct StaticSelf;
+
+impl TryFrom<String> for StaticSelf {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        if word == "self" {
+            Ok(Self)
+        } else {
+            Err("recipients must be \"self\" or a unit query".to_owned())
+        }
+    }
+}
+
+impl From<StaticSelf> for String {
+    fn from(_: StaticSelf) -> Self {
+        "self".to_owned()
+    }
+}
+
+impl StaticProgram {
+    /// Reads a program from card data, admitting exactly one spelling of each shape:
+    /// objects are never written as arrays, and a word is never written as an object.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first shape or validation error.
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+        fn strict(value: &serde_json::Value, key: Option<&str>) -> Result<(), String> {
+            match value {
+                serde_json::Value::Array(items) if key == Some("effects") => {
+                    items.iter().try_for_each(|item| match item {
+                        serde_json::Value::Object(_) => strict(item, None),
+                        _ => Err("each effect must be an object".to_owned()),
+                    })
+                }
+                serde_json::Value::Array(_) => {
+                    Err("arrays are only admitted for effects".to_owned())
+                }
+                // A word such as a keyword is never written as an object.
+                serde_json::Value::Object(_)
+                    if key.is_some_and(|key| {
+                        !matches!(
+                            key,
+                            "area"
+                                | "cemetery"
+                                | "count"
+                                | "per"
+                                | "realm"
+                                | "recipients"
+                                | "sites"
+                        )
+                    }) =>
+                {
+                    Err(format!("{} must be a word", key.unwrap_or_default()))
+                }
+                serde_json::Value::Object(fields) => {
+                    fields.iter().try_for_each(|(name, field)| match field {
+                        // Optional fields may be null; a null never names a variant.
+                        serde_json::Value::Null
+                            if !matches!(
+                                name.as_str(),
+                                "cardId"
+                                    | "condition"
+                                    | "kind"
+                                    | "orSubtype"
+                                    | "per"
+                                    | "region"
+                                    | "relation"
+                                    | "subtype"
+                            ) =>
+                        {
+                            Err(format!("{name} cannot be null"))
+                        }
+                        _ => strict(field, Some(name)),
+                    })
+                }
+                _ => Ok(()),
+            }
+        }
+        if !value.is_object() {
+            return Err("must be an object".to_owned());
+        }
+        strict(value, None)?;
+        let program: Self =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        program.validate()?;
+        Ok(program)
+    }
+
+    /// Whether any query in the program filters by subtype.
+    #[must_use]
+    pub fn reads_subtypes(&self) -> bool {
+        let cohort = |recipients: &StaticRecipients| matches!(recipients, StaticRecipients::Query(cohort) if cohort.subtype.is_some());
+        self.effects.iter().any(|effect| match effect {
+            StaticEffect::ModPower {
+                recipients, per, ..
+            } => {
+                cohort(recipients)
+                    || match per {
+                        Some(StaticCount::Count { count }) => count.subtype.is_some(),
+                        // With a card id only that card is asked for its subtypes.
+                        Some(StaticCount::Cemetery { cemetery }) => {
+                            cemetery.subtype.is_some() && cemetery.card_id.is_none()
+                        }
+                        Some(StaticCount::Sites { .. } | StaticCount::BodyOfWater { .. })
+                        | None => false,
+                    }
+            }
+            StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
+        })
+    }
+
+    /// Whether any amount counts the source's body of water.
+    #[must_use]
+    pub fn counts_body_of_water(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                StaticEffect::ModPower {
+                    per: Some(StaticCount::BodyOfWater { .. }),
+                    ..
+                }
+            )
+        })
+    }
+
+    /// The card ids whose cemetery copies the program counts only when they print a subtype.
+    pub fn cemetery_subtyped_card_ids(&self) -> impl Iterator<Item = &str> {
+        self.effects.iter().filter_map(|effect| match effect {
+            StaticEffect::ModPower {
+                per: Some(StaticCount::Cemetery { cemetery }),
+                ..
+            } if cemetery.subtype.is_some() => cemetery.card_id.as_deref(),
+            _ => None,
+        })
+    }
+
+    /// Checks the bounds and the selector shapes a continuous effect can evaluate.
+    ///
+    /// # Errors
+    /// Returns the first violated rule.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.effects.is_empty() || self.effects.len() > 8 {
+            return Err("effects must contain 1-8 continuous effects".to_owned());
+        }
+        for (index, effect) in self.effects.iter().enumerate() {
+            let path = format!("effects[{index}]");
+            match effect {
+                StaticEffect::ModPower {
+                    recipients,
+                    amount,
+                    per,
+                } => {
+                    if *amount == 0 || *amount > 100 {
+                        return Err(format!("{path}.amount must be 1-100"));
+                    }
+                    if let StaticRecipients::Query(cohort) = recipients {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                    }
+                    match per {
+                        Some(StaticCount::Count { count }) => validate_static_cohort(count)
+                            .map_err(|error| format!("{path}.per.count {error}"))?,
+                        Some(StaticCount::Cemetery { cemetery })
+                            if cemetery.card_id.as_deref().is_some_and(str::is_empty) =>
+                        {
+                            return Err(format!("{path}.per.cemetery.cardId is empty"));
+                        }
+                        // Every site area can be read at any time from a realm source.
+                        None
+                        | Some(
+                            StaticCount::Sites { .. }
+                            | StaticCount::Cemetery { .. }
+                            | StaticCount::BodyOfWater { .. },
+                        ) => {}
+                    }
+                }
+                StaticEffect::GrantKeyword { recipients, .. } => {
+                    if let StaticRecipients::Query(cohort) = recipients {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                        if cohort.kind != Some(UnitKind::Minion) {
+                            return Err(format!("{path}.recipients must be kind minion"));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A continuous effect has no declared location and measures only "nearby": the source's
+/// own region and footprint, or the whole realm.
+fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
+    match (cohort.area, cohort.relation) {
+        (UnitArea::Source, Some(SpatialRelation::Nearby)) | (UnitArea::Realm { .. }, None) => {}
+        (UnitArea::Source, _) => return Err("near the source must use relation nearby".to_owned()),
+        (UnitArea::Realm { .. }, Some(_)) => {
+            return Err("across the realm cannot use a relation".to_owned());
+        }
+        (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
+    }
+    if cohort.or_subtype.is_some() && cohort.subtype.is_none() {
+        return Err("orSubtype requires subtype".to_owned());
+    }
+    if cohort.subtype.is_some() && cohort.kind != Some(UnitKind::Minion) {
+        return Err("subtype requires kind minion".to_owned());
+    }
+    Ok(())
+}
+
+/// What a projectile deals to a unit it hits.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProjectileAmount {
+    /// The same amount to every unit hit, without a range limit.
+    Each(Quantity),
+    /// An amount for each location in order, the shooter's own first. A location without a hit
+    /// still uses up its amount, and the projectile ends after the last one. Unlike a single
+    /// amount, which lands as one group, each location settles before the next is reached.
+    ByLocation(Box<[u8]>),
+}
+
+/// An element named by a damaging operation.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", rename_all = "kebab-case")]
+pub enum DamageElement {
+    /// Air.
+    Air,
+    /// Earth.
+    Earth,
+    /// Fire.
+    Fire,
+    /// Water.
+    Water,
+}
+
+impl DamageElement {
+    pub(crate) const fn element(self) -> crate::facts::Element {
+        match self {
+            Self::Air => crate::facts::Element::Air,
+            Self::Earth => crate::facts::Element::Earth,
+            Self::Fire => crate::facts::Element::Fire,
+            Self::Water => crate::facts::Element::Water,
+        }
+    }
+}
+
+impl TryFrom<String> for DamageElement {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        match word.as_str() {
+            "air" => Ok(Self::Air),
+            "earth" => Ok(Self::Earth),
+            "fire" => Ok(Self::Fire),
+            "water" => Ok(Self::Water),
+            _ => Err("element must be air, earth, fire or water".to_owned()),
+        }
+    }
+}
+
+/// The end of a deck cards are drawn from.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", rename_all = "kebab-case")]
+pub enum DeckEnd {
+    /// The next cards in order.
+    #[default]
+    Top,
+    /// The last cards of the deck.
+    Bottom,
+}
+
+impl DeckEnd {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde skip predicate signature"
+    )]
+    fn is_top(&self) -> bool {
+        *self == Self::Top
+    }
+}
+
+impl TryFrom<String> for DeckEnd {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        match word.as_str() {
+            "top" => Ok(Self::Top),
+            "bottom" => Ok(Self::Bottom),
+            _ => Err("from must be \"top\" or \"bottom\"".to_owned()),
+        }
+    }
+}
+
 /// One executable operation in an ordered ability program.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
@@ -1067,6 +1768,12 @@ pub enum Effect {
         /// The cohort receiving tap.
         recipients: UnitSet,
     },
+    /// Makes each minion skip the next untap that would happen to it. One minion never owes
+    /// more than one: whether repeated skips add up is unsettled.
+    SkipNextUntap {
+        /// The minions that skip an untap.
+        recipients: UnitSet,
+    },
     /// Heals a player's Avatar, up to its printed life and never from zero.
     Heal {
         /// The player whose Avatar is healed.
@@ -1109,6 +1816,29 @@ pub enum Effect {
         zone: DeckZone,
         /// The number of cards to draw.
         count: u8,
+        /// The end of the deck the cards come from.
+        #[serde(default, skip_serializing_if = "DeckEnd::is_top")]
+        from: DeckEnd,
+    },
+    /// The source's controller picks a direction, and which of the shooter's locations a
+    /// projectile leaves from. Every later projectile of the program uses it.
+    ChooseDirection {},
+    /// Shoots a projectile from the source unit, or from the caster of a Magic. It does not
+    /// target. Allies at the shooter's location and Stealthed minions are passed; the first
+    /// other unit is hit, or one unit at each location when piercing.
+    #[serde(rename_all = "camelCase")]
+    Projectile {
+        /// The damage dealt to each unit hit.
+        amount: ProjectileAmount,
+        /// Continues past the unit hit, to the end of the region.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        piercing: bool,
+        /// The controller may leave a unit that was hit undamaged. Requires `piercing`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional_damage: bool,
+        /// The element this damage counts as when its source has none. Magic brings its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        element: Option<DamageElement>,
     },
     /// Performs an ordinary location choice, independent of declared targets.
     ChooseLocation {
@@ -1332,6 +2062,44 @@ mod tests {
     }
 
     #[test]
+    fn static_programs_admit_only_selectors_a_continuous_effect_can_read() {
+        for valid in [
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source","relation":"nearby","controller":"allied","excludeSource":true}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":2,"recipients":{"area":{"realm":{"region":null}},"kind":"minion","subtype":"Beast","orSubtype":"Undead"}}]}"#,
+        ] {
+            serde_json::from_str::<StaticProgram>(valid)
+                .expect(valid)
+                .validate()
+                .expect(valid);
+        }
+        for invalid in [
+            r#"{"effects":[]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":0,"recipients":{"area":{"realm":{}}}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":101,"recipients":{"area":{"realm":{}}}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source","relation":"adjacent"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"location"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"relation":"nearby"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"subtype":"Beast"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"kind":"minion","orSubtype":"Beast"}}]}"#,
+        ] {
+            let program = serde_json::from_str::<StaticProgram>(invalid).expect(invalid);
+            assert!(program.validate().is_err(), "{invalid}");
+        }
+        for unparsed in [
+            r#"{"effects":[{"op":"draw-card"}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":"target"}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}}},"duration":"this-turn"}]}"#,
+            r#"{"effects":[],"selection":null}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<StaticProgram>(unparsed).is_err(),
+                "{unparsed}"
+            );
+        }
+    }
+
+    #[test]
     fn life_loss_takes_a_fixed_or_site_counted_amount_for_a_player_set() {
         let near = r#"{"effects":[{"op":"lose-life","who":"each","amount":{"sites":{"area":"near-source","controller":"allied"}}}]}"#;
         let program = serde_json::from_str::<AbilityProgram>(near).expect("parse");
@@ -1481,6 +2249,7 @@ mod tests {
                 .map(|_| Effect::Draw {
                     zone: DeckZone::Atlas,
                     count: 1,
+                    from: crate::ability::DeckEnd::Top,
                 })
                 .collect(),
         };

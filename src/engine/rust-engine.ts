@@ -257,6 +257,60 @@ function parseReplayStep(value: unknown, expectedIndex: number): RustReplayStep 
   });
 }
 
+export type RustProgramStep = Readonly<{
+  ability: string;
+  cardId: string;
+  instanceId: string;
+  operation: string;
+  position: number;
+}>;
+
+export type RustEventSource = Readonly<{
+  code: string;
+  eventType: string;
+  rule?: string;
+  step?: RustProgramStep;
+}>;
+
+/** A value missing from `before` was created, and one missing from `after` is gone. */
+export type RustStateChange = Readonly<{
+  after?: JsonValue;
+  before?: JsonValue;
+  path: readonly string[];
+  rule?: string;
+  step?: RustProgramStep;
+}>;
+
+export type RustMoveCauses = Readonly<{
+  changes: readonly RustStateChange[];
+  events: readonly RustEventSource[];
+}>;
+
+function validCauseOwner(value: Record<string, unknown>): boolean {
+  const { rule, step } = value;
+  return (rule === undefined || typeof rule === 'string')
+    && (step === undefined || isRecord(step)
+      && ['ability', 'cardId', 'instanceId', 'operation'].every((key) => typeof step[key] === 'string')
+      && Number.isSafeInteger(step.position));
+}
+
+function parseMoveCauses(value: unknown): RustMoveCauses {
+  const validEvent = (event: unknown): boolean => isRecord(event)
+    && typeof event.eventType === 'string'
+    && typeof event.code === 'string'
+    && validCauseOwner(event);
+  const validChange = (change: unknown): boolean => isRecord(change)
+    && Array.isArray(change.path)
+    && change.path.every((key) => typeof key === 'string')
+    && validCauseOwner(change);
+  if (!isRecord(value)
+    || !Array.isArray(value.events) || !value.events.every(validEvent)
+    || !Array.isArray(value.changes) || !value.changes.every(validChange)) {
+    throw new Error('Rust move causes did not match the expected contract');
+  }
+  return value as RustMoveCauses;
+}
+
 export function parseReplaySteps(value: unknown): RustReplayStepsReport {
   if (!isRecord(value)
     || value.schemaVersion !== 1
@@ -647,7 +701,18 @@ export class RustSessionClient {
   }
 
   async step(request: RustActionRequest): Promise<RustStepResult> {
-    const result = await this.call('step', {
+    return this.takeStep('step', request);
+  }
+
+  /** Steps exactly as `step` does and says what caused each event and state change. */
+  async stepExplained(request: RustActionRequest): Promise<RustStepResult & Readonly<{ causes?: RustMoveCauses }>> {
+    return this.takeStep('stepExplained', request);
+  }
+
+  private async takeStep(
+    method: 'step' | 'stepExplained', request: RustActionRequest,
+  ): Promise<RustStepResult & Readonly<{ causes?: RustMoveCauses }>> {
+    const result = await this.call(method, {
       actionId: request.actionId,
       seat: request.seat,
       stateVersion: request.stateVersion,
@@ -659,6 +724,7 @@ export class RustSessionClient {
       accepted: result.accepted,
       ...(result.receipt === undefined ? {} : { receipt: result.receipt as JsonValue }),
       ...(result.rejection === undefined ? {} : { rejection: result.rejection as JsonValue }),
+      ...(result.causes === undefined ? {} : { causes: parseMoveCauses(result.causes) }),
     });
   }
 
@@ -690,6 +756,15 @@ export class RustSessionClient {
       throw new Error('Rust session verifyReplay result was invalid');
     }
     return result.verified;
+  }
+
+  /** Replays the session and says what caused each event and state change of every move. */
+  async explain(): Promise<readonly RustMoveCauses[]> {
+    const result = await this.call('explain', {});
+    if (!isRecord(result) || !Array.isArray(result.moves)) {
+      throw new Error('Rust session explain result was invalid');
+    }
+    return result.moves.map(parseMoveCauses);
   }
 
   async replaySteps(): Promise<RustReplayStepsReport> {
