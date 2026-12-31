@@ -18,7 +18,7 @@ import { createCardNameIndex } from '../ingestion/card-name-index.ts';
 import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
-import { playCoverageGame, timesPlayed, type CoverageTally } from '../simulator/card-coverage.ts';
+import { playCoverageGame, timesPlayed, type CoverageGame, type CoverageTally } from '../simulator/card-coverage.ts';
 import { loadPrivateScenarioCatalog } from './run-private-game-check.ts';
 import {
   BETA_STARTER_IDS,
@@ -205,28 +205,37 @@ export async function playForCoverage(
 ): Promise<Played> {
   const finished: Finished[] = [];
   const stops: GameStop[] = [];
-  const client = await RustSessionClient.start();
+  let client: RustSessionClient | undefined;
   try {
     for (const job of jobs) {
       const { north, seed, south } = job;
-      const game = await playCoverageGame(client, job.manifest, tally, COVERAGE_ACTION_LIMIT);
+      client ??= await RustSessionClient.start();
+      let game: CoverageGame;
+      try {
+        game = await playCoverageGame(client, job.manifest, tally, COVERAGE_ACTION_LIMIT);
+      } catch (error) {
+        // The session is no longer trustworthy. Report this game, then give the next one a fresh session.
+        await client.close();
+        client = undefined;
+        stops.push({ kind: 'engine-error', north, reason: error instanceof Error ? error.message : String(error), seed, south });
+        continue;
+      }
       if (game.status === 'stopped') {
         const card = game.cardId === null ? null : nameOf(game.cardId);
         stops.push({ ...classifyStop(game.error), card, north, seed, south });
-        continue;
-      }
-      if (!game.replayVerified) throw new Error('coverage game did not replay');
-      if (game.status === 'action-limit') {
+      } else if (!game.replayVerified) {
+        stops.push({ kind: 'engine-error', north, reason: 'the game did not replay identically', seed, south });
+      } else if (game.status === 'action-limit') {
         stops.push({ ...classifyStop('did not terminate'), north, seed, south });
-        continue;
+      } else {
+        finished.push({ job, report: {
+          acceptedActionCount: game.acceptedActionCount,
+          terminal: game.winner === null ? { result: 'draw' } : { winner: game.winner },
+        } });
       }
-      finished.push({ job, report: {
-        acceptedActionCount: game.acceptedActionCount,
-        terminal: game.winner === null ? { result: 'draw' } : { winner: game.winner },
-      } });
     }
   } finally {
-    await client.close();
+    await client?.close();
   }
   return { finished, stops };
 }

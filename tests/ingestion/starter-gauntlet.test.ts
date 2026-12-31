@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { PrivateCardSnapshot } from '../../src/authority/private-cards.ts';
 import {
   classifyStop,
+  playForCoverage,
   playIsolated,
   resolveStarterDeck,
   runStarterGauntlet,
@@ -13,7 +14,7 @@ import {
   type GameReport,
 } from '../../src/commands/run-starter-gauntlet.ts';
 import { STARTER_DECK_LISTS } from '../../src/commands/starter-deck-presets.ts';
-import type { GameCardDefinition } from '../../src/engine/game.ts';
+import { createGameManifest, type GameCardDefinition } from '../../src/engine/game.ts';
 import type { RustLegalAction } from '../../src/engine/rust-engine.ts';
 import { chooseCoverageAction, type CoverageTally } from '../../src/simulator/card-coverage.ts';
 
@@ -148,4 +149,21 @@ test('coverage play is repeatable and names any card it never played', async () 
       assert.equal(neverPlayed.includes(name), !plays, name);
     }
   }
+});
+
+test('a broken session costs one coverage game, not the campaign', async () => {
+  const good = createGameManifest({
+    authority: { mode: 'private-local', contentHash: authority.authorityHash, revisionId: authority.revisionId },
+    cards: { avatar: facts.avatar!, site: facts.site!, small: facts.small! },
+    decks: {
+      north: { avatar: 'avatar', atlas: Array<string>(16).fill('site'), spellbook: Array<string>(36).fill('small') },
+      south: { avatar: 'avatar', atlas: Array<string>(16).fill('site'), spellbook: Array<string>(36).fill('small') },
+    },
+    firstSeat: 'north', seed: 1,
+  });
+  const job = (manifest: typeof good, seed: number) => ({ manifest, north: 'a', seed, south: 'b' });
+  const played = await playForCoverage(
+    [job({ ...good, manifestId: `sha256:${'1'.repeat(64)}` }, 1), job(good, 2)], new Map(), (id) => id);
+  assert.deepEqual(played.stops.map(({ kind, seed }) => [kind, seed]), [['engine-error', 1]]);
+  assert.deepEqual(played.finished.map(({ job: { seed } }) => seed), [2]);
 });
