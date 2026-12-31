@@ -100,7 +100,7 @@ impl AbilityProgram {
                         return Err(format!("{path}.count must be 1-32"));
                     }
                 }
-                Effect::Banish { recipients } => {
+                Effect::Banish { recipients } | Effect::Destroy { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
                         return Err(format!(
@@ -389,12 +389,26 @@ impl AbilityProgram {
             Effect::Untap { recipients }
             | Effect::Tap { recipients }
             | Effect::Banish { recipients }
+            | Effect::Destroy { recipients }
             | Effect::Grant { recipients, .. }
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. } => anchored(recipients),
             Effect::Draw { .. } | Effect::DrawCard | Effect::Heal { .. } | Effect::Mill { .. } => {
                 false
             }
+        })
+    }
+
+    /// Whether any operation destroys the declared target.
+    #[must_use]
+    pub fn destroys_target(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Destroy {
+                    recipients: UnitSet::Target
+                }
+            )
         })
     }
 
@@ -407,6 +421,7 @@ impl AbilityProgram {
             | Effect::Untap { recipients }
             | Effect::Tap { recipients }
             | Effect::Banish { recipients }
+            | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
             | Effect::Disable { recipients, .. }
             | Effect::Grant { recipients, .. } => *recipients == UnitSet::Bearer,
@@ -1015,6 +1030,12 @@ pub enum Effect {
     /// Banishes a minion recipient cohort: each leaves the game without dying.
     Banish {
         /// The minions banished, in instance order.
+        recipients: UnitSet,
+    },
+    /// Destroys a minion recipient cohort as one event. A Ward breaks instead, whoever
+    /// controls the source; the rest die together and trigger their Deathrites.
+    Destroy {
+        /// The minions destroyed, in instance order.
         recipients: UnitSet,
     },
     /// Draws cards from a specific deck.

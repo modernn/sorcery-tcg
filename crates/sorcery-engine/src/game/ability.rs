@@ -169,6 +169,38 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 }],
             ));
         }
+        MagicEffect::KillMortalMinionsAtLocationWithinTwoSteps => {
+            return Some(ability_with_selection(
+                Some(SelectionSpec::Location {
+                    relation: SpatialRelation::Measured(2),
+                }),
+                [Effect::Destroy {
+                    recipients: UnitSet::Query(UnitCohort {
+                        area: UnitArea::Location,
+                        kind: Some(super::UnitKind::Minion),
+                        controller: ControllerRelation::Any,
+                        relation: None,
+                        exclude_source: false,
+                        subtype: Some(
+                            crate::ability::SubtypeName::new("Mortal").expect("short subtype name"),
+                        ),
+                        or_subtype: None,
+                        legacy_subtype_flags: true,
+                    }),
+                }],
+            ));
+        }
+        MagicEffect::KillTargetMinion => {
+            return Some(ability_with_selection(
+                Some(SelectionSpec::Unit {
+                    kind: Some(super::UnitKind::Minion),
+                    relation: SpatialRelation::Anywhere,
+                }),
+                [Effect::Destroy {
+                    recipients: UnitSet::Target,
+                }],
+            ));
+        }
         MagicEffect::SummonTokenToAlliedMinionThenDrawSpell(token) => {
             return Some(ability([
                 Effect::ChooseUnit(UnitChoiceSpec {

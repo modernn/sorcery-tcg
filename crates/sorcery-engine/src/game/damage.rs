@@ -555,6 +555,48 @@ impl Game {
         })
     }
 
+    /// Destroys minions together: a Ward breaks instead, and the rest are returned for the
+    /// caller to put into one death event. A minion already dying is not destroyed again.
+    pub(super) fn destroy_minions(
+        &mut self,
+        mut instance_ids: Vec<IdentityHash>,
+        source_instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<Vec<IdentityHash>, GameError> {
+        instance_ids.sort_unstable();
+        let mut destroyed = Vec::new();
+        for instance_id in instance_ids {
+            let unit = self
+                .position
+                .units
+                .iter_mut()
+                .find(|unit| unit.card.instance_id == instance_id)
+                .ok_or(GameError::IllegalAction)?;
+            if unit.death_marked {
+                continue;
+            }
+            let seat = unit.controller;
+            if std::mem::take(&mut unit.warded) {
+                outcomes.push(
+                    "ward-broken",
+                    || json!({ "instanceId": instance_id, "seat": seat }),
+                );
+                continue;
+            }
+            outcomes.push("minion-killed", || {
+                json!({
+                    "cardId": self.rules.cards[usize::from(unit.card.card_id.0)].id,
+                    "instanceId": instance_id,
+                    "owner": unit.card.owner,
+                    "seat": seat,
+                    "sourceInstanceId": source_instance_id,
+                })
+            });
+            destroyed.push(instance_id);
+        }
+        Ok(destroyed)
+    }
+
     /// Settles every unit whose own region stopped holding it, killing or banishing it.
     ///
     /// Banished units leave before the deaths resolve, but their outcomes follow the death
