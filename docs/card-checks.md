@@ -114,5 +114,6 @@ turns verified rows into engine data and writes `.local/authority/converted-card
   text that was lost before the row was written.
 - Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
 - The command also names fields that differ from reviewed data and from the card snapshot.
-- `run-card-checks.ts --facts <that file>` runs the checks on converted data. Whoever changes the converter must
+- `run-card-checks.ts --facts <that file>` runs the checks on converted data only: a card the converter
+  refused is unsupported, even if older data exists. Whoever changes the converter must
   not write the checks, so one mistake can't pass both.

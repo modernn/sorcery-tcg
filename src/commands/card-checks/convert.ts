@@ -115,6 +115,7 @@ function units(value: JsonValue | undefined, what: string): Selector {
     else if (is({ term: 'here' }, term)) set('place', { area: 'source' });
     else if (is({ term: 'nearby' }, term) || is({ term: 'adjacent' }, term)) set('place', { area: 'source', relation: term.term! });
     else if (is({ term: 'at', of: [{ term: 'target' }] }, term)) set('place', { area: 'location' });
+    else if (is({ term: 'atop', of: [{ term: 'target' }] }, term)) set('place', { area: 'location', atop: true });
     else if (is({ term: 'n', n: '$n' }, term)) set('pick', amount(term.n, `${what}: how many`));
     else no(`${what}: selector ${String(term.term)}`);
   }
@@ -123,13 +124,16 @@ function units(value: JsonValue | undefined, what: string): Selector {
 }
 
 /** The units a group effect touches. Such a group is never picked by a player. */
-function group(value: JsonValue | undefined, what: string): Json {
+function group(value: JsonValue | undefined, what: string, targeted: string | undefined): Json {
   const { controller, kind, other, pick, place } = units(value, what);
   if (pick !== undefined) no(`${what}: a player's pick`);
-  if (place === undefined) no(`${what}: a group with no place`);
+  if (place === undefined) return no(`${what}: a group with no place`);
+  const { atop, ...area } = place;
+  // Being atop something only makes sense for a targeted site, whose surface is then the location.
+  if ((atop === true) !== (targeted === 'site') && area.area === 'location') no(`${what}: where its target is`);
   return {
     query: {
-      ...place, ...(kind ? { kind } : {}), ...(controller ? { controller } : {}), ...(other ? { excludeSource: true } : {}),
+      ...area, ...(kind ? { kind } : {}), ...(controller ? { controller } : {}), ...(other ? { excludeSource: true } : {}),
     },
   };
 }
@@ -163,7 +167,7 @@ function shot(effect: Json): Json {
 const MODIFIERS = new Set(['airborne', 'charge', 'lethal', 'movement', 'ranged']);
 
 /** One effect as engine operations, in order. */
-function operations(effect: JsonValue, targeted: boolean): Json[] {
+function operations(effect: JsonValue, targeted: string | undefined): Json[] {
   if (!isObject(effect)) return no('unreadable effect');
   if (effect.control === 'repeat') {
     only(effect, 'repeat', 'control', 'n', 'effects');
@@ -181,9 +185,9 @@ function operations(effect: JsonValue, targeted: boolean): Json[] {
     case 'damage': {
       only(effect, 'damage', 'op', 'n', 'recipients');
       if (is([{ term: 'target' }], effect.recipients)) {
-        return targeted ? [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: 'target' }] : no('damage to a target it never picks');
+        return targeted === 'unit' ? [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: 'target' }] : no('damage to a target it never picks');
       }
-      return [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: group(effect.recipients, 'damage') }];
+      return [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: group(effect.recipients, 'damage', targeted) }];
     }
     case 'draw': {
       only(effect, 'draw', 'op', 'n', 'deck', 'end');
@@ -225,9 +229,13 @@ function selection(target: JsonValue): Json {
   if (matches([{ term: 'within', n: '$n', of: [{ term: 'caster' }] }, { term: 'location' }], wanted, found)) {
     return { kind: 'location', relation: { measured: amount(found.n, 'target distance') } };
   }
+  if (wanted.length === 2 && wanted.some((term) => is({ term: 'site' }, term))) {
+    const where = wanted.find((term) => !is({ term: 'site' }, term));
+    if (is({ term: 'nearby' }, where) || is({ term: 'adjacent' }, where)) return { kind: 'site', relation: where!.term! };
+  }
   const { controller, kind, other, pick, place } = units(wanted, 'target');
   if (controller || other || pick !== undefined) no('target: whose unit it is');
-  if (place && place.relation === undefined) no('target: where it is');
+  if (place && place.relation === undefined) return no('target: where it is');
   return { kind: 'unit', relation: place?.relation ?? 'anywhere', ...(kind ? { unitKind: kind } : {}) };
 }
 
@@ -273,6 +281,7 @@ function entry(card: VerifiedCard, shell: Json): string {
     if (is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: you }] }, shell)) return 'atStartOfControllerTurnProgram';
     if (is({ kind: 'triggered', trigger: [{ event: 'endTurn', who: you }] }, shell)) return 'atEndOfControllerTurnProgram';
   }
+  if (card.type === 'site' && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)) return 'genesisProgram';
   if ((card.type === 'minion' || card.type === 'avatar') && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell)) return 'activatedProgram';
   return no(`how a ${card.type}'s ${label(shell)} ability starts`);
 }
@@ -351,10 +360,10 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   };
   const place = attempt(() => entry(card, shell));
   const selected = target === undefined ? undefined : attempt(() => selection(target));
-  const ops = list.flatMap((effect) => attempt(() => operations(effect, target !== undefined)) ?? []);
+  const ops = list.flatMap((effect) => attempt(() => operations(effect, selected === undefined ? undefined : String(selected.kind))) ?? []);
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
   const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`);
-  if (selected && !uses(selected.kind === 'location' ? 'location' : 'target')) problems.push('a target its effects do not use');
+  if (selected && !uses(selected.kind === 'unit' ? 'target' : 'location')) problems.push('a target its effects do not use');
   if (problems.length > 0) return no(problems.join('; '));
   const program = { effects: ops, ...(selected ? { selection: selected } : {}) };
   return { [place!]: place === 'activatedProgram' ? { cost: [{ cost: 'tap' }], program } : program };

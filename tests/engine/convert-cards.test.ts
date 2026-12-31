@@ -92,6 +92,15 @@ const good: readonly (readonly [Row, Json])[] = [
   [row('rich lake', 'site', [], { stats: { elements: ['Water'], rarity: 'Elite', threshold: { water: 2 } } }), {
     cardType: 'site', elements: ['water'], siteAffinity: { air: 0, earth: 0, fire: 0, water: 2 },
   }],
+  [row('quake', 'site', [{
+    ...when('genesis'), target: [[{ term: 'site' }, { term: 'adjacent' }]],
+    effects: [damage(3, [{ term: 'enemy' }, { term: 'minion' }, { term: 'atop', of: [{ term: 'target' }] }])],
+  }]), {
+    cardType: 'site', elements: ['water'], genesisProgram: {
+      effects: [{ op: 'damage', amount: 3, recipients: { query: { area: 'location', controller: 'enemy', kind: 'minion' } } }],
+      selection: { kind: 'site', relation: 'adjacent' },
+    },
+  }],
   [row('host', 'avatar', [{
     kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [
       { op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] },
@@ -110,7 +119,11 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a target nothing uses', row('x', 'magic', [{ kind: 'spell', target: [[{ term: 'minion' }]], effects: [{ op: 'draw' }] }]), /do not use/u],
   ['a target limited to enemies', row('x', 'magic', [
     { kind: 'spell', target: [[{ term: 'enemy' }, { term: 'minion' }]], effects: [damage(1, [{ term: 'target' }])] }]), /whose unit/u],
-  ['a program on a site', row('x', 'site', [{ ...when('genesis'), effects: [{ op: 'draw' }] }]), /how a site/u],
+  ['a trigger a site has no program for', row('x', 'site', [{ ...when('endTurn', you), effects: [{ op: 'draw' }] }]), /how a site/u],
+  ['units at a targeted site, which may be under it', row('x', 'site', [{
+    ...when('genesis'), target: [[{ term: 'site' }, { term: 'nearby' }]],
+    effects: [damage(1, [{ term: 'minion' }, { term: 'at', of: [{ term: 'target' }] }])],
+  }]), /where its target is/u],
   ['two abilities for one place', row('x', 'minion', [
     { ...when('genesis'), effects: [{ op: 'draw' }] }, { ...when('genesis'), effects: [shot(1)] }]), /a second genesisProgram/u],
   ['an unsettled extension', row('x', 'avatar', [{ kind: 'extension', shape: 'later', file: 'f' }]), /extension later/u],
@@ -167,6 +180,11 @@ void describe('converting checked translations to engine data', () => {
     assert.equal(convertCard(card).status, 'converted');
     const { cards, refused } = await convertCards(client, [card], {});
     assert.deepEqual(cards, []);
+    assert.match(refused[0]!.reasons[0]!, /engine refuses/u);
+  });
+
+  void it('refuses a site program the engine has not settled', async () => {
+    const { refused } = await convertCards(client, [row('x', 'site', [{ ...when('genesis'), effects: [{ op: 'draw' }] }])], {});
     assert.match(refused[0]!.reasons[0]!, /engine refuses/u);
   });
 
