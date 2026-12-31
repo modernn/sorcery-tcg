@@ -115,20 +115,24 @@ impl Game {
         Ok(())
     }
 
-    /// The Auras with an entry ability that cover this cell while it is a water site.
-    fn auras_watching(&self, cell: Cell) -> impl Iterator<Item = &AuraPosition> {
-        let water = self.is_water_site(cell);
-        self.position.auras.iter().filter(move |aura| {
-            water
-                && aura.cells.contains(&cell)
-                && matches!(&self.rules.cards[usize::from(aura.card.card_id.0)].facts,
-                    CardFacts::Aura(facts) if facts.effect
-                        == AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)
+    fn entry_auras(&self) -> impl Iterator<Item = &AuraPosition> {
+        self.position.auras.iter().filter(|aura| {
+            matches!(&self.rules.cards[usize::from(aura.card.card_id.0)].facts,
+                CardFacts::Aura(facts) if facts.effect
+                    == AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)
         })
     }
 
+    /// The Auras with an entry ability that cover this cell while it is a water site.
+    fn auras_watching(&self, cell: Cell) -> impl Iterator<Item = &AuraPosition> {
+        let water = self.is_water_site(cell);
+        self.entry_auras()
+            .filter(move |aura| water && aura.cells.contains(&cell))
+    }
+
     /// Notes the Auras that see this minion enter one of their water sites, however often it
-    /// enters. The Void beside a site is not that site.
+    /// enters. The Void beside a site is not that site. A large minion enters all its new squares
+    /// at once, which is one entry for an Aura that covers several of them.
     fn record_aura_entries(
         &mut self,
         instance_id: &IdentityHash,
@@ -144,19 +148,35 @@ impl Game {
             return Ok(());
         }
         let entered = RealmReference::from_card(&unit.card);
+        let new_cells = Self::unit_occupied_cells(unit)
+            .iter()
+            .filter(|cell| !before.contains(cell));
+        let turns_terrain = matches!(
+            &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+            CardFacts::Minion(facts) if super::floods::changes_own_terrain(facts))
+            && !self.minion_abilities_lost(unit);
+        if turns_terrain
+            && self
+                .entry_auras()
+                .any(|aura| new_cells.clone().any(|cell| aura.cells.contains(cell)))
+        {
+            return Err(unresolved(
+                "entering a site that is water only through the minion",
+            ));
+        }
         let mut sources: Vec<EffectSource> = Vec::new();
-        for cell in Self::unit_occupied_cells(unit) {
-            if before.contains(cell) {
-                continue;
-            }
+        for cell in new_cells {
             for aura in self.auras_watching(*cell) {
                 let known = |id: &IdentityHash| *id == aura.card.instance_id;
                 let waits = self.position.waiting_entries.iter().any(|trigger| {
                     matches!(trigger, GenesisTrigger::Compiled(frame)
                         if known(&frame.source.instance_id))
                 });
-                if waits || sources.iter().any(|source| known(&source.instance_id)) {
+                if waits {
                     return Err(unresolved("one Aura seeing two entries at once"));
+                }
+                if sources.iter().any(|source| known(&source.instance_id)) {
+                    continue;
                 }
                 sources.push(EffectSource {
                     instance_id: aura.card.instance_id.clone(),
@@ -197,7 +217,8 @@ impl Game {
             CardFacts::Minion(facts) if facts.at_enters_place.is_some())
     }
 
-    /// The rules do not say whether a unit enters the square its site moves to.
+    /// The rules do not say whether a unit enters the square its site moves to. The site must
+    /// already stand there, because an Aura asks whether it is water.
     pub(super) fn refuse_carried_entry(
         &self,
         carried: &[IdentityHash],
@@ -262,7 +283,7 @@ impl Game {
                     .chain(middle.cell.diagonals(true))
                     .any(|cell| cell == to.cell)
         });
-        let watching = corners || !self.position.auras.is_empty();
+        let watching = corners || self.entry_auras().next().is_some();
         if passes || watching && unit.occupied_cells.is_some() {
             return Err(unresolved("a watched place on an unrecorded way"));
         }

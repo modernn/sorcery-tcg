@@ -594,6 +594,10 @@ impl Game {
         if self.position.terminal.is_some() || !self.ally_remains(&continuation.target) {
             return Ok(());
         }
+        self.resolve_haul_entries(outcomes)?;
+        if !self.ally_remains(&continuation.target) {
+            return Ok(());
+        }
         let mut path_index = continuation.path_index;
         if path_index + 1 < continuation.path.len() || emit_zero_step {
             path_index = self.haul_along_path(continuation, emit_zero_step, outcomes)?;
@@ -609,6 +613,13 @@ impl Game {
                     }
                 }
                 return Ok(());
+            }
+            if !self.position.waiting_entries.is_empty() {
+                let resumed = DragProjectileContinuation {
+                    path_index,
+                    ..continuation.clone()
+                };
+                return self.continue_drag_projectile(&resumed, false, outcomes);
             }
         }
         let destination = continuation
@@ -651,6 +662,20 @@ impl Game {
         self.begin_fight(vec![continuation.target.clone()], outcomes)
     }
 
+    /// Lets the entry triggers of the last hauled step go before the next step or the fight. One
+    /// that waits for a player or opens a Deathrite has no place to resume the haul from yet.
+    fn resolve_haul_entries(&mut self, outcomes: &mut OutcomeLog<'_>) -> Result<(), GameError> {
+        if self.position.waiting_entries.is_empty() {
+            return Ok(());
+        }
+        if self.begin_waiting_entries(outcomes)? {
+            return Err(GameError::UnsupportedMechanic(
+                "an entry trigger that waits in the middle of a drag is unresolved".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Walks the hauled unit one location at a time, settling after each step so a mid-path death
     /// interrupts the haul exactly where it happened.
     pub(super) fn haul_along_path(
@@ -685,6 +710,7 @@ impl Game {
             self.settle_static_power_deaths(outcomes)?;
             if self.position.pending_deathrites.is_some()
                 || !self.ally_remains(&continuation.target)
+                || !self.position.waiting_entries.is_empty()
                 || self.position.terminal.is_some()
             {
                 break;

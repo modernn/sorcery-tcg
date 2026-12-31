@@ -256,8 +256,11 @@ An Aura can carry one fixed form: `"who": "minion"`, `"place": "affected-water-s
 "every-time"`, with the program `submerge` of `"entered"` and then `return-source-to-hand`. It sees any
 minion, whoever controls it, enter a water site it covers. `"entered"` targets nothing. The Aura
 returns to its owner's hand even if the minion could not be submerged. A site, a flood or the Aura
-itself arriving is no entry, and neither is a layer change. One Aura that sees two entries at the same
-moment stops the game as unsupported.
+itself arriving is no entry, and neither is a layer change. A large minion that enters several of its
+waters at once enters once. The game stops as unsupported when one Aura sees two minions enter at the
+same moment, when a flying site carries a minion under it, when a minion that floods or dries its own
+site enters its area, when the trigger waits for a player in the middle of a drag, and when it would
+share a moment with a Genesis that is not a program.
 
 A minion with a Genesis of its own can't carry one yet, because the two triggers could not be told
 apart when ordered. Deathrites of the same step resolve first.

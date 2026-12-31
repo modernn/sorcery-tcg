@@ -1271,12 +1271,12 @@ impl Game {
                 carried_artifact_instance_ids.push(artifact.card.instance_id.clone());
             }
         }
-        self.refuse_carried_entry(&carried_minion_instance_ids, target_cell)?;
         self.position.sites[source_cell.index()] = None;
         self.position.sites[target_cell.index()] = Some(SitePosition {
             last_flight_turn: Some(self.position.turn_number),
             ..source
         });
+        self.refuse_carried_entry(&carried_minion_instance_ids, target_cell)?;
         // Arrival fills the void the same way playing a site or creating rubble does.
         self.settle_covered_layers(target_cell, self.is_water_site(target_cell));
         outcomes.push("site-flown", || {
