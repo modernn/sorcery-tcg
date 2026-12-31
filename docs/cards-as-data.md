@@ -211,6 +211,24 @@ before the next step.
 In a unit query `"area": "chosen-site"` covers every region of that site. All three are admitted
 only in activated abilities.
 
+## Pulling units
+
+`{"op": "pull", "recipients": …, "toward": "source" | "target", "through": "region"}` moves every
+recipient one square up, down, left or right, closer to one site. Everyone moves together from where
+they stood, and triggers and settling follow afterwards. It is forced: Immobile and disabled units
+move too, nobody changes layer or enters the void, and nobody attacks or defends because of it. A
+site that keeps a unit out, such as one that blocks ground minions while occupied, also stops the
+pull. A unit already there stays.
+
+The ability's controller picks the square a large unit is pulled by and breaks ties between equally
+close squares. Only different results are asked about, and every choice comes before the first move.
+
+For recipients found with `source-body-of-water`, the way leads through that water. Where the
+straight way and the connected way differ, the rules are not settled and the game stops as
+unsupported instead of skipping the pull. `target` needs a site selection and Magic; an enemy Ward
+on the site stops the pull and later steps still happen. `source` is refused everywhere until sites
+can trigger at the start of a turn.
+
 ## Submerging minions and artifacts
 
 `{"op": "submerge", "recipients": ...}` moves cards from the surface of water sites to underwater,

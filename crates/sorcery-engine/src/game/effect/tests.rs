@@ -220,6 +220,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::DamageGrid { .. }
         | Effect::ChooseUnit(_)
         | Effect::SummonToken { .. }
+        | Effect::Pull { .. }
         | Effect::ConjureToken { .. } => None,
     });
     Arc::get_mut(&mut game.rules)

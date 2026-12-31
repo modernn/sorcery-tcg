@@ -213,6 +213,12 @@ type EffectProgramEffect =
     op: 'damage-grid';
     squares: readonly Readonly<{ amount: number; forward: number; side: number }>[];
   }>
+  | Readonly<{
+    op: 'pull';
+    recipients: EffectProgramRecipients;
+    through: 'region';
+    toward: 'source' | 'target';
+  }>
   | SummonTokenEffect
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
@@ -2051,6 +2057,7 @@ const EFFECT_FIELDS = {
   'may': ['then'],
   'mill': ['count', 'who', 'zone'],
   'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
+  'pull': ['recipients', 'through', 'toward'],
   'skip-next-untap': ['recipients'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
@@ -2377,6 +2384,22 @@ function validateEffectProgram(
       }
     } else if (value.recipients === 'source' && value.op !== 'heal-units' && value.op !== 'surface') {
       throw new RangeError(`${effectPath}.recipients source is only for a strike, a heal or a surfacing`);
+    }
+    if (value.op === 'pull') {
+      if (value.toward !== 'source' && value.toward !== 'target') {
+        throw new RangeError(`${effectPath}.toward must be source or target`);
+      }
+      if (value.through !== 'region') throw new RangeError(`${effectPath}.through must be region`);
+      if (value.toward === 'target' && record(candidate.selection).kind !== 'site') {
+        throw new RangeError(`${effectPath}.toward target requires site selection`);
+      }
+      if (value.recipients === 'target') {
+        throw new RangeError(`${effectPath}.recipients target requires unit selection`);
+      }
+      // A pull toward the source waits for sites that trigger at the start of a turn.
+      if (value.toward === 'source' || !hasSpellcaster) {
+        throw new RangeError(`${effectPath} a pull toward the ${value.toward} is unsupported here`);
+      }
     }
     if (value.op === 'heal-units') {
       if (entry === 'site-genesis') {
