@@ -76,7 +76,13 @@ type EffectProgramSiteQuery = Readonly<{
 }>;
 type EffectProgramQuantity = number
   | Readonly<{ count: EffectProgramUnitCohort; sites?: never }>
-  | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>;
+  | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>
+  | EffectProgramBanishedQuantity;
+type EffectProgramBanishedQuantity = Readonly<{
+  banishedThreshold: GameElement;
+  count?: never;
+  sites?: never;
+}>;
 type EffectProgramRecipients = 'target' | 'chosen' | 'bearer'
   | Readonly<{ query: EffectProgramUnitCohort }>
   | Readonly<{ bound: number }>;
@@ -121,12 +127,14 @@ type EffectProgramEffect =
   | Readonly<{ amount: EffectProgramQuantity; op: 'damage'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'untap'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'tap'; recipients: EffectProgramRecipients }>
+  | Readonly<{ op: 'skip-next-untap'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'banish'; recipients: EffectProgramRecipients }>
   | Readonly<{ op: 'destroy'; recipients: EffectProgramRecipients }>
   | Readonly<{ amount: number; op: 'heal'; who: 'controller' | 'opponent' }>
   | Readonly<{ count: number; op: 'mill'; who: 'controller' | 'opponent'; zone: DeckZone }>
   | Readonly<{
-    amount: number | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>;
+    amount: number | Readonly<{ count?: never; sites: EffectProgramSiteQuery }>
+      | EffectProgramBanishedQuantity;
     op: 'lose-life';
     who: 'controller' | 'opponent' | 'each';
   }>
@@ -176,8 +184,12 @@ type EffectProgram = Readonly<{
 }>;
 
 type ActivatedProgram = Readonly<{
-  cost?: readonly (Readonly<{ cost: 'tap' }> | Readonly<{ amount: number; cost: 'mana' }>)[];
-  limit?: 'once-per-turn';
+  cost?: readonly (
+    | Readonly<{ cost: 'tap' }>
+    | Readonly<{ amount: number; cost: 'mana' }>
+    | Readonly<{ cost: 'banish-dead'; element: GameElement; kind: 'minion' }>
+  )[];
+  limit?: 'once-per-turn' | null;
   program: EffectProgram;
 }>;
 
@@ -249,7 +261,8 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   if (card.cardType === 'minion' && card.deathriteProgram !== undefined) {
     addProgramRequirements(card.deathriteProgram.effects);
   }
-  if (card.cardType === 'minion' && card.activatedProgram !== undefined) {
+  if ((card.cardType === 'minion' || card.cardType === 'avatar')
+    && card.activatedProgram !== undefined) {
     addProgramRequirements(card.activatedProgram.program.effects);
   }
   if (card.cardType === 'minion' && card.atEndOfControllerTurnProgram !== undefined) {
@@ -367,6 +380,7 @@ export type GameCardDefinition =
     attack: number;
     cardType: 'avatar';
     defense: number;
+    activatedProgram?: ActivatedProgram;
     drawSpell: boolean;
     earthSitePlayCreatesAdjacentRubble?: true;
     life: number;
@@ -1334,6 +1348,7 @@ type PlayerState = Readonly<{
   avatar: Readonly<{
     card: CardInstance;
     deathDoorTurn: number | null;
+    lastActivatedTurn?: number;
     lastDroppedArtifactsTurn?: number;
     lastInteractedTurn?: number;
     lastPickedUpArtifactsTurn?: number;
@@ -1855,7 +1870,7 @@ const SUPPORTED_CARD_FIELDS = {
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
   `.trim().split(/\s+/)),
   avatar: new Set(`
-    attack cardType defense drawSpell earthSitePlayCreatesAdjacentRubble life
+    activatedProgram attack cardType defense drawSpell earthSitePlayCreatesAdjacentRubble life
     replaceAdjacentRubbleWithTopAtlasSite
     tapDamageRandomOtherUnitAtNearbyLocationPerAirThresholdCastThisTurn
     takesLessDamage
@@ -1927,11 +1942,41 @@ function rejectUnknownCardFields(card: GameCardDefinition, path: string): void {
   if (unknown) throw new RangeError(`${path}.${unknown} is unsupported`);
 }
 
-function validateEffectProgram(program: unknown, path: string): asserts program is EffectProgram {
+const EFFECT_FIELDS = {
+  'banish': ['recipients'],
+  'bind-unit-set': ['id', 'query'],
+  'choose-location': ['relation'],
+  'choose-unit': ['alliedOnly', 'excludeSource', 'kind', 'optional', 'relation'],
+  'conjure-token': ['count', 'destination', 'placement', 'token'],
+  'damage': ['amount', 'recipients'],
+  'destroy': ['recipients'],
+  'disable': ['duration', 'recipients'],
+  'draw': ['count', 'zone'],
+  'draw-card': [],
+  'give-stealth': ['recipients'],
+  'grant': ['amount', 'duration', 'modifier', 'recipients'],
+  'heal': ['amount', 'who'],
+  'if': ['condition', 'then'],
+  'lose-life': ['amount', 'who'],
+  'mill': ['count', 'who', 'zone'],
+  'skip-next-untap': ['recipients'],
+  'summon-token': ['controller', 'count', 'destination', 'token'],
+  'tap': ['recipients'],
+  'untap': ['recipients'],
+} satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
+
+function validateEffectProgram(
+  program: unknown,
+  path: string,
+  banished?: GameElement,
+): asserts program is EffectProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
   }
   const candidate = program as Record<string, unknown>;
+  const unknownProgramField = Object.keys(candidate)
+    .find((key) => key !== 'effects' && key !== 'optionalSelection' && key !== 'selection');
+  if (unknownProgramField) throw new RangeError(`${path}.${unknownProgramField} is unsupported`);
   if (!Array.isArray(candidate.effects)) throw new RangeError(`${path}.effects must be an array`);
   if (candidate.optionalSelection !== undefined && typeof candidate.optionalSelection !== 'boolean') {
     throw new RangeError(`${path}.optionalSelection must be boolean`);
@@ -1969,6 +2014,25 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
     }
     const value = effect as Record<string, unknown>;
     if (typeof value.op !== 'string') throw new RangeError(`${effectPath}.op must be a string`);
+    const fields = EFFECT_FIELDS[value.op as keyof typeof EFFECT_FIELDS] as readonly string[] | undefined;
+    if (!fields || !Object.hasOwn(EFFECT_FIELDS, value.op)) {
+      if (value.op === 'grant-this-turn') {
+        throw new RangeError(`${effectPath}.op grant-this-turn is obsolete; use grant`);
+      }
+      throw new RangeError(`${effectPath}.op is unsupported`);
+    }
+    if (value.amount !== null && typeof value.amount === 'object' && 'banishedThreshold' in value.amount) {
+      const { banishedThreshold, ...unknown } = value.amount as Record<string, unknown>;
+      if (Object.keys(unknown).length > 0 || (value.op !== 'damage' && value.op !== 'lose-life')) {
+        throw new RangeError(`${effectPath}.amount is unsupported`);
+      }
+      if (banished === undefined || banishedThreshold !== banished) {
+        throw new RangeError(`${effectPath}.amount reads cards that the cost does not banish`);
+      }
+    }
+    if (value.op === 'skip-next-untap' && typeof value.recipients === 'string') {
+      throw new RangeError(`${effectPath}.recipients must be a group for a skipped untap`);
+    }
     if (value.op === 'bind-unit-set') {
       validateBindingId(value.id, `${effectPath}.id`);
       if (value.query === null || typeof value.query !== 'object' || Array.isArray(value.query)) {
@@ -2056,9 +2120,8 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath}.destination chosen-location requires a preceding choose-location`);
     }
 
-    if (value.op === 'grant-this-turn') {
-      throw new RangeError(`${effectPath}.op grant-this-turn is obsolete; use grant`);
-    }
+    const unknownField = Object.keys(value).find((key) => key !== 'op' && !fields.includes(key));
+    if (unknownField) throw new RangeError(`${effectPath}.${unknownField} is unsupported`);
     if (value.op === 'grant'
       && value.duration !== 'this-turn'
       && value.duration !== 'until-your-next-turn') {
@@ -2068,6 +2131,61 @@ function validateEffectProgram(program: unknown, path: string): asserts program 
       throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
     }
   });
+}
+
+function validateActivatedProgram(value: unknown, path: string): asserts value is ActivatedProgram {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new RangeError(`${path} must be an object`);
+  }
+  const ability = value as Record<string, unknown>;
+  if (Object.keys(ability).some((field) => !['cost', 'limit', 'program'].includes(field))) {
+    throw new RangeError(`${path} contains an unknown field`);
+  }
+  const limited = ability.limit !== undefined && ability.limit !== null;
+  if (limited && ability.limit !== 'once-per-turn') {
+    throw new RangeError(`${path}.limit must be once-per-turn`);
+  }
+  const costs: unknown = ability.cost === undefined ? [] : ability.cost;
+  if (!Array.isArray(costs)) throw new RangeError(`${path}.cost must be an array`);
+  const paid = new Set<unknown>();
+  let banished: GameElement | undefined;
+  for (const [index, entry] of (costs as readonly unknown[]).entries()) {
+    const at = `${path}.cost[${index}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new RangeError(`${at} must be an object`);
+    }
+    const { cost, ...rest } = entry as Record<string, unknown>;
+    const allowed = cost === 'tap' ? [] : cost === 'mana' ? ['amount']
+      : cost === 'banish-dead' ? ['element', 'kind'] : undefined;
+    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana or banish-dead`);
+    if (Object.keys(rest).some((field) => !allowed.includes(field))) {
+      throw new RangeError(`${at} contains an unknown field`);
+    }
+    const { amount, element, kind } = rest;
+    if (cost === 'banish-dead') {
+      if (kind !== 'minion') throw new RangeError(`${at}.kind must be minion`);
+      if (element !== 'earth' && element !== 'fire' && element !== 'water' && element !== 'air') {
+        throw new RangeError(`${at}.element must be an element`);
+      }
+      banished = element;
+    }
+    if (cost === 'mana'
+      && (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 20)) {
+      throw new RangeError(`${at}.amount must be an integer from 1 to 20`);
+    }
+    if (paid.has(cost)) throw new RangeError(`${at} repeats a cost`);
+    paid.add(cost);
+  }
+  if (paid.size === 0 && !limited) {
+    throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
+  }
+  validateEffectProgram(ability.program, `${path}.program`, banished);
+  if (ability.program.optionalSelection) {
+    throw new RangeError(`${path}.program optional target declaration is unsupported`);
+  }
+  if (ability.program.effects.some((effect) => 'recipients' in effect && effect.recipients === 'bearer')) {
+    throw new RangeError(`${path}.program recipients bearer requires an artifact source`);
+  }
 }
 
 /** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
@@ -2218,46 +2336,6 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       }
     }
   });
-}
-
-function validateActivatedProgram(value: unknown, path: string): asserts value is ActivatedProgram {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new RangeError(`${path} must be an object`);
-  }
-  const ability = value as Record<string, unknown>;
-  if (Object.keys(ability).some((field) => !['cost', 'limit', 'program'].includes(field))) {
-    throw new RangeError(`${path} contains an unknown field`);
-  }
-  if (ability.limit !== undefined && ability.limit !== 'once-per-turn') {
-    throw new RangeError(`${path}.limit must be once-per-turn`);
-  }
-  const costs: unknown = ability.cost ?? [];
-  if (!Array.isArray(costs)) throw new RangeError(`${path}.cost must be an array`);
-  const paid = new Set<unknown>();
-  for (const [index, entry] of (costs as readonly unknown[]).entries()) {
-    const at = `${path}.cost[${index}]`;
-    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
-      throw new RangeError(`${at} must be an object`);
-    }
-    const { amount, cost, ...unknown } = entry as Record<string, unknown>;
-    if (cost !== 'tap' && cost !== 'mana') throw new RangeError(`${at}.cost must be tap or mana`);
-    if (Object.keys(unknown).length > 0 || (cost === 'tap' && amount !== undefined)) {
-      throw new RangeError(`${at} contains an unknown field`);
-    }
-    if (cost === 'mana'
-      && (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 20)) {
-      throw new RangeError(`${at}.amount must be an integer from 1 to 20`);
-    }
-    if (paid.has(cost)) throw new RangeError(`${at} repeats a cost`);
-    paid.add(cost);
-  }
-  if (paid.size === 0 && ability.limit === undefined) {
-    throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
-  }
-  validateEffectProgram(ability.program, `${path}.program`);
-  if (ability.program.optionalSelection) {
-    throw new RangeError(`${path}.program optional target declaration is unsupported`);
-  }
 }
 
 function cloneEffectProgram(program: EffectProgram): EffectProgram {
@@ -2450,6 +2528,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.earthSitePlayCreatesAdjacentRubble !== undefined
       && card.earthSitePlayCreatesAdjacentRubble !== true) {
       throw new RangeError(`${path}.earthSitePlayCreatesAdjacentRubble must be true when defined`);
+    }
+    if (card.activatedProgram !== undefined) {
+      validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
     }
     if (card.replaceAdjacentRubbleWithTopAtlasSite !== undefined
       && card.replaceAdjacentRubbleWithTopAtlasSite !== true) {
@@ -4028,6 +4109,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ? { earthSitePlayCreatesAdjacentRubble: true as const }
             : {}),
           life: card.life,
+          ...(card.activatedProgram !== undefined
+            ? { activatedProgram: structuredClone(card.activatedProgram) }
+            : {}),
           ...(card.replaceAdjacentRubbleWithTopAtlasSite === true
             ? { replaceAdjacentRubbleWithTopAtlasSite: true as const }
             : {}),

@@ -80,6 +80,19 @@ ability or changes controller, when a trigger is gained while the boundary's tri
 resolve, and when a legacy trigger is due at the same boundary as an authored one.
 Lifting those legacy facts removes the last case.
 
+## Activated abilities
+
+`activatedProgram` on a minion lists a `cost` (tap the minion, pay mana), an optional
+`once-per-turn` limit, and the `program` it runs. Its controller may use it on their own
+turn while nothing else is waiting. Only a tap cost waits for summoning sickness, and
+Charge lifts that. The minion's Stealth ends once the whole ability has resolved, or as
+soon as it damages something, even if all of that damage is prevented.
+
+An ability with neither a cost nor a limit is refused at load, and so is one that may give
+its own minion Stealth, because the rules do not say whether the minion would keep it. If
+the source leaves partway through, the remaining steps still happen, but the engine reports
+an unsupported mechanic for a step that needs the source's location.
+
 ## Continuous effects
 
 `staticProgram` on a minion lists effects that never resolve. The engine reads them each
@@ -106,19 +119,6 @@ The legacy facts `otherNearbyAlliesPowerBonus` and `otherControlledMortalsPowerB
 are lowered into the same effects when read, so one rule decides who is affected, for a
 unit in the realm, an Avatar, and a minion about to enter. A card cannot mix them with
 `staticProgram`.
-
-## Activated abilities
-
-`activatedProgram` on a minion lists a `cost` (tap the minion, pay mana), an optional
-`once-per-turn` limit, and the `program` it runs. Its controller may use it on their own
-turn while nothing else is waiting. Only a tap cost waits for summoning sickness, and
-Charge lifts that. The minion's Stealth ends once the whole ability has resolved, or as
-soon as it damages something, even if all of that damage is prevented.
-
-An ability with neither a cost nor a limit is refused at load, and so is one that may give
-its own minion Stealth, because the rules do not say whether the minion would keep it. If
-the source leaves partway through, the remaining steps still happen, but the engine reports
-an unsupported mechanic for a step that needs the source's location.
 
 `per` may also be `{"bodyOfWater": "source"}`: the water sites joined edge to edge with the
 source's own site, whoever controls them, flooded Rubble included, and zero off water. The

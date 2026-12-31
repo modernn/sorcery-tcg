@@ -88,14 +88,33 @@ test('activated programs refuse what Rust refuses', () => {
   const program = { effects: [{ op: 'draw-card' }] };
   const refused: readonly (readonly [unknown, RegExp])[] = [
     [{ program }, /needs a cost/],
-    [{ cost: [{ cost: 'sacrifice' }], program }, /must be tap or mana/],
+    [{ cost: [{ cost: 'sacrifice' }], program }, /must be tap, mana or banish-dead/],
     [{ cost: [{ cost: 'tap' }, { cost: 'tap' }], program }, /repeats a cost/],
     [{ cost: [{ amount: -1, cost: 'mana' }], program }, /from 1 to 20/],
     [{ cost: [{ amount: 1, cost: 'tap' }], program }, /unknown field/],
+    [{ cost: [{ cost: 'banish-dead', element: 'fire', kind: 'site' }], program }, /must be minion/],
+    [{ cost: [{ cost: 'banish-dead', element: 'ice', kind: 'minion' }], program }, /must be an element/],
+    [{ cost: [{ amount: 1, cost: 'banish-dead', element: 'fire', kind: 'minion' }], program }, /unknown field/],
+    [{
+      cost: [{ cost: 'banish-dead', element: 'water', kind: 'minion' }],
+      program: { effects: [{ amount: { banishedThreshold: 'fire' }, op: 'lose-life', who: 'opponent' }] },
+    }, /does not banish/],
+    [{
+      cost: [{ cost: 'tap' }],
+      program: { effects: [{ op: 'skip-next-untap', recipients: 'target' }] },
+    }, /must be a group/],
+    [{ cost: null, limit: 'once-per-turn', program }, /cost must be an array/],
+    [{ limit: null, program }, /needs a cost/],
+    [{ limit: 'once-per-turn', program: { ...program, note: 'x' } }, /note is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'win' }] } }, /op is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'toString' }] } }, /op is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'draw-card', count: 2 }] } }, /count is unsupported/],
+    [{ limit: 'once-per-turn', program: { effects: [{ op: 'tap', recipients: 'bearer' }] } }, /artifact source/],
     [{ limit: 'twice', program }, /must be once-per-turn/],
     [{ condition: 'x', limit: 'once-per-turn', program }, /unknown field/],
   ];
   for (const [ability, reason] of refused) {
     assert.throws(() => createGameManifest(input(ability as Parameters<typeof input>[0])), reason);
   }
+  createGameManifest(input({ cost: [{ cost: 'tap' }], limit: null, program: { effects: [{ op: 'draw-card' }] } }));
 });

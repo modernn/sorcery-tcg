@@ -15,7 +15,7 @@ impl Game {
         let player = &self.position.players[player_index];
         let avatar_can_draw_spell = matches!(
             self.rules.cards[usize::from(player.avatar.card.card_id.0)].facts,
-            CardFacts::Avatar(facts) if facts.draw_spell
+            CardFacts::Avatar(ref facts) if facts.draw_spell
         );
         if seat != self.position.active_seat
             || avatar_draw
@@ -907,6 +907,7 @@ impl Game {
             location: cell,
             occupied_cells,
             planar_gate_voidwalk: false,
+            skips_next_untap: false,
             region: location.region,
             stealthed: facts.stealth,
             summoning_sickness: true,

@@ -15,7 +15,8 @@ const MAX_DECK_CARDS: u64 = 200;
 const ELEMENT_FIELDS: [&str; 4] = ["earth", "fire", "water", "air"];
 
 /// An elemental threshold or affinity in canonical rules order.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 #[repr(u8)]
 pub enum Element {
     /// Earth.
@@ -31,7 +32,7 @@ pub enum Element {
 impl Element {
     const ALL: [Self; 4] = [Self::Earth, Self::Fire, Self::Water, Self::Air];
 
-    const fn index(self) -> usize {
+    pub(crate) const fn index(self) -> usize {
         self as usize
     }
 
@@ -131,12 +132,13 @@ pub enum CardFacts {
 }
 
 /// Avatar facts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "named normalized rule facts avoid invalid Option<bool> states"
 )]
 pub struct AvatarFacts {
+    pub activated_program: Option<ActivatedAbility>,
     pub damage_prevention: Option<DamagePrevention>,
     pub attack: u8,
     pub defense: u8,
@@ -992,6 +994,7 @@ fn one_effect<T>(effects: impl IntoIterator<Item = Option<T>>, path: &str) -> Re
 }
 
 const AVATAR_FIELDS: &[&str] = &[
+    "activatedProgram",
     "attack",
     "cardType",
     "defense",
@@ -1316,6 +1319,7 @@ pub fn parse_card_definition(card_id: &str, value: &Value) -> Result<CardFacts, 
 fn parse_avatar(object: &Map<String, Value>, path: &str) -> Result<AvatarFacts, FactError> {
     reject_unknown(object, AVATAR_FIELDS, path)?;
     Ok(AvatarFacts {
+        activated_program: parse_activated_program(object, path)?,
         damage_prevention: parse_damage_prevention(object, path)?,
         attack: compact_u8(required_nonnegative_integer(
             object,
@@ -2458,12 +2462,14 @@ fn parse_turn_program(
 /// One printed activated ability: what its controller pays, how often, and what it does.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivatedAbility {
-    /// Taps the minion itself.
+    /// Taps the unit itself.
     pub taps: bool,
     /// Mana paid.
     pub mana: u8,
     /// Usable once each turn by the same object.
     pub once_per_turn: bool,
+    /// Banishes every dead minion of this element from its controller's own cemetery.
+    pub banishes_dead: Option<Element>,
     pub program: std::sync::Arc<crate::ability::AbilityProgram>,
 }
 
@@ -2481,7 +2487,19 @@ struct RawActivatedAbility {
 #[serde(tag = "cost", rename_all = "kebab-case", deny_unknown_fields)]
 enum RawActivationCost {
     Tap {},
-    Mana { amount: u8 },
+    Mana {
+        amount: u8,
+    },
+    BanishDead {
+        kind: RawBanishedKind,
+        element: Element,
+    },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RawBanishedKind {
+    Minion,
 }
 
 #[derive(serde::Deserialize)]
@@ -2509,6 +2527,7 @@ fn parse_activated_program(
         taps: false,
         mana: 0,
         once_per_turn: raw.limit.is_some(),
+        banishes_dead: None,
         program: std::sync::Arc::new(raw.program),
     };
     for cost in raw.cost {
@@ -2519,17 +2538,28 @@ fn parse_activated_program(
             {
                 ability.mana = amount;
             }
-            RawActivationCost::Tap {} | RawActivationCost::Mana { .. } => {
+            RawActivationCost::BanishDead {
+                kind: RawBanishedKind::Minion,
+                element,
+            } if ability.banishes_dead.is_none() => ability.banishes_dead = Some(element),
+            _ => {
                 return Err(error(
-                    "cost must list tap at most once and one mana payment of 1-20".to_owned(),
+                    "cost must list each cost at most once, with a mana payment of 1-20".to_owned(),
                 ));
             }
         }
     }
-    if !ability.taps && ability.mana == 0 && !ability.once_per_turn {
+    if !ability.taps
+        && ability.mana == 0
+        && ability.banishes_dead.is_none()
+        && !ability.once_per_turn
+    {
         return Err(error("needs a cost or a once-per-turn limit".to_owned()));
     }
-    ability.program.validate().map_err(error)?;
+    ability
+        .program
+        .validate_paid_with(ability.banishes_dead)
+        .map_err(error)?;
     ability
         .program
         .admit(crate::ability::EntryContext::Activated)

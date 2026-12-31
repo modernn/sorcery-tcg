@@ -172,6 +172,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         Effect::Damage { recipients, .. }
         | Effect::Untap { recipients }
         | Effect::Tap { recipients }
+        | Effect::SkipNextUntap { recipients }
         | Effect::Banish { recipients }
         | Effect::Destroy { recipients }
         | Effect::Grant { recipients, .. }

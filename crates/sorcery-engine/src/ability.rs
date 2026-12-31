@@ -28,6 +28,18 @@ impl AbilityProgram {
         reason = "one ordered validation dispatch tracks preceding choices"
     )]
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_paid_with(None)
+    }
+
+    /// As [`Self::validate`], for an ability whose cost banishes dead cards of `banished`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of the first invalid operation.
+    pub fn validate_paid_with(
+        &self,
+        banished: Option<crate::facts::Element>,
+    ) -> Result<(), String> {
         if self.effects.is_empty() || self.effects.len() > 64 {
             return Err("effects must contain 1-64 operations".to_owned());
         }
@@ -62,6 +74,20 @@ impl AbilityProgram {
                     "{path}.amount can count near-source sites only in the first operation"
                 ));
             }
+            if let Effect::Damage {
+                amount: Quantity::Banished { banished_threshold },
+                ..
+            }
+            | Effect::LoseLife {
+                amount: Quantity::Banished { banished_threshold },
+                ..
+            } = effect
+                && banished != Some(*banished_threshold)
+            {
+                return Err(format!(
+                    "{path}.amount reads cards that the cost does not banish"
+                ));
+            }
             match effect {
                 Effect::Damage { recipients, amount } => {
                     match *amount {
@@ -72,24 +98,32 @@ impl AbilityProgram {
                             &bound_sets,
                             &format!("{path}.amount"),
                         )?,
-                        Quantity::Sites { .. } => {}
+                        Quantity::Sites { .. } | Quantity::Banished { .. } => {}
                     }
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
                 Effect::Untap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                 }
-                Effect::Tap { recipients } => {
+                Effect::Tap { recipients } | Effect::SkipNextUntap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
                         return Err(format!(
                             "{path}.recipients requires a minion-only recipient"
                         ));
                     }
+                    // How a chosen or targeted minion's Ward answers this is not settled.
+                    if matches!(effect, Effect::SkipNextUntap { .. })
+                        && !matches!(recipients, UnitSet::Query(_) | UnitSet::Bound(_))
+                    {
+                        return Err(format!(
+                            "{path}.recipients must be a group for a skipped untap"
+                        ));
+                    }
                 }
                 Effect::LoseLife { amount, .. } => match *amount {
                     Quantity::Fixed(amount) => validate_amount(amount, &path, "amount")?,
-                    Quantity::Sites { .. } => {}
+                    Quantity::Sites { .. } | Quantity::Banished { .. } => {}
                     // Units are counted from the source controller's side only.
                     Quantity::Count { .. } => {
                         return Err(format!("{path}.amount cannot count units for life loss"));
@@ -426,6 +460,7 @@ impl AbilityProgram {
             Quantity::Fixed(_) => false,
             Quantity::Count { count } => count.area == UnitArea::Source,
             Quantity::Sites { sites } => sites.area == SiteDestinationArea::NearSource,
+            Quantity::Banished { .. } => false,
         };
         self.effects.iter().any(|effect| match effect {
             Effect::ChooseUnit(spec) => spec.relation != SpatialRelation::Anywhere,
@@ -446,6 +481,7 @@ impl AbilityProgram {
             Effect::LoseLife { amount, .. } => measured(amount),
             Effect::Untap { recipients }
             | Effect::Tap { recipients }
+            | Effect::SkipNextUntap { recipients }
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::Grant { recipients, .. }
@@ -478,6 +514,7 @@ impl AbilityProgram {
             Effect::Damage { recipients, .. }
             | Effect::Untap { recipients }
             | Effect::Tap { recipients }
+            | Effect::SkipNextUntap { recipients }
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
@@ -544,6 +581,7 @@ impl AbilityProgram {
                 Effect::Damage { recipients, .. }
                 | Effect::Untap { recipients }
                 | Effect::Tap { recipients }
+                | Effect::SkipNextUntap { recipients }
                 | Effect::Banish { recipients }
                 | Effect::Destroy { recipients }
                 | Effect::GiveStealth { recipients }
@@ -865,6 +903,7 @@ impl Effect {
             }
             Self::Untap { recipients }
             | Self::Tap { recipients }
+            | Self::SkipNextUntap { recipients }
             | Self::Banish { recipients }
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
@@ -1012,6 +1051,13 @@ pub enum Quantity {
     Sites {
         /// The sites to count.
         sites: SiteDestinationQuery,
+    },
+    /// The total threshold of one element over the cards banished to pay for this ability,
+    /// fixed when they were paid.
+    Banished {
+        /// The element counted.
+        #[serde(rename = "banishedThreshold")]
+        banished_threshold: crate::facts::Element,
     },
 }
 
@@ -1720,6 +1766,12 @@ pub enum Effect {
     /// Taps a minion recipient cohort.
     Tap {
         /// The cohort receiving tap.
+        recipients: UnitSet,
+    },
+    /// Makes each minion skip the next untap that would happen to it. One minion never owes
+    /// more than one: whether repeated skips add up is unsettled.
+    SkipNextUntap {
+        /// The minions that skip an untap.
         recipients: UnitSet,
     },
     /// Heals a player's Avatar, up to its printed life and never from zero.
