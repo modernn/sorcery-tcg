@@ -388,6 +388,10 @@ impl Game {
         self.position.pending_combat = Some(pending);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one shot reads in order: validation, hit, damage, Stealth, deaths"
+    )]
     pub(super) fn apply_damage_projectile_action(
         &mut self,
         action: &IssuedAction,
@@ -1633,9 +1637,8 @@ impl Game {
             .original_target
             .as_ref()
             .ok_or(GameError::IllegalAction)?;
-        let participation_is_legal = if matches!(target, CombatTarget::Site { .. }) {
-            !original_target_participates
-        } else if pending.target_removed {
+        let gone = pending.target_removed || matches!(target, CombatTarget::Site { .. });
+        let participation_is_legal = if gone {
             !original_target_participates
         } else if pending.defenders.is_empty() {
             original_target_participates

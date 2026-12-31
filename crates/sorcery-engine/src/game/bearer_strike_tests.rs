@@ -981,7 +981,7 @@ fn empty_genesis_strike_does_not_consume_or_require_damage_ordering() {
     let mut events = Vec::new();
     game.apply_genesis_here_damage(&unit_id, true, &mut OutcomeLog::Record(&mut events))
         .expect("no strike without a target");
-    assert!(events.is_empty());
+    assert_eq!(events.len(), 0);
     assert_eq!(game.position.artifacts.len(), 1);
     assert!(
         game.position.units[0]
@@ -1013,7 +1013,7 @@ fn an_attacker_disabled_after_it_attacked_does_not_strike_the_site() {
     let mut events = Vec::new();
     game.resolve_undefended_site_strike(&mut OutcomeLog::Record(&mut events))
         .expect("the attack ends without a strike");
-    assert!(events.is_empty());
+    assert_eq!(events.len(), 0);
     assert!(game.position.pending_combat.is_none());
     assert_eq!(game.position.players[1].avatar.life, life_before);
     assert!(game.position.sites.iter().flatten().all(|site| site.warded));
@@ -1106,7 +1106,7 @@ fn a_disabled_first_unit_strikes_nobody_and_divides_nothing() {
         let mut events = Vec::new();
         game.begin_fight(combatants, &mut OutcomeLog::Record(&mut events))
             .expect("the fight resolves without a division");
-        assert!(game.position.phase != Phase::Allocate);
+        assert_ne!(game.position.phase, Phase::Allocate);
         assert!(
             !events
                 .iter()
