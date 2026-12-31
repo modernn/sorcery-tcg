@@ -187,7 +187,10 @@ export function generateChecks(card: VerifiedCard, templates: readonly Template[
   const stats = numbers(card);
 
   const add = (label: string, variant: string, pieces: readonly string[], author: string, rules: readonly string[], parts: JsonValue): void => {
-    const id = [slug(card.name), label, slug(variant)].join('/');
+    const base = [slug(card.name), label, slug(variant)].join('/');
+    // Two sets of boards may use the same words for a variant.
+    const same = scenarios.filter(({ id: used }) => used === base || used.startsWith(`${base}/`)).length;
+    const id = same === 0 ? base : `${base}/${same + 1}`;
     scenarios.push(scenarioSchema.parse({
       version: 1, id, pieces, variant, subject: 'subject', provenance: { author, rules: [...new Set(rules)] }, ...(parts as Json),
     }));
@@ -238,6 +241,8 @@ export function generateChecks(card: VerifiedCard, templates: readonly Template[
     }
   };
   const scenes = (label: string, test: (template: Extract<Template, { kind: 'scene' }>, found: Record<string, JsonValue>) => boolean): boolean => {
+    // Every set of boards that fits is run. A later one adds to an earlier one and never replaces it.
+    let any = false;
     for (const template of templates) {
       if (template.kind !== 'scene') continue;
       const found = { ...stats };
@@ -249,9 +254,9 @@ export function generateChecks(card: VerifiedCard, templates: readonly Template[
         }
         used.add(template.name);
       });
-      return true;
+      any = true;
     }
-    return false;
+    return any;
   };
   const entryFor = (ability: Json | null): Readonly<{ entry: Entry; values: Values }> | undefined => {
     for (const template of templates) {

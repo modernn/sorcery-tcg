@@ -2591,7 +2591,7 @@ fn parse_enters_place(
             effect,
             crate::ability::Effect::May { .. }
                 | crate::ability::Effect::Draw { .. }
-                | crate::ability::Effect::DrawCard
+                | crate::ability::Effect::DrawCard { .. }
         )
     });
     if !draws || ability.program.selection.is_some() {
@@ -2851,8 +2851,8 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
             Effect::Draw { count, .. } if damaged => {
                 drawn_after_damage = drawn_after_damage.saturating_add(*count);
             }
-            Effect::DrawCard if damaged => {
-                drawn_after_damage = drawn_after_damage.saturating_add(1);
+            Effect::DrawCard { count } if damaged => {
+                drawn_after_damage = drawn_after_damage.saturating_add(*count);
             }
             _ => {}
         }
@@ -2867,7 +2867,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
                 | Effect::ChooseUnit(_)
                 | Effect::Damage { .. }
                 | Effect::Draw { .. }
-                | Effect::DrawCard
+                | Effect::DrawCard { .. }
                 | Effect::Heal { .. }
                 | Effect::LoseLife { .. }
                 | Effect::Mill { .. }
@@ -2899,7 +2899,7 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
     let can_end_game = |effect: &Effect| {
         matches!(
             effect,
-            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard
+            Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard { .. }
         )
     };
     if program.effects.iter().any(can_end_game)
@@ -3236,6 +3236,17 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         return Err(FactError::new(
             format!("{path}.staticProgram"),
             "a flood needs a source that occupies one site, cannot burrow, and does not depend on where it is",
+        ));
+    }
+    if site_provides_no_threshold
+        && (landbound
+            || waterbound
+            || object.contains_key("disabledUnlessAdjacentAlliedSpellcaster"))
+    {
+        // The site's affinity would decide whether the minion has the ability that removes it.
+        return Err(FactError::new(
+            format!("{path}.siteProvidesNoThreshold"),
+            "needs a minion whose abilities do not depend on where it is",
         ));
     }
     if landbound && waterbound {

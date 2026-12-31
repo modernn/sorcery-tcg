@@ -981,11 +981,136 @@ fn empty_genesis_strike_does_not_consume_or_require_damage_ordering() {
     let mut events = Vec::new();
     game.apply_genesis_here_damage(&unit_id, true, &mut OutcomeLog::Record(&mut events))
         .expect("no strike without a target");
-    assert!(events.is_empty());
+    assert_eq!(events.len(), 0);
     assert_eq!(game.position.artifacts.len(), 1);
     assert!(
         game.position.units[0]
             .temporary_modifiers
             .has(TemporaryModifierKind::NextStrikeDouble)
     );
+}
+
+#[test]
+fn an_attacker_disabled_after_it_attacked_does_not_strike_the_site() {
+    let mut game = fixture();
+    let mut unit = minion(&game, "site-attacker", Seat::North);
+    unit.disabled_until_damaged = true;
+    let mut combat = pending(&unit);
+    let card = game.position.players[1].hand_atlas.remove(0);
+    combat.original_target = Some(CombatTarget::Site {
+        instance_id: card.instance_id.clone(),
+        seat: Seat::South,
+    });
+    game.position.sites[unit.location.index()] = Some(super::SitePosition {
+        card,
+        controller: Seat::South,
+        last_flight_turn: None,
+        warded: true,
+    });
+    game.position.units = vec![unit];
+    game.position.pending_combat = Some(combat);
+    let life_before = game.position.players[1].avatar.life;
+    let mut events = Vec::new();
+    game.resolve_undefended_site_strike(&mut OutcomeLog::Record(&mut events))
+        .expect("the attack ends without a strike");
+    assert_eq!(events.len(), 0);
+    assert!(game.position.pending_combat.is_none());
+    assert_eq!(game.position.players[1].avatar.life, life_before);
+    assert!(game.position.sites.iter().flatten().all(|site| site.warded));
+}
+
+#[test]
+fn a_defender_that_joined_still_fights_after_the_attacked_minion_is_gone() {
+    for joined in [true, false] {
+        let mut game = fixture();
+        let attacker = minion(&game, "attacker", Seat::North);
+        let defender = minion(&game, "defender", Seat::South);
+        let gone = minion(&game, "attacked", Seat::South);
+        let mut combat = pending(&attacker);
+        combat.original_target = Some(CombatTarget::Minion {
+            instance_id: gone.card.instance_id,
+            seat: Seat::South,
+        });
+        combat.combatants.clear();
+        combat.defenders = joined
+            .then(|| UnitTarget::Minion {
+                instance_id: defender.card.instance_id.clone(),
+                seat: Seat::South,
+            })
+            .into_iter()
+            .collect();
+        game.position.units = vec![attacker, defender];
+        game.position.pending_combat = Some(combat);
+        game.position.phase = Phase::Defend;
+        game.position.decision_seat = Seat::South;
+        game.reconcile_attack_window();
+        if !joined {
+            assert!(game.position.pending_combat.is_none());
+            continue;
+        }
+        let mut actions = Vec::new();
+        game.append_defend_actions(&mut actions)
+            .expect("defend window");
+        let closes: Vec<_> = actions
+            .iter()
+            .filter_map(|action| match action.descriptor {
+                super::ActionDescriptor::CloseDefend {
+                    original_target_participates,
+                } => Some(original_target_participates),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closes, [false]);
+        let mut events = Vec::new();
+        let log = &mut OutcomeLog::Record(&mut events);
+        assert!(
+            game.apply_close_defend_action(Seat::South, true, log)
+                .is_err()
+        );
+        game.apply_close_defend_action(Seat::South, false, log)
+            .expect("the defender fights alone");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|(kind, _)| kind == "damage-dealt")
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn a_disabled_first_unit_strikes_nobody_and_divides_nothing() {
+    for opponents in [1, 2] {
+        let mut game = fixture();
+        let mut first = minion(&game, "disabled", Seat::North);
+        first.disabled_until_damaged = true;
+        let others: Vec<_> = ["one", "two"][..opponents]
+            .iter()
+            .map(|label| minion(&game, label, Seat::South))
+            .collect();
+        let mut combat = pending(&first);
+        combat.allocations.clear();
+        combat.combatants.clear();
+        combat.original_target = None;
+        combat.origin = super::FightOrigin::Intercept;
+        let combatants = others
+            .iter()
+            .map(|unit| UnitTarget::Minion {
+                instance_id: unit.card.instance_id.clone(),
+                seat: Seat::South,
+            })
+            .collect();
+        game.position.units = std::iter::once(first).chain(others).collect();
+        game.position.pending_combat = Some(combat);
+        let mut events = Vec::new();
+        game.begin_fight(combatants, &mut OutcomeLog::Record(&mut events))
+            .expect("the fight resolves without a division");
+        assert_ne!(game.position.phase, Phase::Allocate);
+        assert!(
+            !events
+                .iter()
+                .any(|(kind, _)| kind == "strike-damage-allocated")
+        );
+    }
 }

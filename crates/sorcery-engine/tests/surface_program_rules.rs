@@ -139,6 +139,106 @@ fn surfacing_is_not_entering_so_a_sites_power_bar_does_not_stop_it() {
     });
 }
 
+/// A minion that gives its nearby allies, in its own region, three more power.
+fn booster(extra: &Value) -> Value {
+    with(
+        json!({"staticProgram":{"effects":[{"op":"mod-power","amount":3,"recipients":
+            {"area":"source","relation":"nearby","kind":"minion","controller":"allied",
+                "excludeSource":true}}]}}),
+        extra,
+    )
+}
+
+/// Summons both, damages `hurt` by two, and sends both under water.
+fn hurt_and_sunk(session: &mut Session, hurt: &str, other: &str) -> Option<(Value, Value)> {
+    play_site(session, "lake", "C4")?;
+    pass(session, "atlas")?;
+    play_site(session, "lake", "C1")?;
+    pass(session, "spellbook")?;
+    let other = summon(session, other, "C4", None)?;
+    let hurt = summon(session, hurt, "C4", None)?;
+    act(session, |d| {
+        d["kind"] == "cast-magic" && d["cardId"] == "bolt" && d["target"]["instanceId"] == hurt
+    })?;
+    act(session, |d| {
+        d["kind"] == "cast-magic" && d["cardId"] == "sink"
+    })?;
+    assert_eq!(unit(session, &hurt)?["region"], "underwater");
+    assert_eq!(unit(session, &hurt)?["damage"], 2);
+    Some((hurt, other))
+}
+
+fn sinking(cards: &mut Value) {
+    cards["bolt"] = spell("magic", &json!({"damageTargetUnit":2}));
+    cards["sink"] = spell(
+        "magic",
+        &json!({"effectProgram":{"effects":[{"op":"submerge",
+            "recipients":{"query":{"area":"realm","kind":"minion-or-artifact"}}}]}}),
+    );
+}
+
+#[test]
+fn a_source_that_dies_as_it_surfaces_strikes_nothing() {
+    let mut cards = json!({"kraken":kraken(&json!({"defense":1})),
+        "helper":minion(&booster(&json!({"submerge":true})))});
+    sinking(&mut cards);
+    scenario(&cards, &["kraken", "helper", "bolt", "sink"], |session| {
+        let (kraken, _) = hurt_and_sunk(session, "kraken", "helper")?;
+        let before = life(session, "north");
+        let events = activate(session)?;
+        assert_eq!(count(&events, "minion-surfaced"), 1);
+        assert_eq!(count(&events, "strike-damage-allocated"), 0);
+        assert!(unit(session, &kraken).is_none());
+        assert_eq!(life(session, "north"), before);
+        checkpoint(session);
+        Some(())
+    });
+}
+
+#[test]
+fn the_answer_is_kept_while_a_deathrite_waits() {
+    let mut cards = json!({"kraken":kraken(&booster(&json!({}))),
+        "mourner":minion(&json!({"defense":1,"submerge":true,
+            "deathriteProgram":{"effects":[{"op":"draw-card"}]}}))});
+    sinking(&mut cards);
+    scenario(&cards, &["kraken", "mourner", "bolt", "sink"], |session| {
+        let (mourner, _) = hurt_and_sunk(session, "mourner", "kraken")?;
+        let before = life(session, "north");
+        let events = activate(session)?;
+        assert_eq!(count(&events, "minion-surfaced"), 1);
+        assert_eq!(count(&events, "strike-damage-allocated"), 0);
+        assert_eq!(state(session)["phase"], "ability-choice");
+        checkpoint(session);
+        act(session, |d| {
+            d["kind"] == "choose-ability-draw" && d["zone"] == "atlas"
+        })?;
+        assert!(unit(session, &mourner).is_none());
+        assert_eq!(life(session, "north"), before - 4, "then it strikes");
+        checkpoint(session);
+        Some(())
+    });
+}
+
+#[test]
+fn an_immobile_source_strikes_the_next_squares_and_hidden_units() {
+    let cards = json!({"kraken":kraken(&json!({"immobile":true})),
+        "hidden":minion(&json!({"stealth":true}))});
+    scenario(&cards, &["kraken", "hidden", "plain"], |session| {
+        play_site(session, "lake", "C4")?;
+        let kraken = summon(session, "kraken", "C4", Some("underwater"))?;
+        pass(session, "atlas")?;
+        play_site(session, "lake", "C1")?;
+        pass(session, "atlas")?;
+        play_site(session, "lake", "C3")?;
+        let hidden = summon(session, "hidden", "C3", None)?;
+        activate(session)?;
+        assert_eq!(unit(session, &kraken)?["region"], "surface");
+        assert!(unit(session, &hidden).is_none());
+        checkpoint(session);
+        Some(())
+    });
+}
+
 #[test]
 fn a_large_minion_surfaces_on_all_its_squares() {
     let cards = json!({"kraken":kraken(&json!({"occupiesSquareArea":2}))});
@@ -188,6 +288,11 @@ fn only_settled_shapes_load() {
         (
             json!([if_surfaced(true), surface()]),
             "requires an earlier surface",
+        ),
+        (
+            json!([surface(), {"op":"damage","amount":1,
+                "recipients":{"query":{"area":"source","relation":"nearby"}}}]),
+            "location after a surface",
         ),
         (json!([{"op":"surface"}]), "recipients"),
         (json!([{"op":"surface","recipients":"target"}]), "source"),

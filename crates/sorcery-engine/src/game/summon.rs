@@ -105,7 +105,7 @@ impl Game {
         }
         let lance_count = facts.lance_count;
         let starts_stealthed = facts.stealth;
-        let starts_warded = facts.damage_prevention == Some(DamagePrevention::Ward);
+        let starts_warded = Self::facts_start_warded(facts);
         let Some(destination) =
             self.summon_destinations(seat, facts)
                 .into_iter()
@@ -479,7 +479,7 @@ impl Game {
         };
         let lance_count = facts.lance_count.unwrap_or(0);
         let starts_stealthed = facts.stealth;
-        let starts_warded = facts.damage_prevention == Some(DamagePrevention::Ward);
+        let starts_warded = Self::facts_start_warded(facts);
         let placeable = self
             .free_summon_destinations(seat, facts)
             .into_iter()
@@ -814,6 +814,7 @@ impl Game {
         let (_, damage_source) =
             self.combatant_damage_stats(UnitKind::Minion, source.controller, source_instance_id)?;
         let targets = self.units_sharing_footprint(&source, false);
+        let any_target = !targets.is_empty();
         let casualties = self.apply_area_damage(
             targets,
             amount,
@@ -821,6 +822,10 @@ impl Game {
             (allocation_event, source_instance_id),
             outcomes,
         )?;
+        // Its damage ends the source's Stealth before any Deathrite, even when all is prevented.
+        if any_target {
+            self.end_source_stealth(&RealmReference::from_card(&source.card), outcomes)?;
+        }
         let casualties =
             self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)?;
         if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
@@ -954,12 +959,16 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let unit = self
+        let index = self
             .position
             .units
-            .iter_mut()
-            .find(|unit| unit.card.instance_id == *instance_id && unit.controller == seat)
+            .iter()
+            .position(|unit| unit.card.instance_id == *instance_id && unit.controller == seat)
             .ok_or(GameError::IllegalAction)?;
+        if self.minion_is_evil(&self.position.units[index]) {
+            return Ok(());
+        }
+        let unit = &mut self.position.units[index];
         if !unit.warded {
             unit.warded = true;
             outcomes.push("minion-warded", || {
@@ -1089,6 +1098,52 @@ impl Game {
                 })
             });
         }
+        Ok(())
+    }
+
+    /// Sinks one targeted artifact on the surface below its site. A carried artifact goes alone
+    /// and its bearer drops it. Nothing happens where the site has no such region.
+    pub(super) fn apply_sink_target_artifact(
+        &mut self,
+        artifact_instance_id: &IdentityHash,
+        region: Region,
+        source_instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let artifact_index = self
+            .position
+            .artifacts
+            .iter()
+            .position(|artifact| artifact.card.instance_id == *artifact_instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        let Location {
+            cell,
+            region: current,
+        } = self.artifact_location(&self.position.artifacts[artifact_index])?;
+        if current != Region::Surface || !self.location_exists_in_region(cell, region) {
+            return Ok(());
+        }
+        let artifact = &mut self.position.artifacts[artifact_index];
+        artifact.placement = ArtifactPlacement::Loose {
+            location: cell,
+            region,
+        };
+        let owner = artifact.card.owner;
+        outcomes.push(
+            if region == Region::Underwater {
+                "artifact-submerged"
+            } else {
+                "artifact-burrowed"
+            },
+            || {
+                json!({
+                    "cell": cell,
+                    "instanceId": artifact_instance_id,
+                    "owner": owner,
+                    "sourceInstanceId": source_instance_id,
+                })
+            },
+        );
         Ok(())
     }
 

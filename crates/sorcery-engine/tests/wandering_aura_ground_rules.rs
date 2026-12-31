@@ -1,4 +1,4 @@
-//! The wandering end-of-turn Aura stays on sites and Rubble and never enters the void.
+//! The wandering end-of-turn Aura stays on sites and Rubble, or in the void once its site leaves.
 //! Every fixture definition is synthetic.
 
 #[path = "common/site_scenarios.rs"]
@@ -101,6 +101,42 @@ fn it_is_never_offered_an_empty_square_to_be_cast_on() {
         for cell in ["B3", "B4", "C3", "D3", "D4"] {
             assert!(cast_wander(session, cell).is_none(), "{cell}");
         }
+        Some(())
+    });
+}
+
+#[test]
+fn once_its_site_leaves_it_burns_and_wanders_the_void() {
+    let mut cards = cards();
+    cards["bounce"] = spell("magic", &json!({"returnTargetSiteToOwnerHand":true}));
+    cards["ghost"] = minion(&json!({"defense":9,"voidwalk":true}));
+    let spells = ["wander", "wreck", "bounce", "ghost", "plain"];
+    scenario(&cards, &LAND, &spells, |session| {
+        play_site(session, "land", "C4")?;
+        pass(session, "atlas")?;
+        play_site(session, "land", "C1")?;
+        pass(session, "atlas")?;
+        play_site(session, "land", "C3")?;
+        cast_wander(session, "C3")?;
+        act(session, |d| {
+            d["kind"] == "cast-magic" && d["cardId"] == "bounce" && d.to_string().contains("\"C3\"")
+        })?;
+        let ghost = summon(session, "ghost", "C3", Some("void"))?;
+        let (_, events) = act(session, |d| d["kind"] == "end-turn")?;
+        assert!(events.iter().any(|(kind, payload)| {
+            kind == "aura-end-turn-damage-allocated" && payload["targetInstanceId"] == ghost
+        }));
+        assert_eq!(
+            moves(session),
+            [json!(["B3"]), json!(["C2"]), json!(["D3"])],
+            "empty squares only"
+        );
+        checkpoint(session);
+        act(session, |d| {
+            d["kind"] == "resolve-end-turn-aura-move" && d["cells"] == json!(["C2"])
+        })?;
+        assert_eq!(state(session)["realm"]["auras"][0]["cells"], json!(["C2"]));
+        checkpoint(session);
         Some(())
     });
 }

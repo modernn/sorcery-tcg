@@ -55,9 +55,12 @@ function printedDifferences(source: NormalizedCard, definition: GameCardDefiniti
     accepted.push(field);
     effective[field] = facts[field];
   }
-  if (definition.cardType === 'minion' || definition.cardType === 'artifact') {
+  if (definition.cardType !== 'site' && definition.cardType !== 'avatar') {
+    // Magic and Auras need no lists, but one they do give is checked.
+    const optional = definition.cardType === 'magic' || definition.cardType === 'aura';
     for (const field of ['subtypes', 'elements'] as const) {
-      const given: readonly string[] = definition[field] ?? [];
+      if (optional && facts[field] === undefined) continue;
+      const given = (facts[field] ?? []) as readonly string[];
       const printed: readonly string[] = source[field];
       if (printed.some((value) => !given.includes(value))) refuse(field);
       accepted.push(...given.filter((value) => !printed.includes(value)).map((value) => `${field} + ${value}`));

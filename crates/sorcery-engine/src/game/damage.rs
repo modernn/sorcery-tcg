@@ -453,6 +453,30 @@ impl Game {
             .is_ok())
     }
 
+    /// Demon, Monster and Undead minions are Evil, so they can never have a Ward.
+    pub(super) fn facts_are_evil(facts: &crate::facts::MinionFacts) -> bool {
+        facts.demon
+            || facts.undead
+            || facts.subtypes.as_ref().is_some_and(|subtypes| {
+                subtypes
+                    .iter()
+                    .any(|name| matches!(name.as_str(), "Demon" | "Monster" | "Undead"))
+            })
+    }
+
+    pub(super) fn minion_is_evil(&self, unit: &UnitPosition) -> bool {
+        matches!(
+            &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+            CardFacts::Minion(facts) if Self::facts_are_evil(facts)
+        )
+    }
+
+    /// Whether a minion with these printed facts enters the realm with a Ward.
+    pub(super) fn facts_start_warded(facts: &crate::facts::MinionFacts) -> bool {
+        facts.damage_prevention == Some(crate::facts::DamagePrevention::Ward)
+            && !Self::facts_are_evil(facts)
+    }
+
     pub(super) fn unit_damage_status(
         &self,
         kind: UnitKind,
@@ -618,14 +642,18 @@ impl Game {
 
     /// Finish the entire simultaneous event before testing current defense. Recipient
     /// transactions retain only positive Lethal evidence, never a frozen power verdict.
-    /// Closes a group of damage once every change that came with it is made, such as Stealth and
-    /// control ending: names its dead, and lets the survivors that heal do so.
+    /// Closes a group of damage once every change that came with it is made: names its dead, and
+    /// lets the survivors that heal do so.
+    ///
+    /// Stealth, Ward and control that end because of the event end first: a minion that woke up
+    /// can strip Stealth, and whoever goes home for that takes its power bonus along.
     pub(super) fn finish_damage_group(
         &mut self,
         lethal_recipients: Vec<IdentityHash>,
         avatars: Vec<Seat>,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageCasualties, GameError> {
+        self.settle_marks_and_controls(outcomes)?;
         let mut minions = self.static_power_death_ids()?;
         for instance_id in lethal_recipients {
             if !minions.contains(&instance_id) {
@@ -634,6 +662,23 @@ impl Game {
         }
         self.recover_from_damage(&minions, outcomes)?;
         Ok(DamageCasualties { minions, avatars })
+    }
+
+    /// Applies lost Stealth and Ward, and the control that ends with Stealth, until nothing more
+    /// changes. Begins no deaths.
+    fn settle_marks_and_controls(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        loop {
+            // A minion that goes home can strip others, and every one of them is home before
+            // anything else resolves.
+            let marks = self.settle_lost_ability_marks_without_settlement(outcomes)?;
+            let stealth = self.settle_nearby_enemy_stealth_without_settlement(outcomes)?;
+            if !marks && !stealth {
+                return Ok(());
+            }
+        }
     }
 
     /// Whether the minion now has an ability for surviving damage. One that is only awake again
@@ -759,7 +804,8 @@ impl Game {
     }
 
     /// Destroys minions together: a Ward breaks instead, and the rest are returned for the
-    /// caller to put into one death event. A minion already dying is not destroyed again.
+    /// caller to put into one death event, with any minion whose power the broken Ward held up.
+    /// A minion already dying is not destroyed again.
     pub(super) fn destroy_minions(
         &mut self,
         mut instance_ids: Vec<IdentityHash>,
@@ -797,7 +843,9 @@ impl Game {
             });
             destroyed.push(instance_id);
         }
-        Ok(destroyed)
+        Ok(self
+            .finish_damage_group(destroyed, Vec::new(), outcomes)?
+            .minions)
     }
 
     /// Settles every unit whose own region stopped holding it, killing or banishing it.

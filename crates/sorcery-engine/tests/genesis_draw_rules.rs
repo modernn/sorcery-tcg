@@ -4109,7 +4109,10 @@ fn rule_catalog_0441_site_genesis_immobilize_nearby_then_draw_per_adjacent_same_
         })
         .cloned()
         .expect("north immobile area at C3");
-    assert_eq!(north_area["cells"], json!(["C3", "C4"]));
+    assert_eq!(
+        north_area["cells"],
+        json!(["B2", "B3", "B4", "C2", "C3", "C4", "D2", "D3", "D4"])
+    );
     assert_eq!(
         north_area["sourceInstanceId"],
         receipt.events[0].payload["instanceId"]
@@ -4139,7 +4142,7 @@ fn rule_catalog_0442_site_genesis_immobilize_nearby_only_without_adjacent_same_c
     assert_eq!(
         state(&session)["realm"]["immobileAreas"],
         json!([{
-            "cells": ["C4"],
+            "cells": ["B3", "B4", "C3", "C4", "D3", "D4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": receipt.events[0].payload["instanceId"],
         }])
@@ -4446,7 +4449,7 @@ fn rule_catalog_0447_site_genesis_immobilize_nearby_then_reorder_next_spells() {
     assert_eq!(
         state(&played)["realm"]["immobileAreas"],
         json!([{
-            "cells": ["C4"],
+            "cells": ["B3", "B4", "C3", "C4", "D3", "D4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": source_instance_id,
         }])
@@ -4483,7 +4486,7 @@ fn rule_catalog_0448_site_genesis_immobilize_nearby_then_keep_spell_order() {
     assert_eq!(
         state(&played)["realm"]["immobileAreas"],
         json!([{
-            "cells": ["C4"],
+            "cells": ["B3", "B4", "C3", "C4", "D3", "D4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": play["cardInstanceId"],
         }])
@@ -5192,7 +5195,10 @@ fn rule_catalog_0461_site_genesis_conditional_mana_immobilize_nearby_then_draw_p
         })
         .cloned()
         .expect("north immobile area at C3");
-    assert_eq!(north_area["cells"], json!(["C3", "C4"]));
+    assert_eq!(
+        north_area["cells"],
+        json!(["B2", "B3", "B4", "C2", "C3", "C4", "D2", "D3", "D4"])
+    );
     assert_eq!(
         north_area["sourceInstanceId"],
         receipt.events[0].payload["instanceId"]
@@ -5231,7 +5237,7 @@ fn rule_catalog_0462_site_genesis_conditional_mana_immobilize_nearby_only_withou
     assert_eq!(
         state(&session)["realm"]["immobileAreas"],
         json!([{
-            "cells": ["C4"],
+            "cells": ["B3", "B4", "C3", "C4", "D3", "D4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": receipt.events[0].payload["instanceId"],
         }])
@@ -6085,7 +6091,7 @@ fn rule_catalog_0477_site_genesis_conditional_mana_immobilize_nearby_then_reorde
     assert_eq!(
         state(&played)["realm"]["immobileAreas"],
         json!([{
-            "cells": ["C4"],
+            "cells": ["B3", "B4", "C3", "C4", "D3", "D4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": play["cardInstanceId"],
         }])
@@ -6127,7 +6133,7 @@ fn rule_catalog_0478_site_genesis_conditional_mana_immobilize_nearby_then_keep_s
     assert_eq!(
         state(&played)["realm"]["immobileAreas"],
         json!([{
-            "cells": ["C4"],
+            "cells": ["B3", "B4", "C3", "C4", "D3", "D4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": play["cardInstanceId"],
         }])
@@ -6850,7 +6856,7 @@ fn rule_catalog_0854_rubble_replacement_immobilizes_nearby_after_first_area_expi
     assert_eq!(
         state(&session)["realm"]["immobileAreas"],
         json!([{
-            "cells": ["C4"],
+            "cells": ["B3", "B4", "C3", "C4", "D3", "D4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": first.events[0].payload["instanceId"],
         }])
@@ -6865,7 +6871,7 @@ fn rule_catalog_0854_rubble_replacement_immobilizes_nearby_after_first_area_expi
     assert_eq!(
         state(&session)["realm"]["immobileAreas"],
         json!([{
-            "cells": ["C3", "C4"],
+            "cells": ["B2", "B3", "B4", "C2", "C3", "C4", "D2", "D3", "D4"],
             "expiresAtSeat": "north",
             "sourceInstanceId": replacement.events[1].payload["instanceId"],
         }])

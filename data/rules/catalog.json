@@ -7757,7 +7757,7 @@
         "RULE-04",
         "RULE-05"
       ],
-      "plainLanguage": "Cave-In burrows every surface minion that occupies the target land site. A 2×2 square that occupies that cell and also covers Water is still hit. Occupancy then kills the illegal underground footprint. The minion does not stay on the surface unharmed.",
+      "plainLanguage": "Cave-In burrows every surface minion at the target land site that fits underground. A 2×2 square that also covers Water does not fit, so it stays on the surface unharmed. An artifact it carries on the target square is burrowed alone.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "burrowAllMinionsAndArtifactsAtTargetLandSite",
@@ -7769,12 +7769,11 @@
       ],
       "eventHints": [
         "magic-cast",
-        "minion-burrowed",
-        "minion-died"
+        "artifact-burrowed"
       ],
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/cave_in_footprint_rules.rs",
-        "testName": "rule_catalog_0353_cave_in_burrows_mixed_square_occupying_target"
+        "testName": "rule_catalog_0353_cave_in_leaves_a_mixed_square_that_does_not_fit_underground"
       }
     },
     {
@@ -12603,7 +12602,7 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "Pull-adjacent-aboveground-unit-to-target-water-site then draw-spell Magic offers a Water site and an aboveground unit bordering that site, pulls that unit onto the site, and then draws one hidden spell. A unit occupying the site is not adjacent. Earth sites are not offered.",
+      "plainLanguage": "Pull-adjacent-aboveground-unit-to-target-water-site then draw-spell Magic offers a Water site and an aboveground unit bordering that site, pulls that unit onto the site, and then draws one hidden card from the chosen deck. A unit occupying the site is not adjacent. Earth sites are not offered.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell"
@@ -12627,7 +12626,7 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "Pull-adjacent-aboveground-unit-to-target-water-site then draw-spell Magic still draws one hidden spell when no aboveground unit borders a Water site. No unit is moved.",
+      "plainLanguage": "Pull-adjacent-aboveground-unit-to-target-water-site then draw-spell Magic still targets a Water site and draws one hidden card when no aboveground unit borders it. No unit is moved. Without a Water site it cannot be cast.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "pullAdjacentAbovegroundUnitToTargetWaterSiteThenDrawSpell"
@@ -22651,7 +22650,7 @@
         "RULE-03",
         "RULE-04"
       ],
-      "plainLanguage": "Defending-only first strike with Deathrite pauses combat in deathrite-order, resolves the Deathrite chain once, then resumes the remaining strike window exactly once.",
+      "plainLanguage": "Defending-only first strike that kills an attacker with Deathrite pauses combat in deathrite-order, resolves the Deathrite chain once, then ends the fight, because a dead attacker never strikes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "defendingFirstStrike",
@@ -22668,7 +22667,7 @@
       ],
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/first_strike_rules.rs",
-        "testName": "rule_catalog_0978_defending_first_strike_deathrite_pauses_order_and_resumes_once"
+        "testName": "rule_catalog_0978_defending_first_strike_deathrite_pauses_order_and_ends_the_fight"
       }
     },
     {
@@ -22968,7 +22967,7 @@
       "requirementIds": [
         "RULE-04"
       ],
-      "plainLanguage": "A printed first-strike defender with Deathrite pauses in deathrite-order during Defend, resolves the chain once, then resumes the remaining strike window exactly once.",
+      "plainLanguage": "A printed first-strike defender that kills an attacker with Deathrite pauses in deathrite-order during Defend, resolves the chain once, then ends the fight, because a dead attacker never strikes.",
       "implementationStatus": "rust-supported",
       "genericFactHints": [
         "deathriteDamageEachUnitHere",
@@ -22989,7 +22988,7 @@
       ],
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/first_strike_rules.rs",
-        "testName": "rule_catalog_0991_printed_first_strike_defending_deathrite_pauses_order_and_resumes_once"
+        "testName": "rule_catalog_0991_printed_first_strike_defending_deathrite_pauses_order_and_ends_the_fight"
       }
     },
     {
@@ -30247,54 +30246,6 @@
       }
     },
     {
-      "ruleId": "RULE-CATALOG-1340",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Flood covering an occupied Earth site, play-site stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died",
-        "rubble-created"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1340_play_earth_on_flooded_occupied_site_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1341",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Drought covering an occupied Water site, play-site stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died",
-        "rubble-created"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1341_play_water_on_drought_occupied_site_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
       "ruleId": "RULE-CATALOG-1343",
       "requirementIds": [
         "RULE-04"
@@ -30365,54 +30316,6 @@
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
         "testName": "rule_catalog_1345_playing_earth_onto_drought_occupied_water_rubble_relayers_underground"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1346",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Flood covering an occupied Earth site, play-site Water stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died",
-        "rubble-created"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1346_play_water_on_flooded_occupied_site_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1347",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Drought covering an occupied site, play-site Earth stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died",
-        "rubble-created"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1347_play_earth_on_drought_occupied_site_withheld_during_pending_deathrite_order"
       }
     },
     {
@@ -30787,226 +30690,6 @@
       }
     },
     {
-      "ruleId": "RULE-CATALOG-1373",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After the pending Deathrite chain completes on a flooded occupied Earth site, play-site Earth on that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1373_play_earth_on_flooded_occupied_site_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1374",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After the pending Deathrite chain completes on a drought occupied Water site, play-site Water on that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1374_play_water_on_drought_occupied_site_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1375",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After the pending Deathrite chain completes on a flooded occupied site, play-site Water on that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1375_play_water_on_flooded_occupied_site_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1376",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After the pending Deathrite chain completes on a drought occupied site, play-site Earth on that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1376_play_earth_on_drought_occupied_site_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1377",
-      "requirementIds": [
-        "RULE-02",
-        "RULE-04",
-        "RULE-05"
-      ],
-      "plainLanguage": "Playing printed Water onto a flooded occupied Earth site relayers a Burrowing and Submerge minion underwater and keeps it in play.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded",
-        "burrowing",
-        "submerge"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1377_playing_water_onto_flooded_occupied_earth_relayers_underwater"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1378",
-      "requirementIds": [
-        "RULE-02",
-        "RULE-04",
-        "RULE-05"
-      ],
-      "plainLanguage": "Playing printed Earth onto a drought occupied Water site relayers a Burrowing and Submerge minion underground and keeps it in play.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold",
-        "burrowing",
-        "submerge"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1378_playing_earth_onto_drought_occupied_water_relayers_underground"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1379",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "Playing Water onto a flooded occupied Earth site creates a Water site.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded",
-        "mustBeCastToWaterSite"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1379_playing_water_onto_flooded_occupied_earth_creates_water_site"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1380",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "Playing Earth onto a drought occupied Water site creates land.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1380_playing_earth_onto_drought_occupied_water_creates_land"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1381",
-      "requirementIds": [
-        "RULE-02",
-        "RULE-04",
-        "RULE-05"
-      ],
-      "plainLanguage": "Playing printed Earth onto a flooded occupied Earth site relayers a Burrowing and Submerge minion underwater, keeps it in play, and creates a Water site.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded",
-        "burrowing",
-        "submerge",
-        "mustBeCastToWaterSite"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1381_playing_earth_onto_flooded_occupied_earth_relayers_underwater"
-      }
-    },
-    {
       "ruleId": "RULE-CATALOG-1382",
       "requirementIds": [
         "RULE-04"
@@ -31032,115 +30715,6 @@
       }
     },
     {
-      "ruleId": "RULE-CATALOG-1387",
-      "requirementIds": [
-        "RULE-02",
-        "RULE-04",
-        "RULE-05"
-      ],
-      "plainLanguage": "Playing printed Water onto a flooded occupied Water site relayers a Burrowing and Submerge minion underwater and keeps it in play.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded",
-        "burrowing",
-        "submerge"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1387_playing_water_onto_flooded_occupied_water_relayers_underwater"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1388",
-      "requirementIds": [
-        "RULE-02",
-        "RULE-04",
-        "RULE-05"
-      ],
-      "plainLanguage": "Playing printed Earth onto a drought occupied Earth site relayers a Burrowing and Submerge minion underground and keeps it in play.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold",
-        "burrowing",
-        "submerge"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1388_playing_earth_onto_drought_occupied_earth_relayers_underground"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1389",
-      "requirementIds": [
-        "RULE-02",
-        "RULE-04",
-        "RULE-05"
-      ],
-      "plainLanguage": "Playing printed Water onto a drought occupied Water site relayers a Burrowing and Submerge minion underground, keeps it in play, and creates land.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold",
-        "burrowing",
-        "submerge",
-        "mustBeCastToWaterSite"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1389_playing_water_onto_drought_occupied_water_creates_land_and_relayers_underground"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1390",
-      "requirementIds": [
-        "RULE-02",
-        "RULE-04",
-        "RULE-05"
-      ],
-      "plainLanguage": "Playing printed Earth onto a flooded occupied Water site relayers a Burrowing and Submerge minion underwater and keeps it in play.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded",
-        "burrowing",
-        "submerge"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1390_playing_earth_onto_flooded_occupied_water_relayers_underwater"
-      }
-    },
-    {
       "ruleId": "RULE-CATALOG-1391",
       "requirementIds": [
         "RULE-04"
@@ -31163,79 +30737,6 @@
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
         "testName": "rule_catalog_1391_water_site_cast_minion_still_withheld_after_pending_deathrite_order_on_drought_occupied_water"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1392",
-      "requirementIds": [
-        "RULE-02",
-        "RULE-04",
-        "RULE-05"
-      ],
-      "plainLanguage": "Playing printed Water onto a drought occupied Earth site relayers a Burrowing and Submerge minion underground and keeps it in play.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold",
-        "burrowing",
-        "submerge"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "summon"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1392_playing_water_onto_drought_occupied_earth_relayers_underground"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1397",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "Playing printed Earth onto a flooded occupied Water site creates a Water site.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1397_playing_earth_onto_flooded_occupied_water_creates_water_site"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1398",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "Playing printed Water onto a drought occupied Earth site creates land.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1398_playing_water_onto_drought_occupied_earth_creates_land"
       }
     },
     {
@@ -31337,100 +30838,6 @@
       }
     },
     {
-      "ruleId": "RULE-CATALOG-1403",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Flood covering an occupied Water site, play-site Earth on that cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died",
-        "rubble-created"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1403_play_earth_on_flooded_occupied_water_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1404",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Drought covering an occupied Earth site, play-site Water on that cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died",
-        "rubble-created"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1404_play_water_on_drought_occupied_earth_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1405",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After the pending Deathrite chain completes on a flooded occupied Water site, play-site Earth on that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1405_play_earth_on_flooded_occupied_water_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1406",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After the pending Deathrite chain completes on a drought occupied Earth site, play-site Water on that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-aura"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1406_play_water_on_drought_occupied_earth_offered_after_pending_deathrite_order"
-      }
-    },
-    {
       "ruleId": "RULE-CATALOG-1411",
       "requirementIds": [
         "RULE-04"
@@ -31453,52 +30860,6 @@
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
         "testName": "rule_catalog_1411_water_site_cast_minion_still_withheld_after_pending_deathrite_order_on_drought_occupied_earth"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1412",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "Playing printed Water onto a flooded occupied Water site creates a Water site.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1412_playing_water_onto_flooded_occupied_water_creates_water_site"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1413",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "Playing printed Earth onto a drought occupied Earth site creates land.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "cast-aura",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "site-played"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1413_playing_earth_onto_drought_occupied_earth_creates_land"
       }
     },
     {
@@ -31835,98 +31196,6 @@
       }
     },
     {
-      "ruleId": "RULE-CATALOG-1435",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Drought covering an occupied Water site, play-site Water onto that cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1435_play_water_on_drought_occupied_water_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1436",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes with Drought covering an occupied Water site, play-site Water onto that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1436_play_water_on_drought_occupied_water_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1437",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Flood covering an occupied Earth site, play-site Earth onto that cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1437_play_earth_on_flooded_occupied_earth_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1438",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes with Flood covering an occupied Earth site, play-site Earth onto that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1438_play_earth_on_flooded_occupied_earth_offered_after_pending_deathrite_order"
-      }
-    },
-    {
       "ruleId": "RULE-CATALOG-1443",
       "requirementIds": [
         "RULE-04"
@@ -31996,190 +31265,6 @@
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
         "testName": "rule_catalog_1445_water_site_cast_minion_offered_after_pending_deathrite_order_on_flooded_occupied_earth"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1446",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Flood covering an occupied Earth site, play-site Water onto that cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1446_play_water_on_flooded_occupied_earth_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1447",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes with Flood covering an occupied Earth site, play-site Water onto that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreFlooded"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1447_play_water_on_flooded_occupied_earth_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1448",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Drought covering an occupied Water site, play-site Earth onto that cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1448_play_earth_on_drought_occupied_water_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1449",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes with Drought covering an occupied Water site, play-site Earth onto that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1449_play_earth_on_drought_occupied_water_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1453",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Flood covering an occupied Water site at C3, play-site Water onto that cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreWaterSitesAndProvideWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1453_play_water_on_flooded_occupied_water_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1454",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes with Flood covering an occupied Water site at C3, play-site Water onto that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreWaterSitesAndProvideWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1454_play_water_on_flooded_occupied_water_offered_after_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1455",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Drought covering an occupied Earth site at C3, play-site Earth onto that cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1455_play_earth_on_drought_occupied_earth_withheld_during_pending_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1456",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes with Drought covering an occupied Earth site at C3, play-site Earth onto that cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
-        "testName": "rule_catalog_1456_play_earth_on_drought_occupied_earth_offered_after_pending_deathrite_order"
       }
     },
     {
@@ -32324,98 +31409,6 @@
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
         "testName": "rule_catalog_1466_draw_site_withheld_during_pending_deathrite_order_on_drought_occupied_earth_at_c3"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1471",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes on a flooded occupied Water site at C3, playing Water onto that cell relayers a dual-region minion underwater.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreWaterSitesAndProvideWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1471_playing_water_onto_flooded_occupied_water_at_c3_relayers_underwater_after_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1472",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes on a drought occupied Earth site at C3, playing Earth onto that cell relayers a dual-region minion underground.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1472_playing_earth_onto_drought_occupied_earth_at_c3_relayers_underground_after_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1473",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes on a flooded occupied Water site at C3, playing Earth onto that inverse host relayers a dual-region minion underwater.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreWaterSitesAndProvideWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1473_playing_earth_onto_flooded_occupied_water_at_c3_relayers_underwater_after_deathrite_order"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1474",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes on a drought occupied Earth site at C3, playing Water onto that inverse host relayers a dual-region minion underground.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1474_playing_water_onto_drought_occupied_earth_at_c3_relayers_underground_after_deathrite_order"
       }
     },
     {
@@ -32599,52 +31592,6 @@
       }
     },
     {
-      "ruleId": "RULE-CATALOG-1487",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Flood covering an occupied Water site at C3, play-site Earth onto that inverse host cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreWaterSitesAndProvideWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1487_play_site_withheld_during_pending_deathrite_order_on_flooded_occupied_water_at_c3"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1488",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "While the game is in deathrite-order phase with Drought covering an occupied Earth site at C3, play-site Water onto that inverse host cell stays withheld until the pending Deathrite chain completes.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1488_play_site_withheld_during_pending_deathrite_order_on_drought_occupied_earth_at_c3"
-      }
-    },
-    {
       "ruleId": "RULE-CATALOG-1489",
       "requirementIds": [
         "RULE-04"
@@ -32776,52 +31723,6 @@
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/overlay_leave_rules.rs",
         "testName": "rule_catalog_1496_destroy_drought_aura_withheld_during_pending_deathrite_order_on_drought_occupied_earth_site_at_c3"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1497",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes on a flooded occupied Water site at C3, play-site Earth onto that inverse host cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreWaterSitesAndProvideWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1497_play_site_earth_offered_after_pending_deathrite_order_on_flooded_occupied_water_at_c3"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1498",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes on a drought occupied Earth site at C3, play-site Water onto that inverse host cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1498_play_site_water_offered_after_pending_deathrite_order_on_drought_occupied_earth_at_c3"
       }
     },
     {
@@ -33046,52 +31947,6 @@
       "scenarioProof": {
         "file": "crates/sorcery-engine/tests/water_settlement_rules.rs",
         "testName": "rule_catalog_1510_water_site_cast_offered_after_pending_deathrite_order_on_flooded_occupied_earth_at_c3"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1513",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes on a flooded occupied Water site at C3, play-site Water onto that same-type cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreWaterSitesAndProvideWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1513_play_site_water_offered_after_pending_deathrite_order_on_flooded_occupied_water_at_c3"
-      }
-    },
-    {
-      "ruleId": "RULE-CATALOG-1514",
-      "requirementIds": [
-        "RULE-04"
-      ],
-      "plainLanguage": "After deathrite-order completes on a drought occupied Earth site at C3, play-site Earth onto that same-type cell is offered again.",
-      "implementationStatus": "rust-supported",
-      "genericFactHints": [
-        "affectedSitesAreWaterSitesAndProvideWaterThreshold"
-      ],
-      "actionHints": [
-        "play-site",
-        "order-deathrites",
-        "cast-magic"
-      ],
-      "eventHints": [
-        "minion-died"
-      ],
-      "scenarioProof": {
-        "file": "crates/sorcery-engine/tests/play_site_overlay_rules.rs",
-        "testName": "rule_catalog_1514_play_site_earth_offered_after_pending_deathrite_order_on_drought_occupied_earth_at_c3"
       }
     },
     {
@@ -47989,6 +46844,6 @@
       }
     }
   ],
-  "rustSupportedCount": 2074,
+  "rustSupportedCount": 2026,
   "typescriptSupportedCount": 0
 }

@@ -5,22 +5,6 @@ use super::*;
 
 impl Game {
     pub(super) fn elemental_affinities(&self, seat: Seat) -> [u64; 4] {
-        let mut suppressed_sites = [false; Cell::ALL.len()];
-        for unit in self
-            .position
-            .units
-            .iter()
-            .filter(|unit| unit.region != Region::Void && !self.minion_abilities_lost(unit))
-        {
-            if matches!(
-                &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
-                CardFacts::Minion(minion) if minion.site_provides_no_threshold
-            ) {
-                for cell in Self::unit_occupied_cells(unit) {
-                    suppressed_sites[cell.index()] = true;
-                }
-            }
-        }
         let site_affinities = Cell::ALL.into_iter().filter_map(|cell| {
             let site = self.position.sites[cell.index()].as_ref()?;
             if site.controller != seat {
@@ -30,9 +14,7 @@ impl Game {
             else {
                 return None;
             };
-            if suppressed_sites[cell.index()] && !facts.cannot_be_moved_destroyed_or_modified
-                || self.site_abilities_lost(cell) && suppressed_sites[cell.index()]
-            {
+            if self.site_affinity_switched_off(cell, None) {
                 return None;
             }
             Some(self.effective_site_affinity(cell, facts.affinity))
@@ -601,18 +583,6 @@ impl Game {
         });
     }
 
-    pub(super) fn overlay_covered_playable_site_cell(&self, seat: Seat, cell: Cell) -> bool {
-        self.position.sites[cell.index()]
-            .as_ref()
-            .is_some_and(|site| {
-                site.controller == seat
-                    && matches!(
-                        self.newest_terrain_aura(cell),
-                        Some(SiteWaterOverlay::Flooded | SiteWaterOverlay::Drought)
-                    )
-            })
-    }
-
     /// Cells where `seat` may play the site card `site`: the ordinary rule, plus the empty
     /// corners of the realm when that card allows them, once its Avatar stands on a site or Rubble.
     pub(super) fn legal_site_cells(&self, seat: Seat, site: &SiteFacts) -> Vec<Cell> {
@@ -656,16 +626,12 @@ impl Game {
                 })
                 .collect();
         }
+        // A site goes onto the void or Rubble, never onto a site, whatever Aura covers it.
         let mut cells: BTreeSet<Cell> = controlled_cells
             .iter()
             .flat_map(|cell| cell.bordering(false))
             .filter(|cell| self.position.sites[cell.index()].is_none())
             .collect();
-        for cell in controlled_cells {
-            if self.overlay_covered_playable_site_cell(seat, cell) {
-                cells.insert(cell);
-            }
-        }
         // An Avatar in the void must first get a site under it, however far from the player's
         // other sites (Codex af65379e).
         if !self.surface_location_exists(player.avatar.location) {

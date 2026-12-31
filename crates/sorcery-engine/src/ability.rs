@@ -6,7 +6,7 @@ use crate::action::DeckZone;
 
 /// An ordered ability program.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", try_from = "serde_json::Value")]
 pub struct AbilityProgram {
     /// The declared target, if this program has one.
     #[serde(default)]
@@ -16,6 +16,62 @@ pub struct AbilityProgram {
     pub optional_selection: bool,
     /// Effects are executed in this exact order.
     pub effects: Box<[Effect]>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProgramSpelling {
+    #[serde(default)]
+    selection: Option<SelectionSpec>,
+    #[serde(default)]
+    optional_selection: bool,
+    effects: Box<[Effect]>,
+}
+
+impl TryFrom<serde_json::Value> for AbilityProgram {
+    type Error = String;
+
+    /// Derived readers also take a word as an object (`{"nearby": null}`) and an object as a
+    /// list, so a program must be spelled the way it would be written back.
+    fn try_from(value: serde_json::Value) -> Result<Self, String> {
+        let spelling: ProgramSpelling =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        let program = Self {
+            selection: spelling.selection,
+            optional_selection: spelling.optional_selection,
+            effects: spelling.effects,
+        };
+        let written = serde_json::to_value(&program).map_err(|error| error.to_string())?;
+        require_same_spelling(&value, Some(&written), "program")?;
+        Ok(program)
+    }
+}
+
+/// Refuses any part whose spelling differs from the one written back. A part that is not written
+/// back holds its default.
+fn require_same_spelling(
+    given: &serde_json::Value,
+    written: Option<&serde_json::Value>,
+    path: &str,
+) -> Result<(), String> {
+    use serde_json::Value;
+    match (given, written) {
+        (Value::Object(given), None | Some(Value::Object(_))) => {
+            given.iter().try_for_each(|(key, part)| {
+                let written = written.and_then(|written| written.get(key));
+                require_same_spelling(part, written, &format!("{path}.{key}"))
+            })
+        }
+        (Value::Array(given), None | Some(Value::Array(_))) => {
+            given.iter().enumerate().try_for_each(|(index, part)| {
+                let written = written.and_then(|written| written.get(index));
+                require_same_spelling(part, written, &format!("{path}[{index}]"))
+            })
+        }
+        (_, None) => Ok(()),
+        (given, Some(written)) if given == written => Ok(()),
+        _ => Err(format!("{path} has an unsupported spelling")),
+    }
 }
 
 impl AbilityProgram {
@@ -86,6 +142,7 @@ impl AbilityProgram {
         let mut bound_sets = std::collections::BTreeMap::new();
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
+            check_site_queries(QueryOperation::Effect(effect))?;
             // The source is only known to be in the realm when the program starts: any
             // earlier operation, or a pause for a choice, may end with it gone, and then it
             // has no footprint to count sites around.
@@ -296,7 +353,11 @@ impl AbilityProgram {
                         return Err(format!("{path}.count must be 1-32"));
                     }
                 }
-                Effect::DrawCard => {}
+                Effect::DrawCard { count } => {
+                    if !(1..=32).contains(count) {
+                        return Err(format!("{path}.count must be 1-32"));
+                    }
+                }
                 Effect::If { condition, then } => {
                     match *condition {
                         Condition::Exists { query, at_least } => {
@@ -573,7 +634,30 @@ impl AbilityProgram {
         self.check_undeclared_target()?;
         self.check_source_location_after(|effect| {
             matches!(effect, Effect::Destroy { .. } | Effect::Strike { .. })
-        })
+        })?;
+        self.check_source_location_after_surface()
+    }
+
+    /// A source that surfaces can lose what kept it alive below. Its own strike then finds no
+    /// striker and does nothing; any other step around the source would have nowhere to look.
+    fn check_source_location_after_surface(&self) -> Result<(), String> {
+        let mut surfaced = false;
+        for (index, effect) in self.effects.iter().enumerate() {
+            let own_strike = matches!(
+                effect,
+                Effect::Strike {
+                    striker: Striker::Source,
+                    ..
+                }
+            );
+            if surfaced && !own_strike && effect.needs_source_location() {
+                return Err(format!(
+                    "effects[{index}] needs the source's location after a surface"
+                ));
+            }
+            surfaced |= matches!(effect, Effect::Surface { .. });
+        }
+        Ok(())
     }
 
     fn pulls(&self, destination: PullToward) -> bool {
@@ -932,7 +1016,7 @@ impl AbilityProgram {
             } => false,
             Effect::Teleport { .. } => true,
             Effect::Draw { .. }
-            | Effect::DrawCard
+            | Effect::DrawCard { .. }
             | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::Submerge { .. }
@@ -977,7 +1061,7 @@ impl AbilityProgram {
             | Effect::Heal { .. }
             | Effect::LoseLife { .. }
             | Effect::Mill { .. }
-            | Effect::DrawCard
+            | Effect::DrawCard { .. }
             | Effect::If { .. }
             | Effect::May { .. }
             | Effect::Teleport { .. }
@@ -1407,7 +1491,7 @@ pub enum TargetPower {
     LessThanSource,
 }
 
-/// Predicates for a unit used as a spatial anchor. Avatar anchors are not admitted yet.
+/// Predicates that describe which units match a filter.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnitFilter {
@@ -1691,7 +1775,7 @@ impl Effect {
             }
             Self::Submerge { recipients } => matches!(recipients, CardSet::Target(_)),
             Self::Draw { .. }
-            | Self::DrawCard
+            | Self::DrawCard { .. }
             | Self::Heal { .. }
             | Self::LoseLife { .. }
             | Self::Mill { .. }
@@ -1762,7 +1846,7 @@ impl Effect {
             | Self::Mill { .. }
             | Self::LoseLife { .. }
             | Self::Draw { .. }
-            | Self::DrawCard => false,
+            | Self::DrawCard { .. } => false,
         }
     }
 }
@@ -2016,6 +2100,18 @@ pub enum TemporaryModifierKind {
     Silence,
 }
 
+const fn one_card() -> u8 {
+    1
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip predicate signature"
+)]
+const fn is_one_card(count: &u8) -> bool {
+    *count == 1
+}
+
 /// How long an authored temporary modifier remains active.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -2070,6 +2166,98 @@ pub struct SiteDestinationQuery {
     pub area: SiteDestinationArea,
     /// The site's current controller; Rubble matches only Any.
     pub controller: ControllerRelation,
+    /// Matches water sites and sites sharing an edge with water, including Rubble.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub adjacent_to: Option<SiteTerrain>,
+}
+
+// Keep all query-bearing operations here; new variants require an admission decision.
+#[derive(Clone, Copy)]
+enum QueryOperation<'a> {
+    Effect(&'a Effect),
+    Static(&'a StaticEffect),
+}
+
+fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
+    let quantity = |amount: &Quantity| match amount {
+        Quantity::Sites { sites } => Some(*sites),
+        Quantity::Fixed(_) | Quantity::Count { .. } | Quantity::Banished { .. } => None,
+    };
+    let query = match operation {
+        QueryOperation::Effect(effect) => match effect {
+            Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
+                match destination {
+                    TokenDestination::ChooseSite(query) | TokenDestination::EachSite(query) => {
+                        Some(*query)
+                    }
+                    TokenDestination::Source
+                    | TokenDestination::Chosen
+                    | TokenDestination::Target
+                    | TokenDestination::Location
+                    | TokenDestination::ChosenLocation
+                    | TokenDestination::EachAdjacentToSource => None,
+                }
+            }
+            Effect::Damage { amount, .. } | Effect::LoseLife { amount, .. } => quantity(amount),
+            Effect::Projectile { amount, .. } => match amount {
+                Some(ProjectileAmount::Each(amount)) => quantity(amount),
+                Some(ProjectileAmount::ByLocation(_)) | None => None,
+            },
+            Effect::Untap { .. }
+            | Effect::Tap { .. }
+            | Effect::SkipNextUntap { .. }
+            | Effect::Heal { .. }
+            | Effect::HealUnits { .. }
+            | Effect::Mill { .. }
+            | Effect::Banish { .. }
+            | Effect::Destroy { .. }
+            | Effect::Draw { .. }
+            | Effect::ChooseDirection { .. }
+            | Effect::Strike { .. }
+            | Effect::Pull { .. }
+            | Effect::DamageGrid { .. }
+            | Effect::ChooseLocation { .. }
+            | Effect::ChooseSite { .. }
+            | Effect::FloodSite { .. }
+            | Effect::Submerge { .. }
+            | Effect::Surface { .. }
+            | Effect::ChooseUnit(_)
+            | Effect::Grant { .. }
+            | Effect::DrawCard { .. }
+            | Effect::Step { .. }
+            | Effect::If { .. }
+            | Effect::May { .. }
+            | Effect::Teleport { .. }
+            | Effect::BindUnitSet { .. }
+            | Effect::GiveStealth { .. }
+            | Effect::Disable { .. } => None,
+        },
+        QueryOperation::Static(effect) => match effect {
+            StaticEffect::ModPower { per, .. } => match per {
+                Some(StaticCount::Sites { sites }) => Some(*sites),
+                Some(
+                    StaticCount::Count { .. }
+                    | StaticCount::Cemetery { .. }
+                    | StaticCount::BodyOfWater { .. },
+                )
+                | None => None,
+            },
+            StaticEffect::GrantKeyword { .. }
+            | StaticEffect::GainControl { .. }
+            | StaticEffect::PreventDamage { .. }
+            | StaticEffect::Flood { .. }
+            | StaticEffect::ReplaceDamage { .. }
+            | StaticEffect::Cannot { .. } => None,
+        },
+    };
+    if query.is_some_and(|query| query.adjacent_to.is_some()) {
+        return Err("adjacentTo is not admitted by any operation".to_owned());
+    }
+    Ok(())
 }
 
 /// The sites an ability may choose as it resolves.
@@ -3056,6 +3244,7 @@ impl StaticProgram {
         }
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
+            check_site_queries(QueryOperation::Static(effect))?;
             match effect {
                 StaticEffect::ModPower {
                     recipients,
@@ -3586,8 +3775,13 @@ pub enum Effect {
         /// The modifier duration.
         duration: EffectDuration,
     },
-    /// Draws one card from either deck according to runtime rules.
-    DrawCard,
+    /// Draws cards from either deck. For several, the player first says how many come from
+    /// each deck, and then draws them.
+    DrawCard {
+        /// How many cards.
+        #[serde(default = "one_card", skip_serializing_if = "is_one_card")]
+        count: u8,
+    },
     /// Runs the next `then` operations only when the condition holds as this executes.
     If {
         /// The condition checked when this operation executes.

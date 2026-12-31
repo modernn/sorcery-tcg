@@ -55,6 +55,7 @@ legal play, so each site must connect to its owner's other sites.
 `decline`, `draw` or `end-turn`. `picks` lists everything the player chooses: names of
 cards, a cell such as `C3`, a location such as `C3:underwater`, `zone:atlas`, or
 `direction:north`. North is toward row 4. Picks may be answered in one step or several.
+An optional part of an ability is `{"act":"choose","card":…}` for yes and `{"act":"decline"}` for no.
 
 A step of `when` may also have `refuses`, a list of moves that must not be offered just before that step is taken.
 
@@ -63,9 +64,10 @@ A step of `when` may also have `refuses`, a list of moves that must not be offer
 `then` maps a path to `{"to": value}` or `{"by": change}`. Every change must be listed,
 because an unlisted change fails the check.
 
-- A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`), `.at`, `.region`,
+- A card: `name.zone` (`hand`, `realm`, `cemetery`, `spellbook`, `atlas`, `banished`), `.at`, `.region`,
   `.controller`, `.damage`, `.tapped`, `.stealth`, `.ward`, and `.granted` for what it has been given for a time, sorted,
-  such as `["airborne", "movement 1"]`. `.skips-next-untap` is `true` while a unit owes one. When a card changes zone, list only the zone.
+  such as `["airborne", "movement 1"]`. `.skips-next-untap` is `true` while a unit owes one. `.flooded` is `true` while an ability floods a
+  named site. The engine doesn't show it for a site flooded by an aura, so check that by what the site then allows. When a card changes zone, list only the zone.
 - An aura's `.at` is its cell, or a sorted list of cells when it lies on several. An aura that acts by itself every turn is
   cast from the hand, not placed in `realm`, where it would already act during setup. Where it has been isn't shown.
 - A player: `north.life`, `.mana`, `.hand-spells`, `.hand-sites`, `.spellbook`, `.atlas`,
@@ -94,6 +96,8 @@ bystanders that must not be affected.
 
 A generated check joins one entry with every effect of the ability. Changes to the same
 number are added. Anything else that two parts both change is reported as a gap.
+
+Every `scene` template that matches is run, so a later set of boards adds to an earlier one.
 
 `match` is exact: a detail in the data that the pattern leaves out means no match. In a
 pattern `"$n"` captures a value. Elsewhere `"$n"` repeats it and a string starting with

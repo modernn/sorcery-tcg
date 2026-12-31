@@ -216,6 +216,5 @@ impl Game {
         !self.position.waiting_entries.is_empty()
             && frame.entry != AbilityEntry::Entry
             && !self.owns_resolving_deathrite(frame)
-            && !self.owns_resolving_deathrite(frame)
     }
 }

@@ -630,6 +630,37 @@ test('complete valid receipts are mandatory and effects belong to the failing st
   }
 });
 
+test('one action may raise the state version by more than one, but must raise it', async () => {
+  // The engine counts each settled step of an action, such as an Aura triggering at end of turn.
+  for (const raise of [0, 1, 2, 3]) {
+    const server = createGamePrototypeServer(31);
+    const originalStep = RustSessionClient.prototype.step;
+    const originalView = RustSessionClient.prototype.publicView;
+    let stepped = false;
+    try {
+      const initial = await http(server, 'GET', '/api/view?seat=north');
+      test.mock.method(RustSessionClient.prototype, 'step', async function(this: RustSessionClient, request: Parameters<RustSessionClient['step']>[0]) {
+        const body: Record<string, unknown> = { ...((await originalStep.call(this, request)).receipt as JsonObject),
+          nextStateVersion: request.stateVersion + raise };
+        delete body.receiptId;
+        stepped = true;
+        return { accepted: true, receipt: { ...body, receiptId: identityHash(body as JsonValue) } as JsonValue };
+      });
+      test.mock.method(RustSessionClient.prototype, 'publicView', async function(this: RustSessionClient, seat: 'north' | 'south') {
+        const viewed = await originalView.call(this, seat);
+        return !stepped ? viewed : { ...viewed, view: { ...(viewed.view as JsonObject), stateVersion: raise } as JsonValue };
+      });
+      const response = await http(server, 'POST', '/api/action', keep(initial.body));
+      assert.equal(response.status, raise === 0 ? 503 : 200);
+      if (raise > 0) {
+        assert.equal((response.body.receipt as JsonObject).nextStateVersion, raise);
+        assert.equal((response.body.view as JsonObject).stateVersion, raise);
+        assert.equal(response.body.recovery, undefined);
+      }
+    } finally { test.mock.restoreAll(); server.emit('close'); }
+  }
+});
+
 test('BRIDGE counter evidence only: 500 received stub receipts retain prefix and distinguish still-south budget from normal exit', async () => {
   for (const after500 of ['south', 'north', 'terminal'] as const) {
     const server = createGamePrototypeServer(31, undefined, 'south');

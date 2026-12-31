@@ -175,9 +175,7 @@ impl Game {
                 region: subject.region,
                 cells: subject.cells,
                 facts,
-                warded: facts.damage_prevention == Some(crate::facts::DamagePrevention::Ward)
-                    && !silenced
-                    && !disabled,
+                warded: Self::facts_start_warded(facts) && !silenced && !disabled,
                 abilities_lost: silenced || disabled,
             });
         }
@@ -438,7 +436,7 @@ impl Game {
                 _ => return Err(GameError::IllegalAction),
             },
             StaticCount::Sites { sites } if sites.area == SiteDestinationArea::NearSource => {
-                self.sites_near_cells(source.cells, sites.controller, source.controller)
+                self.sites_near_cells(source.cells, *sites, source.controller)
             }
             StaticCount::Sites { sites } => self
                 .site_destination_cells(*sites, source.controller)

@@ -78,6 +78,12 @@ fn mixed_manifest(seed: u32) -> String {
             "north-cave-in": cave_in(),
             "north-earth": earth(),
             "north-giant": giant(),
+            "north-relic": {
+                "cardType": "artifact",
+                "grantsBearerPower": 2,
+                "manaCost": 0,
+                "thresholds": { "air": 0, "earth": 0, "fire": 0, "water": 0 },
+            },
             "north-water": water(),
             "south-avatar": avatar(),
             "south-dummy": dummy(),
@@ -99,10 +105,10 @@ fn mixed_manifest(seed: u32) -> String {
                 "spellbook": [
                     "north-giant",
                     "north-cave-in",
+                    "north-relic",
                     "north-giant",
                     "north-cave-in",
-                    "north-giant",
-                    "north-cave-in",
+                    "north-relic",
                 ],
             },
             "south": {
@@ -246,16 +252,6 @@ fn realm_unit<'a>(current: &'a Value, instance_id: &str) -> Option<&'a Value> {
         .find(|unit| unit["instanceId"] == instance_id)
 }
 
-fn cemetery_has(current: &Value, instance_id: &str) -> bool {
-    ["north", "south"].into_iter().any(|seat| {
-        current["players"][seat]["cemetery"]
-            .as_array()
-            .expect("cemetery")
-            .iter()
-            .any(|card| card["instanceId"] == instance_id)
-    })
-}
-
 fn assert_exact_replay(session: &Session) {
     let action_ids: Vec<_> = session
         .transcript()
@@ -280,6 +276,7 @@ fn mixed_opening() -> Session {
             let spells = opening_ids(&session, "spellbook");
             (atlas.iter().filter(|card| *card == "north-earth").count() >= 2
                 && atlas.contains(&"north-water".to_owned())
+                && spells.contains(&"north-relic".to_owned())
                 && spells.contains(&"north-giant".to_owned())
                 && spells.contains(&"north-cave-in".to_owned()))
             .then_some(session)
@@ -360,22 +357,31 @@ fn cave_in_c4(session: &mut Session) -> Receipt {
 }
 
 #[test]
-fn rule_catalog_0353_cave_in_burrows_mixed_square_occupying_target() {
+fn rule_catalog_0353_cave_in_leaves_a_mixed_square_that_does_not_fit_underground() {
     let mut session = mixed_opening();
     establish_square(&mut session, true);
     let giant_id = summon_b3_square(&mut session);
+    let (relic, _) = accept_where(&mut session, |descriptor| {
+        descriptor["kind"] == "cast-artifact"
+            && descriptor["bearer"]["instanceId"] == giant_id
+            && descriptor["bearerCell"] == "C4"
+    });
     let receipt = cave_in_c4(&mut session);
-    assert!(event_types(&receipt).contains(&"minion-burrowed"));
-    assert!(event_types(&receipt).contains(&"minion-died"));
-    assert!(
-        !receipt
-            .events
-            .iter()
-            .any(|event| event.event_type == "minion-banished")
-    );
+    assert!(!event_types(&receipt).contains(&"minion-burrowed"));
+    assert!(!event_types(&receipt).contains(&"minion-died"));
     let current = state(&session);
-    assert!(realm_unit(&current, &giant_id).is_none());
-    assert!(cemetery_has(&current, &giant_id));
+    let giant = realm_unit(&current, &giant_id).expect("the 2x2 stays in play");
+    assert_eq!(giant["region"], "surface");
+    assert_eq!(giant["damage"], 0);
+    // What it carries on the buried square goes down alone.
+    let relic = current["realm"]["artifacts"]
+        .as_array()
+        .expect("realm artifacts")
+        .iter()
+        .find(|artifact| artifact["instanceId"] == relic["cardInstanceId"])
+        .expect("the artifact stays in play");
+    assert_eq!(relic["region"], "underground");
+    assert!(relic["bearer"].is_null());
     assert_exact_replay(&session);
 }
 

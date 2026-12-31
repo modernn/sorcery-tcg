@@ -143,7 +143,8 @@ unit in the realm, an Avatar, and a minion about to enter. A card cannot mix the
 `staticProgram`.
 
 `per` may also be `{"bodyOfWater": "source"}`: the water sites joined edge to edge with the
-source's own site, whoever controls them, flooded Rubble included, and zero off water. The
+source's own site, whoever controls them, flooded Rubble included, and zero off water. A site
+whose affinity a minion switches off is not water. The
 source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
 
 `{"op": "flood", "site": "source"}` makes the site or Rubble the source is on or under a water
@@ -296,7 +297,9 @@ minion that cannot live underwater then dies, which is not damage. Deathrites ma
 `{"op": "surface", "recipients": "source"}` in an activated ability brings its own minion up from
 under water, with what it carries. All of the minion must be under water sites; anywhere else the
 step does nothing and the cost is not returned. It does not enter the sites again, so nothing that
-stops or answers entering applies, and it does not end Stealth.
+stops or answers entering applies. Surfacing itself does not end Stealth; the ability does once it
+has resolved, like any other, and a strike does at once. The minion may die as it surfaces, so apart
+from its own strike no later step may be measured from it.
 
 `{"op": "if", "condition": {"source-surfaced": true}, "then": 1}` asks whether that step moved the
 minion. The answer is kept from the moment it moved, whatever the realm settling afterwards does to
@@ -345,3 +348,23 @@ controllers, other relations, unit/site selections and all non-Magic entries ref
 An Avatar anchor cannot be expressed yet: data needing one must be refused, not narrowed
 to minions. Omitting `orNear` preserves existing program bytes and manifest identities.
 `excludeCaster` remains an independent recipient-query option and may be combined with it.
+
+## Drawing several cards from either deck
+
+`{"op":"draw-card","count":2}` first asks how many come from each deck, before any card is
+seen. The split is public and may name an empty deck, whose draw then loses the game as usual.
+Two separate `draw-card` steps are a different card: the first is seen before the second is
+chosen. In a mixed split the player picks the order card by card, which is provisional.
+
+## Sites next to water
+
+`SiteDestinationQuery` can express `"adjacentTo": "water"`: current water sites and
+sites sharing an edge with them, including Rubble on either side. It reads current
+terrain once without spreading through matched land. Water ownership does not limit
+the neighbour check; the query's area and controller still limit its results. The same
+filter serves realm, near-avatar and near-source queries; near-source counts still skip
+Rubble as a match, though it can be the water next to one. No operation admits this
+filter yet; token destinations, counted amounts and continuous counts all refuse it
+at load. A later operation will be its first user. Omitting it preserves existing
+query bytes and identities. Only the word `water` is valid; null and unknown fields
+are refused.

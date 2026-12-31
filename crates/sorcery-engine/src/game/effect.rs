@@ -242,6 +242,8 @@ pub(super) struct EffectFrame {
     surfaced: bool,
     /// The pull whose landing squares are being chosen.
     pull: Option<PullPlan>,
+    /// Sites and spells still to draw for the `draw-card` whose split was declared.
+    draw_split: Option<(u8, u8)>,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
     /// Thresholds of the cards banished to pay for the ability, in canonical element order.
@@ -488,6 +490,7 @@ impl Game {
             impact: None,
             surfaced: false,
             pull: None,
+            draw_split: None,
             magic,
             pending_settlement: None,
             banished_thresholds: None,
@@ -1688,8 +1691,14 @@ impl Game {
                     )?;
                     frame.pending_settlement = Some(EffectSettlement::Region);
                 }
-                Effect::DrawCard => {
-                    self.begin_ability_draw_choice(frame);
+                Effect::DrawCard { count } => {
+                    if let Some((zone, left)) = Self::single_deck_left(&mut frame) {
+                        let (seat, source) = (frame.source.controller, &frame.source.instance_id);
+                        self.apply_genesis_draws(seat, source, zone, left, outcomes);
+                        self.record_deathrite_deck_loss(&frame)?;
+                        continue;
+                    }
+                    self.begin_ability_draw_choice(frame, count);
                     return Ok(());
                 }
                 Effect::If { condition, then } => {
@@ -1750,11 +1759,11 @@ impl Game {
     }
 
     /// The number of site cards at or near any of `cells`, in every region, that stand in
-    /// `controller` relation to `side`. Rubble is not a site.
+    /// `query.controller` relation to `side`. Rubble is not a site.
     pub(super) fn sites_near_cells(
         &self,
         cells: &[Cell],
-        controller: ControllerRelation,
+        query: SiteDestinationQuery,
         side: Seat,
     ) -> usize {
         let mut nearby = std::collections::BTreeSet::new();
@@ -1765,10 +1774,11 @@ impl Game {
         }
         nearby
             .into_iter()
+            .filter(|cell| self.site_destination_filter_matches(query, *cell))
             .filter(|cell| {
                 self.position.sites[cell.index()]
                     .as_ref()
-                    .is_some_and(|site| match controller {
+                    .is_some_and(|site| match query.controller {
                         ControllerRelation::Any => true,
                         ControllerRelation::Allied => site.controller == side,
                         ControllerRelation::Enemy => site.controller != side,
@@ -1800,7 +1810,7 @@ impl Game {
             {
                 // A site is counted wherever it is nearby, whatever region the source is in.
                 let (_, cells) = self.effect_anchor(&frame.source)?;
-                self.sites_near_cells(&cells, sites.controller, side)
+                self.sites_near_cells(&cells, sites, side)
             }
             crate::ability::Quantity::Sites { sites } => self
                 .site_destination_cells(sites, side)
@@ -2093,6 +2103,21 @@ impl Game {
         Ok(())
     }
 
+    /// Reads only current terrain: matched neighbours never become water anchors.
+    fn site_destination_filter_matches(&self, query: SiteDestinationQuery, cell: Cell) -> bool {
+        match query.adjacent_to {
+            None => true,
+            Some(crate::ability::SiteTerrain::Water) => {
+                self.surface_location_exists(cell)
+                    && (self.is_water_site(cell)
+                        || cell
+                            .bordering(false)
+                            .into_iter()
+                            .any(|neighbour| self.is_water_site(neighbour)))
+            }
+        }
+    }
+
     pub(super) fn site_destination_cells(
         &self,
         query: SiteDestinationQuery,
@@ -2111,6 +2136,7 @@ impl Game {
             .into_iter()
             .filter(|cell| {
                 self.surface_location_exists(*cell)
+                    && self.site_destination_filter_matches(query, *cell)
                     && Self::site_scope_contains(scope, anchor, *cell)
                     && match query.controller {
                         ControllerRelation::Any => true,
@@ -2262,6 +2288,9 @@ impl Game {
         }
         if let Some(pull) = &frame.pull {
             value["pull"] = pull.value();
+        }
+        if let Some((sites, spells)) = frame.draw_split {
+            value["drawSplit"] = json!({"sites": sites, "spells": spells});
         }
         if !frame.bound_sets.is_empty() {
             value["boundUnitSets"] = json!(frame.bound_sets.iter().map(|(id, references)| json!({

@@ -67,7 +67,8 @@ export async function runScenario(
   try {
     const cost = subject !== undefined && scenario.realm.some(({ name }) => name === scenario.subject) ? Number(subject.manaCost ?? 0) : 0;
     if (cost > scenario.mana) return finish('not-checked', [`the board has ${scenario.mana} mana, but the card costs ${cost}`]);
-    const named = scenario.realm.filter(({ name, seat }) => seat === 'north' && scenario.cards[name]?.cardType === 'site');
+    const named = scenario.realm.filter(({ name, seat }) => seat === 'north'
+      && (name === scenario.subject ? subject?.cardType : scenario.cards[name]?.cardType) === 'site');
     if (named.length > scenario.mana) return finish('not-checked', ['the board names more sites than its mana allows']);
     // Another shuffle often reaches a board that the first one could not.
     const stopped = new Map<string, number>();
@@ -86,7 +87,10 @@ export async function runScenario(
         }
       }
     }
-    const before = await table.observe();
+    const observed = await table.observe();
+    // A card tested at the end of the turn comes in that turn and is paid for then. That mana would be lost as the turn
+    // ends anyway, so the board counts as having all of it.
+    const before = table.paidLate ? { ...observed, 'north.mana': scenario.mana } : observed;
     const misplaced = scenario.realm.filter(({ name, at }) => before[`${name}.at`] !== at).map(({ name }) => name);
     if (misplaced.length > 0) return finish('not-checked', [`starting board is wrong for ${misplaced.join(', ')}`]);
     settingUp = false;
