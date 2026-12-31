@@ -143,7 +143,8 @@ unit in the realm, an Avatar, and a minion about to enter. A card cannot mix the
 `staticProgram`.
 
 `per` may also be `{"bodyOfWater": "source"}`: the water sites joined edge to edge with the
-source's own site, whoever controls them, flooded Rubble included, and zero off water. The
+source's own site, whoever controls them, flooded Rubble included, and zero off water. A site
+whose affinity a minion switches off is not water. The
 source must occupy one site. `Game::body_of_water` answers the same question for other pieces.
 
 `{"op": "flood", "site": "source"}` makes the site or Rubble the source is on or under a water

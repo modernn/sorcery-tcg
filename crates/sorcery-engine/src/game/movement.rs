@@ -158,7 +158,7 @@ impl Game {
             power: self.minion_entry_power(unit)?,
             regions: RegionAbilities {
                 burrowing: regions.burrowing && !lost,
-                floods_own_site: regions.floods_own_site && !lost,
+                changes_own_terrain: regions.changes_own_terrain && !lost,
                 planar_gate_voidwalk: regions.planar_gate_voidwalk,
                 submerge: regions.submerge && !lost,
                 voidwalk: regions.voidwalk && !lost,
@@ -267,9 +267,10 @@ impl Game {
         }
         let flood = profile
             .regions
-            .floods_own_site
-            .then(|| self.carried_flood(start, profile.seat))
+            .changes_own_terrain
+            .then(|| self.carried_terrain(start, profile.seat))
             .flatten();
+        let flood = flood.as_ref();
         let mut paths = vec![vec![start]];
         if profile.maximum_cost.is_none() {
             return paths;
@@ -442,11 +443,14 @@ impl Game {
                         },
                     ));
                 }
-                if profile.regions.burrowing && !self.is_water_site(current.cell) {
-                    candidates.push(Location {
-                        cell: current.cell,
-                        region: Region::Underground,
-                    });
+                let underground = Location {
+                    cell: current.cell,
+                    region: Region::Underground,
+                };
+                if profile.regions.burrowing
+                    && self.location_exists_along_flood(flood, current.cell, underground)
+                {
+                    candidates.push(underground);
                 }
                 let below = Location {
                     cell: current.cell,
@@ -1106,6 +1110,10 @@ impl Game {
         cell: Cell,
         moved: Option<super::floods::MovedFlood<'_>>,
     ) -> bool {
+        // A site that has lost its affinity has no water affinity either.
+        if self.site_affinity_switched_off(cell, moved) {
+            return false;
+        }
         match self
             .site_water_overlays_with(cell, moved)
             .last()
@@ -1125,6 +1133,31 @@ impl Game {
             SiteWaterOverlay::Flooded | SiteWaterOverlay::Fate => true,
             SiteWaterOverlay::Drought | SiteWaterOverlay::None => false,
         }
+    }
+
+    /// Whether a minion on or under `cell` takes the site's affinity away.
+    pub(super) fn site_affinity_switched_off(
+        &self,
+        cell: Cell,
+        moved: Option<super::floods::MovedFlood<'_>>,
+    ) -> bool {
+        if !self.rules.has_affinity_suppression {
+            return false;
+        }
+        let (_, _, protected) = self.terrain_traits(cell);
+        !protected
+            && self.position.units.iter().any(|unit| {
+                unit.region != Region::Void
+                    && matches!(
+                        &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                        CardFacts::Minion(minion) if minion.site_provides_no_threshold
+                    )
+                    && moved.and_then(|moved| moved.cell_of(unit)).map_or_else(
+                        || Self::unit_occupied_cells(unit).contains(&cell),
+                        |at| at == cell,
+                    )
+                    && !self.minion_abilities_lost(unit)
+            })
     }
 
     /// Site or Rubble locations with no current Water affinity are Land; Void is not a location.

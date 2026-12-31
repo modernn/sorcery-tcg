@@ -63,6 +63,18 @@ const input = {
   opponent: { avatar: 'avatar', atlas: ['site', 'site', 'site'], spellbook: ['b', 'b', 'b'] },
 };
 
+test('a Magic or Aura may leave its lists out, but a wrong one is refused', () => {
+  for (const cardType of ['magic', 'aura'] as const) {
+    const source = { ...authority.cards.find(({ stableId }) => stableId === 'spell')!, cardType, elements: ['earth'] as const };
+    const definition = (lists: object) => ({ cardType, manaCost: 0, thresholds, ...lists }) as unknown as GameCardDefinition;
+    assertPrintedCardFacts(source, definition({}), 'card');
+    assertPrintedCardFacts(source, definition({ elements: ['earth'], subtypes: [] }), 'card');
+    assert.throws(() => assertPrintedCardFacts(source, definition({ elements: ['fire'] }), 'card'), /differs from source elements/);
+    assert.throws(() => assertPrintedCardFacts(source, definition({ elements: [] }), 'card'), /differs from source elements/);
+    assert.throws(() => assertPrintedCardFacts(source, definition({ subtypes: ['Beast'] }), 'card'), /differs from source subtypes/);
+  }
+});
+
 test('preset ingestion rejects changed printed scalars and null-to-zero token costs', () => {
   const base = presets[0]!;
   for (const [cardId, changed, field] of [

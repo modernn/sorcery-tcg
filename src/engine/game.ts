@@ -4944,6 +4944,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   if (card.siteProvidesNoThreshold !== undefined && card.siteProvidesNoThreshold !== true) {
     throw new RangeError(`${path}.siteProvidesNoThreshold must be true when defined`);
   }
+  if (card.siteProvidesNoThreshold === true && (card.landbound === true || card.waterbound === true
+    || card.disabledUnlessAdjacentAlliedSpellcaster === true)) {
+    throw new RangeError(
+      `${path}.siteProvidesNoThreshold needs a minion whose abilities do not depend on where it is`,
+    );
+  }
   if (card.spellcaster !== undefined && typeof card.spellcaster !== 'boolean') {
     throw new RangeError(`${path}.spellcaster must be boolean`);
   }
@@ -5126,14 +5132,6 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
   }
   validateContinuousControl(cardEntries);
   validateListedElements(cardEntries.map(([, card]) => card));
-  if (cardEntries.some(([, card]) => card.cardType === 'minion' && card.siteProvidesNoThreshold === true)
-    && cardEntries.some(([, card]) => card.cardType === 'minion'
-      && card.staticProgram?.effects.some((effect) =>
-        effect.op === 'mod-power' && effect.per != null && 'bodyOfWater' in effect.per))) {
-    throw new RangeError(
-      "a body of water with a minion that switches off a site's affinity is unsupported",
-    );
-  }
   validateDeck(input.decks.north, 'decks.north', input.cards);
   validateDeck(input.decks.south, 'decks.south', input.cards);
   requireCardId(input.authority.revisionId, 'authority.revisionId');

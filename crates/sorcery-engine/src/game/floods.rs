@@ -58,6 +58,22 @@ pub(super) fn floods_own_site(facts: &CardFacts) -> bool {
         if facts.static_program.as_deref().is_some_and(crate::ability::StaticProgram::floods_own_site))
 }
 
+impl MovedFlood<'_> {
+    /// Where `unit` is taken to stand, when it is the one that moved.
+    pub(super) fn cell_of(self, unit: &UnitPosition) -> Option<Cell> {
+        self.source.matches(&unit.card).then_some(self.at)
+    }
+}
+
+/// Whether a minion decides, by where it is, whether a site is water.
+pub(super) fn changes_own_terrain(facts: &MinionFacts) -> bool {
+    facts.site_provides_no_threshold
+        || facts
+            .static_program
+            .as_deref()
+            .is_some_and(crate::ability::StaticProgram::floods_own_site)
+}
+
 impl Game {
     /// Records the age of a flooding minion that has just entered.
     pub(super) fn record_flood_source(&mut self, instance_id: &IdentityHash) {
@@ -93,31 +109,37 @@ impl Game {
             .collect()
     }
 
-    /// Brings the layers below every site up to date with the floods minions carry. Nothing else
-    /// has to happen when such a flood starts, moves or ends, because terrain is read live.
+    /// Whether some minion in this game floods sites or switches their affinity off.
+    pub(super) fn has_minion_terrain(&self) -> bool {
+        self.rules.has_continuous_flood || self.rules.has_affinity_suppression
+    }
+
+    /// Brings the layers below every site up to date with the terrain minions carry. Nothing else
+    /// has to happen when it starts, moves or ends, because terrain is read live.
     pub(super) fn settle_carried_flood_layers(&mut self) {
-        if self.rules.has_continuous_flood {
+        if self.has_minion_terrain() {
             self.settle_overlay_layers(&Cell::ALL);
         }
     }
 
-    /// The flood that `seat`'s minion at `start` takes along when it moves.
-    pub(super) fn carried_flood(&self, start: Location, seat: Seat) -> Option<&RealmReference> {
+    /// `seat`'s minion at `start` that takes water, or the lack of it, along when it moves.
+    pub(super) fn carried_terrain(&self, start: Location, seat: Seat) -> Option<RealmReference> {
         self.position
-            .flood_sources
+            .units
             .iter()
-            .map(|source| &source.unit)
-            .find(|source| {
-                self.position.units.iter().any(|unit| {
-                    source.matches(&unit.card)
-                        && unit.controller == seat
-                        && unit.location == start.cell
-                        && unit.region == start.region
-                })
+            .filter(|unit| {
+                unit.controller == seat
+                    && unit.location == start.cell
+                    && unit.region == start.region
             })
+            .find(|unit| {
+                matches!(&self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                    CardFacts::Minion(facts) if changes_own_terrain(facts))
+            })
+            .map(|unit| RealmReference::from_card(&unit.card))
     }
 
-    /// Whether `location` exists for a minion that has already walked to `at` with its flood.
+    /// Whether `location` exists for a minion that has already walked to `at` with its terrain.
     pub(super) fn location_exists_along_flood(
         &self,
         source: Option<&RealmReference>,
