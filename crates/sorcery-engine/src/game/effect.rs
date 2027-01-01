@@ -41,6 +41,7 @@ pub(super) enum AbilityEntry {
     EndOfControllerTurn,
     StartOfControllerTurn,
     Deathrite,
+    EntersPlace,
 }
 
 impl AbilityEntry {
@@ -53,6 +54,7 @@ impl AbilityEntry {
             Self::EndOfControllerTurn => "end-of-controller-turn",
             Self::StartOfControllerTurn => "start-of-controller-turn",
             Self::Deathrite => "deathrite",
+            Self::EntersPlace => "enters-place",
         }
     }
 
@@ -67,6 +69,7 @@ impl AbilityEntry {
             Self::Entry => 3,
             Self::Activated => 4,
             Self::StartOfControllerTurn => 5,
+            Self::EntersPlace => 6,
         };
         range << 20
     }
@@ -230,7 +233,7 @@ pub(super) struct EffectFrame {
     pub(super) source: EffectSource,
     pub(super) declaration_pending: bool,
     target: Option<UnitBinding>,
-    chosen: Option<RealmReference>,
+    pub(super) chosen: Option<RealmReference>,
     bound_sets: Vec<(u8, Vec<RealmReference>)>,
     pub(super) chosen_location: Option<Location>,
     /// Chosen by `choose-site`; that exact site or Rubble, wherever it is now.
@@ -321,6 +324,7 @@ impl Game {
             AbilityEntry::EndOfControllerTurn => &abilities.end_of_controller_turn,
             AbilityEntry::StartOfControllerTurn => &abilities.start_of_controller_turn,
             AbilityEntry::Deathrite => &abilities.deathrite,
+            AbilityEntry::EntersPlace => &abilities.enters_place,
         }
         .as_ref()
     }
@@ -351,6 +355,11 @@ impl Game {
                 .iter()
                 .flatten()
                 .any(|site| reference.matches(&site.card))
+            || self
+                .position
+                .auras
+                .iter()
+                .any(|aura| reference.matches(&aura.card))
     }
 
     pub(super) fn referenced_geometry(
@@ -386,7 +395,12 @@ impl Game {
         if let Some(cell) = self.referenced_site_cell(reference) {
             return Ok((Region::Surface, vec![cell]));
         }
-        Err(GameError::IllegalAction)
+        self.position
+            .auras
+            .iter()
+            .find(|aura| reference.matches(&aura.card))
+            .map(|aura| (Region::Surface, aura.cells.clone()))
+            .ok_or(GameError::IllegalAction)
     }
 
     pub(super) fn unit_reference(&self, target: &UnitTarget) -> Result<RealmReference, GameError> {
@@ -1038,6 +1052,16 @@ impl Game {
                 }
                 continue;
             }
+            // Arriving somewhere because of this program resolves before its next operation.
+            if self.entries_wait_for(&frame) {
+                if self.begin_waiting_entries(outcomes)? {
+                    return self.continue_resolution(
+                        ResolutionContinuation::Effect(Box::new(frame)),
+                        outcomes,
+                    );
+                }
+                continue;
+            }
             // Cleanup and later triggers read the realm this operation leaves behind. Entry
             // equipment is part of arriving, so its whole group finishes before anything settles.
             if frame.entry != AbilityEntry::Entry
@@ -1389,6 +1413,22 @@ impl Game {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }
+                Effect::ReturnSourceToHand {} => {
+                    let source = frame.source.realm.as_ref();
+                    if let Some(aura) = self
+                        .position
+                        .auras
+                        .iter()
+                        .find(|aura| source.is_some_and(|source| source.matches(&aura.card)))
+                    {
+                        let instance_id = aura.card.instance_id.clone();
+                        self.apply_return_target_aura_to_owner_hand(
+                            &instance_id,
+                            &instance_id,
+                            outcomes,
+                        )?;
+                    }
+                }
                 Effect::Surface { .. } => {
                     frame.surfaced = self.op_surface(&frame, outcomes)?;
                     if frame.surfaced {
@@ -1443,7 +1483,9 @@ impl Game {
                     }
                     let targets = self.effect_recipients(&frame, recipients)?;
                     let allocated = match frame.entry {
-                        AbilityEntry::Entry => return Err(GameError::IllegalAction),
+                        AbilityEntry::Entry | AbilityEntry::EntersPlace => {
+                            return Err(GameError::IllegalAction);
+                        }
                         AbilityEntry::Magic => "magic-damage-allocated",
                         AbilityEntry::Genesis => "genesis-damage-allocated",
                         AbilityEntry::Activated
@@ -2261,7 +2303,7 @@ impl Game {
     pub(super) fn effect_frame_value(&self, frame: &EffectFrame) -> Value {
         let mut value = json!({
             "kind": "effect", "cardId": self.rules.cards[usize::from(frame.card_id.0)].id,
-            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
+            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EntersPlace => "enters-place", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
             "cursor": frame.cursor, "started": frame.started,
             "declarationPending": frame.declaration_pending,
             "source": frame.source.value(),

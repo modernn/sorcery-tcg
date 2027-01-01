@@ -49,6 +49,7 @@ mod effect;
 mod effect_strikes;
 #[cfg(test)]
 mod elemental_spellcaster_tests;
+mod entering;
 #[cfg(test)]
 mod entry_equipment_tests;
 mod floods;
@@ -136,6 +137,7 @@ pub struct RulesContext {
     has_affinity_suppression: bool,
     has_continuous_flood: bool,
     has_nearby_damage_prevention: bool,
+    has_place_entry: bool,
     has_site_entry_effects: bool,
     first_seat: Seat,
     manifest_id: IdentityHash,
@@ -180,6 +182,8 @@ pub struct Position {
     pending_route: Option<PendingRoute>,
     pending_start_turn: Option<PendingStartTurn>,
     phase: Phase,
+    /// Places that a minion with an ability for entering them has entered.
+    place_entries: Vec<entering::PlaceEntry>,
     players: [PlayerPosition; 2],
     prng: PrngState,
     rubble: [Option<IdentityHash>; 20],
@@ -194,6 +198,8 @@ pub struct Position {
     turn_controller: Option<Seat>,
     turn_number: u64,
     units: Vec<UnitPosition>,
+    /// Triggers of the last step that have not started yet.
+    waiting_entries: Vec<triggers::GenesisTrigger>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1666,6 +1672,7 @@ fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> 
             .chain(&minion.at_start_of_controller_turn_program)
             .chain(&minion.after_surviving_damage_program)
             .map(std::sync::Arc::as_ref)
+            .chain(minion.at_enters_place.as_ref().map(|entry| &entry.program))
             .collect(),
         _ => Vec::new(),
     }
@@ -1724,6 +1731,7 @@ const fn unsupported_selfplay_aura(facts: &AuraFacts) -> Option<&'static str> {
         | AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns
         | AuraEffect::AtEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStepThree
         | AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
+        | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
         | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf => None,
     }
 }
@@ -1937,6 +1945,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         at_end_of_controller_turn_damage_each_other_unit_here: _,
         at_end_of_controller_turn_program: _,
         at_start_of_controller_turn_program: _,
+        at_enters_place: _,
         after_surviving_damage_program: _,
         at_start_of_controller_turn_controller_gains_life: _,
         at_start_of_controller_turn_controller_gains_mana: _,
@@ -2131,6 +2140,8 @@ impl Game {
             }),
             has_continuous_flood: cards.iter().any(|card| floods::floods_own_site(&card.facts)),
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
+            has_place_entry: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.at_enters_place.is_some())
+                    || matches!(&card.facts, CardFacts::Aura(facts) if facts.effect == AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)),
             has_site_entry_effects: cards.iter().any(|card| matches!(&card.facts, CardFacts::Site(facts) if facts.site_entry_effect.is_some())),
             cards: cards.into_boxed_slice(),
             canonical_cards_json,
@@ -2196,6 +2207,8 @@ impl Game {
                 rubble: std::array::from_fn(|_| None),
                 site_activations: Vec::new(),
                 site_entry_uses: Vec::new(),
+                place_entries: Vec::new(),
+                waiting_entries: Vec::new(),
                 site_floods: Vec::new(),
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,

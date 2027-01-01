@@ -264,6 +264,36 @@ way across a square with no site is ignored (a provisional reading). `target` ne
 on the site stops the pull and later steps still happen. `source` is refused everywhere until sites
 can trigger at the start of a turn.
 
+## Entering a corner
+
+`"atEntersPlaceProgram": {"who": "self", "place": "corner", "limit": "first-per-place", "program":
+…}` on a minion triggers when it enters a corner of the realm, once for each corner, declined or
+not. Only draws, optionally behind `may`, are accepted so far.
+
+Being summoned, walking, a step, a pull and a teleport all enter the squares the unit did not cover
+before. Another layer of the same square is not a new place. The trigger resolves once the step has
+settled: before the next step, before an attack or defence opens, and before the next operation of
+a program that moved it. A walk that owes one waits in the movement phase. If something else then
+moves the unit, the rest of the walk is lost and it attacks from where it stands.
+
+An Aura can carry one fixed form: `"who": "minion"`, `"place": "affected-water-site"`, `"limit":
+"every-time"`, with the program `submerge` of `"entered"` and then `return-source-to-hand`. It sees any
+minion, whoever controls it, enter a water site it covers. `"entered"` targets nothing. The Aura
+returns to its owner's hand even if the minion could not be submerged. A site, a flood or the Aura
+itself arriving is no entry, and neither is a layer change. A large minion that enters several of its
+waters at once enters once. The game stops as unsupported when one Aura sees two minions enter at the
+same moment, when a flying site carries a minion under it, when a minion that floods or dries its own
+site enters its area, when the trigger waits for a player in the middle of a drag, and when it would
+share a moment with a Genesis that is not a program.
+
+A minion with a Genesis of its own can't carry one yet, because the two triggers could not be told
+apart when ordered. Deathrites of the same step resolve first.
+
+The game stops as unsupported where no moment or rule exists yet: a strike that directly follows
+the move, a corner on the way of a two-step spell, a site that carries the unit into a corner, two
+corners at once, and a corner entered again after the minion had no abilities there or had left the
+realm. `game/entering.rs` is the one place every move of a minion reports to.
+
 ## One step inside a body of water
 
 `{"op": "step", "recipients": "target", "within": "body-of-water", "layer": "same" | "any"}` is the

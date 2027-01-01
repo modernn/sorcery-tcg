@@ -222,6 +222,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::FloodSites { .. }
         | Effect::Submerge { .. }
         | Effect::Surface { .. }
+        | Effect::ReturnSourceToHand {}
         | Effect::ChooseDirection {}
         | Effect::Projectile { .. }
         | Effect::DamageGrid { .. }
@@ -5715,6 +5716,7 @@ mod site_token_proofs {
                     AbilityEntry::StartOfControllerTurn => {
                         abilities.start_of_controller_turn = program;
                     }
+                    AbilityEntry::EntersPlace => abilities.enters_place = program,
                     AbilityEntry::Deathrite => unreachable!("runs only inside a death chain"),
                 }
                 let mut f = frame(&game, seat, "syn:single-site");

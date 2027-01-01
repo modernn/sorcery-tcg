@@ -93,7 +93,8 @@ impl Game {
                     continue;
                 }
                 match facts.effect {
-                    AuraEffect::SilenceMinionsAtAffectedSites
+                    AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
+                    | AuraEffect::SilenceMinionsAtAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
                     | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold

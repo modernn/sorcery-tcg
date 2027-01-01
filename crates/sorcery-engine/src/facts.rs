@@ -303,6 +303,9 @@ pub enum AuraEffect {
     AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree,
     AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf,
     ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns,
+    /// Written as an `atEntersPlaceProgram`: a minion that enters an affected water site is
+    /// submerged, then this returns to its owner's hand.
+    AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf,
 }
 
 /// Aura facts.
@@ -511,6 +514,8 @@ pub struct MinionFacts {
     /// What the minion does whenever it survives a group of damage.
     pub after_surviving_damage_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub at_start_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
+    /// What happens when it enters a place.
+    pub at_enters_place: Option<crate::ability::EntersPlaceAbility>,
     pub at_start_of_controller_turn_controller_gains_life: Option<u8>,
     pub at_start_of_controller_turn_controller_gains_mana: Option<u8>,
     pub at_start_of_controller_turn_controller_loses_life: Option<u8>,
@@ -1101,6 +1106,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
 ];
 
 const AURA_FIELDS: &[&str] = &[
+    "atEntersPlaceProgram",
     "silenceMinionsAtAffectedSites",
     "silenceAffectedSitesAndArtifactsThere",
     "affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities",
@@ -1219,6 +1225,7 @@ const MINION_FIELDS: &[&str] = &[
     "atEndOfControllerTurnControllerLosesLife",
     "atEndOfControllerTurnDamageEachOtherUnitHere",
     "atEndOfControllerTurnProgram",
+    "atEntersPlaceProgram",
     "atStartOfControllerTurnProgram",
     "atStartOfControllerTurnControllerGainsLife",
     "atStartOfControllerTurnControllerGainsMana",
@@ -1951,6 +1958,7 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
                 path,
             )?
             .then_some(AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf),
+            parse_aura_enters_place(object, path)?,
         ],
         path,
     )?;
@@ -1963,6 +1971,41 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
         mana_cost: required_nonnegative_integer(object, "manaCost", MAX_SAFE_INTEGER, path)?,
         thresholds: parse_thresholds(object, path)?,
     })
+}
+
+/// The one entry ability an Aura can have so far.
+fn parse_aura_enters_place(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<AuraEffect>, FactError> {
+    use crate::ability::{CardSet, Effect, EnteredPlace, EnteringWho, EntryLimit, TargetWord};
+    let Some((ability, error)) = read_enters_place(object, path)? else {
+        return Ok(None);
+    };
+    let supported = ability.who == EnteringWho::Minion
+        && ability.place == EnteredPlace::AffectedWaterSite
+        && ability.limit == EntryLimit::EveryTime
+        && ability.program.selection.is_none()
+        && !ability.program.optional_selection
+        && matches!(
+            &ability.program.effects[..],
+            [
+                Effect::Submerge {
+                    recipients: CardSet::Target(TargetWord::Entered)
+                },
+                Effect::ReturnSourceToHand {}
+            ]
+        );
+    if !supported {
+        return Err(error(
+            "an Aura may only submerge a minion that enters an affected water site, each time, \
+             and then return to hand"
+                .to_owned(),
+        ));
+    }
+    Ok(Some(
+        AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf,
+    ))
 }
 
 fn parse_damage_grid(
@@ -2553,6 +2596,64 @@ fn parse_turn_program(
         .admit(entry)
         .map_err(|error| FactError::new(path, error))?;
     Ok(Some(std::sync::Arc::new(program)))
+}
+
+type EntersPlaceError = Box<dyn Fn(String) -> FactError>;
+
+/// An ability for entering a place, with its program, and how to report what it can't do.
+fn read_enters_place(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<(crate::ability::EntersPlaceAbility, EntersPlaceError)>, FactError> {
+    let Some(value) = object.get("atEntersPlaceProgram") else {
+        return Ok(None);
+    };
+    let path = format!("{path}.atEntersPlaceProgram");
+    let error = move |message: String| FactError::new(path.clone(), message);
+    let ability: crate::ability::EntersPlaceAbility =
+        serde_json::from_value(value.clone()).map_err(|cause| error(cause.to_string()))?;
+    ability.program.validate().map_err(&error)?;
+    ability
+        .program
+        .admit(crate::ability::EntryContext::EntersPlace)
+        .map_err(&error)?;
+    Ok(Some((ability, Box::new(error))))
+}
+
+/// A minion's ability for entering a place.
+fn parse_enters_place(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<crate::ability::EntersPlaceAbility>, FactError> {
+    use crate::ability::{EnteredPlace, EnteringWho, EntryLimit};
+    let Some((ability, error)) = read_enters_place(object, path)? else {
+        return Ok(None);
+    };
+    // Both could trigger from one arrival, and nothing tells the two apart when ordering them.
+    if object.keys().any(|field| field.starts_with("genesis")) {
+        return Err(error("cannot be combined with Genesis effects".to_owned()));
+    }
+    if ability.who != EnteringWho::Itself
+        || ability.place != EnteredPlace::Corner
+        || ability.limit != EntryLimit::FirstPerPlace
+    {
+        return Err(error(
+            "a minion may only watch the first time it enters each corner itself".to_owned(),
+        ));
+    }
+    // Only draws so far: anything that moves or kills in the middle of a step is not worked out.
+    let draws = ability.program.effects.iter().all(|effect| {
+        matches!(
+            effect,
+            crate::ability::Effect::May { .. }
+                | crate::ability::Effect::Draw { .. }
+                | crate::ability::Effect::DrawCard { .. }
+        )
+    });
+    if !draws || ability.program.selection.is_some() {
+        return Err(error("only draws are supported".to_owned()));
+    }
+    Ok(Some(ability))
 }
 
 /// One printed activated ability: what its controller pays, how often, and what it does.
@@ -3287,6 +3388,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         at_end_of_controller_turn_program,
         after_surviving_damage_program,
         at_start_of_controller_turn_program,
+        at_enters_place: parse_enters_place(object, path)?,
         at_start_of_controller_turn_controller_gains_life,
         at_start_of_controller_turn_controller_gains_mana,
         at_start_of_controller_turn_controller_loses_life,

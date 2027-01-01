@@ -455,6 +455,7 @@ impl Game {
         | AuraEffect::AffectedSitesAreFlooded
                     | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
                     | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
+                    | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
                     | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf
                     | AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
             ) {
@@ -907,6 +908,7 @@ impl Game {
             &self.rules.cards[usize::from(card_id.0)].facts,
             CardFacts::Minion(facts) if facts.connects_top_bottom
         );
+        let before = Self::unit_occupied_cells(&self.position.units[unit_index]).to_vec();
         let unit = &mut self.position.units[unit_index];
         if let Some(area) = destination_footprint {
             unit.occupied_cells = Some(area);
@@ -922,7 +924,7 @@ impl Game {
         unit.planar_gate_voidwalk = retains;
         unit.region = location.region;
         self.translate_carried_artifact_cells(&instance_id, from, location.cell);
-        Ok(())
+        self.record_entry(&instance_id, &before)
     }
 
     pub(super) fn minion_occupied_site_incarnations(

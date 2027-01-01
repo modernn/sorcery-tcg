@@ -594,6 +594,10 @@ impl Game {
         if self.position.terminal.is_some() || !self.ally_remains(&continuation.target) {
             return Ok(());
         }
+        self.resolve_haul_entries(outcomes)?;
+        if !self.ally_remains(&continuation.target) {
+            return Ok(());
+        }
         let mut path_index = continuation.path_index;
         if path_index + 1 < continuation.path.len() || emit_zero_step {
             path_index = self.haul_along_path(continuation, emit_zero_step, outcomes)?;
@@ -609,6 +613,13 @@ impl Game {
                     }
                 }
                 return Ok(());
+            }
+            if !self.position.waiting_entries.is_empty() {
+                let resumed = DragProjectileContinuation {
+                    path_index,
+                    ..continuation.clone()
+                };
+                return self.continue_drag_projectile(&resumed, false, outcomes);
             }
         }
         let destination = continuation
@@ -651,6 +662,20 @@ impl Game {
         self.begin_fight(vec![continuation.target.clone()], outcomes)
     }
 
+    /// Lets the entry triggers of the last hauled step go before the next step or the fight. One
+    /// that waits for a player or opens a Deathrite has no place to resume the haul from yet.
+    fn resolve_haul_entries(&mut self, outcomes: &mut OutcomeLog<'_>) -> Result<(), GameError> {
+        if self.position.waiting_entries.is_empty() {
+            return Ok(());
+        }
+        if self.begin_waiting_entries(outcomes)? {
+            return Err(GameError::UnsupportedMechanic(
+                "an entry trigger that waits in the middle of a drag is unresolved".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Walks the hauled unit one location at a time, settling after each step so a mid-path death
     /// interrupts the haul exactly where it happened.
     pub(super) fn haul_along_path(
@@ -685,6 +710,7 @@ impl Game {
             self.settle_static_power_deaths(outcomes)?;
             if self.position.pending_deathrites.is_some()
                 || !self.ally_remains(&continuation.target)
+                || !self.position.waiting_entries.is_empty()
                 || self.position.terminal.is_some()
             {
                 break;
@@ -908,7 +934,7 @@ impl Game {
                 break;
             }
             self.settle_nearby_enemy_stealth(outcomes)?;
-            if reached + 1 >= path.len() {
+            if reached + 1 >= path.len() || !self.position.waiting_entries.is_empty() {
                 break;
             }
             self.settle_static_power_deaths(outcomes)?;
@@ -917,6 +943,79 @@ impl Game {
             }
         }
         Ok(reached)
+    }
+
+    /// Leaves a walk open after `reached` steps, so that its controller continues it from there.
+    #[expect(clippy::too_many_arguments, reason = "names one interrupted walk")]
+    fn pause_walk(
+        &mut self,
+        seat: Seat,
+        path: &[Location],
+        reached: usize,
+        unit_instance_id: &IdentityHash,
+        purpose: BasicMovementPurpose,
+        event_index: usize,
+        outcomes: &mut OutcomeLog<'_>,
+    ) {
+        self.position.pending_basic_movement = PendingField::Pending(PendingBasicMovement {
+            path: path.to_vec(),
+            path_index: reached,
+            purpose,
+            ranged_strike_used: false,
+            seat,
+            source_instance_id: unit_instance_id.clone(),
+        });
+        if let Some(pending) = self.position.pending_deathrites.as_mut() {
+            pending.return_decision_seat = seat;
+            pending.return_phase = Phase::Movement;
+        } else {
+            self.position.phase = Phase::Movement;
+            self.position.decision_seat = seat;
+        }
+        self.position.state_version += 1;
+        outcomes.insert(event_index, "basic-movement-started", || {
+            json!({
+                "from": path[0],
+                "path": path,
+                "purpose": purpose.as_str(),
+                "seat": seat,
+                "sourceInstanceId": unit_instance_id,
+                "to": path[path.len() - 1],
+            })
+        });
+    }
+
+    /// Pauses a walk whose last step owes an entry trigger. The trigger itself goes when the
+    /// action settles, before the next step and before any attack or defence opens.
+    #[expect(clippy::too_many_arguments, reason = "names one interrupted walk")]
+    pub(super) fn pause_walk_for_entries(
+        &mut self,
+        seat: Seat,
+        path: &[Location],
+        reached: usize,
+        unit_instance_id: &IdentityHash,
+        purpose: BasicMovementPurpose,
+        event_index: usize,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> bool {
+        let owed =
+            !self.position.waiting_entries.is_empty()
+                && self.position.terminal.is_none()
+                && self.position.units.iter().any(|unit| {
+                    unit.controller == seat && unit.card.instance_id == *unit_instance_id
+                });
+        if owed {
+            self.pause_walk(
+                seat,
+                path,
+                reached,
+                unit_instance_id,
+                purpose,
+                event_index,
+                outcomes,
+            );
+        }
+        owed
     }
 
     pub(super) fn begin_basic_movement(
@@ -982,9 +1081,6 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        let Some(next) = pending.path.get(pending.path_index + 1).copied() else {
-            return self.finish_basic_movement(&pending, outcomes);
-        };
         let unit = self
             .position
             .units
@@ -994,6 +1090,12 @@ impl Game {
         let from = Location {
             cell: unit.location,
             region: unit.region,
+        };
+        // A step keeps its start. Once something else has moved the unit, none of the rest fit.
+        let next = pending.path.get(pending.path_index + 1).copied();
+        let Some(next) = next.filter(|_| pending.path.get(pending.path_index) == Some(&from))
+        else {
+            return self.finish_basic_movement(&pending, outcomes);
         };
         self.move_minion_to(unit_instance_id, next, None, outcomes)?;
         self.position
@@ -1034,10 +1136,15 @@ impl Game {
             cell: unit.location,
             region: unit.region,
         };
+        let walked = pending
+            .path
+            .get(..=pending.path_index)
+            .ok_or(GameError::IllegalAction)?;
+        let displaced = walked.last() != Some(&to);
         self.position.pending_basic_movement = PendingField::Resolved;
         match pending.purpose {
             BasicMovementPurpose::MoveAndAttack => {
-                if pending.path.last() != Some(&to) {
+                if !displaced && walked.len() != pending.path.len() {
                     return Err(GameError::IllegalAction);
                 }
                 self.position.pending_combat = Some(PendingCombat {
@@ -1058,23 +1165,40 @@ impl Game {
                 outcomes.push("move-and-attack-activated", || {
                     json!({
                         "from": from,
-                        "path": pending.path,
+                        "path": walked,
                         "seat": pending.seat,
-                        "steps": pending.path.len() - 1,
+                        "steps": walked.len() - 1,
                         "to": to,
                         "unitInstanceId": pending.source_instance_id,
                     })
                 });
             }
             BasicMovementPurpose::Defend => {
-                let fight_cell = self
+                let combat = self
                     .position
                     .pending_combat
                     .as_ref()
-                    .ok_or(GameError::IllegalAction)?
-                    .cell;
-                if !Self::unit_occupies_cell(unit, fight_cell) {
+                    .ok_or(GameError::IllegalAction)?;
+                let arrived =
+                    Self::unit_occupies_cell(unit, combat.cell) && unit.region == combat.region;
+                if !arrived && !displaced {
                     return Err(GameError::IllegalAction);
+                }
+                if !arrived {
+                    self.position.phase = Phase::Defend;
+                    self.position.decision_seat = pending.seat;
+                    self.position.state_version += 1;
+                    outcomes.push("defender-moved", || {
+                        json!({
+                            "from": from,
+                            "instanceId": pending.source_instance_id,
+                            "path": walked,
+                            "seat": pending.seat,
+                            "steps": walked.len() - 1,
+                            "to": to,
+                        })
+                    });
+                    return Ok(());
                 }
                 let defender = UnitTarget::Minion {
                     instance_id: pending.source_instance_id.clone(),
@@ -1103,9 +1227,9 @@ impl Game {
                     json!({
                         "from": from,
                         "instanceId": pending.source_instance_id,
-                        "path": pending.path,
+                        "path": walked,
                         "seat": pending.seat,
-                        "steps": pending.path.len() - 1,
+                        "steps": walked.len() - 1,
                         "to": to,
                     })
                 });
@@ -1273,33 +1397,26 @@ impl Game {
                 // An interrupted living defender owes the rest of its path, so the combat it was
                 // joining cannot be restored until that movement finishes.
                 if reached + 1 < path.len() && still_present {
-                    self.position.pending_basic_movement =
-                        PendingField::Pending(PendingBasicMovement {
-                            path: path.to_vec(),
-                            path_index: reached,
-                            purpose: BasicMovementPurpose::Defend,
-                            ranged_strike_used: false,
-                            seat,
-                            source_instance_id: unit_instance_id.clone(),
-                        });
-                    if let Some(pending) = self.position.pending_deathrites.as_mut() {
-                        pending.return_decision_seat = seat;
-                        pending.return_phase = Phase::Movement;
-                    } else {
-                        self.position.phase = Phase::Movement;
-                        self.position.decision_seat = seat;
-                    }
-                    self.position.state_version += 1;
-                    outcomes.insert(joined_start, "basic-movement-started", || {
-                        json!({
-                            "from": path[0],
-                            "path": path,
-                            "purpose": BasicMovementPurpose::Defend.as_str(),
-                            "seat": seat,
-                            "sourceInstanceId": unit_instance_id,
-                            "to": path[path.len() - 1],
-                        })
-                    });
+                    self.pause_walk(
+                        seat,
+                        path,
+                        reached,
+                        unit_instance_id,
+                        BasicMovementPurpose::Defend,
+                        joined_start,
+                        outcomes,
+                    );
+                    return Ok(());
+                }
+                if self.pause_walk_for_entries(
+                    seat,
+                    path,
+                    reached,
+                    unit_instance_id,
+                    BasicMovementPurpose::Defend,
+                    joined_start,
+                    outcomes,
+                ) {
                     return Ok(());
                 }
                 if !self.minion_covers(seat, unit_instance_id, to) {
@@ -2185,6 +2302,7 @@ impl Game {
         mut combatants: Vec<UnitTarget>,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        self.refuse_waiting_entries()?;
         combatants.sort_unstable_by(|left, right| left.instance_id().cmp(right.instance_id()));
         if combatants.is_empty() {
             return Err(GameError::IllegalAction);

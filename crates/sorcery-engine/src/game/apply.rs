@@ -535,6 +535,9 @@ impl Game {
             self.settle_region_occupancy(outcomes)?;
             self.settle_nearby_enemy_stealth(outcomes)?;
             self.settle_static_power_deaths(outcomes)?;
+            if self.position.terminal.is_none() {
+                self.begin_waiting_entries(outcomes)?;
+            }
         }
         self.resume_empty_ability_choice(outcomes)?;
         self.reconcile_attack_window();

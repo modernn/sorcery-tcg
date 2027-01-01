@@ -525,10 +525,11 @@ impl Game {
         card_id: CardId,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let Some(trigger) = self.genesis_trigger(seat, source_instance_id, card_id)? else {
+        let trigger = self.genesis_trigger(seat, source_instance_id, card_id)?;
+        if trigger.is_none() && self.position.waiting_entries.is_empty() {
             return Ok(());
-        };
-        self.begin_genesis_triggers(vec![trigger], outcomes)
+        }
+        self.begin_genesis_triggers(trigger.into_iter().collect(), outcomes)
     }
 
     pub(super) fn apply_legacy_minion_genesis(

@@ -2092,6 +2092,7 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let from = self.unit_target_location(ally)?;
+        self.refuse_unseen_entry(ally, from, destination)?;
         let stepped_to = self.move_unit_target_to(ally, destination, outcomes)?;
         if stepped_to != from {
             let instance_id = ally.instance_id().clone();
@@ -2393,6 +2394,7 @@ impl Game {
             Self::emit_leap_magic_resolved(continuation, outcomes);
             return Ok(());
         }
+        self.refuse_waiting_entries()?;
         let strike = self.combatant_strike_stats(
             striker_kind,
             continuation.ally.seat(),
