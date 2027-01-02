@@ -402,11 +402,15 @@ fn malformed_or_misplaced_strikes_are_rejected_at_load() {
         assert!(load(genesis(&effects, &json!({}))).is_err(), "{effects}");
     }
     assert!(load(magic(&json!([strike("source", &here)]))).is_err());
-    let deathrite = with(
-        minion(&json!({})),
-        &json!({"deathriteProgram":{"effects":[strike("source", &here)]}}),
-    );
-    assert!(load(deathrite).is_err());
+    // A dying minion may strike, and do nothing else.
+    let deathrite = |effects: Value| {
+        load(with(
+            minion(&json!({})),
+            &json!({"deathriteProgram":{"effects":effects}}),
+        ))
+    };
+    assert!(deathrite(json!([strike("source", &here)])).is_ok());
+    assert!(deathrite(json!([strike("source", &here), draw_site()])).is_err());
     // A program that goes on without a target may only use it where one was declared.
     let mut loose = brawler(&json!({}));
     let program = &mut loose["atEndOfControllerTurnProgram"]["effects"];
