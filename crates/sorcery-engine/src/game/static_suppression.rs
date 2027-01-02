@@ -90,7 +90,7 @@ impl Suppressors {
         });
         if let Some(source) = by_rarity
             && let Some(unknown) = cards.iter().find(|card| match &card.facts {
-                CardFacts::Minion(facts) => facts.rarity.is_none() && !facts.token,
+                CardFacts::Minion(facts) => facts.rarity.is_none() && !facts.token && !facts.form,
                 _ => false,
             })
         {

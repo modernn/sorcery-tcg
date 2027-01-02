@@ -5210,6 +5210,10 @@ impl CardFilter {
         self.card.as_deref().is_none_or(|only| only == id)
             && self.kind.is_none_or(|only| {
                 only == kind || (only == FilterKind::Spell && kind != FilterKind::Site)
+                    // An Automaton is an artifact as well.
+                    || (only == FilterKind::Artifact
+                        && kind == FilterKind::Minion
+                        && subtypes.iter().any(|own| own == "Automaton"))
             })
             && self.rarity.is_none_or(|only| rarity == Some(only))
             && words_hold

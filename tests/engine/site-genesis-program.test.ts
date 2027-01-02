@@ -83,7 +83,7 @@ test('site Genesis programs refuse everything not settled for a site source', ()
   const refused: readonly (readonly [object, RegExp])[] = [
     [{ genesisGainMana: 1, genesisProgram: program }, /cannot be mixed with legacy Genesis/],
     [{ genesisProgram: { ...program, selection: { kind: 'location', relation: 'nearby' } } }, /site selection/],
-    [{ genesisProgram: { effects: [{ count: 1, op: 'draw', zone: 'atlas' }] } }, /site selection/],
+    [{ genesisProgram: { effects: [{ count: 1, op: 'draw-card' }] } }, /site selection/],
     [{ genesisProgram: { ...program, optionalSelection: true } }, /optionalSelection/],
     [{ genesisProgram: { ...program, selection: { ...program.selection, extra: 1 } } }, /extra/],
     [{ genesisProgram: { ...program, effects: [{ count: 1, op: 'draw', zone: 'atlas' }] } }, /effects\[0\]/],

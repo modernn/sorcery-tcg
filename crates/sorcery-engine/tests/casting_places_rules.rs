@@ -148,6 +148,7 @@ fn a_site_takes_knights_without_threshold_from_anyone() {
                 return None;
             }
             assert_eq!(places(session, "knight"), ["C3"]);
+            common::summon(session, "knight", "C3", None).expect("an offered cast goes through");
             Some(())
         },
     );

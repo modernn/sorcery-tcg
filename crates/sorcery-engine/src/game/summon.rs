@@ -169,7 +169,6 @@ impl Game {
         if !payment_matches
             || (*payment_mode == Some(SummonPaymentMode::RandomCardDiscard)
                 && discard_candidate_count == 0)
-            || !self.thresholds_met(seat, facts.thresholds)
         {
             return Err(GameError::IllegalAction);
         }
