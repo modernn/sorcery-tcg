@@ -584,6 +584,25 @@ function activation(card: VerifiedCard, shell: Json): Json | undefined {
     if (is({ kind: 'activated', cost: [{ cost: 'banish', of: dead }, { cost: 'tap' }] }, shell)) {
       return { cost: [{ cost: 'tap' }, { cost: 'banish-one-dead', kind: 'minion' }] };
     }
+    const own = [{ term: 'mine' }, { term: 'self' }, { term: 'zone', z: 'cemetery' }];
+    const paid: Record<string, JsonValue> = {};
+    const mana = { cost: 'mana', n: '$mana' };
+    const gone = { cost: 'banish', of: own };
+    if ([[mana, gone], [gone, mana]].some((cost) => matches({ kind: 'activated', cost }, shell, paid))) {
+      return { cost: [{ cost: 'mana', amount: amount(paid.mana, 'mana') }, { cost: 'banish-self-from-cemetery' }] };
+    }
+  }
+  if (card.type === 'avatar') {
+    const found: Record<string, JsonValue> = {};
+    const held = (index: number): Json => ({ cond: 'threshold', e: `$e${index}`, n: `$n${index}` });
+    if (matches({
+      kind: 'activated', cost: [{ cost: 'mana', n: '$mana' }], limit: EACH_TURN.limit, condition: { all: [held(1), held(2), EACH_TURN.condition] },
+    }, shell, found) && found.e1 !== found.e2 && [found.e1, found.e2].every((element) => ELEMENTS.includes(String(element)))) {
+      return {
+        limit: 'once-per-turn', cost: [{ cost: 'mana', amount: amount(found.mana, 'mana') }],
+        requires: [1, 2].map((index) => ({ affinity: found[`e${index}`]!, atLeast: amount(found[`n${index}`], 'affinity') })),
+      };
+    }
   }
   if (card.type === 'minion' || card.type === 'avatar') return is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) ? { cost: [{ cost: 'tap' }] } : undefined;
   if (card.type !== 'site') return undefined;
@@ -639,6 +658,15 @@ function ownSpell(shell: Json, target: JsonValue | undefined, effects: readonly 
     && matches([{ op: 'damage', n: '$n', recipients: [{ term: 'n', n: 1 }, at, { term: 'random' }, { term: 'unit' }] }], effects as JsonValue[], found)) {
     return { damageRandomUnitAtLocation: amount(found.n, 'damage') };
   }
+  const aimed = [{ term: 'target' }];
+  const open = { anyOf: [{ term: 'region', r: 'surface' }, { term: 'region', r: 'void' }] };
+  const diagonal = [{ term: 'inDirection', dir: 'diagonal', of: aimed }, { term: 'nearby', of: aimed }];
+  // Only an Aura that is no minion may pass between the surface and the void. The rest keep their level.
+  if (is([[{ anyOf: [{ term: 'artifact' }, { term: 'aura' }, { term: 'minion' }] }]], target) && is([{
+    control: 'if', condition: { cond: 'exists', of: [open, { term: 'minion', not: true }, { term: 'aura' }, ...aimed] },
+    effects: [{ op: 'teleport', recipients: aimed, to: [open, { term: 'at', of: [{ anyOf: [{ term: 'site' }, { term: 'void' }] }, ...diagonal] }] }],
+    else: [{ op: 'teleport', recipients: aimed, to: diagonal }],
+  }], effects as JsonValue[])) return { teleportTargetMinionArtifactOrAuraOneDiagonal: true };
   return undefined;
 }
 
@@ -1046,6 +1074,23 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
   };
   const magic = card.type === 'magic';
   const target = [{ term: 'target' }];
+  const guard = { op: 'grant', amount: 1 };
+  if (card.type === 'avatar' && selected?.kind === 'unit' && selected.unitKind === 'minion' && fits(
+    { op: 'disable', recipients: target, duration: NAP }, { op: 'preventDamage', recipients: target, duration: NAP },
+  )) {
+    const duration = 'until-your-next-turn';
+    return [{ op: 'disable', recipients: 'target', duration }, { ...guard, modifier: 'takes-no-damage', recipients: 'target', duration }];
+  }
+  if (card.type === 'minion' && !selected && fits(
+    { op: 'grantKw', kw: 'stealth', recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'unit' }] },
+    { op: 'grantAbility', recipients: [{ term: 'it' }], ability: { kind: 'static', effects: [{ op: 'cantBe', act: 'disabled' }] } },
+  )) {
+    return [
+      // The engine keeps both for minions only, so an Avatar is not offered.
+      { op: 'choose-unit', relation: 'anywhere', kind: 'minion', alliedOnly: true }, { op: 'give-stealth', recipients: 'chosen' },
+      { ...guard, modifier: 'cannot-be-disabled', recipients: 'chosen', duration: 'no-end' },
+    ];
+  }
   const at = { term: 'at', of: target };
   const disables = 'until-your-next-turn';
   // One sentence hurts and disables the same units, so it is one event.
@@ -1145,6 +1190,31 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
     { control: 'may', effects: [{ op: 'rearrange', recipients: area }] },
     { op: 'burrow', recipients: [THINGS, { term: 'at', of: area }] },
   )) return [{ op: 'rearrange-area' }, { op: 'burrow-area' }];
+  const runner = [{ term: 'ref', label: '$runner' }];
+  const today = { until: 'thisTurn' };
+  const trail = [{ term: 'location' }, { term: 'marked' }];
+  const watch = (event: Json, ...then: readonly Json[]): Json => ({
+    op: 'grantAbility', recipients: [{ term: 'you' }], duration: today, ability: { kind: 'triggered', trigger: [event], effects: then },
+  });
+  // It marks every place it leaves, and each stop burns what is marked and starts over.
+  if (fits(
+    { op: 'select', as: '$spell' }, { op: 'select', as: '$runner', recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'unit' }] },
+    { op: 'grantKw', kw: 'movement', n: '$steps', recipients: runner, duration: today },
+    { op: 'cantBe', act: 'intercepted', recipients: runner, duration: today },
+    watch({ event: 'leaves', who: runner, at: [{ term: 'location' }] }, { op: 'mark', recipients: [{ term: 'evObject' }] }),
+    watch(
+      { event: 'stops', who: runner },
+      { op: 'damage', n: '$n', by: [{ term: 'ref', label: '$spell' }], recipients: [{ term: 'at', of: trail }, { term: 'unit' }] },
+      { op: 'endEffect', recipients: trail },
+    ),
+  ) && found.spell !== found.runner) {
+    return [
+      { op: 'choose-unit', relation: 'anywhere', alliedOnly: true },
+      { op: 'grant', amount: amount(found.steps, 'grant'), modifier: 'movement', recipients: 'chosen', duration: 'this-turn' },
+      { ...guard, modifier: 'cannot-be-intercepted', recipients: 'chosen', duration: 'this-turn' },
+      { op: 'fire-trail', recipients: 'chosen', amount: amount(found.n, 'damage') },
+    ];
+  }
   const columns = wave(effects);
   if (columns) return [{ op: 'choose-direction', sideways: true }, { op: 'damage-wave', amounts: columns }];
   const it = [{ term: 'it' }];

@@ -670,6 +670,40 @@ const shuffle = (w: number, label = 'a'): Json => offered(
   { control: 'may', effects: [{ op: 'rearrange', recipients: [{ term: 'ref', label: 'a' }] }] },
   { op: 'burrow', recipients: [damagePlace({ term: 'ref', label }), { anyOf: [{ term: 'minion' }, { term: 'artifact' }] }] });
 const WET_AURA: Json = { cardType: 'aura', elements: ['water'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 1 } };
+const need = (e: string, n: number): Json => ({ cond: 'threshold', e, n });
+const encase = (second: string): Json => ({
+  kind: 'activated', cost: [{ cost: 'mana', n: 3 }], limit: { limit: 'oncePerTurn' },
+  condition: { all: [need('earth', 1), need(second, 2), { cond: 'turnOf', who: [{ term: 'you' }] }] }, target: [[{ term: 'nearby' }, { term: 'minion' }]],
+  effects: [
+    { op: 'disable', recipients: [{ term: 'target' }], duration: { until: 'untilYourNextTurn' } },
+    { op: 'preventDamage', recipients: [{ term: 'target' }], duration: { until: 'untilYourNextTurn' } },
+  ],
+});
+const AVATAR = { stats: { attack: 1, defense: 1, elements: ['None'], life: 20, subtypes: [] } };
+const bequest = (zone: string): Json => ({
+  kind: 'activated', cost: [{ cost: 'mana', n: 2 }, { cost: 'banish', of: [{ term: 'self' }, { term: 'mine' }, { term: 'zone', z: zone }] }], effects: [
+    { op: 'grantKw', kw: 'stealth', recipients: [{ term: 'unit' }, { term: 'ally' }, { term: 'n', n: 1 }] },
+    { op: 'grantAbility', recipients: it1, ability: { kind: 'static', effects: [{ op: 'cantBe', act: 'disabled' }] } },
+  ] });
+const scorch = (burner: string): Json => {
+  const [who, duration, marked] = [[{ term: 'ref', label: 'b' }], { until: 'thisTurn' }, [{ term: 'marked' }, { term: 'location' }]];
+  const later = (event: Json, ...effects: readonly Json[]): Json =>
+    ({ op: 'grantAbility', recipients: [{ term: 'you' }], duration, ability: { kind: 'triggered', trigger: [event], effects: [...effects] } });
+  return offered(
+    { op: 'select', as: 'a' }, { op: 'select', as: 'b', recipients: [{ term: 'unit' }, { term: 'ally' }, { term: 'n', n: 1 }] },
+    { op: 'grantKw', kw: 'movement', n: 3, recipients: who, duration }, { op: 'cantBe', act: 'intercepted', recipients: who, duration },
+    later({ event: 'leaves', who, at: [{ term: 'location' }] }, { op: 'mark', recipients: [{ term: 'evObject' }] }),
+    later({ event: 'stops', who }, { op: 'damage', n: 4, by: [{ term: 'ref', label: burner }], recipients: [{ term: 'unit' }, { term: 'at', of: marked }] },
+      { op: 'endEffect', recipients: marked }));
+};
+const skew = (dir: string): Json => {
+  const [aimed, out] = [[{ term: 'target' }], { anyOf: [{ term: 'region', r: 'void' }, { term: 'region', r: 'surface' }] }];
+  const corner = [{ term: 'nearby', of: aimed }, { term: 'inDirection', dir, of: aimed }];
+  return { kind: 'spell', target: [[{ anyOf: [{ term: 'minion' }, { term: 'aura' }, { term: 'artifact' }] }]], effects: [{
+    control: 'if', condition: { cond: 'exists', of: [{ term: 'target' }, { term: 'aura' }, { term: 'minion', not: true }, out] },
+    effects: [{ op: 'teleport', recipients: aimed, to: [{ term: 'at', of: [...corner, anySquare] }, out] }], else: [{ op: 'teleport', recipients: aimed, to: corner }],
+  }] };
+};
 const hitThere = damage(3, [{ term: 'unit' }, { term: 'at', of: [{ term: 'target' }] }]);
 
 /** Shapes the engine got for one card at a time. */
@@ -874,6 +908,23 @@ const single: readonly (readonly [Row, Json])[] = [
   [row('white calm', 'aura', calm('intercepted', 'attacked')), { ...WET_AURA, shelterAffectedSitesUntilControllerTurn: true }],
   [row('slow fuse', 'aura', fuse('you', { term: 'site' })), { ...WET_AURA, atStartOfControllerTurnErupt: [6, 4, 2] }],
   [row('shuffled ground', 'magic', [shuffle(2)]), { ...MAGIC, effectProgram: { effects: [{ op: 'rearrange-area' }, { op: 'burrow-area' }] } }],
+  [row('ice host', 'avatar', [encase('fire')], AVATAR), {
+    attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20, activatedProgram: {
+      limit: 'once-per-turn', cost: [{ cost: 'mana', amount: 3 }], requires: [{ affinity: 'earth', atLeast: 1 }, { affinity: 'fire', atLeast: 2 }],
+      program: { selection: { kind: 'unit', relation: 'nearby', unitKind: 'minion' }, effects: [
+        { op: 'disable', recipients: 'target', duration: 'until-your-next-turn' },
+        { op: 'grant', amount: 1, modifier: 'takes-no-damage', recipients: 'target', duration: 'until-your-next-turn' }] },
+    } }],
+  [row('last gift', 'minion', [bequest('cemetery')]), { ...MINION, activatedProgram: {
+    cost: [{ cost: 'mana', amount: 2 }, { cost: 'banish-self-from-cemetery' }], program: { effects: [
+      { op: 'choose-unit', relation: 'anywhere', kind: 'minion', alliedOnly: true }, { op: 'give-stealth', recipients: 'chosen' },
+      { op: 'grant', amount: 1, modifier: 'cannot-be-disabled', recipients: 'chosen', duration: 'no-end' }] } } }],
+  [row('hot heels', 'magic', [scorch('a')]), { ...MAGIC, effectProgram: { effects: [
+    { op: 'choose-unit', relation: 'anywhere', alliedOnly: true },
+    { op: 'grant', amount: 3, modifier: 'movement', recipients: 'chosen', duration: 'this-turn' },
+    { op: 'grant', amount: 1, modifier: 'cannot-be-intercepted', recipients: 'chosen', duration: 'this-turn' },
+    { op: 'fire-trail', recipients: 'chosen', amount: 4 }] } }],
+  [row('side slip', 'magic', [skew('diagonal')]), { ...MAGIC, teleportTargetMinionArtifactOrAuraOneDiagonal: true }],
   [row('gusty hill', 'site', [{ ...everyTurn, effects: [toss('minion')] }]), {
     cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
       { op: 'choose-unit', relation: 'here', kind: 'minion' }, { op: 'choose-site', area: 'near-source' },
@@ -923,6 +974,10 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a fuse on ordinary sites only', row('x', 'aura', fuse('you', { term: 'rarity', r: 'ordinary' })), /starts/u],
   ['a shuffle of a wider area', row('x', 'magic', [shuffle(3)]), /"select"/u],
   ['a shuffle that buries another area', row('x', 'magic', [shuffle(2, 'b')]), /"select"/u],
+  ['a host that needs one element twice', row('x', 'avatar', [encase('earth')], AVATAR), /starts/u],
+  ['a gift from the hand', row('x', 'minion', [bequest('hand')]), /starts/u],
+  ['heels that do the burning themselves', row('x', 'magic', [scorch('b')]), /"select"/u],
+  ['a slip straight ahead', row('x', 'magic', [skew('cardinal')]), /"if"/u],
   ['a Trap that walks a unit away', snare([toss('unit', 'forced')]), /another effect/u],
   ['a Trap with one shot unlike the others', snare([burst(2, 5)]), /another effect/u],
   ['a Trap with more shots than directions', snare([burst(5)]), /more directions/u],
