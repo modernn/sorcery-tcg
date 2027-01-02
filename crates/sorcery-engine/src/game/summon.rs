@@ -1400,6 +1400,9 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if amount > 0 {
+            self.note_life_lost(seat);
+        }
         let player = &mut self.position.players[seat_index(seat)];
         let paid = u16::from(amount);
         if player.avatar.life < paid {
@@ -1436,6 +1439,9 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) {
+        if attempted > 0 && self.position.players[seat_index(seat)].avatar.life > 0 {
+            self.note_life_lost(seat);
+        }
         let player = &mut self.position.players[seat_index(seat)];
         let old_life = player.avatar.life;
         player.avatar.life = old_life.saturating_sub(attempted);

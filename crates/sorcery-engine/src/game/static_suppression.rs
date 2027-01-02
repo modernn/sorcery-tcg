@@ -22,6 +22,8 @@ pub(super) struct Suppressors {
     pub costs: bool,
     /// Something lets minions be cast to more sites.
     pub opens: bool,
+    /// Something asks whether a player lost life or a minion on some turn.
+    pub moments: bool,
 }
 
 fn program(facts: &CardFacts) -> Option<&StaticProgram> {
@@ -43,6 +45,13 @@ impl Suppressors {
             let Some(program) = program(&card.facts) else {
                 continue;
             };
+            found.moments |= matches!(
+                program.condition,
+                Some(
+                    crate::ability::StaticCondition::LostLifeThisTurn
+                        | crate::ability::StaticCondition::AllyDiedLastEnemyTurn
+                )
+            );
             for effect in &program.effects {
                 match effect {
                     StaticEffect::Suppress { .. } => {

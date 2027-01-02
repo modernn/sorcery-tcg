@@ -234,6 +234,8 @@ pub struct Position {
     riders: Vec<riders::Rider>,
     /// Spells that wait for the one minion that may cast them.
     held_spells: Vec<held_spells::HeldSpell>,
+    /// What happened on which turn, kept only while some card asks.
+    moments: statics::Moments,
     /// Magic that is banished as soon as it reaches a cemetery.
     banished_when_spent: Vec<IdentityHash>,
     /// The cast from the collection offered now, or on its way.
@@ -2439,6 +2441,7 @@ impl Game {
                 held_spells: Vec::new(),
                 collection_cast: None,
                 banished_when_spent: Vec::new(),
+                moments: statics::Moments::default(),
                 trap_reuse: None,
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,

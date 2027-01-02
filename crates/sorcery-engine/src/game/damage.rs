@@ -479,6 +479,7 @@ impl Game {
                         || json!({ "seat": seat, "turnNumber": turn_number }),
                     );
                 }
+                self.note_life_lost(seat);
                 Ok(DamageResult {
                     lethal_damage_dealt: false,
                     avatar_defeated: false,

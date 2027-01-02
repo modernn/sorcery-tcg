@@ -234,6 +234,9 @@ impl Game {
                     self.collection_cast_value(cast),
                 );
             }
+            if let Some(moments) = self.position.moments.value() {
+                object.insert("moments".to_owned(), moments);
+            }
             if !self.position.banished_when_spent.is_empty() {
                 object.insert(
                     "banishedWhenSpent".to_owned(),

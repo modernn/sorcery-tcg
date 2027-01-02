@@ -149,6 +149,9 @@ impl Game {
             };
             let seat = site.controller;
             let site_instance_id = site.card.instance_id.clone();
+            if amount > 0 && self.position.players[seat_index(seat)].avatar.life > 0 {
+                self.note_life_lost(seat);
+            }
             let avatar = &mut self.position.players[seat_index(seat)].avatar;
             let old_life = avatar.life;
             avatar.life = old_life.saturating_sub(amount);

@@ -818,6 +818,9 @@ impl Game {
                 let water;
                 let nearby;
                 let (region, cells) = match cohort.area {
+                    super::ability::UnitArea::AboveSource => {
+                        return Err(GameError::IllegalAction);
+                    }
                     super::ability::UnitArea::Realm { region } => (region, None),
                     super::ability::UnitArea::Source => {
                         let (region, cells) = anchor.as_ref().ok_or(GameError::IllegalAction)?;

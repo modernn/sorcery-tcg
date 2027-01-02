@@ -17,6 +17,21 @@ use crate::ability::{
 use crate::board::{Cell, JoinedEdges, Location, Region};
 use crate::facts::{CardFacts, MinionFacts};
 
+/// Turns on which something a condition asks about last happened, by seat.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct Moments {
+    pub(super) life_lost: [Option<u64>; 2],
+    /// The last two turns on which a minion of theirs died.
+    pub(super) ally_died: [Vec<u64>; 2],
+}
+
+impl Moments {
+    pub(super) fn value(&self) -> Option<serde_json::Value> {
+        (*self != Self::default())
+            .then(|| serde_json::json!({"allyDied": self.ally_died, "lifeLost": self.life_lost}))
+    }
+}
+
 /// A unit, or a minion about to enter, as a continuous effect sees it.
 #[derive(Clone, Copy)]
 pub(super) struct StaticSubject<'a> {
@@ -51,6 +66,8 @@ pub(super) struct StaticSource<'a> {
     attacking: bool,
     /// Whether its controller's cemetery holds a site or a Bear, when its program asks.
     bear_or_site_dead: bool,
+    /// Whether a condition about the board or the turn holds.
+    condition_met: bool,
     abilities_lost: bool,
 }
 
@@ -77,6 +94,7 @@ impl<'a> StaticSource<'a> {
             stealthed: false,
             attacking: false,
             bear_or_site_dead: false,
+            condition_met: false,
             abilities_lost: false,
         }
     }
@@ -85,12 +103,13 @@ impl<'a> StaticSource<'a> {
     pub(super) fn effects(self) -> impl Iterator<Item = StaticEffect> + 'a {
         let authored = self
             .program
-            .filter(|program| match program.condition {
+            .filter(|program| match &program.condition {
                 None => true,
                 Some(StaticCondition::SourceHasWard) => self.warded,
                 Some(StaticCondition::SourceHasStealth) => self.stealthed,
                 Some(StaticCondition::SourceAttacking) => self.attacking,
                 Some(StaticCondition::CemeteryHasSiteOrBear) => self.bear_or_site_dead,
+                Some(_) => self.condition_met,
             })
             .map_or(&[][..], |program| &program.effects);
         authored
@@ -141,6 +160,29 @@ fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
 }
 
 impl Game {
+    /// Notes that a player lost life, when some card asks.
+    pub(super) fn note_life_lost(&mut self, seat: Seat) {
+        if self.rules.suppressors.moments {
+            self.position.moments.life_lost[super::seat_index(seat)] =
+                Some(self.position.turn_number);
+        }
+    }
+
+    /// Notes that a minion of this player died, when some card asks.
+    pub(super) fn note_ally_died(&mut self, seat: Seat) {
+        if !self.rules.suppressors.moments {
+            return;
+        }
+        let turn = self.position.turn_number;
+        let turns = &mut self.position.moments.ally_died[super::seat_index(seat)];
+        if turns.last() != Some(&turn) {
+            turns.push(turn);
+        }
+        if turns.len() > 2 {
+            turns.remove(0);
+        }
+    }
+
     /// Read only for a minion whose continuous effects depend on it.
     fn bear_or_site_dead(&self, facts: &MinionFacts, seat: Seat) -> bool {
         facts.static_program.as_deref().is_some_and(|program| {
@@ -265,13 +307,135 @@ impl Game {
                 ));
             }
         }
+        for source in &mut sources {
+            source.condition_met = self.condition_holds(source);
+        }
         sources
+    }
+
+    /// Whether the condition of a source that asks about the board or the turn holds.
+    fn condition_holds(&self, source: &StaticSource<'_>) -> bool {
+        let Some(condition) = source
+            .program
+            .and_then(|program| program.condition.as_ref())
+            .filter(|condition| condition.asks_position())
+        else {
+            return false;
+        };
+        let seat = source.controller;
+        let index = super::seat_index(seat);
+        let turn = self.position.turn_number;
+        let units = || {
+            self.position.units.iter().map(|unit| {
+                (
+                    &unit.card,
+                    unit.controller,
+                    unit.region,
+                    Self::unit_occupied_cells(unit),
+                    unit.warded,
+                )
+            })
+        };
+        let avatars = || {
+            [Seat::North, Seat::South]
+                .into_iter()
+                .zip(&self.position.players)
+                .map(|(seat, player)| {
+                    let avatar = &player.avatar;
+                    (
+                        &avatar.card,
+                        seat,
+                        Region::Surface,
+                        std::slice::from_ref(&avatar.location),
+                        false,
+                    )
+                })
+        };
+        // Steps from the own edge, the nearest row being 0.
+        let steps = |cell: Cell| match seat {
+            Seat::North => 3 - cell.rank_index(),
+            Seat::South => cell.rank_index(),
+        };
+        let forward = |cells: &[Cell]| cells.iter().map(|cell| steps(*cell)).max().unwrap_or(0);
+        let named = |card: &CardInstance, name: &str| {
+            self.rules.cards[usize::from(card.card_id.0)].id == name
+        };
+        match condition {
+            StaticCondition::EnemyTurn => self.position.active_seat != seat,
+            StaticCondition::LostLifeThisTurn => {
+                self.position.moments.life_lost[index] == Some(turn)
+            }
+            StaticCondition::AllyDiedLastEnemyTurn => {
+                // Turns alternate; on the opponent's own turn their last one is two back.
+                let back = if self.position.active_seat == seat {
+                    1
+                } else {
+                    2
+                };
+                turn.checked_sub(back)
+                    .is_some_and(|last| self.position.moments.ally_died[index].contains(&last))
+            }
+            StaticCondition::AloneFurthestForward => {
+                let own = forward(source.cells);
+                units()
+                    .chain(avatars())
+                    .all(|(card, controller, _, cells, _)| {
+                        controller != seat
+                            || source.instance_id == Some(&card.instance_id)
+                            || forward(cells) < own
+                    })
+            }
+            StaticCondition::NoEnemyHere => {
+                !units()
+                    .chain(avatars())
+                    .any(|(_, controller, region, cells, _)| {
+                        controller != seat
+                            && region == source.region
+                            && cells.iter().any(|cell| source.cells.contains(cell))
+                    })
+            }
+            StaticCondition::NoAlliedWardAdjacent => {
+                !units().any(|(_, controller, region, cells, warded)| {
+                    warded
+                        && controller == seat
+                        && region == source.region
+                        && Self::footprints_here_or_bordering(source.cells, cells)
+                }) && !Cell::ALL.into_iter().any(|cell| {
+                    source.region != Region::Void
+                        && self.position.sites[cell.index()]
+                            .as_ref()
+                            .is_some_and(|site| site.warded && site.controller == seat)
+                        && Self::footprints_here_or_bordering(source.cells, &[cell])
+                })
+            }
+            StaticCondition::BearerIsMinion => source
+                .bearer
+                .is_some_and(|bearer| units().any(|(card, ..)| card.instance_id == *bearer)),
+            StaticCondition::AnyCemeteryHas(name) => self
+                .position
+                .players
+                .iter()
+                .flat_map(|player| &player.cemetery)
+                .any(|card| named(card, name)),
+            StaticCondition::OwnBackRowAwayFrom(names) => {
+                source.cells.iter().any(|cell| steps(*cell) == 0)
+                    && !units().chain(avatars()).any(|(card, _, region, cells, _)| {
+                        region == source.region
+                            && Self::footprints_nearby(source.cells, cells)
+                            && names.iter().any(|name| named(card, name))
+                    })
+            }
+            StaticCondition::SourceHasWard
+            | StaticCondition::SourceHasStealth
+            | StaticCondition::SourceAttacking
+            | StaticCondition::CemeteryHasSiteOrBear => false,
+        }
     }
 
     /// The minion as a source whose abilities work.
     pub(super) fn suppressing_source<'a>(&'a self, unit: &'a UnitPosition) -> StaticSource<'a> {
         let facts = self.minion_facts_of(unit);
-        StaticSource {
+        let mut source = StaticSource {
             instance_id: Some(&unit.card.instance_id),
             controller: unit.controller,
             region: unit.region,
@@ -284,8 +448,11 @@ impl Game {
             stealthed: unit.stealthed,
             attacking: self.minion_is_attacking(&unit.card.instance_id),
             bear_or_site_dead: self.bear_or_site_dead(facts, unit.controller),
+            condition_met: false,
             abilities_lost: false,
-        }
+        };
+        source.condition_met = self.condition_holds(&source);
+        source
     }
 
     /// Every source of continuous effects as `subject` sees the realm: the minions in it
@@ -362,7 +529,7 @@ impl Game {
                             subject.region,
                             subject.cells,
                         )));
-            sources.push(StaticSource {
+            let mut source = StaticSource {
                 instance_id: None,
                 controller: subject.controller,
                 region: subject.region,
@@ -375,8 +542,11 @@ impl Game {
                 stealthed: facts.stealth && !silenced && !disabled,
                 attacking: false,
                 bear_or_site_dead: self.bear_or_site_dead(facts, subject.controller),
+                condition_met: false,
                 abilities_lost: silenced || disabled,
-            });
+            };
+            source.condition_met = self.condition_holds(&source);
+            sources.push(source);
         }
         Ok(sources)
     }
@@ -915,6 +1085,7 @@ impl Game {
             stealthed: source.stealthed,
             attacking: self.minion_is_attacking(&source.card.instance_id),
             bear_or_site_dead: false,
+            condition_met: false,
             abilities_lost: false,
         };
         let subject = StaticSubject {
@@ -1151,6 +1322,11 @@ impl Game {
                         let water = self.body_of_water(*cell);
                         subject.cells.iter().any(|cell| water.contains(cell))
                     })
+            }
+            (UnitArea::AboveSource, None) => {
+                matches!(source.region, Region::Underground | Region::Underwater)
+                    && subject.region == Region::Surface
+                    && shares(source.cells)
             }
             (UnitArea::Realm { region }, None) => {
                 region.is_none_or(|region| region == subject.region)

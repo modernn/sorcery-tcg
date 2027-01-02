@@ -127,7 +127,8 @@ type EffectProgramDestroyedCards = 'target' | Readonly<{
   query: Readonly<{ area: 'near-source'; kind: 'artifact-or-disabled-minion' }>;
 }>;
 type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | 'source-body-of-water'
-  | 'sites-near-source' | 'others-near-chosen' | 'impact' | Readonly<{
+  /** `above-source`: right above a source under a site, only for continuous effects. */
+  | 'sites-near-source' | 'above-source' | 'others-near-chosen' | 'impact' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
 type EffectProgramUnitCohort = Readonly<{
@@ -272,6 +273,8 @@ type StaticEffect = Readonly<{
   op: 'flood';
   site: 'source';
 }>;
+const POSITION_CONDITIONS = ['enemy-turn', 'lost-life-this-turn', 'ally-died-last-enemy-turn', 'alone-furthest-forward',
+  'no-enemy-here', 'no-allied-ward-adjacent', 'bearer-is-minion'] as const;
 const CARD_ZONES = ['collection', 'hand', 'own-cemetery', 'any-cemetery', 'opponent-cemetery', 'spellbook', 'atlas'] as const;
 type CardZone = (typeof CARD_ZONES)[number];
 /** Cards outside the realm; each field given must hold. */
@@ -288,7 +291,10 @@ type CardRarity = 'ordinary' | 'exceptional' | 'elite' | 'unique';
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward' | 'source-has-stealth' | 'source-attacking'
     /** Read all the time: its controller's cemetery holds a site or a minion with `isBear`. */
-    | 'cemetery-has-site-or-bear';
+    | 'cemetery-has-site-or-bear'
+    | (typeof POSITION_CONDITIONS)[number]
+    | Readonly<{ 'any-cemetery-has': string }>
+    | Readonly<{ 'own-back-row-away-from': readonly string[] }>;
   effects: readonly StaticEffect[];
 }>;
 type SummonTokenEffect = Readonly<{
@@ -4129,6 +4135,14 @@ function validateSiteForms(cards: Readonly<Record<string, GameCardDefinition>>):
   }
 }
 
+function namedCondition(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Object.keys(value).length !== 1) return false;
+  const named = (name: unknown) => typeof name === 'string' && name.length > 0;
+  const condition = value as Record<string, unknown>;
+  const away = condition['own-back-row-away-from'];
+  return named(condition['any-cemetery-has']) || (Array.isArray(away) && away.every(named));
+}
+
 /** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
 function validateStaticProgram(
   program: unknown,
@@ -4144,10 +4158,14 @@ function validateStaticProgram(
   if (unknownField !== undefined) throw new RangeError(`${path}.${unknownField} is unsupported`);
   if (candidate.condition != null && candidate.condition !== 'source-has-ward'
     && candidate.condition !== 'source-has-stealth' && candidate.condition !== 'source-attacking'
-    && candidate.condition !== 'cemetery-has-site-or-bear') {
+    && candidate.condition !== 'cemetery-has-site-or-bear'
+    && !(POSITION_CONDITIONS as readonly unknown[]).includes(candidate.condition)
+    && !namedCondition(candidate.condition)) {
     throw new RangeError(`${path}.condition is unsupported`);
   }
-  if (candidate.condition != null && host !== 'minion') {
+  if (candidate.condition === 'bearer-is-minion' ? host !== 'artifact'
+    : candidate.condition === 'no-enemy-here' ? host === 'avatar'
+      : candidate.condition != null && host !== 'minion') {
     throw new RangeError(`${path}.condition needs a minion source`);
   }
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
@@ -4215,7 +4233,7 @@ function validateStaticProgram(
         'orSubtype'], cohortPath);
       const nearSource = (query.area === 'source'
         && ['nearby', 'adjacent', 'here', 'source-site'].includes(query.relation as string))
-        || ((query.area === 'sites-near-source' || query.area === 'source-body-of-water')
+        || ((query.area === 'sites-near-source' || query.area === 'source-body-of-water' || query.area === 'above-source')
           && query.relation == null);
       let acrossRealm = false;
       if (isRecord(query.area)) {

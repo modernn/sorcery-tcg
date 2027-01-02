@@ -1294,6 +1294,11 @@ impl AbilityProgram {
                     validate_relation(relation)
                         .map_err(|error| format!("{path}.recipients.query.relation: {error}"))?;
                 }
+                if cohort.area == UnitArea::AboveSource {
+                    return Err(format!(
+                        "{path}.recipients above-source is only for continuous effects"
+                    ));
+                }
                 if cohort.area == UnitArea::SourceBodyOfWater && cohort.relation.is_some() {
                     return Err(format!(
                         "{path}.recipients query source-body-of-water cannot use a relation"
@@ -2693,6 +2698,8 @@ pub enum UnitArea {
     SourceBodyOfWater,
     /// Every region of the source's own square and of each site near it.
     SitesNearSource,
+    /// The surface right above a source that is under a site; only for continuous effects.
+    AboveSource,
     /// Every region of the sites near the unit chosen by the last `choose-unit`, its own
     /// included, without that unit.
     OthersNearChosen,
@@ -4512,7 +4519,7 @@ const ADMISSION: &[Admission] = {
 };
 
 /// A fact about the source that switches its continuous effects on.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StaticCondition {
     /// The source currently holds a Ward mark.
@@ -4523,6 +4530,38 @@ pub enum StaticCondition {
     SourceAttacking,
     /// The cemetery of the source's controller holds a site or a minion with `isBear`.
     CemeteryHasSiteOrBear,
+    /// It is the opponent's turn.
+    EnemyTurn,
+    /// The source's controller has lost life this turn.
+    LostLifeThisTurn,
+    /// A minion of the source's controller died on the opponent's last turn.
+    AllyDiedLastEnemyTurn,
+    /// The source is further from its controller's own edge than each of their other units.
+    AloneFurthestForward,
+    /// No enemy unit is where the source is.
+    NoEnemyHere,
+    /// No allied Ward, on a unit or a site, is at the source's place or next to it.
+    NoAlliedWardAdjacent,
+    /// A minion carries the source artifact.
+    BearerIsMinion,
+    /// Either cemetery holds this card.
+    AnyCemeteryHas(Box<str>),
+    /// The source is in its controller's back row and none of these cards is a unit near it.
+    OwnBackRowAwayFrom(Box<[Box<str>]>),
+}
+
+impl StaticCondition {
+    /// Whether it is read from the source's own marks, attack or cemetery when the source is
+    /// gathered.
+    pub(crate) const fn asks_position(&self) -> bool {
+        !matches!(
+            self,
+            Self::SourceHasWard
+                | Self::SourceHasStealth
+                | Self::SourceAttacking
+                | Self::CemeteryHasSiteOrBear
+        )
+    }
 }
 
 /// A keyword a continuous effect can give.
@@ -5406,8 +5445,10 @@ impl StaticProgram {
                     })
                 }
                 serde_json::Value::Array(items)
-                    if matches!(key, Some("elements" | "orNameWords"))
-                        && items.iter().all(serde_json::Value::is_string) =>
+                    if matches!(
+                        key,
+                        Some("elements" | "orNameWords" | "own-back-row-away-from")
+                    ) && items.iter().all(serde_json::Value::is_string) =>
                 {
                     Ok(())
                 }
@@ -5422,6 +5463,7 @@ impl StaticProgram {
                             "area"
                                 | "cemetery"
                                 | "cards"
+                                | "condition"
                                 | "count"
                                 | "from"
                                 | "per"
@@ -5602,8 +5644,14 @@ impl StaticProgram {
     /// # Errors
     /// Returns the first effect that is not settled for it.
     pub fn admit(&self, host: StaticHost) -> Result<(), String> {
-        if host != StaticHost::Minion && self.condition.is_some() {
-            return Err("condition needs a minion source".to_owned());
+        let fits = match &self.condition {
+            None => true,
+            Some(StaticCondition::NoEnemyHere) => host != StaticHost::Avatar,
+            Some(StaticCondition::BearerIsMinion) => host == StaticHost::Artifact,
+            Some(_) => host == StaticHost::Minion,
+        };
+        if !fits {
+            return Err("condition needs another kind of source".to_owned());
         }
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
@@ -5998,7 +6046,10 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
             ),
         )
         | (
-            UnitArea::Realm { .. } | UnitArea::SitesNearSource | UnitArea::SourceBodyOfWater,
+            UnitArea::Realm { .. }
+            | UnitArea::SitesNearSource
+            | UnitArea::SourceBodyOfWater
+            | UnitArea::AboveSource,
             None,
         ) => {}
         (UnitArea::Source, _) => {
@@ -6013,7 +6064,7 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
         (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
         (UnitArea::ChosenSite, _) => return Err("cannot use a chosen site".to_owned()),
         (UnitArea::Impact, _) => return Err("cannot use an impact".to_owned()),
-        (UnitArea::SourceBodyOfWater | UnitArea::SitesNearSource, _) => {
+        (UnitArea::SourceBodyOfWater | UnitArea::SitesNearSource | UnitArea::AboveSource, _) => {
             return Err("sites around the source cannot use a relation".to_owned());
         }
         (UnitArea::OthersNearChosen, _) => {
