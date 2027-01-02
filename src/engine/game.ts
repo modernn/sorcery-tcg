@@ -239,7 +239,14 @@ type EffectProgramEffect =
   | Readonly<{ destination: 'source'; op: 'teleport'; recipients: 'target' }>
   | Readonly<{ op: 'surface'; recipients: 'source' }>
   | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
-  | Readonly<{ op: 'choose-direction' }>
+  /** `another` offers only directions the program has not used yet. */
+  | Readonly<{ op: 'choose-direction'; another?: boolean }>
+  /** Only for a site's own ability. */
+  | Readonly<{ op: 'throw'; recipients: 'chosen'; site: 'chosen' }>
+  /** Only for a site's own ability: it changes places with the chosen site. */
+  | Readonly<{ op: 'swap-sites'; site: 'chosen' }>
+  /** Only for a site's own ability: sweeps surface units forward until the sites end. */
+  | Readonly<{ op: 'carry-forward'; disables?: 'until-your-next-turn' }>
   | Readonly<{
     /** Omitted only before a damage-grid at the impact. */
     amount?: number | readonly number[] | EffectProgramBanishedQuantity;
@@ -295,7 +302,7 @@ type EffectProgramEffect =
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
   | Readonly<{ op: 'choose-site';
-    area: 'adjacent-to-source' | 'near-source-body-of-water' | 'adjacent-rubble' | 'allied';
+    area: 'adjacent-to-source' | 'bordering-source' | 'near-source' | 'near-source-body-of-water' | 'adjacent-rubble' | 'allied';
   }>
   | Readonly<{ op: 'sacrifice-site'; site: 'chosen' }>
   /** Plays the top atlas card onto the Rubble just chosen; always the last operation. */
@@ -2234,7 +2241,8 @@ function rejectUnknownCardFields(card: GameCardDefinition, path: string): void {
 const EFFECT_FIELDS = {
   'banish': ['recipients'],
   'bind-unit-set': ['id', 'query'],
-  'choose-direction': [],
+  'carry-forward': ['disables'],
+  'choose-direction': ['another'],
   'choose-location': ['relation'],
   'choose-site': ['area'],
   'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'relation'],
@@ -2272,8 +2280,10 @@ const EFFECT_FIELDS = {
   'play-top-site': ['site'],
   'surface': ['recipients'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
+  'swap-sites': ['site'],
   'tap': ['recipients'],
   'teleport': ['destination', 'recipients'],
+  'throw': ['recipients', 'site'],
   'untap': ['recipients'],
 } satisfies Readonly<Record<EffectProgramEffect['op'], readonly string[]>>;
 
@@ -2392,7 +2402,8 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
   if (areas.some((area) => area === 'source' || area === 'source-body-of-water'
     || area === 'sites-near-source' || area === 'near-source')) return true;
   switch (effect.op) {
-    case 'choose-direction': case 'choose-site': case 'projectile': case 'teleport': return true;
+    case 'choose-direction': case 'choose-site': case 'projectile': case 'teleport':
+    case 'swap-sites': case 'carry-forward': return true;
     case 'choose-location': return effect.relation !== 'anywhere';
     case 'choose-unit': return effect.relation !== 'anywhere' && effect.from !== 'target';
     case 'damage-grid': return effect.anchor === 'shot-origin';
@@ -2436,7 +2447,8 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'disable': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'step':
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
-    case 'draw-held-spell': case 'replace-sites': return;
+    case 'draw-held-spell': case 'replace-sites':
+    case 'throw': case 'swap-sites': case 'carry-forward': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -2905,7 +2917,27 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.amount must be 1-255, or bodyOfWater or damage of the recipient`);
       }
     }
-    if (value.op === 'choose-direction') hasDirectionChoice = true;
+    if (value.op === 'choose-direction') {
+      if (value.another !== undefined && (typeof value.another !== 'boolean' || (value.another && !hasDirectionChoice))) {
+        throw new RangeError(`${effectPath}.another requires an earlier choose-direction`);
+      }
+      hasDirectionChoice = true;
+    }
+    if (value.op === 'throw' || value.op === 'swap-sites' || value.op === 'carry-forward') {
+      if (entry !== 'site-activated') {
+        throw new RangeError(`${effectPath} throw, swap-sites and carry-forward are supported only for site activated programs`);
+      }
+      if (value.op === 'carry-forward') {
+        if (value.disables !== undefined && value.disables !== 'until-your-next-turn') {
+          throw new RangeError(`${effectPath}.disables only supports until-your-next-turn`);
+        }
+      } else if (!hasSiteChoice || value.site !== 'chosen') {
+        throw new RangeError(`${effectPath}.site requires an earlier choose-site`);
+      }
+      if (value.op === 'throw' && (value.recipients !== 'chosen' || !hasUnitChoice)) {
+        throw new RangeError(`${effectPath}.recipients requires an earlier choose-unit`);
+      }
+    }
     if (value.disables !== undefined && (value.op === 'damage' || value.op === 'damage-grid')) {
       if (value.disables !== 'until-your-next-turn') {
         throw new RangeError(`${effectPath}.disables only supports until-your-next-turn`);
@@ -2986,7 +3018,7 @@ function validateEffectProgram(
       if (index < guardedUntil) {
         throw new RangeError(`${effectPath} cannot be guarded by a condition`);
       }
-      if (!['adjacent-to-source', 'near-source-body-of-water', 'adjacent-rubble', 'allied'].includes(value.area as string)) {
+      if (!['adjacent-to-source', 'bordering-source', 'near-source', 'near-source-body-of-water', 'adjacent-rubble', 'allied'].includes(value.area as string)) {
         throw new RangeError(`${effectPath}.area is unsupported`);
       }
       hasSiteChoice = true;
@@ -3595,7 +3627,8 @@ function validateTrapProgram(value: unknown, path: string): void {
   value.program.effects.forEach((effect, index) => {
     const settled = effect.op === 'damage'
       ? typeof effect.amount === 'number' && !('disables' in effect)
-      : ['choose-site', 'choose-unit', 'destroy', 'skip-next-untap', 'tap'].includes(effect.op);
+      : ['carry-forward', 'choose-direction', 'choose-site', 'choose-unit', 'destroy', 'projectile', 'skip-next-untap',
+        'swap-sites', 'tap', 'throw'].includes(effect.op);
     if (!settled) throw new RangeError(`${path}.effects[${index}] is unsupported for a Trap`);
   });
 }
@@ -3610,7 +3643,7 @@ function validateSiteActivatedProgram(value: unknown, path: string): void {
     throw new RangeError(`${path}.cost is unsupported for site activated programs`);
   }
   value.program.effects.forEach((effect, index) => {
-    let settled = !sacrifices && (effect.op === 'choose-site' || effect.op === 'flood-site');
+    let settled = !sacrifices && ['choose-site', 'choose-unit', 'flood-site', 'throw'].includes(effect.op);
     if (effect.op === 'damage' && typeof effect.amount === 'number'
       && typeof effect.recipients === 'object' && 'query' in effect.recipients) {
       const { query } = effect.recipients;
@@ -4030,7 +4063,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
     if (card.trap !== undefined) {
       if (card.trap !== true) throw new RangeError(`${path}.trap must be true when defined`);
-      const plain = ['activatedProgram', 'cardType', 'elements', 'subtypes', 'trap', 'uniqueOrLegendary'];
+      const plain = ['activatedProgram', 'cardType', 'elements', 'ordinary', 'subtypes', 'trap', 'uniqueOrLegendary'];
       if (new Set(card.elements).size !== 1 || card.activatedProgram === undefined
         || Object.entries(card).some(([field, value]) => value !== undefined && !plain.includes(field))) {
         throw new RangeError(`${path}.trap requires one element, an activated program and nothing else`);

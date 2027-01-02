@@ -245,7 +245,7 @@ impl Game {
 
     /// Whether the whole unit fits one step away in its own layer, and nothing keeps it out of
     /// the squares it does not cover yet.
-    fn forced_step_allowed(
+    pub(in crate::game) fn forced_step_allowed(
         &self,
         target: &UnitTarget,
         from: Location,
@@ -324,7 +324,7 @@ impl Game {
     }
 }
 
-fn unit_target(
+pub(in crate::game) fn unit_target(
     instance_id: super::super::IdentityHash,
     kind: UnitKind,
     seat: super::super::Seat,

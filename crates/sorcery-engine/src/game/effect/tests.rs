@@ -217,6 +217,9 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::If { .. }
         | Effect::May { .. }
         | Effect::Teleport { .. }
+        | Effect::Throw { .. }
+        | Effect::SwapSites { .. }
+        | Effect::CarryForward { .. }
         | Effect::BindUnitSet { .. }
         | Effect::ChooseLocation { .. }
         | Effect::ChooseSite { .. }
@@ -234,7 +237,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Submerge { .. }
         | Effect::Surface { .. }
         | Effect::ReturnSourceToHand {}
-        | Effect::ChooseDirection {}
+        | Effect::ChooseDirection { .. }
         | Effect::Projectile { .. }
         | Effect::DamageGrid { .. }
         | Effect::ChooseUnit(_)

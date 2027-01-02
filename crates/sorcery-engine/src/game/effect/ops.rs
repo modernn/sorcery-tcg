@@ -5,6 +5,7 @@ mod destroy_cards;
 mod draw_split;
 mod heal_units;
 mod may;
+mod moving_sites;
 mod projectile;
 mod pull;
 mod replace_sites;
@@ -15,6 +16,7 @@ mod strike;
 mod submerge;
 mod surface;
 mod teleport;
+mod throw;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};
 pub(in crate::game) use pull::PullPlan;

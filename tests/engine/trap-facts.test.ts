@@ -18,6 +18,7 @@ test('a Trap springs once, for mana at most, and reaches both levels of a site',
     trap({ selection: { kind: 'location', relation: 'bordering-sites' },
       effects: [{ op: 'damage', amount: 3, recipients: { query: { area: 'location' } } }] })]) {
     assert.doesNotThrow(() => site(card), JSON.stringify(card));
+    assert.doesNotThrow(() => site({ ...card, ordinary: true }));
   }
   const plain = trap({ effects: [reach('adjacent-sites')] });
   for (const card of [{ ...plain, trap: false }, { ...plain, isTower: true }, { ...plain, elements: ['fire', 'air'] },
@@ -32,4 +33,23 @@ test('a Trap springs once, for mana at most, and reaches both levels of a site',
   assert.throws(() => validateCardDefinition({ attack: 1, cardType: 'minion', defense: 1, manaCost: 0,
     thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
     genesisProgram: { effects: [reach('adjacent-sites')] } } as unknown as GameCardDefinition, 'fixture'), RangeError);
+});
+
+test('a site throws, shoots in other directions, swaps and sweeps', () => {
+  const aim = { op: 'choose-direction' };
+  const shot = { op: 'projectile', amount: 1 };
+  const thrown = [{ op: 'choose-unit', relation: 'here' }, { op: 'choose-site', area: 'near-source' },
+    { op: 'throw', recipients: 'chosen', site: 'chosen' }];
+  const swap = [{ op: 'choose-site', area: 'bordering-source' }, { op: 'swap-sites', site: 'chosen' }];
+  const sweep = [{ op: 'carry-forward', disables: 'until-your-next-turn' }];
+  for (const effects of [thrown, swap, sweep, [aim, shot, { ...aim, another: true }, shot]]) {
+    assert.doesNotThrow(() => site(trap({ effects })), JSON.stringify(effects));
+  }
+  const often = (effects: object[]) => ({ activatedProgram: { limit: 'once-per-turn', program: { effects } } });
+  assert.doesNotThrow(() => site(often(thrown)));
+  assert.throws(() => site(often(swap)), RangeError);
+  for (const effects of [thrown.slice(1), [thrown[0]!, thrown[2]!], swap.slice(1), [{ ...aim, another: true }, shot],
+    [{ op: 'carry-forward', disables: 'this-turn' }]]) {
+    assert.throws(() => site(trap({ effects })), RangeError, JSON.stringify(effects));
+  }
 });

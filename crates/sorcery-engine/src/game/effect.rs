@@ -199,6 +199,15 @@ pub(super) enum SiteDestinationReference {
 }
 
 impl SiteDestinationReference {
+    /// Rubble is known by its square too, which changes when it moves.
+    pub(super) fn follow(&mut self, moved: &[(Cell, Cell)]) {
+        if let Self::Rubble { cell, .. } = self
+            && let Some((_, to)) = moved.iter().find(|(from, _)| from == cell)
+        {
+            *cell = *to;
+        }
+    }
+
     pub(super) fn instance_id(&self) -> &IdentityHash {
         match self {
             Self::Card(reference) => reference.instance_id(),
@@ -243,6 +252,8 @@ pub(super) struct EffectFrame {
     pub(super) location: Option<LocationBinding>,
     /// Chosen by `choose-direction` and reused by every later projectile.
     shot: Option<ShotDirection>,
+    /// Directions an earlier `choose-direction` took, which another one may not.
+    used_directions: Vec<crate::action::ProjectileDirection>,
     flight: Option<ProjectileFlight>,
     /// Where the last projectile hit, for a grid that spreads from there.
     impact: Option<Location>,
@@ -506,6 +517,7 @@ impl Game {
             bound_sets: Vec::new(),
             location: location.map(|location| self.location_binding(location)),
             shot: None,
+            used_directions: Vec::new(),
             flight: None,
             impact: None,
             surfaced: false,
@@ -1594,7 +1606,18 @@ impl Game {
                         );
                     }
                 }
-                Effect::ChooseDirection {} => {
+                Effect::Throw { .. } => self.op_throw(&mut frame, outcomes)?,
+                Effect::SwapSites { .. } => self.op_swap_sites(&mut frame, outcomes)?,
+                Effect::CarryForward { disables } => {
+                    self.op_carry_forward(&mut frame, disables, outcomes)?;
+                }
+                Effect::ChooseDirection { another } => {
+                    if another {
+                        let shot = frame.shot.ok_or(GameError::IllegalAction)?;
+                        frame.used_directions.push(shot.direction);
+                    } else {
+                        frame.used_directions.clear();
+                    }
                     return self.begin_projectile_choice(
                         frame,
                         super::choices::AbilityChoiceSpec::Direction,
@@ -2481,6 +2504,9 @@ impl Game {
         }
         if let Some(shot) = frame.shot {
             value["shot"] = shot.value();
+        }
+        if !frame.used_directions.is_empty() {
+            value["usedDirections"] = json!(frame.used_directions);
         }
         if let Some(flight) = &frame.flight {
             value["flight"] = flight.value();

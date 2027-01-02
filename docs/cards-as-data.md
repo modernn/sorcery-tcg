@@ -486,5 +486,21 @@ a site's own ability may use them: `adjacent-sites` (its own site and those bord
 None of them reaches the void. A `unit` selection with `disabled: true` may add `orImmobile: true`,
 for a minion held by its own Immobile or by an area.
 
-A Trap's program may choose a site or a unit, deal a fixed amount of damage, destroy, tap and skip
-the next untap. Every other step stays refused until it has been worked out with a site as its source.
+A Trap's program may choose a site, a unit or a direction, deal a fixed amount of damage, shoot,
+destroy, tap, skip the next untap, and use the three moves below. Every other step stays refused until it has been worked out with a site as its source.
+
+Three moves belong to a site's own ability:
+
+- `{"op": "throw", "recipients": "chosen", "site": "chosen"}` puts the chosen unit on the chosen
+  site. It is forced, needs no free way, and the unit enters the site. Only a power limit or what
+  holds the unit fast stops it. A large unit that could land in several ways stops the game.
+- `{"op": "swap-sites", "site": "chosen"}` lets the source's site and the chosen one change places,
+  Rubble included. One-square cards on, above and below them go along and enter nothing; large units
+  and Auras over several squares stay. Nothing happens when either site cannot be moved.
+- `{"op": "carry-forward", "disables": "until-your-next-turn"}` goes forward from the source's own
+  square as its controller sees it, one site at a time, and takes every surface unit it meets along
+  until the void or the edge. Each square is entered. A unit that cannot go on stays there. `disables`
+  is optional and holds every minion it met.
+
+`choose-direction` may say `another: true`, which leaves out the directions the program already used.
+`choose-site` may use `bordering-source` and `near-source`.

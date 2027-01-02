@@ -18,6 +18,10 @@ pub(super) struct SiteFlood {
 }
 
 impl SiteFlood {
+    pub(super) fn follow(&mut self, moved: &[(Cell, Cell)]) {
+        self.site.follow(moved);
+    }
+
     pub(super) fn value(&self) -> Value {
         json!({
             "duration": self.duration,
@@ -215,6 +219,13 @@ impl Game {
                     .as_ref()
                     .is_some_and(|site| site.controller == source.controller)
             })),
+            ChoiceSiteArea::NearSource => cells.extend(self.sites_near(&anchor)),
+            ChoiceSiteArea::BorderingSource => cells.extend(
+                anchor
+                    .iter()
+                    .flat_map(|cell| cell.bordering(crate::board::JoinedEdges::default()))
+                    .filter(|cell| !anchor.contains(cell)),
+            ),
             ChoiceSiteArea::AdjacentToSource | ChoiceSiteArea::AdjacentRubble => {
                 for cell in anchor {
                     cells.insert(cell);

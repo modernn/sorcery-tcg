@@ -1,0 +1,196 @@
+//! Sites that change places, and units swept forward over them.
+
+use super::super::{
+    EffectFrame, EffectSettlement, Game, GameError, IdentityHash, OutcomeLog, Seat, UnitQuery,
+};
+use super::pull::unit_target;
+use crate::ability::EffectDuration;
+use crate::board::Cell;
+use crate::game::{ArtifactPlacement, CardFacts, Location, Region, UnitKind, json, seat_index};
+use std::collections::BTreeSet;
+
+impl Game {
+    /// Exchanges the source's site with the chosen one. Large units and Auras over several squares
+    /// stay where they are; everything else at the two squares goes along at its own level.
+    pub(in crate::game) fn op_swap_sites(
+        &mut self,
+        frame: &mut EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let (_, cells) = self.effect_anchor(&frame.source)?;
+        let other = frame
+            .chosen_site
+            .as_ref()
+            .and_then(|site| self.site_destination_cell(site));
+        let (&[own], Some(other)) = (&cells[..], other) else {
+            return Ok(());
+        };
+        if own == other || self.site_stays_put(own) || self.site_stays_put(other) {
+            return Ok(());
+        }
+        let moved = [(own, other), (other, own)];
+        let swapped = |cell: Cell| {
+            moved
+                .iter()
+                .find(|(from, _)| *from == cell)
+                .map(|pair| pair.1)
+        };
+        for seat in [Seat::North, Seat::South] {
+            let avatar = &mut self.position.players[seat_index(seat)].avatar;
+            avatar.location = swapped(avatar.location).unwrap_or(avatar.location);
+        }
+        for unit in &mut self.position.units {
+            if unit.occupied_cells.is_none() {
+                unit.location = swapped(unit.location).unwrap_or(unit.location);
+            }
+        }
+        for artifact in &mut self.position.artifacts {
+            if let ArtifactPlacement::Loose { location, .. } = &mut artifact.placement {
+                *location = swapped(*location).unwrap_or(*location);
+            }
+        }
+        for aura in &mut self.position.auras {
+            let &[cell] = &aura.cells[..] else {
+                continue;
+            };
+            let Some(to) = swapped(cell) else {
+                continue;
+            };
+            aura.cells = vec![to];
+            if aura.visited_cells.remove(&cell) {
+                aura.visited_cells.insert(to);
+            }
+            for area in &mut self.position.immobile_areas {
+                if area.source_instance_id == aura.card.instance_id {
+                    area.cells = BTreeSet::from([to]);
+                }
+            }
+        }
+        self.position.sites.swap(own.index(), other.index());
+        self.position.rubble.swap(own.index(), other.index());
+        for flood in &mut self.position.site_floods {
+            flood.follow(&moved);
+        }
+        for mark in &mut self.position.site_marks {
+            mark.follow(&moved);
+        }
+        let source = &frame.source.instance_id;
+        outcomes.push(
+            "sites-swapped",
+            || json!({"cells": [own, other], "sourceInstanceId": source}),
+        );
+        // A large Aura may flood or drain one of the two squares and not the other.
+        self.settle_overlay_layers(&[own, other]);
+        frame.pending_settlement = Some(EffectSettlement::Consequences);
+        Ok(())
+    }
+
+    fn site_stays_put(&self, cell: Cell) -> bool {
+        self.position.sites[cell.index()]
+            .as_ref()
+            .is_some_and(|site| {
+                matches!(&self.rules.cards[usize::from(site.card.card_id.0)].facts,
+                    CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified)
+            })
+            && !self.site_abilities_lost(cell)
+    }
+
+    /// Sweeps the surface forward from the source's site, square by square, and takes everyone it
+    /// meets along to the last site before the void or the edge. Whoever cannot go on stays there.
+    pub(in crate::game) fn op_carry_forward(
+        &mut self,
+        frame: &mut EffectFrame,
+        disables: Option<EffectDuration>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let (_, cells) = self.effect_anchor(&frame.source)?;
+        let mut cell = cells[0];
+        let mut met: Vec<IdentityHash> = Vec::new();
+        let mut carried = Vec::new();
+        loop {
+            let joining: Vec<_> = self
+                .query_units(UnitQuery {
+                    region: Some(Region::Surface),
+                    cells: Some(&[cell]),
+                    kind: None,
+                    controller: None,
+                    exclude: None,
+                })
+                .into_iter()
+                .filter(|(instance_id, _, _)| !met.contains(instance_id))
+                .collect();
+            met.extend(
+                joining
+                    .iter()
+                    .map(|(instance_id, _, _)| instance_id.clone()),
+            );
+            self.disable_with_damage(frame, &joining, disables, outcomes)?;
+            carried.extend(joining);
+            let Some(next) = self.site_ahead(cell, frame.source.controller) else {
+                return Ok(());
+            };
+            // What the last square set off would come between two steps.
+            self.refuse_waiting_entries()?;
+            carried = self.sweep_step(frame, carried, (cell, next), outcomes)?;
+            frame.pending_settlement = Some(EffectSettlement::Region);
+            cell = next;
+        }
+    }
+
+    /// The square in front of `cell` as `seat` looks at it, when it has a site or Rubble.
+    fn site_ahead(&self, cell: Cell, seat: Seat) -> Option<Cell> {
+        let ahead = |from: Cell, to: Cell| match seat {
+            Seat::North => to.rank_index() + 1 == from.rank_index(),
+            Seat::South => to.rank_index() == from.rank_index() + 1,
+        };
+        Cell::ALL.into_iter().find(|next| {
+            next.file_index() == cell.file_index()
+                && ahead(cell, *next)
+                && self.surface_location_exists(*next)
+        })
+    }
+
+    /// Moves everyone carried one square on together and returns those who went.
+    fn sweep_step(
+        &mut self,
+        frame: &EffectFrame,
+        carried: Vec<(IdentityHash, UnitKind, Seat)>,
+        (cell, next): (Cell, Cell),
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<Vec<(IdentityHash, UnitKind, Seat)>, GameError> {
+        let mut going = Vec::new();
+        for (instance_id, kind, seat) in carried {
+            let target = unit_target(instance_id.clone(), kind, seat);
+            let from = self.unit_target_location(&target)?;
+            if let Some(to) = from.cell.translated(cell, next)
+                && self.forced_step_allowed(&target, from, to)?
+            {
+                going.push(((instance_id, kind, seat), target, from, to));
+            }
+        }
+        let mut entrants = Vec::new();
+        for ((instance_id, kind, seat), target, from, to) in &going {
+            let to = Location {
+                cell: *to,
+                region: from.region,
+            };
+            if *kind == UnitKind::Avatar {
+                self.move_unit_target_to(target, to, outcomes)?;
+            } else {
+                let left = self.minion_occupied_site_incarnations(instance_id)?;
+                self.relocate_minion(instance_id, to, None)?;
+                entrants.push((instance_id, left));
+            }
+            let source = &frame.source.instance_id;
+            outcomes.push("unit-carried", || {
+                json!({"from": from, "seat": seat, "sourceInstanceId": source,
+                    "targetInstanceId": instance_id, "to": to})
+            });
+        }
+        self.apply_minion_site_entry_effect_group(
+            entrants.iter().map(|(id, left)| (*id, left.as_slice())),
+            outcomes,
+        )?;
+        Ok(going.into_iter().map(|(unit, ..)| unit).collect())
+    }
+}

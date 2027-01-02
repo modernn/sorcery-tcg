@@ -26,6 +26,10 @@ pub(super) struct SiteMark {
 }
 
 impl SiteMark {
+    pub(super) fn follow(&mut self, moved: &[(crate::board::Cell, crate::board::Cell)]) {
+        self.site.follow(moved);
+    }
+
     pub(super) fn value(&self) -> Value {
         json!({
             "expiresAtSeat": match self.end {

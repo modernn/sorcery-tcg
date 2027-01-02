@@ -191,6 +191,10 @@ fn a_trap_shows_nothing_else_and_only_sites_reach_every_level() {
         .is_err()
     };
     assert!(!refused(trap(&burst(), &json!({}))));
+    assert!(!refused(with(
+        trap(&burst(), &json!({})),
+        &json!({"ordinary":true})
+    )));
     assert!(refused(with(
         trap(&burst(), &json!({})),
         &json!({"isTower":true})
@@ -219,5 +223,125 @@ fn a_trap_shows_nothing_else_and_only_sites_reach_every_level() {
             ]
         ))
         .is_err()
+    );
+}
+
+/// North holds C4 and C3, South C1 and, with `four`, C2; North's `den` is at C4.
+fn two_sites(session: &mut Session, near: &str) -> Option<()> {
+    play_site(session, "den", "C4")?;
+    pass(session, "spellbook")?;
+    play_site(session, "land", "C1")?;
+    pass(session, "atlas")?;
+    play_site(session, near, "C3")?;
+    Some(())
+}
+
+const DENS: [&str; 6] = ["den", "land", "den", "land", "den", "land"];
+
+#[test]
+fn a_thrown_unit_lands_on_the_chosen_site() {
+    let program = json!({"effects":[{"op":"choose-unit","relation":"here"},
+        {"op":"choose-site","area":"near-source"},
+        {"op":"throw","recipients":"chosen","site":"chosen"}]});
+    scenario(
+        &json!({"den":trap(&program, &json!({}))}),
+        &DENS,
+        &PLAIN,
+        |session| {
+            two_sites(session, "land")?;
+            let plain = summon(session, "plain", "C4", None)?;
+            spring(session)?;
+            act(session, |d| d["target"]["instanceId"] == plain)?;
+            assert_eq!(offered(session), ["C3", "C4"]);
+            checkpoint(session);
+            let events = choose(session, "C3")?;
+            assert!(event(&events, "unit-thrown").is_some());
+            assert_eq!(unit(session, &plain).unwrap()["location"], "C3");
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_trap_shoots_once_in_each_of_several_directions() {
+    let program = json!({"effects":[{"op":"choose-direction"},{"op":"projectile","amount":1},
+        {"op":"choose-direction","another":true},{"op":"projectile","amount":1}]});
+    scenario(
+        &json!({"den":trap(&program, &json!({}))}),
+        &DENS,
+        &PLAIN,
+        |session| {
+            two_sites(session, "land")?;
+            let plain = summon(session, "plain", "C3", None)?;
+            spring(session)?;
+            let directions = |session: &Session| session.legal_actions().unwrap().len();
+            assert_eq!(directions(session), 4);
+            act(session, |d| d["shotDirection"] == "south")?;
+            assert_eq!(damage(session, &plain), 1);
+            assert_eq!(directions(session), 3, "not south again");
+            checkpoint(session);
+            act(session, |d| d["shotDirection"] == "east")?;
+            assert!(springs(session).is_empty());
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_trap_trades_places_with_a_bordering_site_and_everyone_there() {
+    let program = json!({"effects":[{"op":"choose-site","area":"bordering-source"},
+        {"op":"swap-sites","site":"chosen"}]});
+    scenario(
+        &json!({"den":trap(&program, &json!({})),"mole":minion(&json!({"burrowing":true}))}),
+        &DENS,
+        &["plain", "mole", "plain", "mole", "plain", "mole"],
+        |session| {
+            two_sites(session, "land")?;
+            let plain = summon(session, "plain", "C3", None)?;
+            let mole = summon(session, "mole", "C4", Some("underground"))?;
+            spring(session)?;
+            assert_eq!(offered(session), ["C3"]);
+            choose(session, "C3")?;
+            let now = state(session);
+            assert_eq!(now["realm"]["sites"]["C3"]["cardId"], "den");
+            assert_eq!(now["realm"]["sites"]["C4"]["cardId"], "land");
+            assert_eq!(now["players"]["north"]["avatar"]["location"], "C3");
+            assert_eq!(unit(session, &plain).unwrap()["location"], "C4");
+            let mole = unit(session, &mole).unwrap();
+            assert_eq!(
+                (&mole["location"], &mole["region"]),
+                (&json!("C3"), &json!("underground"))
+            );
+            checkpoint(session);
+            assert!(springs(session).is_empty());
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_sweep_takes_everyone_to_the_last_site_and_disables_the_minions() {
+    let program = json!({"effects":[{"op":"carry-forward","disables":"until-your-next-turn"}]});
+    scenario(
+        &json!({"den":trap(&program, &json!({})),"mole":minion(&json!({"burrowing":true}))}),
+        &DENS,
+        &["plain", "mole", "plain", "mole", "plain", "mole"],
+        |session| {
+            two_sites(session, "land")?;
+            let plain = summon(session, "plain", "C4", None)?;
+            let mole = summon(session, "mole", "C4", Some("underground"))?;
+            spring(session)?;
+            let now = state(session);
+            assert_eq!(
+                now["players"]["north"]["avatar"]["location"], "C3",
+                "C2 is void"
+            );
+            let swept = unit(session, &plain).unwrap();
+            assert_eq!(swept["location"], "C3");
+            assert!(swept.to_string().contains("disableEffects"));
+            assert_eq!(unit(session, &mole).unwrap()["location"], "C4");
+            checkpoint(session);
+            Some(())
+        },
     );
 }

@@ -436,6 +436,9 @@ impl Game {
                 ProjectileDirection::South,
                 ProjectileDirection::West,
             ] {
+                if frame.used_directions.contains(&direction) {
+                    continue;
+                }
                 let descriptor = crate::action::ActionDescriptor::ChooseAbilityDirection {
                     origin: *origin,
                     shot_direction: direction,
@@ -525,6 +528,7 @@ impl Game {
             || source != &pending.frame.source.instance_id
             || pending.spec != AbilityChoiceSpec::Direction
             || !pending.frame.source.cells.contains(&origin)
+            || pending.frame.used_directions.contains(&direction)
         {
             return Err(GameError::IllegalAction);
         }

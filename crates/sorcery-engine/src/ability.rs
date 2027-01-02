@@ -300,7 +300,14 @@ impl AbilityProgram {
                         ));
                     }
                 }
-                Effect::ChooseDirection {} => direction_chosen = true,
+                Effect::ChooseDirection { another } => {
+                    if *another && !direction_chosen {
+                        return Err(format!(
+                            "{path}.another requires an earlier choose-direction"
+                        ));
+                    }
+                    direction_chosen = true;
+                }
                 Effect::Projectile {
                     amount,
                     piercing,
@@ -643,6 +650,14 @@ impl AbilityProgram {
                     }
                 }
                 Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
+                Effect::Throw { recipients, .. } => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if *recipients != UnitSet::Chosen {
+                        return Err(format!("{path}.recipients must be chosen"));
+                    }
+                }
+                Effect::SwapSites { .. } => {}
+                Effect::CarryForward { disables } => validate_disabling(*disables, &path)?,
                 Effect::RaiseDamageNearby { amount } => {
                     if *amount == 0 {
                         return Err(format!("{path}.amount must be positive"));
@@ -887,7 +902,7 @@ impl AbilityProgram {
                 Effect::ChooseUnit(_)
                     | Effect::ChooseLocation { .. }
                     | Effect::ChooseSite { .. }
-                    | Effect::ChooseDirection {}
+                    | Effect::ChooseDirection { .. }
                     | Effect::Projectile { .. }
                     | Effect::DamageGrid { .. }
                     | Effect::BindUnitSet { .. }
@@ -1148,6 +1163,9 @@ impl AbilityProgram {
                 Effect::FloodSite { .. } if !chosen => {
                     return Err(format!("{path} flood-site requires an earlier choose-site"));
                 }
+                Effect::Throw { .. } | Effect::SwapSites { .. } if !chosen => {
+                    return Err(format!("{path} requires an earlier choose-site"));
+                }
                 _ => {}
             }
         }
@@ -1180,9 +1198,9 @@ impl AbilityProgram {
         self.effects.iter().any(|effect| match effect {
             Effect::ChooseUnit(spec) => spec.is_at_source(),
             Effect::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
-            Effect::ChooseSite { .. } | Effect::ChooseDirection {} | Effect::Projectile { .. } => {
-                true
-            }
+            Effect::ChooseSite { .. }
+            | Effect::ChooseDirection { .. }
+            | Effect::Projectile { .. } => true,
             Effect::DamageGrid { anchor, .. } => *anchor != GridAnchor::Target,
             Effect::BindUnitSet { query, .. }
             | Effect::If {
@@ -1218,11 +1236,14 @@ impl AbilityProgram {
                     | Condition::SiteChosen(_),
                 ..
             } => false,
-            Effect::Teleport { .. } => true,
+            Effect::Teleport { .. } | Effect::SwapSites { .. } | Effect::CarryForward { .. } => {
+                true
+            }
             Effect::Draw { .. }
             | Effect::DrawCard { .. }
             | Effect::May { .. }
             | Effect::FloodSite { .. }
+            | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
@@ -1280,10 +1301,13 @@ impl AbilityProgram {
             | Effect::If { .. }
             | Effect::May { .. }
             | Effect::Teleport { .. }
+            | Effect::SwapSites { .. }
+            | Effect::CarryForward { .. }
             | Effect::BindUnitSet { .. }
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
@@ -1297,7 +1321,7 @@ impl AbilityProgram {
             | Effect::DestroyCards { .. }
             | Effect::Surface { .. }
             | Effect::ReturnSourceToHand {}
-            | Effect::ChooseDirection {}
+            | Effect::ChooseDirection { .. }
             | Effect::Projectile { .. }
             | Effect::DamageGrid { .. }
             | Effect::ChooseUnit(_)
@@ -1601,6 +1625,12 @@ impl AbilityProgram {
                 Need::UnitsAtNearbySites => self
                     .cohorts()
                     .any(|cohort| cohort.area == UnitArea::SitesNearSource),
+                Need::MovesFromSite => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Throw { .. } | Effect::SwapSites { .. } | Effect::CarryForward { .. }
+                    )
+                }),
                 Need::EveryLevel => {
                     self.selection
                         .is_some_and(|selection| selection.relation().reaches_every_level())
@@ -2203,7 +2233,7 @@ impl Effect {
                 striker,
                 recipients,
             } => *striker == Striker::Target || *recipients == UnitSet::Target,
-            Self::Teleport { .. } => true,
+            Self::Teleport { .. } | Self::SwapSites { .. } | Self::CarryForward { .. } => true,
             Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
                 *destination == TokenDestination::Target
             }
@@ -2219,12 +2249,13 @@ impl Effect {
             | Self::May { .. }
             | Self::BindUnitSet { .. }
             | Self::ChooseLocation { .. }
-            | Self::ChooseDirection {}
+            | Self::ChooseDirection { .. }
             | Self::Projectile { .. }
             | Self::DamageGrid { .. }
             | Self::ReplaceSites { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
+            | Self::Throw { .. }
             | Self::FloodSites { .. }
             | Self::SuppressSites { .. }
             | Self::RaiseDamageNearby { .. }
@@ -2286,14 +2317,16 @@ impl Effect {
             }
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
             Self::ChooseUnit(spec) => spec.is_at_source(),
-            Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
+            Self::ChooseSite { .. } | Self::ChooseDirection { .. } | Self::Projectile { .. } => {
+                true
+            }
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
             Self::SuppressSites {
                 sites: SuppressedSites::NearSource | SuppressedSites::Source,
                 ..
             } => true,
             Self::RaiseDamageNearby { .. } | Self::ReplaceSites { .. } => true,
-            Self::Teleport { .. } => true,
+            Self::Teleport { .. } | Self::SwapSites { .. } | Self::CarryForward { .. } => true,
             Self::DestroyCards { recipients } => matches!(
                 recipients,
                 CardSet::Query {
@@ -2304,6 +2337,7 @@ impl Effect {
                 }
             ),
             Self::FloodSite { .. }
+            | Self::Throw { .. }
             | Self::FloodSites { .. }
             | Self::SuppressSites {
                 sites: SuppressedSites::Target,
@@ -2735,6 +2769,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
@@ -2755,6 +2790,8 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::If { .. }
             | Effect::May { .. }
             | Effect::Teleport { .. }
+            | Effect::SwapSites { .. }
+            | Effect::CarryForward { .. }
             | Effect::BindUnitSet { .. }
             | Effect::GiveStealth { .. }
             | Effect::Disable { .. } => None,
@@ -2790,6 +2827,10 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
 pub enum ChoiceSiteArea {
     /// The source's own site and those bordering it.
     AdjacentToSource,
+    /// The sites bordering the source's own.
+    BorderingSource,
+    /// The source's own site and those near it.
+    NearSource,
     /// The body of water the source is in, and the sites near any part of it.
     NearSourceBodyOfWater,
     /// Rubble on the source's own square or bordering it.
@@ -2959,6 +3000,8 @@ macro_rules! strict_words {
 
 strict_words!(ChoiceSiteArea {
     AdjacentToSource = "adjacent-to-source",
+    BorderingSource = "bordering-source",
+    NearSource = "near-source",
     NearSourceBodyOfWater = "near-source-body-of-water",
     AdjacentRubble = "adjacent-rubble",
     Allied = "allied",
@@ -3194,6 +3237,7 @@ enum Need {
     Surface,
     UnitsAtNearbySites,
     EveryLevel,
+    MovesFromSite,
     ChoiceNearTarget,
 }
 
@@ -3464,6 +3508,11 @@ const ADMISSION: &[Admission] = {
             need: Need::EveryLevel,
             allowed: &[SiteActivated],
             refusal: "a relation through every level is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::MovesFromSite,
+            allowed: &[SiteActivated],
+            refusal: "throw, swap-sites and carry-forward are unsupported for {entry} programs",
         },
         // A trigger can go on without its target, and what is near it then is not settled.
         Admission {
@@ -4447,8 +4496,13 @@ pub enum Effect {
         from: DeckEnd,
     },
     /// The source's controller picks a direction, and which of the shooter's locations a
-    /// projectile leaves from. Every later projectile of the program uses it.
-    ChooseDirection {},
+    /// projectile leaves from. Every later projectile of the program uses it, until another
+    /// direction is chosen.
+    ChooseDirection {
+        /// Only a direction this program has not used yet.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        another: bool,
+    },
     /// Shoots a projectile from the source unit, or from the caster of a Magic. It does not
     /// target. Allies at the shooter's location and Stealthed minions are passed; the first
     /// other unit is hit, or one unit at each location when piercing.
@@ -4567,6 +4621,31 @@ pub enum Effect {
     ChooseSite {
         /// Which sites may be chosen.
         area: ChoiceSiteArea,
+    },
+    /// Throws the chosen unit to the chosen site's surface. It is forced, passes over whatever is
+    /// between, and enters there as by any other move.
+    Throw {
+        /// The unit thrown, written `"chosen"`.
+        recipients: UnitSet,
+        /// Where it lands.
+        site: ChosenSite,
+    },
+    /// The source's site and the chosen one change places. Cards that take up one square at
+    /// either go along, above and below, and enter nothing.
+    SwapSites {
+        /// The other site.
+        site: ChosenSite,
+    },
+    /// Carries every unit on the surface from the source's site forward, and those on the way,
+    /// until the sites end.
+    CarryForward {
+        /// Disables each minion met, for this long.
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        disables: Option<EffectDuration>,
     },
     /// Floods the chosen site: it is a water site in addition to what it was.
     FloodSite {

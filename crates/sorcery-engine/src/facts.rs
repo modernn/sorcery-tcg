@@ -1583,6 +1583,7 @@ fn parse_trap(
         "activatedProgram",
         "cardType",
         "elements",
+        "ordinary",
         "subtypes",
         "trap",
         "uniqueOrLegendary",
@@ -3030,6 +3031,11 @@ fn check_trap(ability: &ActivatedAbility) -> Result<(), String> {
             effect,
             Effect::ChooseSite { .. }
                 | Effect::ChooseUnit(_)
+                | Effect::ChooseDirection { .. }
+                | Effect::Projectile { .. }
+                | Effect::Throw { .. }
+                | Effect::SwapSites { .. }
+                | Effect::CarryForward { .. }
                 | Effect::Damage {
                     amount: Quantity::Fixed(_),
                     disables: None,
@@ -3059,7 +3065,10 @@ fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
     }
     for (index, effect) in ability.program.effects.iter().enumerate() {
         let settled = match effect {
-            Effect::ChooseSite { .. } | Effect::FloodSite { .. } => !ability.sacrifices_self,
+            Effect::ChooseSite { .. }
+            | Effect::ChooseUnit(_)
+            | Effect::FloodSite { .. }
+            | Effect::Throw { .. } => !ability.sacrifices_self,
             Effect::Damage {
                 recipients: UnitSet::Query(cohort),
                 amount: Quantity::Fixed(_),
