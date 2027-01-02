@@ -715,6 +715,7 @@ const lurk = (r: string): Json => ({
   condition: { cond: 'exists', of: [{ term: 'self' }, { term: 'region', r }] },
   effects: [{ control: 'may', effects: [{ op: 'move', to: [{ term: 'evObject' }] }] }],
 });
+const NEAR_ALLIES = [{ term: 'unit' }, { term: 'ally' }, { term: 'nearby' }];
 const stir = (type: string): Json => ({ ...when('genesis'), effects: [{ op: 'retrigger', event: 'genesis', recipients: [
   { term: 'site' }, { term: 'sub', type }, { term: 'nearby' }, { term: 'ally' }] }] });
 const hatch = (power = 5, type = 'monster'): Json => ({ kind: 'activated', condition: { cond: 'threshold', e: 'water', n: 6 }, effects: [
@@ -958,6 +959,26 @@ const single: readonly (readonly [Row, Json])[] = [
     stats: { cost: 2, elements: ['Water'], rarity: 'Ordinary', threshold: { water: 1 } } }), { ...WET_AURA, affectedSitesAreFlooded: true, ordinary: true }],
   [row('plain shuffle', 'magic', [shuffle(2)], { stats: { cost: 2, elements: ['Fire'], rarity: 'Ordinary', threshold: { fire: 1 } } }), {
     ...MAGIC, ordinary: true, effectProgram: { effects: [{ op: 'rearrange-area' }, { op: 'burrow-area' }] } }],
+  [row('low sun', 'aura', [{ ...when('endTurn'), trigger: [{ event: 'endTurn', who: [{ term: 'player' }] }], effects: [
+    { op: 'damage', n: 20, recipients: [{ term: 'minion' }, { term: 'here' }, { term: 'region', r: 'surface' }] },
+    { op: 'damage', n: 1, recipients: [{ term: 'minion' }, { term: 'region', r: 'surface' }, { term: 'here', not: true }] },
+    { op: 'move', n: 1, dir: 'west' }, { control: 'if', condition: { cond: 'done', not: true }, effects: [{ op: 'destroy' }] },
+  ] }], { stats: { cost: 2, elements: ['Water'], rarity: 'Unique', threshold: { water: 1 } } }), { ...WET_AURA, atEndOfEachTurnScorchThenMoveWest: [20, 1] }],
+  [row('path finder', 'minion', [{ kind: 'static', effects: [{ op: 'protect', from: [{ term: 'site' }], recipients: NEAR_ALLIES }] }]), {
+    ...MINION, nearbyAlliesUnaffectedBySites: true }],
+  [row('quiet knoll', 'site', [{ ...when('genesis'), effects: [{ op: 'protect', from: [{ term: 'unit', not: true }], recipients: NEAR_ALLIES, duration: nap }] }]), {
+    cardType: 'site', elements: ['water'], subtypes: [], genesisProgram: { effects: [{ op: 'shield-nearby' }] } }],
+  [row('sliding land', 'magic', [{ kind: 'spell', effects: [{ control: 'choose', n: 1, modes: [
+    [{ op: 'shiftRealm', dir: 'south', wrap: true }], [{ op: 'shiftRealm', dir: 'north', wrap: true }]] }, { op: 'draw', deck: 'spellbook' }] }]), {
+    ...MAGIC, effectProgram: { effects: [{ op: 'choose-direction', lengthways: true }, { op: 'shift-rows' }, { op: 'draw', count: 1, zone: 'spellbook' }] } }],
+  [row('rolling lump', 'magic', [{ kind: 'spell', effects: [{ op: 'projectile', piercing: true, hit: [], gather: [{ term: 'caster', not: true }, { term: 'unit' }],
+    atStop: [{ op: 'damage', n: { quantity: 'count', of: [{ term: 'gathered' }] }, recipients: [{ term: 'gathered' }] }] }] }]), {
+    ...MAGIC, effectProgram: { effects: [{ op: 'choose-direction' }, { op: 'snowball' }] } }],
+  [row('wide slip', 'magic', [{ kind: 'spell', effects: [
+    { op: 'select', recipients: [{ term: 'site' }, { term: 'upTo', n: 99 }, { term: 'ally' }] },
+    { op: 'flow', from: it1, dir: 'forward', carry: [{ term: 'unit' }, { term: 'region', r: 'surface' }], effects: [
+      { op: 'damage', n: 2, recipients: it1 }, { op: 'disable', recipients: it1, duration: nap }] }] }]), {
+    ...MAGIC, effectProgram: { effects: [{ op: 'snowfall', amount: 2, disables }] } }],
   [row('scuffler', 'minion', [{ kind: 'triggered', trigger: [{ event: 'endTurn', who: [{ term: 'you' }] }], target: [[{ term: 'minion' }, { term: 'adjacent' }]],
     effects: [{ op: 'strike', what: [{ term: 'target' }], amount: { quantity: 'dieRoll', sides: 8 } }] }]), { ...MINION, atEndOfControllerTurnProgram: {
     effects: [{ op: 'strike', striker: 'source', recipients: 'target', die: 8 }], selection: { kind: 'unit', relation: 'adjacent', unitKind: 'minion' } } }],
