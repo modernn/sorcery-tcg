@@ -688,9 +688,13 @@ impl AbilityProgram {
                 }
                 // No card data can name it: an Aura's fact stands for its whole program.
                 Effect::DestroySource { .. } => return Err(format!("{path} is not authorable")),
+                Effect::FireTrail { amount: 0, .. } => {
+                    return Err(format!("{path}.amount must be 1-255"));
+                }
                 Effect::StrikeOwnSite {
                     striker: recipients,
                 }
+                | Effect::FireTrail { recipients, .. }
                 | Effect::Push { recipients }
                 | Effect::Slide { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
@@ -1317,6 +1321,7 @@ impl AbilityProgram {
             | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
@@ -1388,6 +1393,7 @@ impl AbilityProgram {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
@@ -1748,6 +1754,7 @@ impl AbilityProgram {
                     self.effects.iter().any(|effect| match effect {
                         Effect::StrikeOwnSite { .. }
                         | Effect::Slide { .. }
+                        | Effect::FireTrail { .. }
                         | Effect::RearrangeArea {}
                         | Effect::BurrowArea {} => true,
                         Effect::ChooseUnit(spec) => spec.or_disabled_enemy,
@@ -2399,6 +2406,7 @@ impl Effect {
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
             | Self::DestroySource { .. }
+            | Self::FireTrail { .. }
             | Self::RearrangeArea {}
             | Self::BurrowArea {}
             | Self::StrikeOwnSite { .. }
@@ -2491,6 +2499,7 @@ impl Effect {
             ),
             Self::FloodSite { .. }
             | Self::DestroySource { .. }
+            | Self::FireTrail { .. }
             | Self::RearrangeArea {}
             | Self::BurrowArea {}
             | Self::StrikeOwnSite { .. }
@@ -2946,6 +2955,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
@@ -3759,7 +3769,7 @@ const ADMISSION: &[Admission] = {
         Admission {
             need: Need::ForMagic,
             allowed: &[Magic],
-            refusal: "strike-own-site, slide, rearrange-area, orDisabledEnemy or others-near-chosen is unsupported \
+            refusal: "strike-own-site, slide, fire-trail, rearrange-area, orDisabledEnemy or others-near-chosen is unsupported \
                       for {entry} programs",
         },
         Admission {
@@ -4895,6 +4905,14 @@ pub enum Effect {
         recipients: UnitSet,
         /// Where it lands.
         site: ChosenSite,
+    },
+    /// This turn, each time the chosen unit has finished a move, this spell damages every unit at
+    /// the locations it left on the way, each once, before any attack.
+    FireTrail {
+        /// The unit that burns, written `"chosen"`.
+        recipients: UnitSet,
+        /// The damage.
+        amount: u8,
     },
     /// Lets the controller pick a two-by-two area and put the sites there in any order. Squares
     /// without a site stay empty. One-square cards at a site go along and enter nothing.

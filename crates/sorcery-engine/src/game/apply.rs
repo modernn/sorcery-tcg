@@ -565,6 +565,7 @@ impl Game {
             self.settle_nearby_enemy_stealth(outcomes)?;
             self.settle_static_power_deaths(outcomes)?;
             if self.position.terminal.is_none() {
+                self.release_fire_trails()?;
                 self.begin_waiting_entries(outcomes)?;
             }
         }

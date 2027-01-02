@@ -109,6 +109,13 @@ impl Game {
                     entries.map(entering::PlaceEntry::value).collect(),
                 );
             }
+            if !self.position.fire_trails.is_empty() {
+                let trails = self.position.fire_trails.iter();
+                object.insert(
+                    "fireTrails".to_owned(),
+                    trails.map(fire_trails::FireTrail::value).collect(),
+                );
+            }
             if !self.position.waiting_entries.is_empty() {
                 let waiting = self.position.waiting_entries.iter();
                 object.insert(

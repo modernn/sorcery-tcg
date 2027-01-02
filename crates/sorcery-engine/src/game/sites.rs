@@ -186,6 +186,7 @@ impl Game {
                 let avatar = &mut self.position.players[seat_index(seat)].avatar;
                 avatar.location = to.cell;
                 avatar.tapped = true;
+                self.record_avatar_trail(seat, path);
             }
             UnitKind::Minion => {
                 let reached =
@@ -199,7 +200,7 @@ impl Game {
                     BasicMovementPurpose::MoveAndAttack,
                     activation_start,
                     outcomes,
-                ) {
+                )? {
                     return Ok(());
                 }
             }

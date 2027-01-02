@@ -298,7 +298,7 @@ impl Game {
 
     /// Fights and strikes that directly follow a move leave no moment for its triggers yet.
     pub(super) fn refuse_waiting_entries(&self) -> Result<(), GameError> {
-        if self.position.waiting_entries.is_empty() {
+        if self.position.waiting_entries.is_empty() && !self.fire_trail_waits() {
             Ok(())
         } else {
             Err(unresolved(

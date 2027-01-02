@@ -252,6 +252,8 @@ type EffectProgramEffect =
   | Readonly<{ op: 'damage-wave'; amounts: readonly number[] }>
   /** Only for a site's own ability. */
   | Readonly<{ op: 'throw'; recipients: 'chosen'; site: 'chosen' }>
+  /** Only for Magic: this turn each finished move of the unit burns everyone where it was. */
+  | Readonly<{ op: 'fire-trail'; recipients: 'chosen'; amount: number }>
   /** Only for Magic: pick a two-by-two area and put its sites in any order. */
   | Readonly<{ op: 'rearrange-area' }>
   /** Only after `rearrange-area`: burrows the minions and artifacts atop that area. */
@@ -2340,6 +2342,7 @@ const EFFECT_FIELDS = {
   'push': ['recipients'],
   'slide': ['recipients'],
   'strike-own-site': ['striker'],
+  'fire-trail': ['amount', 'recipients'],
   'rearrange-area': [],
   'burrow-area': [],
   'step': ['layer', 'recipients', 'within'],
@@ -2523,7 +2526,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
-    case 'strike-own-site': case 'slide': case 'push': case 'rearrange-area': case 'burrow-area': return;
+    case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'rearrange-area': case 'burrow-area': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -3029,7 +3032,11 @@ function validateEffectProgram(
       if (value.op === 'rearrange-area') hasArea = true;
       else if (!hasArea) throw new RangeError(`${effectPath} requires a preceding rearrange-area`);
     }
-    if (value.op === 'strike-own-site' || value.op === 'slide' || value.op === 'push') {
+    if (value.op === 'fire-trail' && (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
+      || value.amount < 1 || value.amount > 255)) {
+      throw new RangeError(`${effectPath}.amount must be 1-255`);
+    }
+    if (value.op === 'strike-own-site' || value.op === 'slide' || value.op === 'push' || value.op === 'fire-trail') {
       if (entry !== (value.op === 'push' ? 'site-activated' : 'magic')) {
         throw new RangeError(`${effectPath} ${value.op} is unsupported for ${entry} programs`);
       }

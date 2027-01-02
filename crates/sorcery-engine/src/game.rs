@@ -54,6 +54,7 @@ mod elemental_spellcaster_tests;
 mod entering;
 #[cfg(test)]
 mod entry_equipment_tests;
+mod fire_trails;
 mod floods;
 mod held_spells;
 mod legal_actions;
@@ -197,6 +198,8 @@ pub struct Position {
     site_activations: Vec<RealmReference>,
     /// Traps that were sprung and lie face up since.
     sprung_traps: Vec<RealmReference>,
+    /// Units that burn what they leave behind this turn.
+    fire_trails: Vec<fire_trails::FireTrail>,
     site_entry_uses: Vec<RealmReference>,
     site_floods: Vec<floods::SiteFlood>,
     /// Squares near which units are dealt more damage this turn.
@@ -2252,6 +2255,7 @@ impl Game {
                 rubble: std::array::from_fn(|_| None),
                 site_activations: Vec::new(),
                 sprung_traps: Vec::new(),
+                fire_trails: Vec::new(),
                 site_entry_uses: Vec::new(),
                 place_entries: Vec::new(),
                 waiting_entries: Vec::new(),

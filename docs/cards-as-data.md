@@ -519,6 +519,11 @@ Three moves belong to a site's own ability:
   happens without a site or when the unit can't strike. The cohort area `others-near-chosen` is then
   every other unit at the sites near it, its own included, at every level.
 
+- `{"op": "fire-trail", "recipients": "chosen", "amount": 2}`, for a Magic, lasts until the turn
+  ends. When the chosen unit, an Avatar too, has finished a move of any kind, the spell deals that
+  damage once to every unit at the locations the move left, all at once and before any attack. A
+  unit that dies on the way still burns what it left. Two such spells burn separately.
+
 ### Protection, and an ability in the cemetery
 
 `grant` may give `takes-no-damage` (`this-turn` or `until-your-next-turn`) and `cannot-be-disabled`

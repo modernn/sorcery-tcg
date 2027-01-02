@@ -636,6 +636,7 @@ impl Game {
         {
             return Ok(());
         }
+        self.refuse_waiting_entries()?;
         self.position.pending_combat = Some(PendingCombat {
             allocations: Vec::new(),
             attacker_instance_id: continuation.shooter.instance_id().clone(),
@@ -1005,7 +1006,10 @@ impl Game {
         purpose: BasicMovementPurpose,
         event_index: usize,
         outcomes: &mut OutcomeLog<'_>,
-    ) -> bool {
+    ) -> Result<bool, GameError> {
+        if reached + 1 >= path.len() {
+            self.release_fire_trails()?;
+        }
         let owed =
             !self.position.waiting_entries.is_empty()
                 && self.position.terminal.is_none()
@@ -1023,7 +1027,7 @@ impl Game {
                 outcomes,
             );
         }
-        owed
+        Ok(owed)
     }
 
     pub(super) fn begin_basic_movement(
@@ -1390,6 +1394,7 @@ impl Game {
                 let avatar = &mut self.position.players[seat_index(seat)].avatar;
                 avatar.location = final_anchor.cell;
                 avatar.tapped = true;
+                self.record_avatar_trail(seat, path);
             }
             UnitKind::Minion => {
                 let reached =
@@ -1419,7 +1424,7 @@ impl Game {
                     BasicMovementPurpose::Defend,
                     joined_start,
                     outcomes,
-                ) {
+                )? {
                     return Ok(());
                 }
                 if !self.minion_covers(seat, unit_instance_id, to) {

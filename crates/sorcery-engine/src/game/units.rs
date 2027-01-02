@@ -952,6 +952,7 @@ impl Game {
             .ok_or(GameError::IllegalAction)?;
         let joined_edges = self.minion_joined_edges(&self.position.units[unit_index]);
         let before = Self::unit_occupied_cells(&self.position.units[unit_index]).to_vec();
+        let layer = self.position.units[unit_index].region;
         let damages_left_sites = self
             .leaving_damage(&self.position.units[unit_index])
             .is_some();
@@ -970,6 +971,7 @@ impl Game {
         unit.planar_gate_voidwalk = retains;
         unit.region = location.region;
         self.translate_carried_artifact_cells(&instance_id, from, location.cell);
+        self.record_minion_trail(&instance_id, (layer, &before));
         if damages_left_sites {
             self.record_left_sites(&instance_id, &before)?;
         }

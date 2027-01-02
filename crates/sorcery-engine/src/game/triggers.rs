@@ -27,6 +27,13 @@ pub(super) enum GenesisTrigger {
         source: EffectSource,
         cells: Vec<crate::board::Cell>,
     },
+    /// A finished move of a unit that burns everyone where it was.
+    FireTrail {
+        card_id: CardId,
+        source: EffectSource,
+        locations: Vec<Location>,
+        amount: u8,
+    },
     Legacy {
         card_id: CardId,
         source: EffectSource,
@@ -40,6 +47,7 @@ impl GenesisTrigger {
             Self::Legacy { card_id, .. }
             | Self::ReturnArtifact { card_id, .. }
             | Self::LeftSite { card_id, .. }
+            | Self::FireTrail { card_id, .. }
             | Self::WanderingAura { card_id, .. } => *card_id,
         }
     }
@@ -49,6 +57,7 @@ impl GenesisTrigger {
             Self::Legacy { source, .. }
             | Self::ReturnArtifact { source, .. }
             | Self::LeftSite { source, .. }
+            | Self::FireTrail { source, .. }
             | Self::WanderingAura { source, .. } => source,
         }
     }
@@ -163,7 +172,9 @@ impl Game {
         if triggers.iter().any(|trigger| {
             !matches!(
                 trigger,
-                GenesisTrigger::Compiled(_) | GenesisTrigger::LeftSite { .. }
+                GenesisTrigger::Compiled(_)
+                    | GenesisTrigger::LeftSite { .. }
+                    | GenesisTrigger::FireTrail { .. }
             )
         }) {
             return Err(GameError::UnsupportedMechanic(
@@ -261,6 +272,12 @@ impl Game {
                     outcomes,
                 )
             }
+            GenesisTrigger::FireTrail {
+                source,
+                locations,
+                amount,
+                ..
+            } => self.resolve_fire_trail(&source, &locations, amount, outcomes),
             GenesisTrigger::LeftSite { source, cells, .. } => {
                 self.resolve_left_site(&source, &cells, outcomes)
             }
@@ -384,6 +401,7 @@ impl Game {
             GenesisTrigger::ReturnArtifact { .. }
             | GenesisTrigger::WanderingAura { .. }
             | GenesisTrigger::LeftSite { .. }
+            | GenesisTrigger::FireTrail { .. }
             | GenesisTrigger::Legacy { .. } => None,
         }
     }
@@ -618,6 +636,18 @@ impl Game {
             GenesisTrigger::ReturnArtifact { card_id, source } => json!({
                 "kind":"after-turn-artifact-return",
                 "cardId":self.rules.cards[usize::from(card_id.0)].id,
+                "source":source.value(),
+            }),
+            GenesisTrigger::FireTrail {
+                card_id,
+                source,
+                locations,
+                amount,
+            } => json!({
+                "kind":"fire-trail",
+                "cardId":self.rules.cards[usize::from(card_id.0)].id,
+                "amount":amount,
+                "locations":locations,
                 "source":source.value(),
             }),
             GenesisTrigger::LeftSite {

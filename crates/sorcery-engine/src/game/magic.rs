@@ -2190,6 +2190,7 @@ impl Game {
                     return Err(GameError::IllegalAction);
                 }
                 avatar.location = destination.cell;
+                self.record_avatar_trail(*seat, &[from, destination]);
             }
             UnitTarget::Minion { instance_id, seat } => {
                 if !self

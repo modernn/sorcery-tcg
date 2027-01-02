@@ -351,6 +351,7 @@ impl Game {
             // Sickness is about having entered this turn, whoever controls the minion now.
             unit.summoning_sickness = false;
         }
+        self.position.fire_trails.clear();
         let expired_modifiers = self.take_expired_modifiers(None);
         let floods_ended = self.end_this_turn_floods(outcomes);
         self.settle_nearby_enemy_stealth(outcomes)?;

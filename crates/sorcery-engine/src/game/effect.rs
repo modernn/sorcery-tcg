@@ -1111,6 +1111,7 @@ impl Game {
                 continue;
             }
             // Arriving somewhere because of this program resolves before its next operation.
+            self.release_fire_trails()?;
             if self.entries_wait_for(&frame) {
                 if self.begin_waiting_entries(outcomes)? {
                     return self.continue_resolution(
@@ -1629,6 +1630,7 @@ impl Game {
                     }
                 }
                 Effect::Throw { .. } => self.op_throw(&mut frame, outcomes)?,
+                Effect::FireTrail { amount, .. } => self.op_fire_trail(&frame, amount)?,
                 Effect::RearrangeArea {} => {
                     if self.op_rearrange_area(&mut frame, outcomes)? {
                         frame.cursor -= 1;
