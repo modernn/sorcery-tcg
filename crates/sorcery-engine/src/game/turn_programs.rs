@@ -89,6 +89,10 @@ impl Game {
                     &facts.at_start_of_controller_turn_program,
                     &facts.at_end_of_controller_turn_program,
                 ),
+                CardFacts::Aura(_) => {
+                    return boundary == TurnBoundary::Start
+                        && card.abilities.turn_program(boundary).is_some();
+                }
                 _ => return false,
             };
             match boundary {
@@ -155,6 +159,18 @@ impl Game {
                             && Self::wanders(&self.rules.cards[usize::from(card.card_id.0)].facts)
                     }),
             )
+            .chain(
+                self.position
+                    .auras
+                    .iter()
+                    .filter(|aura| {
+                        aura.controller == seat
+                            && self
+                                .compiled_ability(aura.card.card_id, boundary.entry())
+                                .is_some()
+                    })
+                    .map(|aura| &aura.card),
+            )
             .map(|card| (card.card_id, RealmReference::from_card(card)))
             .collect()
     }
@@ -190,27 +206,41 @@ impl Game {
                 .iter()
                 .find(|aura| reference.matches(&aura.card))
             {
-                triggers.push(GenesisTrigger::WanderingAura {
-                    card_id: *card_id,
-                    source: EffectSource {
-                        instance_id: aura.card.instance_id.clone(),
-                        owner: aura.card.owner,
-                        controller: aura.controller,
-                        realm: Some(reference.clone()),
-                        actor: None,
-                        region: aura
-                            .cells
-                            .first()
-                            .map_or(Region::Surface, |cell| self.wandering_region(*cell)),
-                        cells: aura.cells.clone(),
-                        damage: UnitDamageSource {
-                            card: aura.card.card_id,
-                            origin: DamageOrigin::Other,
-                            current_power: 0,
-                            lethal: false,
-                        },
+                let source = EffectSource {
+                    instance_id: aura.card.instance_id.clone(),
+                    owner: aura.card.owner,
+                    controller: aura.controller,
+                    realm: Some(reference.clone()),
+                    actor: None,
+                    region: aura
+                        .cells
+                        .first()
+                        .map_or(Region::Surface, |cell| self.wandering_region(*cell)),
+                    cells: aura.cells.clone(),
+                    damage: UnitDamageSource {
+                        card: aura.card.card_id,
+                        origin: DamageOrigin::Other,
+                        current_power: 0,
+                        lethal: false,
                     },
-                });
+                };
+                triggers.push(
+                    if Self::wanders(&self.rules.cards[usize::from(card_id.0)].facts) {
+                        GenesisTrigger::WanderingAura {
+                            card_id: *card_id,
+                            source,
+                        }
+                    } else {
+                        GenesisTrigger::Compiled(self.effect_frame(
+                            *card_id,
+                            boundary.entry(),
+                            source,
+                            None,
+                            None,
+                            None,
+                        )?)
+                    },
+                );
                 continue;
             }
             let site = self.referenced_site_cell(reference).and_then(|cell| {
@@ -411,6 +441,15 @@ impl Game {
                 ));
             }
             return Ok(!changed);
+        }
+        // No effect takes an Aura's ability or changes who controls it.
+        if source.realm.as_ref().is_some_and(|reference| {
+            self.position
+                .auras
+                .iter()
+                .any(|aura| reference.matches(&aura.card))
+        }) {
+            return Ok(true);
         }
         let Some(unit) = source.realm.as_ref().and_then(|reference| {
             self.position

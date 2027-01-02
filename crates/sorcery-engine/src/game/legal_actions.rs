@@ -500,6 +500,15 @@ impl Game {
             pending.attacking_seat,
             &pending.attacker_instance_id,
         )?;
+        if attacker_region == Region::Surface
+            && self.sheltered(self.combatant_occupied_cells(
+                pending.attacker_kind,
+                pending.attacking_seat,
+                &pending.attacker_instance_id,
+            )?)
+        {
+            return Ok(Vec::new());
+        }
         let attacker_airborne = self.combatant_airborne(
             pending.attacker_kind,
             pending.attacking_seat,
@@ -706,6 +715,7 @@ impl Game {
         let mut targets = Vec::new();
         if attacker_region == Region::Surface
             && attacker_cells.contains(&opposing_player.avatar.location)
+            && !self.sheltered(&[opposing_player.avatar.location])
         {
             targets.push(CombatTarget::Avatar {
                 instance_id: opposing_player.avatar.card.instance_id.clone(),
@@ -719,6 +729,7 @@ impl Game {
                     .iter()
                     .any(|cell| attacker_cells.contains(cell))
                 || self.minion_has_active_stealth(unit)
+                || unit.region == Region::Surface && self.sheltered(Self::unit_occupied_cells(unit))
             {
                 continue;
             }
@@ -738,6 +749,7 @@ impl Game {
             for cell in attacker_cells {
                 if let Some(site) = &self.position.sites[cell.index()]
                     && site.controller == opposing_seat
+                    && !self.sheltered(&[*cell])
                 {
                     targets.push(CombatTarget::Site {
                         instance_id: site.card.instance_id.clone(),
@@ -1961,6 +1973,15 @@ impl Game {
             .ok_or(GameError::IllegalAction)
     }
 
+    /// Whether an Aura keeps what is atop any of these sites from being attacked or intercepted.
+    pub(super) fn sheltered(&self, cells: &[Cell]) -> bool {
+        let view = continuous::EffectiveView::new(self);
+        cells.iter().any(|cell| {
+            self.surface_location_exists(*cell)
+                && view.aura_covers_cell(*cell, AuraEffect::ShelterAffectedSitesUntilControllerTurn)
+        })
+    }
+
     pub(super) fn minion_would_have_any_attack_target(
         &self,
         unit: &UnitPosition,
@@ -1991,6 +2012,7 @@ impl Game {
             self.position.sites[cell.index()]
                 .as_ref()
                 .is_some_and(|site| site.controller == opposing_seat)
+                && !self.sheltered(&[*cell])
         })
     }
 
@@ -2010,6 +2032,7 @@ impl Game {
         let opposing_player = &self.position.players[seat_index(opposing_seat)];
         if destination.region == Region::Surface
             && attacker_cells.contains(&opposing_player.avatar.location)
+            && !self.sheltered(&[opposing_player.avatar.location])
         {
             return true;
         }
@@ -2021,6 +2044,8 @@ impl Game {
                     .iter()
                     .any(|cell| attacker_cells.contains(cell))
                 || self.minion_has_active_stealth(enemy)
+                || enemy.region == Region::Surface
+                    && self.sheltered(Self::unit_occupied_cells(enemy))
             {
                 return false;
             }
@@ -2054,6 +2079,8 @@ impl Game {
                     .iter()
                     .any(|cell| attacker_cells.contains(cell))
                 || self.minion_has_active_stealth(enemy)
+                || enemy.region == Region::Surface
+                    && self.sheltered(Self::unit_occupied_cells(enemy))
             {
                 return false;
             }

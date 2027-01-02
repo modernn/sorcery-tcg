@@ -165,11 +165,14 @@ impl Game {
                 .map(|location| (location, ProjectileDirection::North)));
         }
         if anchor == GridAnchor::Source {
-            let gone = frame
-                .source
-                .realm
-                .as_ref()
-                .is_none_or(|source| self.referenced_unit(source).is_none());
+            let gone = frame.source.realm.as_ref().is_none_or(|source| {
+                self.referenced_unit(source).is_none()
+                    && !self
+                        .position
+                        .auras
+                        .iter()
+                        .any(|aura| source.matches(&aura.card))
+            });
             if gone {
                 return Ok(None);
             }

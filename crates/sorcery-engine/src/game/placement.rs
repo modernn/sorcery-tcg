@@ -116,7 +116,8 @@ impl Game {
                     continue;
                 }
                 match facts.effect {
-                    AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
+                    AuraEffect::ShelterAffectedSitesUntilControllerTurn
+ | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
                     | AuraEffect::SilenceMinionsAtAffectedSites
             | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
@@ -133,6 +134,18 @@ impl Game {
                                 cells: cells.to_vec(),
                             }
                         }));
+                    }
+                    AuraEffect::AtStartOfControllerTurnErupt(_) => {
+                        for cell in Cell::ALL {
+                            if self.surface_location_exists(cell) {
+                                descriptors.push(ActionDescriptor::CastAura {
+                                    card_id: definition.id.clone(),
+                                    card_instance_id: card.instance_id.clone(),
+                                    caster_instance_id: caster_instance_id.clone(),
+                                    cells: vec![cell],
+                                });
+                            }
+                        }
                     }
                     AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf => {
                         for cell in Cell::ALL {

@@ -1061,7 +1061,9 @@ impl Game {
                 AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
                 | AuraEffect::AtEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStepThree
                 | AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
-                | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
+                | AuraEffect::ShelterAffectedSitesUntilControllerTurn
+ | AuraEffect::AtStartOfControllerTurnErupt(_)
+ | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
                 | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf
                 | AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns
                 | AuraEffect::SilenceMinionsAtAffectedSites

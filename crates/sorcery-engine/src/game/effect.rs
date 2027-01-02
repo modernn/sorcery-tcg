@@ -1626,6 +1626,21 @@ impl Game {
                     }
                 }
                 Effect::Throw { .. } => self.op_throw(&mut frame, outcomes)?,
+                Effect::DestroySource { here } => {
+                    let destroyed = self.op_destroy_source(&frame, here, outcomes)?;
+                    frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    if !destroyed.is_empty() {
+                        return self.begin_minion_deaths_with_continuation(
+                            &destroyed,
+                            &[],
+                            self.position.phase,
+                            self.position.active_seat,
+                            Some(ResolutionContinuation::Effect(Box::new(frame))),
+                            outcomes,
+                            None,
+                        );
+                    }
+                }
                 Effect::StrikeOwnSite { .. } => self.op_strike_own_site(&mut frame, outcomes)?,
                 Effect::Slide { .. } => self.op_slide(&mut frame, outcomes)?,
                 Effect::Push { .. } => match self.push_landings(&frame)?[..] {

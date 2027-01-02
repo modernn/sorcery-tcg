@@ -135,7 +135,7 @@ disables: None,
                 entry: None,
                 activated: None,
                 end_of_controller_turn: None,
-                start_of_controller_turn: None,
+                start_of_controller_turn: aura_start_turn_program(facts.effect),
                 deathrite: None,
                 enters_place: (facts.effect
                     == crate::facts::AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)
@@ -149,6 +149,43 @@ disables: None,
                 }),
             },
         }
+    }
+}
+
+/// What an Aura does as its controller's turn starts.
+fn aura_start_turn_program(effect: crate::facts::AuraEffect) -> Option<Arc<AbilityProgram>> {
+    use crate::ability::{GridAnchor, GridSquare};
+    use crate::facts::AuraEffect;
+    match effect {
+        AuraEffect::ShelterAffectedSitesUntilControllerTurn => {
+            Some(ability([Effect::DestroySource { here: false }]))
+        }
+        AuraEffect::AtStartOfControllerTurnErupt([here, beside, corner]) => {
+            let squares = (-1_i8..=1)
+                .flat_map(|forward| (-1_i8..=1).map(move |side| (forward, side)))
+                .map(|(forward, side)| GridSquare {
+                    forward,
+                    side,
+                    amount: match (forward, side) {
+                        (0, 0) => here,
+                        (0, _) | (_, 0) => beside,
+                        _ => corner,
+                    },
+                })
+                .collect();
+            Some(ability([
+                Effect::DamageGrid {
+                    anchor: GridAnchor::Source,
+                    squares,
+                    disables: None,
+                    at_sites: true,
+                    exclude_caster: false,
+                    one_sided: false,
+                },
+                Effect::DestroySource { here: true },
+            ]))
+        }
+        _ => None,
     }
 }
 

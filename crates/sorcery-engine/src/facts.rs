@@ -320,6 +320,13 @@ pub enum AuraEffect {
     /// Written as an `atEntersPlaceProgram`: a minion that enters an affected water site is
     /// submerged, then this returns to its owner's hand.
     AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf,
+    /// Affected sites and the units atop them can't be attacked or intercepted. It destroys itself
+    /// at the start of its controller's turn.
+    ShelterAffectedSitesUntilControllerTurn,
+    /// On one site. At the start of its controller's turn it deals these amounts to each unit at
+    /// its own site, the sites beside it and the ones at its corners, at every level, and then
+    /// destroys everything at its own site and itself.
+    AtStartOfControllerTurnErupt([u8; 3]),
 }
 
 /// Aura facts.
@@ -1156,6 +1163,8 @@ const AURA_FIELDS: &[&str] = &[
     "atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep",
     "atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent",
     "atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf",
+    "atStartOfControllerTurnErupt",
+    "shelterAffectedSitesUntilControllerTurn",
     "cardType",
     "elements",
     "immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns",
@@ -2117,6 +2126,9 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
             )?
             .then_some(AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf),
             parse_aura_enters_place(object, path)?,
+            true_only(object, "shelterAffectedSitesUntilControllerTurn", path)?
+                .then_some(AuraEffect::ShelterAffectedSitesUntilControllerTurn),
+            parse_eruption(object, path)?,
         ],
         path,
     )?;
@@ -2129,6 +2141,26 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
         mana_cost: required_nonnegative_integer(object, "manaCost", MAX_SAFE_INTEGER, path)?,
         thresholds: parse_thresholds(object, path)?,
     })
+}
+
+/// The damage at the Aura's own site, beside it and at its corners.
+fn parse_eruption(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<AuraEffect>, FactError> {
+    let Some(value) = object.get("atStartOfControllerTurnErupt") else {
+        return Ok(None);
+    };
+    serde_json::from_value::<[u8; 3]>(value.clone())
+        .ok()
+        .filter(|amounts| !amounts.contains(&0))
+        .map(|amounts| Some(AuraEffect::AtStartOfControllerTurnErupt(amounts)))
+        .ok_or_else(|| {
+            FactError::new(
+                format!("{path}.atStartOfControllerTurnErupt"),
+                "must be three amounts of 1-255",
+            )
+        })
 }
 
 /// The one entry ability an Aura can have so far.

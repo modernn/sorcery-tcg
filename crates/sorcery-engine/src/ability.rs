@@ -678,6 +678,8 @@ impl AbilityProgram {
                     }
                 }
                 Effect::SwapSites { .. } => {}
+                // No card data can name it: an Aura's fact stands for its whole program.
+                Effect::DestroySource { .. } => return Err(format!("{path} is not authorable")),
                 Effect::StrikeOwnSite {
                     striker: recipients,
                 }
@@ -1303,6 +1305,7 @@ impl AbilityProgram {
             | Effect::DrawCard { .. }
             | Effect::May { .. }
             | Effect::FloodSite { .. }
+            | Effect::DestroySource { .. }
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
             | Effect::Slide { .. }
@@ -1371,6 +1374,7 @@ impl AbilityProgram {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::DestroySource { .. }
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
             | Effect::Slide { .. }
@@ -2374,6 +2378,7 @@ impl Effect {
             | Self::ReplaceSites { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
+            | Self::DestroySource { .. }
             | Self::StrikeOwnSite { .. }
             | Self::Push { .. }
             | Self::Slide { .. }
@@ -2463,6 +2468,7 @@ impl Effect {
                 }
             ),
             Self::FloodSite { .. }
+            | Self::DestroySource { .. }
             | Self::StrikeOwnSite { .. }
             | Self::Push { .. }
             | Self::Slide { .. }
@@ -2909,6 +2915,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::DestroySource { .. }
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
             | Effect::Slide { .. }
@@ -4854,6 +4861,12 @@ pub enum Effect {
         recipients: UnitSet,
         /// Where it lands.
         site: ChosenSite,
+    },
+    /// Destroys the Aura this program belongs to, and with `here` also the site it is on and every
+    /// minion, artifact and Aura there, at every level. Only an Aura's own fixed ability uses it.
+    DestroySource {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        here: bool,
     },
     /// The chosen unit strikes the site it is at, and the controller of that site loses that much
     /// life. Rubble and the void have no one to lose any.
