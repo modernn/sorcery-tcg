@@ -37,6 +37,9 @@ function row(name: string, type: string, abilities: readonly JsonValue[], extra:
   return { abilities, cardId: `invented-${name}`, keywords: [], name, notes: [], stats, type, ...extra };
 }
 
+const zone = (z: string): Json => ({ term: 'zone', z });
+const knightly: Json = { anyOf: ['knight', 'sir', 'dame'].map((word) => ({ term: 'word', word })) };
+
 /** A card that only has something going on all the time. */
 const lasts = (type: string, ...effects: readonly Json[]): Row => row('x', type, [{ kind: 'static', effects }]);
 
@@ -1397,6 +1400,19 @@ const added: readonly (readonly [string, Row, Json])[] = ([
     { op: 'modCost', n: -1, recipients: [{ term: 'castTo', place: t('nearby', 'site') }, ...t('minion')] }],
   steady({ op: 'change-costs', cards: { kind: 'minion', rarity: 'elite' }, less: 2, to: 'source' }, { op: 'change-costs', cards: { kind: 'minion' }, less: 1, to: 'near-source' })],
   ['minion', [{ op: 'modCost', n: 1, recipients: [{ term: 'rarity', r: 'unique' }, ...t('spell')] }], steady({ op: 'change-costs', cards: { kind: 'spell', rarity: 'unique' }, more: 1 })],
+  ['minion', [{ op: 'allow', act: 'carry', what: t('ally', 'unit'), n: 1 }, { op: 'allow', act: 'pickUp', what: [
+    { term: 'manaCost', op: 'le', n: 3 }, { term: 'artifact' }, { term: 'carriedBy', who: t('unit') }] }, { op: 'allow', act: 'cast', from: 'cemetery' }],
+  { mayCarry: { who: 'ally' }, picksUpCarriedArtifactsCosting: 3, castFromCemetery: true }],
+  ['minion', [{ op: 'allow', act: 'carry', what: [{ term: 'power', op: 'lt', n: { quantity: 'power' } }, ...t('ally', 'minion')], n: 99 },
+    { op: 'allow', act: 'cast', at: [{ anyOf: [{ term: 'region', r: 'underground' }, { term: 'region', r: 'underwater' }] }, ...t('location')] }],
+  { mayCarry: { who: 'allied-minion', any: true, weaker: true }, castPlace: 'under-any-site' }],
+  ['minion', [{ op: 'allow', act: 'cast', at: [{ term: 'occupied', by: t('enemy', 'unit'), not: true }, ...t('site')] }, { op: 'allow', act: 'carry', what: t('minion'), n: 1 }],
+    { mayCarry: { who: 'minion' }, castPlace: 'site-without-enemies' }],
+  ['minion', [{ op: 'restrictCast', to: [{ term: 'occupied', by: t('enemy', 'unit') }, ...t('ally', 'site')] },
+    { op: 'allow', act: 'cast', at: t('here', 'site'), recipients: t('minion') }], { castPlace: 'own-site-with-enemy', ...steady({ op: 'open-sites', sites: 'source' }) }],
+  ['aura', [{ op: 'allow', act: 'summon', at: t('affected', 'site'), recipients: t('ally', 'minion') }], steady({ op: 'open-sites', sites: 'source' })],
+  ['site', [{ op: 'allow', act: 'cast', at: t('here', 'site'), recipients: [knightly, ...t('minion')], by: t('player'), ignoreThreshold: true }],
+    steady({ op: 'open-sites', sites: 'source', anyone: true, cards: { subtype: 'Knight', orNameWords: ['Dame', 'Knight', 'Knights', 'Sir'] }, noThreshold: true })],
 ] as const).map(([type, effects, facts], index) => [`lasting rule ${index + 1}`, lasts(type, ...effects), facts]);
 const marks: readonly (readonly [string, Row, Json])[] = [
   ['harm to its own site', row('x', 'minion', [{ ...when('endTurn', you), effects: [damage(3, t('here', 'site')), { op: 'heal', n: 1 }] }]),
@@ -1454,6 +1470,28 @@ const marks: readonly (readonly [string, Row, Json])[] = [
   ['an enemy beast slain', row('x', 'minion', [{ ...when('genesis'), target: [[...t('enemy', 'adjacent'), { term: 'sub', type: 'beast' }]],
     effects: [{ op: 'destroy', recipients: t('target') }] }]),
   { genesisProgram: { selection: { kind: 'unit', unitKind: 'minion', relation: 'adjacent', controller: 'enemy', subtype: 'Beast' }, effects: [{ op: 'destroy', recipients: 'target' }] } }],
+  ['a spell any ally may cast', row('x', 'magic', [{ kind: 'static', effects: [{ op: 'allow', act: 'cast', what: t('self'), recipients: t('ally', 'unit') },
+    { op: 'allow', act: 'cast', what: t('self'), from: 'cemetery', thenBanish: true }] }, { kind: 'spell', effects: [shot(1)] }]),
+  { alsoCastBy: ['*'], castFromCemeteryThenBanished: true, effectProgram: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 1 }] } }],
+  ['a dead beast brought near', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'deploy', to: [{ term: 'nearby', of: t('caster') }],
+    recipients: [one, { term: 'sub', type: 'beast' }, zone('cemetery')] }] }]),
+  { effectProgram: { effects: [{ op: 'choose-card', from: 'any-cemetery', cards: { kind: 'minion', subtypes: ['Beast'] } }, { op: 'bring-in-card', at: 'near-source' }] } }],
+  ['an old weapon it may take up', row('x', 'minion', [{ ...when('deathrite'), effects: [{ control: 'may', effects: [{ op: 'deploy', to: t('here'),
+    recipients: [one, { term: 'sub', type: 'weapon' }, ...t('mine', 'artifact'), zone('cemetery')] }] }] }]),
+  { deathriteProgram: { effects: [{ op: 'choose-card', from: 'own-cemetery', cards: { kind: 'artifact', subtypes: ['Weapon'] }, optional: true }, { op: 'bring-in-card', at: 'source' }] } }],
+  ['townsfolk on call', row('x', 'site', [{ ...when('genesis'), effects: [{ control: 'may', effects: [{ op: 'cast', free: false, to: t('here'),
+    recipients: [one, { term: 'word', word: 'townsfolk' }, ...t('mine'), zone('collection')] }] }] }]),
+  { genesisProgram: { effects: [{ op: 'cast-card', from: 'collection', cards: { kind: 'minion', orNameWords: ['Townsfolk'] }, atSource: true }] } }],
+  ['a dead spell to cast', row('x', 'minion', [{ ...when('genesis'), effects: [{ control: 'may', effects: [{ op: 'cast', free: false, by: t('self'),
+    recipients: [one, { term: 'rarity', r: 'elite' }, ...t('magic'), zone('cemetery')], thenBanish: true }] }] }]),
+  { genesisProgram: { effects: [{ op: 'cast-card', from: 'any-cemetery', cards: { kind: 'magic', rarity: 'elite' }, bySource: true, thenBanished: true }] } }],
+  ['a knight beside a beast', row('x', 'magic', [{ kind: 'spell', effects: [{ control: 'if',
+    condition: { cond: 'exists', of: [{ term: 'ally' }, { term: 'rarity', r: 'ordinary' }, { term: 'sub', type: 'beast' }, { term: 'minion' }] },
+    effects: [{ control: 'may', effects: [{ op: 'deploy', to: [{ term: 'at', of: [one, { term: 'thoseInCondition' }] }],
+      recipients: [knightly, one, ...t('minion', 'mine'), zone('hand')] }] }] }] }]),
+  { effectProgram: { effects: [{ op: 'choose-unit', relation: 'anywhere', kind: 'minion', alliedOnly: true, ordinary: true, subtype: 'Beast' },
+    { op: 'choose-card', from: 'hand', cards: { kind: 'minion', orNameWords: ['Dame', 'Knight', 'Knights', 'Sir'] }, optional: true }, { op: 'bring-in-card', at: 'chosen' }] } }],
+  ['Sir x of the Townsfolk', row('Sir x of the Townsfolk', 'minion', []), { nameWords: ['Sir', 'Townsfolk'] }],
 ];
 
 /** Every copy of a value with one unknown field added to one of its objects. */
@@ -1663,6 +1701,20 @@ void describe('converting checked translations to engine data', () => {
     assert.deepEqual(await grid(ahead(turned)), { effects: [{ op: 'choose-direction' }, { op: 'damage-grid', anchor: 'shot-origin', squares: [
       { amount: 9, forward: 2, side: -1 }, { amount: 9, forward: 2, side: 0 }, { amount: 9, forward: 2, side: 1 },
     ] }] });
+  });
+
+  void it('brings in one of each named card, and refuses cards that it would pass over', () => {
+    const feast = (...names: string[]) => row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'deploy', to: [one, ...t('ally', 'site')], recipients: [
+      { anyOf: names.map((name) => ({ term: 'name', name })) }, ...t('oneOfEachName', 'mine'), zone('collection'),
+    ] }] }]);
+    const result = convertCard(feast('first', 'second'), {}, undefined, { first: 'a', second: 'b' });
+    assert.ok(result.status === 'converted');
+    const bring = (card: string): Json[] => [{ op: 'choose-card', from: 'collection', cards: { kind: 'minion', card } }, { op: 'bring-in-card', at: 'chosen-site' }];
+    assert.deepEqual(result.facts.effectProgram, { effects: [{ op: 'choose-site', area: 'allied' }, ...bring('a'), ...bring('b')] });
+    assert.equal(convertCard(feast('first', 'first'), {}, undefined, { first: 'a' }).status, 'refused');
+    const any = convertCard(row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'deploy', to: t('here'), recipients: [one, ...t('artifact'), zone('cemetery')] }] }]));
+    assert.ok(any.status === 'refused');
+    assert.match(any.reasons.join(), /Automatons/u);
   });
 
   void it('takes a note as read only while it says the same', async () => {

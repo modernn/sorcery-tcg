@@ -85,7 +85,13 @@ test('a newer snapshot takes only the cards that are the same in it, with their 
     cards: authority.cards.map((card) => (card.stableId === 'small' ? { ...card, ...change } : card)) });
   const read = (...keywords: string[]) => parseOfficialDetails({ cards: [{ name: 'Synthetic small', keywords, umbrellas: [] }] });
   const carried = (change: object, details?: ReturnType<typeof read>) => carryReviewedCards(pool, authority, newer(change), details);
-  assert.deepEqual(carried({ printingSlugs: ['synthetic'] }), pool);
+  // A carried card also says its rarity, which other cards now ask for.
+  const rarities = new Map(authority.cards.map(({ rarity, stableId }) => [stableId, rarity]));
+  for (const [id, { definition }] of carried({ printingSlugs: ['synthetic'] })) {
+    const rarity = ['minion', 'magic', 'aura'].includes(definition.cardType) ? rarities.get(id) : undefined;
+    const before = pool.get(id)!.definition;
+    assert.deepEqual(definition, { ...before, ...(rarity ? { rarity, ...(rarity === 'ordinary' ? { ordinary: true } : {}) } : {}) });
+  }
   assert.deepEqual([...pool.keys()].filter((id) => !carried({ rulesText: 'Synthetic' }).has(id)), ['small']);
   const officialDetails = listed;
   assert.equal(carried({ officialDetails }).has('small'), false);

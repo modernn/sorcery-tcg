@@ -43,6 +43,26 @@ function detailsFor(source: NormalizedCard, details: OfficialDetails | undefined
   return { keywords: order('keywords'), umbrellas: order('umbrellas') };
 }
 
+/** Words of a minion's name that some card asks about. No card has them as a subtype. */
+const NAME_WORDS = ['Dame', 'Knight', 'Knights', 'Sir', 'Townsfolk'];
+
+export function askedNameWords(name: string): string[] {
+  const words = new Set(name.split(/[^\p{L}]+/u));
+  return NAME_WORDS.filter((word) => words.has(word));
+}
+
+/** Other cards now ask for a card's rarity and name. Older reviewed entries don't say them, and the snapshot does. */
+function withAskedFacts(definition: GameCardDefinition, { name, rarity }: NormalizedCard): GameCardDefinition {
+  if (!['minion', 'magic', 'aura'].includes(definition.cardType)) return definition;
+  const facts = definition as unknown as Readonly<Record<string, JsonValue | undefined>>;
+  const asked = definition.cardType === 'minion' ? askedNameWords(name) : [];
+  return {
+    ...definition,
+    ...(rarity && facts.rarity === undefined ? { rarity, ...(rarity === 'ordinary' ? { ordinary: true } : {}) } : {}),
+    ...(asked.length > 0 && facts.nameWords === undefined ? { nameWords: asked } : {}),
+  } as GameCardDefinition;
+}
+
 /**
  * The reviewed cards that hold for another snapshot too: the card is the same there, its text included, and
  * any official keywords were read. Every other card loses its entry. Nothing here changes the reviewed file.
@@ -65,7 +85,7 @@ export function carryReviewedCards(
       assertOfficialDetailsCovered(after, 'carried card', detailsFor(after, details));
       return true;
     } catch { return false; }
-  }));
+  }).map(([cardId, binding]) => [cardId, { ...binding, definition: withAskedFacts(binding.definition, newer.get(cardId)!) }]));
 }
 
 /** What the person running the games asked for by exact card name. */
@@ -133,6 +153,8 @@ function printedDifferences(source: NormalizedCard, definition: GameCardDefiniti
       if (facts[flag] !== undefined && facts[flag] !== (definition.subtypes ?? []).includes(name)) refuse(flag);
     }
   }
+  // Other cards may ask for these words of its name.
+  if (definition.cardType === 'minion' && canonicalJson(facts.nameWords ?? []) !== canonicalJson(askedNameWords(source.name))) refuse('name');
   // What a spell costs can depend on its rarity.
   if (['minion', 'magic', 'aura'].includes(definition.cardType) && facts.rarity !== undefined && facts.rarity !== source.rarity) refuse('rarity');
   if ((definition.cardType === 'minion' || definition.cardType === 'site')
