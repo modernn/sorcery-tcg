@@ -328,9 +328,13 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
         recipients: [{ term: 'top', deck: 'atlas' }, { term: 'mine' }, { term: 'site' }],
       }, effect)) no('"playSite": which, or where');
       return [{ op: 'choose-site', area: 'adjacent-rubble' }, { op: 'play-top-site', site: 'chosen' }];
-    case 'strike':
-      if (magic || targeted !== 'unit' || !is({ op: 'strike', what: [{ term: 'target' }] }, effect)) no('strike: whom');
-      return [{ op: 'strike', striker: 'source', recipients: 'target' }];
+    case 'strike': {
+      const { amount: rolled, ...rest } = effect;
+      if (magic || targeted !== 'unit' || !is({ op: 'strike', what: [{ term: 'target' }] }, rest)) no('strike: whom');
+      const found: Record<string, JsonValue> = {};
+      if (rolled !== undefined && !matches({ quantity: 'dieRoll', sides: '$sides' }, rolled, found)) no('strike: for how much');
+      return [{ op: 'strike', striker: 'source', recipients: 'target', ...(rolled === undefined ? {} : { die: amount(found.sides, 'die') }) }];
+    }
     case 'teleport':
       if (magic || targeted !== 'unit' || !is({ op: 'teleport', to: [{ term: 'here' }], recipients: [{ term: 'target' }] }, effect)) no('teleport: whom, or where');
       return [{ op: 'teleport', recipients: 'target', destination: 'source' }];
@@ -745,6 +749,13 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   if (card.type === 'site' && target === undefined && is({ kind: 'static' }, shell)
     && is([{ op: 'holdDuration', of: 'disable', recipients: [{ term: 'here' }, { term: 'minion' }], endsWhen: 'leaves' }], list)) {
     return { disabledHereUntilLeaving: true };
+  }
+  const reused: Record<string, JsonValue> = {};
+  const trap = [{ term: 'n', n: 1 }, { term: 'adjacent' }, { term: 'site' }, { term: 'kw', kw: 'trap' }];
+  // Only a Trap that lies face up is used again, whoever has it. Its player pays, and its affinity is still needed.
+  if (card.type === 'site' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)
+    && matches([{ control: 'may', effects: [{ op: 'retrigger', event: 'activated', recipients: trap, payLess: '$less' }] }], list, reused)) {
+    return { genesisProgram: { effects: [{ op: 'use-trap-again', discount: amount(reused.less, 'what it saves') }] } };
   }
   const again: Record<string, JsonValue> = {};
   if (card.type === 'site' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)

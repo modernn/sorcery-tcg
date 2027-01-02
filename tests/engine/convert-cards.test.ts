@@ -958,6 +958,12 @@ const single: readonly (readonly [Row, Json])[] = [
     stats: { cost: 2, elements: ['Water'], rarity: 'Ordinary', threshold: { water: 1 } } }), { ...WET_AURA, affectedSitesAreFlooded: true, ordinary: true }],
   [row('plain shuffle', 'magic', [shuffle(2)], { stats: { cost: 2, elements: ['Fire'], rarity: 'Ordinary', threshold: { fire: 1 } } }), {
     ...MAGIC, ordinary: true, effectProgram: { effects: [{ op: 'rearrange-area' }, { op: 'burrow-area' }] } }],
+  [row('scuffler', 'minion', [{ kind: 'triggered', trigger: [{ event: 'endTurn', who: [{ term: 'you' }] }], target: [[{ term: 'minion' }, { term: 'adjacent' }]],
+    effects: [{ op: 'strike', what: [{ term: 'target' }], amount: { quantity: 'dieRoll', sides: 8 } }] }]), { ...MINION, atEndOfControllerTurnProgram: {
+    effects: [{ op: 'strike', striker: 'source', recipients: 'target', die: 8 }], selection: { kind: 'unit', relation: 'adjacent', unitKind: 'minion' } } }],
+  [row('old lair', 'site', [{ ...when('genesis'), effects: [{ control: 'may', effects: [{ op: 'retrigger', event: 'activated', payLess: 2, recipients: [
+    { term: 'kw', kw: 'trap' }, { term: 'site' }, { term: 'adjacent' }, { term: 'n', n: 1 }] }] }] }]), {
+    cardType: 'site', elements: ['water'], subtypes: [], genesisProgram: { effects: [{ op: 'use-trap-again', discount: 2 }] } }],
   [row('sunk chest', 'artifact', [
     { kind: 'replacement', trigger: [{ event: 'enters', how: 'cast', who: [{ term: 'self' }] }], effects: [{ op: 'instead', do: [{ op: 'deploy', to: [
       { term: 'region', r: 'underwater' },
