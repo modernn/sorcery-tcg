@@ -65,6 +65,8 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
       }
       return {
         cardType: type, elements: inOrder, ...ordinary, subtypes,
+        // The rules ask for this word in a site's name.
+        ...(/\bRiver\b/u.test(card.name) ? { isRiver: true } : {}),
         // The engine only asks this of a site when something may lie on ordinary and exceptional ones alone.
         ...(['elite', 'unique'].includes(String(stats.rarity).toLowerCase()) ? { uniqueOrLegendary: true } : {}),
         ...(given.some(([, count]) => count > 1) ? { siteAffinity: threshold } : {}),
@@ -632,12 +634,37 @@ function ownSpell(shell: Json, target: JsonValue | undefined, effects: readonly 
   return undefined;
 }
 
+/** What a site does by itself as its controller's turn starts or ends. */
+function siteTurn(shell: Json, effects: readonly JsonValue[]): Json | undefined {
+  const turn = (event: string): Json => ({ kind: 'triggered', trigger: [{ event, who: [{ term: 'you' }] }] });
+  if (is(turn('startTurn'), shell)) {
+    const pull = { op: 'move', n: 1, by: 'forced', toward: [{ term: 'here' }], recipients: [{ term: 'at', of: [...BODY, { term: 'water' }] }, { term: 'minion' }] };
+    const may = is([{ control: 'may', effects: [pull] }], effects as JsonValue[]);
+    if (!may && !is([pull], effects as JsonValue[])) return undefined;
+    return { atStartOfControllerTurnProgram: { effects: [
+      ...(may ? [{ op: 'may', then: 1 }] : []),
+      { op: 'pull', toward: 'source', through: 'region', recipients: { query: { area: 'source-body-of-water', kind: 'minion' } } },
+    ] } };
+  }
+  const found: Record<string, JsonValue> = {};
+  const atop = [{ term: 'atop' }, { term: 'minion' }];
+  const heavy = { cond: 'compare', op: 'ge', a: { quantity: 'total', prop: 'power', of: atop }, b: '$least' };
+  if (!matches({ ...turn('endTurn'), condition: heavy }, shell, found) || !is([{ op: 'submerge', recipients: atop }], effects as JsonValue[])) return undefined;
+  return { atEndOfControllerTurnProgram: { effects: [
+    { op: 'if', condition: { 'total-power': { query: { area: 'source', kind: 'minion' }, atLeast: amount(found.least, 'total power') } }, then: 1 },
+    // What is below already stays there, so everything at the site and everything atop it are the same here.
+    { op: 'submerge', recipients: { query: { area: 'source-site', kind: 'minion' } } },
+  ] } };
+}
+
 /** Abilities the engine has as one named fact, because their parts have no operations yet. */
 function named(card: VerifiedCard, ability: Json): Json | undefined {
   const { effects, target, ...shell } = ability;
   const list = Array.isArray(effects) ? effects : [];
   // Every avatar has this. The engine offers it without being told.
   if (card.type === 'avatar' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) && is([DRAW_OR_PLAY], list)) return {};
+  const turned = card.type === 'site' && target === undefined ? siteTurn(shell, list) : undefined;
+  if (turned) return turned;
   const trail: Record<string, JsonValue> = {};
   if (card.type === 'minion' && target === undefined
     && is({ kind: 'triggered', trigger: [{ event: 'leaves', who: [{ term: 'self' }], at: [{ term: 'site' }] }] }, shell)
@@ -954,6 +981,27 @@ const COLUMN: readonly JsonValue[] = (() => {
   ];
 })();
 
+/** Damage that runs in from the left or right edge, with each column written out as the squares that lead to it. */
+function wave(effects: readonly JsonValue[]): readonly number[] | undefined {
+  const columns = effects.length / 2;
+  if (!Number.isInteger(columns) || columns < 2 || columns > 5) return undefined;
+  const ref = (index: number): Json[] => [{ term: 'ref', label: `$square${index}` }];
+  const elsewhere = (index: number): Json => ({ term: 'same', prop: 'column', as: ref(index), not: true });
+  const every = Array.from({ length: columns }, (_, index) => index);
+  const found: Record<string, JsonValue> = {};
+  const fits = matches([
+    ...every.map((index) => ({ op: 'select', as: `$square${index}`, recipients: [
+      { anyOf: [{ term: 'site' }, { term: 'void' }] },
+      ...(index === 0 ? [{ term: 'n', n: 1 }, { term: 'edgeColumn' }]
+        : [elsewhere(index - 1), ...(index > 1 ? [elsewhere(index - 2)] : []), { term: 'adjacent', of: ref(index - 1) }]),
+    ] })),
+    ...every.map((index) => ({ op: 'damage', n: `$n${index}`, recipients: [
+      { term: 'atop', of: [{ term: 'same', prop: 'column', as: ref(index) }, { term: 'site' }] }, { term: 'unit' },
+    ] })),
+  ], effects as JsonValue[], found);
+  return fits ? every.map((index) => amount(found[`n${index}`], 'damage')) : undefined;
+}
+
 /** Effects that only mean one thing together, as engine operations. Each list is matched from end to end. */
 function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Json | undefined): readonly Json[] | undefined {
   const found: Record<string, JsonValue> = {};
@@ -1003,6 +1051,22 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
   if (card.type === 'minion' && !selected && fits(
     { op: 'draw', deck: 'spellbook', to: 'separateHand' }, { op: 'onlyCastBy', who: [{ term: 'self' }], recipients: [{ term: 'it' }] },
   )) return [{ op: 'draw-held-spell' }];
+  // It gives up the site under it, and only then hurts everyone else there and around. The rules make that one event.
+  const others = [{ term: 'other' }, { term: 'unit' }];
+  if (card.type === 'minion' && !selected && fits(
+    { op: 'sacrifice', recipients: [{ term: 'here' }, { term: 'site' }] },
+    { control: 'if', condition: { cond: 'done' }, effects: [
+      { op: 'damage', n: '$here', recipients: [{ term: 'at', of: [{ term: 'here' }, { term: 'site' }] }, ...others] },
+      { op: 'damage', n: '$around', recipients: [{ term: 'at', of: [{ term: 'here', not: true }, { term: 'nearby' }, { term: 'site' }] }, ...others] },
+    ] },
+  )) {
+    const [here, around] = [amount(found.here, 'damage'), amount(found.around, 'damage')];
+    const squares = [-1, 0, 1].flatMap((forward) => [-1, 0, 1].map((side) => ({ amount: forward === 0 && side === 0 ? here : around, forward, side })));
+    return [
+      { op: 'sacrifice-site', site: 'source' }, { op: 'if', condition: { 'site-sacrificed': true }, then: 1 },
+      { op: 'damage-grid', anchor: 'source', atSites: true, squares },
+    ];
+  }
   // A grid is one event by the rules. This one is printed on one side, so it turns and is never mirrored.
   const swung = card.type === 'minion' && !selected ? squaresTurned(effects) : undefined;
   if (swung) {
@@ -1016,6 +1080,12 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
   if (card.type === 'site' && !selected) {
     const thrown = flung(effects);
     if (thrown) return thrown.effects as Json[];
+    if (fits({ op: 'push', recipients: [
+      { term: 'n', n: 1 }, { term: 'minion' },
+      { term: 'at', of: [{ term: 'connected', via: [{ term: 'site' }, { term: 'word', word: 'river' }] }, { term: 'site' }] },
+    ] })) {
+      return [{ op: 'choose-unit', relation: 'source-rivers', kind: 'minion', optional: true }, { op: 'push', recipients: 'chosen' }];
+    }
   }
   if (card.type === 'site' && !selected && fits({
     op: 'grantAbility', duration: { until: 'thisTurn' }, ability: {
@@ -1033,6 +1103,33 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
     ];
   }
   if (selected) return undefined;
+  const columns = wave(effects);
+  if (columns) return [{ op: 'choose-direction', sideways: true }, { op: 'damage-wave', amounts: columns }];
+  const it = [{ term: 'it' }];
+  if (fits(
+    { op: 'select', recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'unit' }] },
+    { op: 'strike', recipients: it, what: [{ term: 'at', of: it }, { term: 'site' }] },
+    { op: 'damage', n: '$n', recipients: [
+      { term: 'at', of: [{ term: 'nearby', of: it }, { term: 'site' }] }, { term: 'other', than: it }, { term: 'unit' },
+    ] },
+  )) {
+    return [
+      { op: 'choose-unit', relation: 'anywhere', alliedOnly: true }, { op: 'strike-own-site', striker: 'chosen' },
+      { op: 'damage', amount: amount(found.n, 'damage'), recipients: { query: { area: 'others-near-chosen' } } },
+    ];
+  }
+  // 99 steps are as far as it goes. An ally may be picked whether it is disabled or not, an enemy only while it is.
+  if (effects.length > 0 && is({
+    op: 'move', n: 99, dir: 'cardinal', by: 'forced', recipients: [
+      { term: 'n', n: 1 }, { term: 'unit' }, { anyOf: [{ term: 'ally' }, { term: 'disabled' }] }, { anyOf: [{ term: 'ally' }, { term: 'enemy' }] },
+    ],
+  }, effects[0])) {
+    const before: Before = {};
+    return [
+      { op: 'choose-unit', relation: 'anywhere', alliedOnly: true, orDisabledEnemy: true }, { op: 'choose-direction' }, { op: 'slide', recipients: 'chosen' },
+      ...effects.slice(1).flatMap((effect) => operations(effect, undefined, before, true)),
+    ];
+  }
   if (fits(...COLUMN)) return [{ op: 'replace-sites', sites: 'column-forward' }];
   if (fits(
     { op: 'sacrifice', recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'site' }] },
