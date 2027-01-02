@@ -10,6 +10,7 @@ import { adaptOfficialCardApiSnapshot } from '../../src/authority/official-card-
 import { AuthorityValidationError, normalizedCardSchema, publicDiagnostics, type AuthorityBundle, type NormalizedCard } from '../../src/authority/schemas.ts';
 import { importAuthority } from '../../src/commands/import-authority.ts';
 import { baselineGameDefinition } from '../../src/commands/run-private-game-check.ts';
+import { assertOfficialDetailsCovered } from '../../src/authority/private-cards.ts';
 import { assertPrintedCardFacts } from '../../src/ingestion/preset-card-pool.ts';
 import {
   refreshCardSnapshot,
@@ -304,6 +305,14 @@ test('DATA-02 the current API shape keeps the card identities of the older shape
     /unsupported second face/,
   );
   assert.throws(() => baselineGameDefinition({ stableId, ...added, defense: 3 } as unknown as NormalizedCard), /second face/);
+
+  // A back that plays exactly like the front hides nothing.
+  const { back: _back, ...face } = added.officialDetails!;
+  const { attack, cardType, elements, life, manaCost, rarity, rulesText, subtypes, thresholds } = added;
+  const twin = { stableId, ...added, defense: 3, officialDetails: { ...face, keywords: [], back: { ...face, keywords: [],
+    attack, cardType, defense: 3, elements, life, manaCost, rarity, rulesText, subtypes, thresholds } } } as unknown as NormalizedCard;
+  assert.doesNotThrow(() => assertOfficialDetailsCovered(twin, 'test'));
+  assert.throws(() => assertOfficialDetailsCovered({ ...twin, attack: 9 } as unknown as NormalizedCard, 'test'), /second face/);
 
   // A later refresh sees a change that touches only the back face.
   const changedBack = structuredClone(next);

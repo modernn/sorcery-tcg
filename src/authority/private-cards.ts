@@ -35,16 +35,25 @@ function revisionIdFromScenario(value: JsonValue): string {
 /** What a reviewer confirms the facts account for, repeated exactly from the official record. */
 export type ReviewedOfficialDetails = Readonly<{ keywords: readonly string[]; umbrellas: readonly string[] }>;
 
+/** Whether the back of a card has every game fact of the front. */
+function sameBothSides(card: NormalizedCard): boolean {
+  const { back, ...details } = card.officialDetails!;
+  const front = { ...card, ...details } as unknown as Record<string, JsonValue>;
+  return Object.entries(back!).every(([field, value]) =>
+    canonicalJson(value as JsonValue) === canonicalJson(front[field] ?? null));
+}
+
 /**
  * Engine facts hold no keyword list, umbrella or second face, so binding a card that has them would drop
- * them silently. Keywords and umbrellas need a review that names each one. A second face is always refused.
+ * them silently. Keywords and umbrellas need a review that names each one. A second face is refused unless it
+ * plays exactly like the front.
  */
 export function assertOfficialDetailsCovered(
-  card: Pick<NormalizedCard, 'officialDetails' | 'stableId'>,
+  card: NormalizedCard,
   context: string,
   reviewed?: ReviewedOfficialDetails,
 ): void {
-  if (card.officialDetails?.back) throw new Error(`${context} needs an unsupported second face: ${card.stableId}`);
+  if (card.officialDetails?.back && !sameBothSides(card)) throw new Error(`${context} needs an unsupported second face: ${card.stableId}`);
   for (const field of ['keywords', 'umbrellas'] as const) {
     const printed = card.officialDetails?.[field] ?? [];
     if (canonicalJson([...printed]) !== canonicalJson([...(reviewed?.[field] ?? [])])) {
