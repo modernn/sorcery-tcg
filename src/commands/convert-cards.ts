@@ -102,7 +102,13 @@ export async function convertCards(
     });
     else refused.push({ cardId: row.cardId, name: row.name, reasons });
   }
-  return { cards, refused };
+  // Nothing in the official data shows the mark. Without a row that states it, such a card would quietly do nothing.
+  const asks = ({ facts }: ConvertedCard): boolean => JSON.stringify(facts).includes('"cast-marked-from-collection"');
+  if (cards.some(({ facts }) => facts.collectionMark === true)) return { cards, refused };
+  return {
+    cards: cards.filter((card) => !asks(card)),
+    refused: [...refused, ...cards.filter(asks).map(({ cardId, name }) => ({ cardId, name, reasons: ['no row says which cards carry the printed mark'] }))],
+  };
 }
 
 /** Fields that are not the same in the data someone already reviewed. */

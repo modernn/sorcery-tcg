@@ -11,7 +11,7 @@ export type Conversion = Readonly<{ card: string }> & (
 );
 
 /** `defenseInferred` and `defenseFrom` say where a defense was read, not what it is. */
-const STATS = new Set(['attack', 'cost', 'defense', 'defenseFrom', 'defenseInferred', 'elements', 'life', 'rarity', 'subtypes', 'threshold']);
+const STATS = new Set(['attack', 'cost', 'defense', 'defenseFrom', 'defenseInferred', 'elements', 'life', 'marked', 'rarity', 'subtypes', 'threshold']);
 const ELEMENTS = ['earth', 'fire', 'water', 'air'];
 const NONE = { air: 0, earth: 0, fire: 0, water: 0 };
 
@@ -28,6 +28,7 @@ function label(value: JsonValue | undefined): string {
 function characteristics(card: VerifiedCard, fail: (reason: string) => void): Json {
   const { stats, type } = card;
   for (const key of Object.keys(stats)) if (!STATS.has(key)) fail(`unknown characteristic ${key}`);
+  if (stats.marked !== undefined && (stats.marked !== true || type !== 'minion')) fail('a mark that is not on a minion, or not stated');
   const number = (key: string): number => {
     const value = stats[key];
     if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
@@ -54,6 +55,8 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
       return {
         attack: number('attack'), cardType: type, defense: number('defense'), elements: inOrder, manaCost: number('cost'),
         ...ordinary, subtypes, thresholds: threshold,
+        // Only a person who has seen the printed card can say this.
+        ...(stats.marked === true ? { collectionMark: true } : {}),
         // No card has this subtype, so cards about it can only mean the name.
         ...(/\bBears?\b/u.test(card.name) ? { isBear: true } : {}),
       };
@@ -598,14 +601,15 @@ function activation(card: VerifiedCard, shell: Json): Json | undefined {
   }
   if (card.type === 'avatar') {
     const found: Record<string, JsonValue> = {};
+    const needs = (): JsonValue[] => [1, 2].map((index) => ({ affinity: found[`e${index}`]!, atLeast: amount(found[`n${index}`], 'affinity') }));
+    const known = (): boolean => found.e1 !== found.e2 && [found.e1, found.e2].every((element) => ELEMENTS.includes(String(element)));
     const held = (index: number): Json => ({ cond: 'threshold', e: `$e${index}`, n: `$n${index}` });
     if (matches({
       kind: 'activated', cost: [{ cost: 'mana', n: '$mana' }], limit: EACH_TURN.limit, condition: { all: [held(1), held(2), EACH_TURN.condition] },
-    }, shell, found) && found.e1 !== found.e2 && [found.e1, found.e2].every((element) => ELEMENTS.includes(String(element)))) {
-      return {
-        limit: 'once-per-turn', cost: [{ cost: 'mana', amount: amount(found.mana, 'mana') }],
-        requires: [1, 2].map((index) => ({ affinity: found[`e${index}`]!, atLeast: amount(found[`n${index}`], 'affinity') })),
-      };
+    }, shell, found) && known()) return { limit: 'once-per-turn', cost: [{ cost: 'mana', amount: amount(found.mana, 'mana') }], requires: needs() };
+    for (const key of Object.keys(found)) delete found[key];
+    if (matches({ kind: 'activated', cost: [{ cost: 'mana', n: '$mana' }], condition: { all: [held(1), held(2)] } }, shell, found) && known()) {
+      return { cost: [{ cost: 'mana', amount: amount(found.mana, 'mana') }], requires: needs() };
     }
   }
   if (card.type === 'minion' || card.type === 'avatar') return is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) ? { cost: [{ cost: 'tap' }] } : undefined;
@@ -697,6 +701,49 @@ function siteTurn(shell: Json, effects: readonly JsonValue[]): Json | undefined 
   ] } };
 }
 
+const SELF = [{ term: 'self' }];
+
+/** Minions with rules of their own that the engine has as one fact or one step. Each is matched from end to end. */
+function ownMinion(shell: Json, target: JsonValue | undefined, effects: readonly JsonValue[]): Json | undefined {
+  const found: Record<string, JsonValue> = {};
+  const aimed = [{ term: 'target' }];
+  const list = effects as JsonValue[];
+  if (target !== undefined) {
+    // It keeps the minion until it leaves itself. The engine also lets nothing but a teleport free the minion.
+    const gone = { until: 'untilEvent', ability: { kind: 'triggered', trigger: [{ event: 'leaves', who: SELF }], effects: [] } };
+    const carried = { until: 'while', c: { cond: 'exists', of: [{ term: 'carriedBy', who: SELF }, ...aimed] } };
+    return is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell) && is([[{ term: 'here' }, { term: 'minion' }, { term: 'other' }]], target)
+      && is([
+        { op: 'allow', act: 'carry', what: aimed, duration: gone }, { op: 'attach', to: SELF, recipients: aimed },
+        { op: 'disable', recipients: aimed, duration: carried }, { op: 'cant', act: 'drop', what: aimed, duration: gone },
+        { op: 'cant', act: 'forciblyMoved', except: 'teleport', what: aimed, duration: carried },
+      ], list) ? { genesisProgram: {
+        effects: [{ op: 'disable', recipients: 'target', duration: 'while-source-in-realm', swallows: true }],
+        selection: { kind: 'unit', unitKind: 'minion', relation: 'here', excludeSource: true },
+      } } : undefined;
+  }
+  if (is({ kind: 'static' }, shell)) {
+    const edge = (act: string): Json => ({ op: 'cant', act, what: [{ term: 'edge' }] });
+    if (is([edge('connect'), edge('traverse'), edge('shift')], list)) return { sealsRealmEdges: true };
+    if (is([{ op: 'disable', recipients: [
+      { anyOf: [{ term: 'inDirection', dir: 'forward' }, { term: 'here' }] }, { term: 'within', n: 1 }, { term: 'atRest' }, { term: 'minion' }, { term: 'other' },
+    ] }], list)) return { disablesRestingMinionsHereAndAhead: true };
+  }
+  if (is({ kind: 'triggered', trigger: [{ event: 'dealsDamage', who: SELF, during: 'attacking' }] }, shell) && is([{
+    op: 'damage', n: { quantity: 'excessDamage' }, by: SELF, recipients: [{ term: 'at', of: SELF }, { term: 'site' }],
+  }], list)) return { excessAttackDamageHitsSite: true };
+  // It pays what it costs more than the minion, and nothing when it costs less.
+  const old = [{ anyOf: [{ term: 'sub', type: '$type' }, { term: 'word', word: 'bear' }] }, { term: 'n', n: 1 }, { term: 'minion' }];
+  const more = { quantity: 'sub', a: { quantity: 'manaCost' }, b: { quantity: 'manaCost', of: old } };
+  const it = [{ term: 'it' }];
+  if (matches({ kind: 'activated', from: 'hand', cost: [{ cost: 'mana', n: more }], condition: { cond: 'threshold', e: '$e', n: '$n' } }, shell, found)
+    && is([{ op: 'transform', into: SELF, recipients: it }, { op: 'untap', recipients: it }], list) && ELEMENTS.includes(String(found.e))) {
+    const subtype = SUBTYPES[String(found.type)] ?? no(`a ${String(found.type)} that it is turned from`);
+    return { turnsFromHand: { subtypes: [subtype, 'Bear'].sort(), thresholds: { ...NONE, [String(found.e)]: amount(found.n, 'affinity') } } };
+  }
+  return undefined;
+}
+
 /** Abilities the engine has as one named fact, because their parts have no operations yet. */
 function named(card: VerifiedCard, ability: Json): Json | undefined {
   const { effects, target, ...shell } = ability;
@@ -705,6 +752,18 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   if (card.type === 'avatar' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) && is([DRAW_OR_PLAY], list)) return {};
   const turned = card.type === 'site' && target === undefined ? siteTurn(shell, list) : undefined;
   if (turned) return turned;
+  const own = card.type === 'minion' ? ownMinion(shell, target, list) : undefined;
+  if (own) return own;
+  const marked: Record<string, JsonValue> = {};
+  if (card.type === 'site' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell) && matches([
+    { op: 'cast', free: false, to: [{ term: 'here' }], recipients: [
+      { term: 'n', n: 1 }, { term: 'mine' }, { term: 'sub', type: '$type' }, { term: 'zone', z: 'collection' }, { term: 'marked' },
+    ] },
+    { op: 'disable', recipients: [{ term: 'it' }], duration: NAP },
+  ], list, marked)) {
+    const subtype = SUBTYPES[String(marked.type)] ?? no(`a marked ${String(marked.type)}`);
+    return { genesisProgram: { effects: [{ op: 'cast-marked-from-collection', subtype }] } };
+  }
   const trail: Record<string, JsonValue> = {};
   if (card.type === 'minion' && target === undefined
     && is({ kind: 'triggered', trigger: [{ event: 'leaves', who: [{ term: 'self' }], at: [{ term: 'site' }] }] }, shell)
@@ -1223,6 +1282,11 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
   const magic = card.type === 'magic';
   const target = [{ term: 'target' }];
   const guard = { op: 'grant', amount: 1 };
+  const gap = [{ term: 'it' }];
+  if (card.type === 'avatar' && !selected && fits(
+    { op: 'pullApart', line: ['row', 'column'], opens: 'void' }, { op: 'token', name: 'rubble', at: [...gap, { term: 'void' }] },
+    { op: 'damage', n: '$n', by: gap, recipients: [{ term: 'nearby', of: gap }, { term: 'minion' }] },
+  )) return [{ op: 'pull-apart', rubbleDamage: amount(found.n, 'damage') }];
   if (card.type === 'avatar' && selected?.kind === 'unit' && selected.unitKind === 'minion' && fits(
     { op: 'disable', recipients: target, duration: NAP }, { op: 'preventDamage', recipients: target, duration: NAP },
   )) {

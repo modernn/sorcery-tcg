@@ -715,6 +715,9 @@ const lurk = (r: string): Json => ({
   condition: { cond: 'exists', of: [{ term: 'self' }, { term: 'region', r }] },
   effects: [{ control: 'may', effects: [{ op: 'move', to: [{ term: 'evObject' }] }] }],
 });
+const me = [{ term: 'self' }];
+const untilGone = { until: 'untilEvent', ability: { kind: 'triggered', trigger: [{ event: 'leaves', who: me }], effects: [] } };
+const whileCarried = { until: 'while', c: { cond: 'exists', of: [{ term: 'target' }, { term: 'carriedBy', who: me }] } };
 const NEAR_ALLIES = [{ term: 'unit' }, { term: 'ally' }, { term: 'nearby' }];
 const stir = (type: string): Json => ({ ...when('genesis'), effects: [{ op: 'retrigger', event: 'genesis', recipients: [
   { term: 'site' }, { term: 'sub', type }, { term: 'nearby' }, { term: 'ally' }] }] });
@@ -959,6 +962,30 @@ const single: readonly (readonly [Row, Json])[] = [
     stats: { cost: 2, elements: ['Water'], rarity: 'Ordinary', threshold: { water: 1 } } }), { ...WET_AURA, affectedSitesAreFlooded: true, ordinary: true }],
   [row('plain shuffle', 'magic', [shuffle(2)], { stats: { cost: 2, elements: ['Fire'], rarity: 'Ordinary', threshold: { fire: 1 } } }), {
     ...MAGIC, ordinary: true, effectProgram: { effects: [{ op: 'rearrange-area' }, { op: 'burrow-area' }] } }],
+  [row('late bloomer', 'minion', [{ kind: 'activated', from: 'hand', condition: { cond: 'threshold', e: 'earth', n: 3 }, cost: [{ cost: 'mana', n: {
+    quantity: 'sub', a: { quantity: 'manaCost' }, b: { quantity: 'manaCost', of: [
+      { term: 'minion' }, { term: 'n', n: 1 }, { anyOf: [{ term: 'word', word: 'bear' }, { term: 'sub', type: 'goblin' }] }] } } }],
+  effects: [{ op: 'transform', into: me, recipients: it1 }, { op: 'untap', recipients: it1 }] }]), {
+    ...MINION, turnsFromHand: { subtypes: ['Bear', 'Goblin'], thresholds: { air: 0, earth: 3, fire: 0, water: 0 } } }],
+  [row('wall keeper', 'minion', [{ kind: 'static', effects: ['connect', 'traverse', 'shift'].map((act) => ({ op: 'cant', act, what: [{ term: 'edge' }] })) }]), {
+    ...MINION, sealsRealmEdges: true }],
+  [row('wide mouth', 'minion', [{ ...when('genesis'), target: [[{ term: 'minion' }, { term: 'other' }, { term: 'here' }]], effects: [
+    { op: 'allow', act: 'carry', what: [{ term: 'target' }], duration: untilGone }, { op: 'attach', to: me, recipients: [{ term: 'target' }] },
+    { op: 'disable', recipients: [{ term: 'target' }], duration: whileCarried }, { op: 'cant', act: 'drop', what: [{ term: 'target' }], duration: untilGone },
+    { op: 'cant', act: 'forciblyMoved', except: 'teleport', what: [{ term: 'target' }], duration: whileCarried }] }]), { ...MINION, genesisProgram: {
+    effects: [{ op: 'disable', recipients: 'target', duration: 'while-source-in-realm', swallows: true }],
+    selection: { kind: 'unit', unitKind: 'minion', relation: 'here', excludeSource: true } } }],
+  [row('cold stare', 'minion', [{ kind: 'static', effects: [{ op: 'disable', recipients: [
+    { term: 'minion' }, { term: 'other' }, { term: 'atRest' }, { term: 'within', n: 1 }, { anyOf: [{ term: 'here' }, { term: 'inDirection', dir: 'forward' }] }] }] }]), {
+    ...MINION, disablesRestingMinionsHereAndAhead: true }],
+  [row('heavy foot', 'minion', [{ kind: 'triggered', trigger: [{ event: 'dealsDamage', who: me, during: 'attacking' }], effects: [
+    { op: 'damage', n: { quantity: 'excessDamage' }, by: me, recipients: [{ term: 'site' }, { term: 'at', of: me }] }] }]), {
+    ...MINION, excessAttackDamageHitsSite: true }],
+  [row('land splitter', 'avatar', [{ kind: 'activated', cost: [{ cost: 'mana', n: 2 }], condition: { all: [need('air', 1), need('water', 3)] }, effects: [
+    { op: 'pullApart', line: ['row', 'column'], opens: 'void' }, { op: 'token', name: 'rubble', at: [{ term: 'void' }, { term: 'it' }] },
+    { op: 'damage', n: 2, by: it1, recipients: [{ term: 'minion' }, { term: 'nearby', of: it1 }] }] }]), {
+    attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20, activatedProgram: { cost: [{ cost: 'mana', amount: 2 }],
+      requires: [{ affinity: 'air', atLeast: 1 }, { affinity: 'water', atLeast: 3 }], program: { effects: [{ op: 'pull-apart', rubbleDamage: 2 }] } } }],
   [row('low sun', 'aura', [{ ...when('endTurn'), trigger: [{ event: 'endTurn', who: [{ term: 'player' }] }], effects: [
     { op: 'damage', n: 20, recipients: [{ term: 'minion' }, { term: 'here' }, { term: 'region', r: 'surface' }] },
     { op: 'damage', n: 1, recipients: [{ term: 'minion' }, { term: 'region', r: 'surface' }, { term: 'here', not: true }] },
@@ -1055,6 +1082,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a slip straight ahead', row('x', 'magic', [skew('cardinal')]), /"if"/u],
   ['a ring that can be changed', row('x', 'minion', ring('disabled')), /"extendFootprint"/u],
   ['a lurker in the water', row('x', 'minion', [lurk('underwater')], { keywords: [{ keyword: 'burrowing' }] }), /starts/u],
+  ['a mark that is not stated', row('x', 'minion', [], { stats: { attack: 1, cost: 1, defense: 1, elements: [], marked: 'yes', subtypes: [] } }), /a mark/u],
   ['a site that stirs sites of an unknown kind', row('x', 'site', [stir('swamp')]), /sites of that kind/u],
   ['a site that stirs its own kind', row('x', 'site', [stir('desert')], { stats: { ...NEST, attack: null, defense: null, subtypes: ['Desert'] } }), /sites of that kind/u],
   ['a site whose power nothing reads', row('x', 'site', [], { stats: NEST }), /site with power/u],
@@ -1210,6 +1238,20 @@ void describe('converting checked translations to engine data', () => {
       }
     });
   }
+  void it('needs a row that states the printed mark before a site may ask for it', async () => {
+    const den = row('old den', 'site', [{ ...when('genesis'), effects: [
+      { op: 'cast', free: false, to: [{ term: 'here' }], recipients: [
+        { term: 'marked' }, { term: 'zone', z: 'collection' }, { term: 'mine' }, { term: 'n', n: 1 }, { term: 'sub', type: 'beast' }] },
+      { op: 'disable', recipients: it1, duration: nap }] }]);
+    const plain = row('elder', 'minion', [], { cardId: 'card:elder' });
+    const stats = { ...plain.stats, marked: true };
+    const alone = await convertCards(client, [den, plain], {});
+    assert.deepEqual(alone.refused.map(({ name, reasons }) => [name, reasons]), [['old den', ['no row says which cards carry the printed mark']]]);
+    const both = await convertCards(client, [den, { ...plain, stats }], {});
+    assert.deepEqual(both.refused, []);
+    assert.deepEqual(both.cards[0]!.facts.genesisProgram, { effects: [{ op: 'cast-marked-from-collection', subtype: 'Beast' }] });
+    assert.equal(both.cards[1]!.facts.collectionMark, true);
+  });
   void it('gives a site its minion form beside it', async () => {
     const nest = row('nest', 'site', [hatch()], { stats: NEST });
     const id = `${nest.cardId}:form`;

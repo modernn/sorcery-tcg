@@ -2827,7 +2827,8 @@ function validateEffectProgram(
     const everyLevel = entry === 'site-activated' && (value.kind === 'location'
       ? relation === 'adjacent-sites' || relation === 'bordering-sites' || relation === 'source-site'
       : relation === 'adjacent-sites' || relation === 'source-site' || relation === 'source-rivers');
-    if (!throughWater && !everyLevel && relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
+    const sameSquare = relation === 'here' && value.kind === 'unit' && entry === 'genesis';
+    if (!throughWater && !everyLevel && !sameSquare && relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
       && (relation === null
         || typeof relation !== 'object'
         || Array.isArray(relation)
