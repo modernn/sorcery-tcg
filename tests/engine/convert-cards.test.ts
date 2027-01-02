@@ -37,6 +37,9 @@ function row(name: string, type: string, abilities: readonly JsonValue[], extra:
   return { abilities, cardId: `invented-${name}`, keywords: [], name, notes: [], stats, type, ...extra };
 }
 
+/** A card that only has something going on all the time. */
+const lasts = (type: string, ...effects: readonly Json[]): Row => row('x', type, [{ kind: 'static', effects }]);
+
 /** Invented cards. Each joins parts the way no printed card is known to. */
 const good: readonly (readonly [Row, Json])[] = [
   [row('plain', 'minion', [], { keywords: [{ keyword: 'airborne' }, { keyword: 'spellcaster', e: 'air' }] }), {
@@ -1167,7 +1170,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a gush of too much', row('x', 'magic', [offered(...gush(99))]), /not a plain number/u],
   ['a puff that disables for this turn only', row('x', 'magic', [offered(...puff('thisTurn'))]), /"disable"/u],
   ['damage to some and a disable of others', row('x', 'minion', [chill('unit')]), /"disable": whom/u],
-  ['a lure of any unit', row('x', 'minion', [beckon('ally')]), /whose unit/u],
+  ['a lure of any unit', row('x', 'minion', [beckon('ally')]), /"if"/u],
   ['a keyword other than Lethal under Stealth', row('x', 'minion', [lit('charge')]), /its condition/u],
   ['Stealth broken by a site', row('x', 'site', [{ ...breaking, effects: [{ op: 'draw' }] }]), /how a site/u],
   ['a dead minion of a named owner', row('x', 'minion', [buried([{ term: 'mine' }])]), /how a minion/u],
@@ -1188,8 +1191,8 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['an unknown effect', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'draw' }, { op: 'sing' }] }]), /"sing"/u],
   ['every one written as 99', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'draw', n: 99 }] }]), /not a plain number/u],
   ['a target nothing uses', row('x', 'magic', [{ kind: 'spell', target: [[{ term: 'minion' }]], effects: [{ op: 'draw' }] }]), /do not use/u],
-  ['a target limited to enemies', row('x', 'magic', [
-    { kind: 'spell', target: [[{ term: 'enemy' }, { term: 'minion' }]], effects: [damage(1, [{ term: 'target' }])] }]), /whose unit/u],
+  ['two targets at once', row('x', 'magic', [
+    { kind: 'spell', target: [[{ term: 'n', n: 2 }, { term: 'minion' }]], effects: [damage(1, [{ term: 'target' }])] }]), /whose unit/u],
   ['a trigger a site has no program for', row('x', 'site', [{ ...when('endTurn', you), effects: [{ op: 'draw' }] }]), /how a site/u],
   ['units at a targeted site, which may be under it', row('x', 'site', [{
     ...when('genesis'), target: [[{ term: 'site' }, { term: 'nearby' }]],
@@ -1246,7 +1249,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['control of all minions with little power', row('x', 'minion', [{
     kind: 'static', effects: [{ op: 'gainControl', recipients: [{ term: 'minion' }, { term: 'power', op: 'le', n: 2 }] }] }]), /of which subtype/u],
   ['power for a kind of artifact', row('x', 'minion', [{
-    kind: 'static', effects: [{ op: 'modPower', n: 1, recipients: [{ term: 'sub', type: 'weapon' }] }] }]), /every weapon/u],
+    kind: 'static', effects: [{ op: 'modPower', n: 1, recipients: [{ term: 'sub', type: 'weapon' }] }] }]), /a weapon/u],
   ['more power for an enemy', row('x', 'magic', [{ kind: 'spell', effects: [{
     op: 'modPower', n: 2, recipients: [{ term: 'n', n: 1 }, { term: 'enemy' }, { term: 'unit' }], duration: { until: 'thisTurn' } }] }]), /who gets it/u],
   ['more power that stays', row('x', 'magic', [{ kind: 'spell', effects: [{
@@ -1261,21 +1264,116 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a minion with no list of subtypes', row('x', 'minion', [], { stats: { attack: 1, cost: 1, defense: 1, elements: ['Fire'] } }), /subtypes are not listed/u],
   ['a card with no list of elements', row('x', 'magic', [], { stats: { cost: 1 } }), /elements are not listed/u],
   ['an avatar with a subtype', row('x', 'avatar', [], { stats: { attack: 1, defense: 1, elements: ['None'], life: 20, subtypes: ['Dragon'] } }), /avatar with a subtype/u],
-  ['damage to an enemy of its choice', row('x', 'minion', [{ ...when('genesis'), target: [[{ term: 'enemy' }, { term: 'unit' }, { term: 'nearby' }]],
-    effects: [{ op: 'destroy', recipients: [{ term: 'target' }] }] }]), /whose unit it is/u],
+  ['a target of a kind it does not know', row('x', 'minion', [{ ...when('genesis'), target: [[{ term: 'enemy' }, { term: 'sub', type: 'robot' }, { term: 'nearby' }]],
+    effects: [{ op: 'destroy', recipients: [{ term: 'target' }] }] }]), /a robot/u],
+  ['an enemy picked for a mark', row('x', 'minion', [{ ...when('genesis'), effects: [
+    { op: 'grantKw', kw: 'ward', recipients: [{ term: 'n', n: 1 }, { term: 'enemy' }, { term: 'minion' }] }] }]), /who gets it/u],
+  ['a mark for this turn', row('x', 'minion', [{ ...when('genesis'), effects: [
+    { op: 'grantKw', kw: 'ward', recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'minion' }], duration: { until: 'thisTurn' } }] }]), /grant of ward/u],
+  ['power of its own that stays', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'modPower', n: 1 }] }]), /how long/u],
+  ['a token for nobody in particular', row('x', 'minion', [{ ...when('genesis'), effects: [
+    { op: 'token', name: 'bones', at: [{ term: 'here' }], recipients: [{ term: 'enemy' }] }] }]), /has no row|whose/u],
+  ['dead minions banished', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'banish', recipients: [{ term: 'n', n: 1 }, { term: 'minion' }, { term: 'zone', z: 'cemetery' }] }] }]),
+    /selector zone/u],
+  ['enemies that cannot defend alone, Avatars among them', lasts('minion', { op: 'cant', act: 'defendAlone', recipients: [{ term: 'enemy' }, { term: 'unit' }] }), /an Avatar among them/u],
+  ['minions near it that only cannot dive', lasts('site', { op: 'cant', act: 'submerge', recipients: [{ term: 'minion' }, { term: 'nearby' }] }), /"cant" all the time/u],
+  ['a border behind it', lasts('site', { op: 'cant', act: 'traverse', what: [{ term: 'border', side: 'back' }], recipients: [{ term: 'grounded' }, { term: 'unit' }] }), /"cant"/u],
+  ['a border that stops fliers', lasts('site', { op: 'cant', act: 'traverse', what: [{ term: 'border', side: 'forward' }], recipients: [{ term: 'unit' }] }), /"cant"/u],
+  ['minions that cannot leave from further off', lasts('minion', { op: 'cant', act: 'leave', at: [{ term: 'location' }, { term: 'nearby' }], recipients: [{ term: 'minion' }] }), /another place/u],
+  ['a base power other than none', lasts('site', { op: 'setPower', n: 1, recipients: [{ term: 'here' }, { term: 'minion' }] }), /"setPower"/u],
+  ['a minion that makes Spellcasters', lasts('minion', { op: 'grantKw', kw: 'spellcaster', recipients: [{ term: 'here' }, { term: 'minion' }] }), /"grantKw"/u],
+  ['a site with power of its own', lasts('site', { op: 'cantBe', act: 'hitByProjectile' }), /projectiles: whom/u],
+  ['power for each thing it cannot count', lasts('minion', { op: 'modPower', n: 1, per: { quantity: 'count', of: [{ term: 'nearby' }, { term: 'artifact' }] } }), /"modPower"/u],
+  ['an Aura that strengthens', lasts('aura', { op: 'modPower', n: 1, recipients: [{ term: 'here' }, { term: 'minion' }] }), /"modPower"/u],
   ['a card thrown away from hand', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'discard', recipients: [{ term: 'mine' }, { term: 'n', n: 1 }] }] }]), /which cards/u],
   ['every unit in the realm destroyed', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'destroy', recipients: [{ term: 'ally' }] }] }]), /everyone in the realm/u],
-  ['two allies untapped', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'untap', recipients: [{ term: 'n', n: 2 }, { term: 'ally' }, { term: 'nearby' }] }] }]), /untap: whom/u],
+  ['two allies untapped', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'untap', recipients: [{ term: 'n', n: 2 }, { term: 'ally' }, { term: 'nearby' }] }] }]), /untap: who/u],
   ['a lasting keyword it does not know', row('x', 'minion', [{ kind: 'static', effects: [
-    { op: 'grantKw', kw: 'burrowing', recipients: [{ term: 'sub', type: 'beast' }, { term: 'nearby' }] }] }]), /"grantKw" all the time/u],
+    { op: 'grantKw', kw: 'stealth', recipients: [{ term: 'sub', type: 'beast' }, { term: 'nearby' }] }] }]), /"grantKw" all the time/u],
   ['power while it has another keyword', row('x', 'minion', [{ kind: 'static', condition: { cond: 'exists', of: [{ term: 'kw', kw: 'stealth' }, { term: 'self' }] },
     effects: [{ op: 'modPower', n: 1 }] }]), /its condition/u],
-  ['a token beside it but not where it stands', row('x', 'minion', [{ ...when('genesis'), effects: [{ control: 'foreach',
-    of: [{ term: 'here', not: true }, { term: 'adjacent' }, { term: 'site' }], effects: [{ op: 'token', name: 'bones', at: it1 }] }] }]), /"foreach"/u],
+  ['a token at every site near it', row('x', 'minion', [{ ...when('genesis'), effects: [{ control: 'foreach',
+    of: [{ term: 'here', not: true }, { term: 'nearby' }, { term: 'site' }], effects: [{ op: 'token', name: 'bones', at: it1 }] }] }]), /"foreach"/u],
   ['cards returned from either cemetery', row('x', 'magic', [{ kind: 'spell', effects: [
     { op: 'select', as: 'r1', recipients: [{ term: 'upTo', n: 3 }, { term: 'allSame', prop: 'zone' }, { term: 'zone', z: 'cemetery' }] },
     { op: 'toZone', z: 'spellbook', place: 'bottom', recipients: [{ term: 'ref', label: 'r1' }] }, { op: 'draw', deck: 'spellbook' }] }]), /"select"/u],
   ['life lost by nobody in particular', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'loseLife', n: 1, recipients: [{ term: 'enemy' }] }] }]), /loseLife: whose/u],
+];
+
+/** Lasting rules, marks and picked units, by what each adds to an otherwise plain invented card. */
+const t = (...names: readonly string[]): JsonValue[] => names.map((term) => ({ term }));
+const evil = { term: 'sub', type: 'evil' };
+const byWater = { term: 'at', of: [{ term: 'connected', via: water }, { term: 'site' }] };
+const nearSites = { term: 'at', of: t('nearby', 'site') };
+const one = { term: 'n', n: 1 };
+const thisTurn = { until: 'thisTurn' };
+const near = { area: 'source', relation: 'nearby' };
+const steady = (...effects: readonly Json[]): Json => ({ staticProgram: { effects } });
+const added: readonly (readonly [string, Row, Json])[] = ([
+  ['minion', [{ op: 'modPower', n: 2, recipients: [...t('ally', 'other', 'unit'), byWater] }],
+    steady({ op: 'mod-power', amount: 2, recipients: { area: 'source-body-of-water', controller: 'allied', excludeSource: true } })],
+  ['site', [{ op: 'modPower', n: 2, recipients: [...t('here', 'unit'), evil] }],
+    steady({ op: 'mod-power', amount: 2, recipients: { area: 'source', relation: 'source-site', kind: 'minion', subtype: 'Evil' } })],
+  ['site', [{ op: 'setPower', n: 0, recipients: [...t('here'), { term: 'sub', type: 'troll' }] }],
+    steady({ op: 'no-power', recipients: { area: 'source', relation: 'source-site', kind: 'minion', subtype: 'Troll' } })],
+  ['minion', [{ op: 'modPower', n: 3, per: { quantity: 'count', of: t('nearby', 'site') } }],
+    steady({ op: 'mod-power', amount: 3, recipients: 'self', per: { sourceSites: { relation: 'nearby' } } })],
+  ['avatar', [{ op: 'modPower', n: 2, per: { quantity: 'count', of: [{ term: 'element', e: 'air' }, ...t('adjacent', 'site')] } }],
+    steady({ op: 'mod-power', amount: 2, recipients: 'self', per: { sourceSites: { relation: 'adjacent', element: 'air' } } })],
+  ['minion', [{ op: 'modPower', n: 1, per: { quantity: 'count', of: [{ term: 'kw', kw: 'ward' }] } }],
+    steady({ op: 'mod-power', amount: 1, recipients: 'self', per: { wards: 'realm' } })],
+  ['minion', [{ op: 'modPower', n: 2, per: { quantity: 'count', of: [{ term: 'same', prop: 'row' }, { term: 'void' }] } }],
+    steady({ op: 'mod-power', amount: 2, recipients: 'self', per: { voids: 'source-row' } })],
+  ['minion', [{ op: 'grantKw', kw: 'submerge', recipients: [nearSites, ...t('ally', 'minion')] }],
+    steady({ op: 'grant-keyword', keyword: 'submerge', recipients: { area: 'sites-near-source', kind: 'minion', controller: 'allied' } })],
+  ['site', [{ op: 'grantKw', kw: 'burrowing', recipients: [nearSites, { term: 'sub', type: 'goblin' }, ...t('minion')], whileSummoned: true }],
+    steady({ op: 'grant-keyword', keyword: 'burrowing', recipients: { area: 'sites-near-source', kind: 'minion', subtype: 'Goblin' }, whileSummoned: true })],
+  ['artifact', [{ op: 'grantKw', kw: 'airborne', recipients: t('minion', 'nearby') }, { op: 'grantKw', kw: 'ranged', n: 2, recipients: t('bearer') },
+    { op: 'grantKw', kw: 'movement', n: 3, recipients: t('bearer') }],
+  steady({ op: 'grant-keyword', keyword: 'airborne', recipients: { ...near, kind: 'minion' } }, { op: 'grant-ranged', steps: 2, recipients: 'bearer' },
+    { op: 'mod-movement', amount: 3, recipients: 'bearer' })],
+  ['site', [{ op: 'grantKw', kw: 'spellcaster', recipients: t('here', 'ally', 'minion') }],
+    steady({ op: 'grant-keyword', keyword: 'spellcaster', recipients: { area: 'source', relation: 'source-site', kind: 'minion', controller: 'allied' } })],
+  ['minion', [{ op: 'cantBe', act: 'attacked', recipients: t('location', 'nearby') }, { op: 'cantBe', act: 'defended' },
+    { op: 'cantBe', act: 'attacked', recipients: t('minion', 'adjacent', 'other') }],
+  steady({ op: 'sites-cannot', act: 'be-attacked', sites: 'near-source' }, { op: 'cannot', act: 'be-defended', recipients: 'self' },
+    { op: 'cannot', act: 'be-attacked', recipients: { area: 'source', relation: 'adjacent', kind: 'minion', excludeSource: true } })],
+  ['site', [{ op: 'cantBe', act: 'attacked' }, { op: 'cant', act: 'traverse', what: [{ term: 'border', side: 'forward' }], recipients: t('ally', 'grounded', 'unit') }],
+    steady({ op: 'sites-cannot', act: 'be-attacked', sites: 'source' }, { op: 'no-crossing', border: 'ahead-of-source', controller: 'allied' })],
+  ['minion', [{ op: 'cantBe', act: 'defended', recipients: [{ term: 'attackedBy', who: t('self') }, { term: 'unit' }] },
+    { op: 'cant', act: 'defendAlone', recipients: t('enemy', 'minion', 'nearby') }, { op: 'cant', act: 'untap', recipients: t('enemy', 'minion') },
+    { op: 'cantBe', act: 'hitByProjectile', recipients: t('nearby', 'ally') }, { op: 'cantBe', act: 'immobilized' }],
+  { cannotBeImmobilized: true, ...steady({ op: 'cannot', act: 'targets-be-defended', recipients: 'self' },
+    { op: 'cannot', act: 'defend-alone', recipients: { ...near, kind: 'minion', controller: 'enemy' } },
+    { op: 'cannot', act: 'untap', recipients: { area: { realm: {} }, kind: 'minion', controller: 'enemy' } },
+    { op: 'cannot', act: 'be-hit-by-projectiles', recipients: { ...near, controller: 'allied' } }) }],
+  ['minion', [{ op: 'cant', act: 'leave', at: t('location', 'nearby'), recipients: t('nearby', 'minion') }],
+    steady({ op: 'cannot', act: 'leave', recipients: { ...near, kind: 'minion' } })],
+  ['site', [{ op: 'cant', act: 'submerge', recipients: t('here', 'minion') }, { op: 'cant', act: 'surface', recipients: [...t('here', 'minion'), { term: 'region', r: 'underwater' }] }],
+    steady({ op: 'cannot', act: 'submerge-or-surface', recipients: { area: 'source', relation: 'source-site', kind: 'minion' } })],
+  ['artifact', [{ op: 'cantBe', act: 'targeted', by: t('magic'), recipients: t('bearer') }, { op: 'cantBe', act: 'damaged', by: t('magic'), recipients: t('bearer') }],
+    steady({ op: 'cannot', act: 'be-targeted-by-magic', recipients: 'bearer' }, { op: 'cannot', act: 'be-damaged-by-magic', recipients: 'bearer' })],
+] as const).map(([type, effects, facts], index) => [`lasting rule ${index + 1}`, lasts(type, ...effects), facts]);
+const marks: readonly (readonly [string, Row, Json])[] = [
+  ['warded ground', row('x', 'site', [], { keywords: [{ keyword: 'ward' }] }), { ward: true }],
+  ['a ward for its site', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'grantKw', kw: 'ward', recipients: t('here', 'site') }] }]),
+    { genesisProgram: { effects: [{ op: 'ward-source-site' }] } }],
+  ['a mark it may give', row('x', 'site', [{ ...when('genesis'), effects: [{ control: 'may', effects: [
+    { op: 'grantKw', kw: 'ward', recipients: [one, ...t('ally', 'minion', 'nearby')] }] }] }]),
+  { genesisProgram: { effects: [{ op: 'choose-unit', relation: 'nearby', kind: 'minion', alliedOnly: true, optional: true }, { op: 'give-ward', recipients: 'chosen' }] } }],
+  ['power of its own', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'modPower', n: 2, duration: thisTurn }] }]),
+    { genesisProgram: { effects: [{ op: 'grant', modifier: 'power', amount: 2, duration: 'this-turn', recipients: 'source' }] } }],
+  ['a nearby kin strengthened', row('x', 'magic', [{ kind: 'spell', effects: [
+    { op: 'modPower', n: 2, recipients: [one, { term: 'nearby', of: t('caster') }, { term: 'ally' }, { term: 'sub', type: 'giant' }], duration: thisTurn }] }]),
+  { effectProgram: { effects: [{ op: 'choose-unit', relation: 'nearby', kind: 'minion', alliedOnly: true, subtype: 'Giant' },
+    { op: 'grant', modifier: 'power', amount: 2, duration: 'this-turn', recipients: 'chosen' }] } }],
+  ['evil driven off', row('x', 'magic', [{ kind: 'spell', effects: [
+    { op: 'banish', recipients: [one, { term: 'nearby', of: t('caster') }, evil] }, { op: 'destroy', recipients: [{ term: 'nearby', of: t('caster') }, evil] }] }]),
+  { effectProgram: { effects: [{ op: 'choose-unit', relation: 'nearby', kind: 'minion', subtype: 'Evil' }, { op: 'banish', recipients: 'chosen' },
+    { op: 'destroy', recipients: { query: { ...near, kind: 'minion', subtype: 'Evil' } } }] } }],
+  ['an enemy beast slain', row('x', 'minion', [{ ...when('genesis'), target: [[...t('enemy', 'adjacent'), { term: 'sub', type: 'beast' }]],
+    effects: [{ op: 'destroy', recipients: t('target') }] }]),
+  { genesisProgram: { selection: { kind: 'unit', unitKind: 'minion', relation: 'adjacent', controller: 'enemy', subtype: 'Beast' }, effects: [{ op: 'destroy', recipients: 'target' }] } }],
 ];
 
 /** Every copy of a value with one unknown field added to one of its objects. */
@@ -1307,6 +1405,17 @@ void describe('converting checked translations to engine data', () => {
       }
     });
   }
+  for (const [what, card, facts] of [...added, ...marks]) {
+    void it(`converts ${what}, adding just that, and refuses it with an unknown detail anywhere`, async () => {
+      const plain = convertCard({ ...card, abilities: [], keywords: [] });
+      assert.ok(plain.status === 'converted');
+      assert.deepEqual(convertCard(card), { ...plain, facts: { ...plain.facts, ...facts } });
+      assert.deepEqual((await convertCards(client, [card], {})).refused, []);
+      for (const part of ['abilities', 'keywords'] as const) {
+        for (const next of spoiled(card[part])) assert.equal(convertCard({ ...card, [part]: next }).status, 'refused', JSON.stringify(next));
+      }
+    });
+  }
   void it('needs a row that states the printed mark before a site may ask for it', async () => {
     const den = row('old den', 'site', [{ ...when('genesis'), effects: [
       { op: 'cast', free: false, to: [{ term: 'here' }], recipients: [
@@ -1329,12 +1438,21 @@ void describe('converting checked translations to engine data', () => {
       { ...when('genesis'), effects: [{ control: 'foreach', of: beside, effects: [token(it1)] }] },
       { ...when('deathrite'), effects: [token([{ term: 'here' }])] },
     ]);
+    const around = row('around', 'minion', [
+      { ...when('genesis'), effects: [{ control: 'foreach', of: [{ term: 'here', not: true }, ...beside], effects: [token(it1)] }] },
+      { ...when('deathrite'), effects: [{ ...token([{ term: 'here' }]), recipients: [{ term: 'opponent' }] }] },
+    ]);
     const { cards: [bones] } = await convertCards(client, [plain], {});
     const named = { ids: { bones: 'card:bones' }, facts: { 'card:bones': { ...bones!.facts, token: true } } };
     const { cards, refused } = await convertCards(client, [maker], {}, undefined, undefined, named);
     assert.deepEqual(refused, []);
     assert.deepEqual(cards[0]!.facts.genesisProgram, { effects: [{ op: 'summon-token', token: 'card:bones', count: 1, destination: 'each-adjacent-to-source' }] });
     assert.deepEqual(cards[0]!.facts.deathriteProgram, { effects: [{ op: 'summon-token', token: 'card:bones', count: 1, destination: 'source' }] });
+    const other = await convertCards(client, [around], {}, undefined, undefined, named);
+    assert.deepEqual(other.refused, []);
+    assert.deepEqual(other.cards[0]!.facts.genesisProgram, { effects: [{ op: 'summon-token', token: 'card:bones', count: 1, destination: 'each-bordering-source' }] });
+    assert.deepEqual(other.cards[0]!.facts.deathriteProgram, { effects: [
+      { op: 'summon-token', token: 'card:bones', count: 1, destination: 'source', controller: 'opponent' }] });
     assert.match((await convertCards(client, [maker], {})).refused[0]!.reasons[0]!, /bones/u);
     const notToken = await convertCards(client, [maker, plain], {});
     assert.match(notToken.refused[0]!.reasons[0]!, /must reference a token/u);
