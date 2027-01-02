@@ -663,6 +663,8 @@ pub struct MinionFacts {
     pub turns_from_hand: Option<TurnsFromHand>,
     /// It disables every other minion at rest on its location and the next one forward.
     pub disables_resting_minions_ahead: bool,
+    /// While it attacks, damage beyond what kills a minion it strikes goes to the site it is on.
+    pub excess_attack_damage_hits_site: bool,
     /// The realm's edges can't be joined, crossed or shifted while it has its abilities.
     pub seals_realm_edges: bool,
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
@@ -1420,6 +1422,7 @@ const MINION_FIELDS: &[&str] = &[
     "isBear",
     "cannotBeDisabled",
     "disablesRestingMinionsHereAndAhead",
+    "excessAttackDamageHitsSite",
     "sealsRealmEdges",
     "turnsFromHand",
     "nearbyAlliesUnaffectedBySites",
@@ -4230,6 +4233,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             "disablesRestingMinionsHereAndAhead",
             path,
         )?,
+        excess_attack_damage_hits_site: true_only(object, "excessAttackDamageHitsSite", path)?,
         seals_realm_edges: true_only(object, "sealsRealmEdges", path)?,
         static_program,
         provides: parse_provides(object, path)?,

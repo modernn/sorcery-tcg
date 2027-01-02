@@ -2650,6 +2650,65 @@ impl Game {
         Ok(())
     }
 
+    /// What an attacker that says so deals beyond the damage that kills each minion it strikes.
+    fn excess_attack_damage(
+        &self,
+        pending: &PendingCombat,
+        lethal: bool,
+        hits: &[(UnitDamageStatus, u16)],
+    ) -> Result<u16, GameError> {
+        let attacks = pending.origin == FightOrigin::Attack
+            && pending.original_target.is_some()
+            && self.position.units.iter().any(|unit| {
+                unit.card.instance_id == pending.attacker_instance_id
+                    && self.minion_facts_of(unit).excess_attack_damage_hits_site
+                    && !self.minion_abilities_lost(unit)
+            });
+        if !attacks {
+            return Ok(0);
+        }
+        let mut excess = 0_u16;
+        for (target, (_, amount)) in pending.combatants.iter().zip(hits) {
+            // An Avatar takes whatever it is dealt.
+            let Some(unit) = self.position.units.iter().find(|unit| {
+                matches!(target, UnitTarget::Minion { instance_id, .. }
+                    if *instance_id == unit.card.instance_id)
+            }) else {
+                continue;
+            };
+            let (_, defense, _) = self.minion_current_stats(unit)?;
+            let left = u16::from(defense).saturating_sub(unit.damage).max(1);
+            let needed = if lethal { 1 } else { left };
+            excess = excess.saturating_add(amount.saturating_sub(needed));
+        }
+        Ok(excess)
+    }
+
+    /// Damage lands on the site the minion is on, whoever has it. Rubble takes none.
+    fn hit_site_under(
+        &mut self,
+        instance_id: &IdentityHash,
+        amount: u16,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let cell = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .ok_or(GameError::IllegalAction)?
+            .location;
+        let Some(site) = &self.position.sites[cell.index()] else {
+            return Ok(());
+        };
+        let (site_id, seat) = (site.card.instance_id.clone(), site.controller);
+        outcomes.push("excess-damage-allocated", || {
+            json!({"amount": amount, "attackerInstanceId": instance_id, "cell": cell,
+                "siteInstanceId": site_id})
+        });
+        self.hit_site(instance_id, amount, (cell, &site_id, seat), outcomes)
+    }
+
     pub(super) fn resolve_fight_window(
         &mut self,
         pending: &PendingCombat,
@@ -2784,6 +2843,12 @@ impl Game {
             })
             .collect::<Result<Vec<_>, GameError>>()?;
 
+        let excess = if attacker_can_strike {
+            self.excess_attack_damage(pending, attacker.lethal, &combatant_statuses)?
+        } else {
+            0
+        };
+
         let mut stealth_losses = Vec::new();
         if attacker_can_strike
             && self.mark_unit_interaction(attacker_kind, attacking_seat, &attacker_id)?
@@ -2856,6 +2921,9 @@ impl Game {
                 )?;
                 combatant_results.push((target.clone(), result));
             }
+        }
+        if excess > 0 {
+            self.hit_site_under(&attacker_id, excess, outcomes)?;
         }
         let lost_stealth = !stealth_losses.is_empty();
         if attacker.heals_controller_for_strike_damage {

@@ -1305,6 +1305,7 @@ export type GameCardDefinition =
     isBear?: true;
     cannotBeDisabled?: true;
     sealsRealmEdges?: true;
+    excessAttackDamageHitsSite?: true;
     disablesRestingMinionsHereAndAhead?: true;
     turnsFromHand?: Readonly<{ subtypes: readonly string[]; thresholds: GameThresholds }>;
     nearbyAlliesUnaffectedBySites?: true;
@@ -2415,7 +2416,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled sealsRealmEdges disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled sealsRealmEdges excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -5432,7 +5433,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     rejectUnknownThresholds(card.turnsFromHand.thresholds, `${path}.turnsFromHand`, elements);
   }
   for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'isBear', 'alsoArtifact',
-    'cannotBeDisabled', 'sealsRealmEdges', 'disablesRestingMinionsHereAndAhead', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
+    'cannotBeDisabled', 'sealsRealmEdges', 'excessAttackDamageHitsSite', 'disablesRestingMinionsHereAndAhead', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
   }
   if (card.occupiesOuterSquares === true) {
@@ -6773,6 +6774,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.occupiesOuterSquares === true ? { occupiesOuterSquares: true as const } : {}),
             ...(card.cannotBeDisabled === true ? { cannotBeDisabled: true as const } : {}),
             ...(card.disablesRestingMinionsHereAndAhead === true ? { disablesRestingMinionsHereAndAhead: true as const } : {}),
+            ...(card.excessAttackDamageHitsSite === true ? { excessAttackDamageHitsSite: true as const } : {}),
             ...(card.sealsRealmEdges === true ? { sealsRealmEdges: true as const } : {}),
             ...(card.turnsFromHand !== undefined ? { turnsFromHand: {
               subtypes: [...card.turnsFromHand.subtypes], thresholds: { ...card.turnsFromHand.thresholds },

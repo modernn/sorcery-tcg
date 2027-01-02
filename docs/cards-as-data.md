@@ -312,6 +312,9 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
   intercepting and using an ability end a minion's rest until all of it is resolved, so a minion
   summoned there still gets its Genesis. Of two that face each other the one not at rest wins and
   keeps winning; if both are at rest the one that arrived first does (`src/game/gaze.rs`).
+- The minion fact `excessAttackDamageHitsSite`: when its attack strikes minions, what it deals each
+  beyond the damage that kills it goes to the site it is on, so that site's controller loses life.
+  Nothing is left over from an Avatar.
 - The minion fact `sealsRealmEdges`: while it is in the realm with its abilities nothing joins or
   crosses the realm's edges, and `shift-rows` moves no site.
 - `disable` with `"swallows":true`, one target and `while-source-in-realm`: the source also carries the
