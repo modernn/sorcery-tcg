@@ -1531,6 +1531,39 @@ const marks: readonly (readonly [string, Row, Json])[] = [
   ['a spring for the poor', row('x', 'site', [{ ...when('genesis'), condition: { cond: 'compare', op: 'lt', a: { quantity: 'count', of: t('ally', 'site') }, b: { quantity: 'count', of: t('enemy', 'site') } },
     effects: [{ op: 'draw', n: 2, deck: 'atlas' }] }]),
   { genesisProgram: { effects: [{ op: 'if', condition: { 'fewer-sites-than-opponent': true }, then: 1 }, { op: 'draw', count: 2, zone: 'atlas' }] } }],
+  ['a gale', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'push', dir: 'cardinal', recipients: [{ term: 'atop', of: t('site') }, { term: 'object' }] }] }]),
+    { effectProgram: { effects: [{ op: 'choose-direction' }, { op: 'special', what: 'push-all' }] } }],
+  ['a call home', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'teleport', to: t('caster'), recipients: [{ term: 'upTo', n: 99 }, ...t('ally', 'minion')] }] }]),
+    { effectProgram: { effects: [
+      { op: 'choose-unit', kind: 'minion', relation: 'anywhere', alliedOnly: true, optional: true, only: 'elsewhere' }, { op: 'special', what: 'recall-chosen' }] } }],
+  ['a landslide', row('x', 'site', [{ ...when('genesis'), effects: [{ op: 'push', dir: 'sideways', recipients: [{ term: 'at', of: t('column', 'site', 'land') }, { term: 'unit' }] }] }]),
+    { genesisProgram: { effects: [{ op: 'choose-direction', sideways: true }, { op: 'special', what: 'slide-column' }] } }],
+  ...([
+    ['a site that wanders', 'site', { op: 'swap', with: [one, { term: 'occupied', not: true }, ...t('backRow', 'site')] },
+      [{ op: 'choose-site', area: 'empty-in-own-back-row' }, { op: 'swap-sites', site: 'chosen' }]],
+    ['two sites that trade places', 'minion', { op: 'swap', recipients: [{ term: 'n', n: 2 }, { term: 'occupied', not: true }, ...t('nearby', 'site')] }, [
+      { op: 'choose-site', area: 'empty-near-source' }, { op: 'special', what: 'hold-site' },
+      { op: 'choose-site', area: 'empty-near-source' }, { op: 'special', what: 'swap-held-site' }]],
+    ['a throw of a weaker ally', 'minion', { op: 'move', by: 'flying', to: t('nearby'), recipients: [one, { term: 'power', op: 'lt', n: { quantity: 'power' } }, ...t('ally', 'here', 'unit')] }, [
+      { op: 'choose-unit', relation: 'here', alliedOnly: true, excludeSource: true, only: 'weaker-than-source' },
+      { op: 'choose-site', area: 'near-source' }, { op: 'throw', recipients: 'chosen', site: 'chosen' }]],
+    ['a flight to the hurt', 'minion', { op: 'move', by: 'flying', to: t('minion', 'wounded') }, [
+      { op: 'choose-unit', kind: 'minion', relation: 'anywhere', only: 'wounded' }, { op: 'step', recipients: 'source', within: 'fly-to-target', layer: 'any' }]],
+  ] as const).map(([name, type, effect, effects]): [string, Row, Json] => [name, row('x', type, [
+    { kind: 'activated', limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: you }, effects: [effect] }]),
+  { activatedProgram: { limit: 'once-per-turn', program: { effects } } }]),
+  ['a digger at dusk', row('x', 'minion', [{ ...when('endTurn', you), effects: [{ control: 'may', effects: [{ op: 'burrow' }] }] }]),
+    { atEndOfControllerTurnProgram: { effects: [{ op: 'may', then: 1 }, { op: 'special', what: 'burrow-source' }] } }],
+  ['a stampede', row('x', 'minion', [{ kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ op: 'move', n: 2, dir: 'cardinal', atEach: [{ op: 'strike', recipients: t('untapped', 'here', 'unit') }] }] }]),
+    { activatedProgram: { cost: [{ cost: 'tap' }], program: { effects: [{ op: 'choose-direction' }, ...[1, 2].flatMap(() => [
+      { op: 'special', what: 'advance' }, { op: 'strike', striker: 'source', recipients: { query: { area: 'source', excludeSource: true, untapped: true } } }])] } } }],
+  ['a roll forward', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'move', n: 2, dir: 'forward', atEach: [{ op: 'strike', recipients: [one, ...t('other', 'here', 'unit')] }] }] }]),
+    { genesisProgram: { effects: [{ op: 'special', what: 'face-forward' }, ...[1, 2].flatMap(() => [
+      { op: 'special', what: 'advance' }, { op: 'choose-unit', relation: 'here', excludeSource: true }, { op: 'strike', striker: 'source', recipients: 'chosen' }])] } }],
+  ['a spell for a spell', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'discard', recipients: [one, ...t('mine', 'spell'), zone('hand')] }, { op: 'draw', deck: 'spellbook' }] }]),
+    { genesisProgram: { effects: [{ op: 'choose-card', from: 'hand', cards: { kind: 'spell' } }, { op: 'move-card', to: 'cemetery' }, { op: 'draw', zone: 'spellbook', count: 1 }] } }],
+  ['a banner', row('x', 'artifact', [{ kind: 'static', effects: [{ op: 'modPower', n: 1, recipients: t('ally', 'nearby', 'unit') }] }]),
+    { staticProgram: { effects: [{ op: 'mod-power', amount: 1, recipients: { area: 'source', relation: 'nearby', controller: 'allied' } }] } }],
 ];
 
 /** Every copy of a value with one unknown field added to one of its objects. */

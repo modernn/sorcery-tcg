@@ -53,7 +53,7 @@ export function askedNameWords(name: string): string[] {
 
 /** Other cards now ask for a card's rarity and name. Older reviewed entries don't say them, and the snapshot does. */
 function withAskedFacts(definition: GameCardDefinition, { name, rarity }: NormalizedCard): GameCardDefinition {
-  if (!['minion', 'magic', 'aura'].includes(definition.cardType)) return definition;
+  if (!['minion', 'magic', 'aura', 'artifact'].includes(definition.cardType)) return definition;
   const facts = definition as unknown as Readonly<Record<string, JsonValue | undefined>>;
   const asked = definition.cardType === 'minion' ? askedNameWords(name) : [];
   return {

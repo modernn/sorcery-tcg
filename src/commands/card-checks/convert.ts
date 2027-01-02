@@ -1468,6 +1468,84 @@ function momentary(card: VerifiedCard, shell: Json, target: JsonValue | undefine
   return undefined;
 }
 
+/** Pushes, swaps, throws and runs, each as the steps that make up the whole ability. */
+function maneuver(card: VerifiedCard, shell: Json, target: JsonValue | undefined, effects: readonly JsonValue[]): Json | undefined {
+  if (target !== undefined) return undefined;
+  const special = (what: string): Json => ({ op: 'special', what });
+  const one = { term: 'n', n: 1 };
+  const found: Record<string, JsonValue> = {};
+  const does = (...wanted: readonly JsonValue[]): boolean => matches([...wanted], effects as JsonValue[], found);
+  const on = (trigger: Json): boolean => is({ kind: 'triggered', trigger: [trigger] }, shell);
+  const eachTurn = (...steps: readonly Json[]): Json => ({ activatedProgram: { limit: 'once-per-turn', program: { effects: steps } } });
+  if (card.type === 'magic' && is({ kind: 'spell' }, shell)) {
+    if (does({ op: 'push', dir: 'cardinal', recipients: [{ term: 'atop', of: [{ term: 'site' }] }, { term: 'object' }] })) {
+      return { effectProgram: { effects: [{ op: 'choose-direction' }, special('push-all')] } };
+    }
+    if (does({ op: 'teleport', to: [{ term: 'caster' }], recipients: [{ term: 'upTo', n: 99 }, { term: 'ally' }, { term: 'minion' }] })) {
+      return { effectProgram: { effects: [
+        { op: 'choose-unit', kind: 'minion', relation: 'anywhere', alliedOnly: true, optional: true, only: 'elsewhere' }, special('recall-chosen'),
+      ] } };
+    }
+  }
+  const empty = { term: 'occupied', not: true };
+  if (card.type === 'site') {
+    const column = [{ term: 'column' }, { term: 'site' }, { term: 'land' }];
+    if (on({ event: 'genesis' }) && does({ op: 'push', dir: 'sideways', recipients: [{ term: 'at', of: column }, { term: 'unit' }] })) {
+      return { genesisProgram: { effects: [{ op: 'choose-direction', sideways: true }, special('slide-column')] } };
+    }
+    if (is({ kind: 'activated', ...EACH_TURN }, shell) && does({ op: 'swap', with: [one, empty, { term: 'backRow' }, { term: 'site' }] })) {
+      return eachTurn({ op: 'choose-site', area: 'empty-in-own-back-row' }, { op: 'swap-sites', site: 'chosen' });
+    }
+  }
+  if (card.type !== 'minion') return undefined;
+  if (is({ kind: 'activated', ...EACH_TURN }, shell)) {
+    const pick = { op: 'choose-site', area: 'empty-near-source' };
+    if (does({ op: 'swap', recipients: [{ term: 'n', n: 2 }, empty, { term: 'nearby' }, { term: 'site' }] })) {
+      return eachTurn(pick, special('hold-site'), pick, special('swap-held-site'));
+    }
+    const weaker = { term: 'power', op: 'lt', n: { quantity: 'power' } };
+    // On the surface, a place nearby is a site nearby.
+    if (does({ op: 'move', by: 'flying', to: [{ term: 'nearby' }], recipients: [one, weaker, { term: 'ally' }, { term: 'here' }, { term: 'unit' }] })) {
+      return eachTurn(
+        { op: 'choose-unit', relation: 'here', alliedOnly: true, excludeSource: true, only: 'weaker-than-source' },
+        { op: 'choose-site', area: 'near-source' }, { op: 'throw', recipients: 'chosen', site: 'chosen' },
+      );
+    }
+    if (does({ op: 'move', by: 'flying', to: [{ term: 'minion' }, { term: 'wounded' }] })) {
+      return eachTurn(
+        { op: 'choose-unit', kind: 'minion', relation: 'anywhere', only: 'wounded' },
+        { op: 'step', recipients: 'source', within: 'fly-to-target', layer: 'any' },
+      );
+    }
+  }
+  if (on({ event: 'endTurn', who: [{ term: 'you' }] }) && does({ control: 'may', effects: [{ op: 'burrow' }] })) {
+    return { atEndOfControllerTurnProgram: { effects: [{ op: 'may', then: 1 }, special('burrow-source')] } };
+  }
+  // It acts at each place on its way, so each step comes with what it does there.
+  const run = (...there: readonly Json[]): Json[] =>
+    Array.from({ length: amount(found.n, 'steps') }, () => [special('advance'), ...there]).flat();
+  if (is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) && does({
+    op: 'move', n: '$n', dir: 'cardinal', atEach: [{ op: 'strike', recipients: [{ term: 'untapped' }, { term: 'here' }, { term: 'unit' }] }],
+  })) {
+    const all = { query: { area: 'source', excludeSource: true, untapped: true } };
+    return { activatedProgram: { cost: [{ cost: 'tap' }], program: { effects: [{ op: 'choose-direction' }, ...run({ op: 'strike', striker: 'source', recipients: all })] } } };
+  }
+  if (on({ event: 'genesis' }) && does({
+    op: 'move', n: '$n', dir: 'forward', atEach: [{ op: 'strike', recipients: [one, { term: 'other' }, { term: 'here' }, { term: 'unit' }] }],
+  })) {
+    return { genesisProgram: { effects: [special('face-forward'), ...run(
+      { op: 'choose-unit', relation: 'here', excludeSource: true }, { op: 'strike', striker: 'source', recipients: 'chosen' },
+    )] } };
+  }
+  const hand = [one, { term: 'mine' }, { term: 'spell' }, { term: 'zone', z: 'hand' }];
+  if (on({ event: 'genesis' }) && does({ op: 'discard', recipients: hand }, { op: 'draw', deck: 'spellbook' })) {
+    return { genesisProgram: { effects: [
+      { op: 'choose-card', from: 'hand', cards: { kind: 'spell' } }, { op: 'move-card', to: 'cemetery' }, { op: 'draw', zone: 'spellbook', count: 1 },
+    ] } };
+  }
+  return undefined;
+}
+
 /** Abilities the engine has as one named fact, because their parts have no operations yet. */
 function named(card: VerifiedCard, ability: Json): Json | undefined {
   const { effects, target, ...shell } = ability;
@@ -1476,6 +1554,8 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   if (card.type === 'avatar' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) && is([DRAW_OR_PLAY], list)) return {};
   const turned = card.type === 'site' && target === undefined ? siteTurn(shell, list) : undefined;
   if (turned) return turned;
+  const moves = maneuver(card, shell, target, list);
+  if (moves) return moves;
   const own = card.type === 'minion' ? ownMinion(shell, target, list) : undefined;
   if (own) return own;
   const marked: Record<string, JsonValue> = {};
