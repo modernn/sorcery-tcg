@@ -661,6 +661,8 @@ pub struct MinionFacts {
     /// Continuous effects authored as card data.
     /// Its player may turn a minion into it straight from the hand.
     pub turns_from_hand: Option<TurnsFromHand>,
+    /// It disables every other minion at rest on its location and the next one forward.
+    pub disables_resting_minions_ahead: bool,
     /// The realm's edges can't be joined, crossed or shifted while it has its abilities.
     pub seals_realm_edges: bool,
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
@@ -1417,6 +1419,7 @@ const MINION_FIELDS: &[&str] = &[
     "alsoArtifact",
     "isBear",
     "cannotBeDisabled",
+    "disablesRestingMinionsHereAndAhead",
     "sealsRealmEdges",
     "turnsFromHand",
     "nearbyAlliesUnaffectedBySites",
@@ -4222,6 +4225,11 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             path,
         )?,
         turns_from_hand: parse_turns_from_hand(object, path)?,
+        disables_resting_minions_ahead: true_only(
+            object,
+            "disablesRestingMinionsHereAndAhead",
+            path,
+        )?,
         seals_realm_edges: true_only(object, "sealsRealmEdges", path)?,
         static_program,
         provides: parse_provides(object, path)?,

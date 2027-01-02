@@ -58,6 +58,7 @@ mod entry_equipment_tests;
 mod fire_trails;
 mod floods;
 mod from_hand;
+mod gaze;
 mod held_spells;
 mod legal_actions;
 mod magic;
@@ -215,6 +216,8 @@ pub struct Position {
     damage_raises: Vec<DamageRaise>,
     /// Sites an ability silenced or disabled.
     site_marks: Vec<suppression::SiteMark>,
+    /// Who is at rest and who is disabled by a gaze, in games that have one.
+    gazes: Option<gaze::Gazes>,
     /// Sites near which a player's units are affected only by units.
     unit_shields: Vec<shield::UnitShield>,
     /// Minions disabled while another card is in the realm.
@@ -2130,6 +2133,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         cannot_be_disabled: _,
         turns_from_hand: _,
         seals_realm_edges: _,
+        disables_resting_minions_ahead: _,
         nearby_allies_unaffected_by_sites: _,
         cannot_be_forcibly_moved: _,
         lethal: _,
@@ -2275,6 +2279,7 @@ impl Game {
         continuous::ensure_suppression_context_supported(&cards)?;
         ensure_reactivated_genesis_supported(&cards)?;
         shield::ensure_shields_supported(&cards)?;
+        gaze::ensure_gazes_supported(&cards)?;
         from_hand::ensure_large_minions_supported(&cards)?;
         let canonical_cards_json = canonical_json(&Value::Object(
             cards
@@ -2282,6 +2287,7 @@ impl Game {
                 .map(|card| (card.id.clone(), card.value.clone()))
                 .collect(),
         ))?;
+        let gazes = gaze::has_gazes(&cards).then(Default::default);
         let rules = Arc::new(RulesContext {
             authority_hash: manifest.authority.content_hash.clone(),
             has_continuous_control: cards.iter().any(|card| continuous_control(&card.facts).is_some()),
@@ -2371,6 +2377,7 @@ impl Game {
                 damage_raises: Vec::new(),
                 site_marks: Vec::new(),
                 unit_shields: Vec::new(),
+                gazes,
                 held_minions: Vec::new(),
                 held_spells: Vec::new(),
                 collection_cast: None,

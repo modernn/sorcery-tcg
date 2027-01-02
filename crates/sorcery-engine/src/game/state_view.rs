@@ -154,6 +154,9 @@ impl Game {
                         .collect(),
                 );
             }
+            if let Some(gazes) = &self.position.gazes {
+                object.insert("gazes".to_owned(), gazes.value());
+            }
             if !self.position.unit_shields.is_empty() {
                 let shields = self.position.unit_shields.iter();
                 object.insert(

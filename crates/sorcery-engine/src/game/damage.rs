@@ -952,6 +952,7 @@ impl Game {
         }
         self.settle_unchangeable_minions();
         self.carry_swallowed()?;
+        self.settle_gazes();
         // A lost mark can end a control and with it a power bonus. Whatever that kills dies
         // together with what its region no longer holds.
         let control_ended = self.settle_lost_ability_marks_without_settlement(outcomes)?;

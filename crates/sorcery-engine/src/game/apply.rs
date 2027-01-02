@@ -125,6 +125,7 @@ impl Game {
         } else {
             self.take_held_spell(action)?
         };
+        self.end_rest_of_actor(&action.descriptor);
         self.dispatch_action(
             action,
             outcomes,
@@ -151,7 +152,8 @@ impl Game {
         }
         self.bury_abandoned_spells(outcomes);
         self.settle_trap_reuse()?;
-        self.settle_collection_cast()
+        self.settle_collection_cast()?;
+        self.rest_minions(outcomes)
     }
 
     #[expect(

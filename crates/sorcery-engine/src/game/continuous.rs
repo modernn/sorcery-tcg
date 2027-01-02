@@ -130,6 +130,7 @@ impl<'a> EffectiveView<'a> {
                 .disable_effects
                 .iter()
                 .any(|effect| !effect.overstayed || self.disables_kept(unit))
+            || self.game.gazed_at(unit)
             || self.game.minion_is_held(unit, self.disables_kept(unit))
             || self.disabled_atop(Game::minion_standing(unit), None)
         {

@@ -307,6 +307,11 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
   for the difference of the two mana costs, or nothing when the other costs more. The realm object
   goes on, untapped: its identity, damage, controller, marks and what it carries stay. Nothing is
   cast or enters. The old card is banished.
+- The minion fact `disablesRestingMinionsHereAndAhead`: every other minion at rest on its location or
+  the next one forward is disabled, allies too. Entering, moving, being moved, casting, defending,
+  intercepting and using an ability end a minion's rest until all of it is resolved, so a minion
+  summoned there still gets its Genesis. Of two that face each other the one not at rest wins and
+  keeps winning; if both are at rest the one that arrived first does (`src/game/gaze.rs`).
 - The minion fact `sealsRealmEdges`: while it is in the realm with its abilities nothing joins or
   crosses the realm's edges, and `shift-rows` moves no site.
 - `disable` with `"swallows":true`, one target and `while-source-in-realm`: the source also carries the
