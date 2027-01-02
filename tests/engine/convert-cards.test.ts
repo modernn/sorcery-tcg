@@ -715,6 +715,12 @@ const lurk = (r: string): Json => ({
   condition: { cond: 'exists', of: [{ term: 'self' }, { term: 'region', r }] },
   effects: [{ control: 'may', effects: [{ op: 'move', to: [{ term: 'evObject' }] }] }],
 });
+const stir = (type: string): Json => ({ ...when('genesis'), effects: [{ op: 'retrigger', event: 'genesis', recipients: [
+  { term: 'site' }, { term: 'sub', type }, { term: 'nearby' }, { term: 'ally' }] }] });
+const hatch = (power = 5, type = 'monster'): Json => ({ kind: 'activated', condition: { cond: 'threshold', e: 'water', n: 6 }, effects: [
+  { op: 'becomeMinion', power, type }, { op: 'token', name: 'rubble', at: [{ term: 'here' }] },
+  { op: 'setTerrain', t: 'flooded', recipients: [{ term: 'it' }] }] });
+const NEST = { attack: 5, defense: 5, elements: ['Water'], rarity: 'Exceptional', subtypes: [], threshold: { water: 1 } };
 const kept = (...which: readonly Json[]): Json[] => [{ term: 'zone', z: 'collection' }, { term: 'mine' }, ...which, { term: 'n', n: 1 }];
 const chest = (rarity: string): Json => {
   const bearer = [{ term: 'bearer' }];
@@ -952,6 +958,21 @@ const single: readonly (readonly [Row, Json])[] = [
     stats: { cost: 2, elements: ['Water'], rarity: 'Ordinary', threshold: { water: 1 } } }), { ...WET_AURA, affectedSitesAreFlooded: true, ordinary: true }],
   [row('plain shuffle', 'magic', [shuffle(2)], { stats: { cost: 2, elements: ['Fire'], rarity: 'Ordinary', threshold: { fire: 1 } } }), {
     ...MAGIC, ordinary: true, effectProgram: { effects: [{ op: 'rearrange-area' }, { op: 'burrow-area' }] } }],
+  [row('sunk chest', 'artifact', [
+    { kind: 'replacement', trigger: [{ event: 'enters', how: 'cast', who: [{ term: 'self' }] }], effects: [{ op: 'instead', do: [{ op: 'deploy', to: [
+      { term: 'region', r: 'underwater' },
+      { term: 'at', of: [{ term: 'water' }, { term: 'site' }, { term: 'ally' }, { term: 'n', n: 1 }, { term: 'chosenBy', who: [{ term: 'opponent' }] }] },
+    ] }] }] },
+    { kind: 'triggered', condition: { cond: 'exists', of: [{ term: 'bearer' }] }, trigger: [{ event: 'enters', who: [{ term: 'self' }],
+      at: [{ term: 'location' }, { term: 'region', r: 'surface' }], from: [{ term: 'location' }, { term: 'region', r: 'surface', not: true }] }], effects: [
+      { op: 'select', as: 'r1', recipients: [{ term: 'controller', of: [{ term: 'self' }] }] }, { op: 'sacrifice' },
+      { op: 'draw', n: 2, recipients: [{ term: 'ref', label: 'r1' }] }] },
+  ]), { cardType: 'artifact', castEntry: { chosenBy: 'opponent', region: 'underwater', site: 'controlled-water' }, elements: [], manaCost: 2,
+    rarity: 'elite', subtypes: [], surfacedSacrificeToDraw: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 0 } }],
+  [row('hard rime', 'site', [{ kind: 'static', effects: [{ op: 'holdDuration', of: 'disable', endsWhen: 'leaves', recipients: [{ term: 'minion' }, { term: 'here' }] }] }]), {
+    cardType: 'site', elements: ['water'], subtypes: [], disabledHereUntilLeaving: true }],
+  [row('restless dune', 'site', [stir('desert')]), {
+    cardType: 'site', elements: ['water'], subtypes: [], genesisProgram: { effects: [{ op: 'reactivate-genesis', subtype: 'Desert' }] } }],
   [row('gusty hill', 'site', [{ ...everyTurn, effects: [toss('minion')] }]), {
     cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
       { op: 'choose-unit', relation: 'here', kind: 'minion' }, { op: 'choose-site', area: 'near-source' },
@@ -1007,6 +1028,11 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a slip straight ahead', row('x', 'magic', [skew('cardinal')]), /"if"/u],
   ['a ring that can be changed', row('x', 'minion', ring('disabled')), /"extendFootprint"/u],
   ['a lurker in the water', row('x', 'minion', [lurk('underwater')], { keywords: [{ keyword: 'burrowing' }] }), /starts/u],
+  ['a site that stirs sites of an unknown kind', row('x', 'site', [stir('swamp')]), /sites of that kind/u],
+  ['a site that stirs its own kind', row('x', 'site', [stir('desert')], { stats: { ...NEST, attack: null, defense: null, subtypes: ['Desert'] } }), /sites of that kind/u],
+  ['a site whose power nothing reads', row('x', 'site', [], { stats: NEST }), /site with power/u],
+  ['a minion form with another power', row('nest', 'site', [hatch(4)], { stats: NEST }), /not the printed one/u],
+  ['a minion form of another kind', row('nest', 'site', [hatch(5, 'snail')], { stats: NEST }), /another kind/u],
   ['a chest of rare spells', row('x', 'artifact', [chest('unique')]), /starts/u],
   ['a Trap that walks a unit away', snare([toss('unit', 'forced')]), /another effect/u],
   ['a Trap with one shot unlike the others', snare([burst(2, 5)]), /another effect/u],
@@ -1157,6 +1183,20 @@ void describe('converting checked translations to engine data', () => {
       }
     });
   }
+  void it('gives a site its minion form beside it', async () => {
+    const nest = row('nest', 'site', [hatch()], { stats: NEST });
+    const id = `${nest.cardId}:form`;
+    const { cards, refused } = await convertCards(client, [nest], {});
+    assert.deepEqual(refused, []);
+    assert.deepEqual(cards, [{ cardId: nest.cardId, name: 'nest',
+      facts: { cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { cost: [], requires: { affinity: 'water', atLeast: 6 },
+        program: { effects: [{ op: 'transform-self', form: id }, { op: 'place-rubble', at: 'source', flooded: true }] } } },
+      forms: { [id]: { attack: 5, cardType: 'minion', defense: 5, elements: ['water'], form: true, manaCost: null, provides: 'water',
+        subtypes: ['Monster'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 } } } }]);
+    for (const next of spoiled(nest.abilities)) {
+      assert.equal(convertCard({ ...nest, abilities: next as readonly JsonValue[] }, {}, undefined, { nest: nest.cardId }).status, 'refused', JSON.stringify(next));
+    }
+  });
   void it('finds a card that is called by name, and refuses one that has no row', async () => {
     const called = kept({ term: 'name', name: 'inventedhound' });
     const pit = row('pit', 'site', [{ ...when('genesis'), condition: { cond: 'threshold', e: 'water', n: 3 }, effects: [

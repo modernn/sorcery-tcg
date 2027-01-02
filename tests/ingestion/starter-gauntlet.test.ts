@@ -111,6 +111,21 @@ test('an Automaton is converted as a minion that is an artifact, and nothing els
   assert.throws(() => merge({ cardType: 'artifact', attack: 3 }, { alsoArtifact: true, cannotBeForciblyMoved: true }), /attack/);
 });
 
+test('a minion form comes into the pool with its site, and only as printed', () => {
+  const site = { cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { cost: [], requires: { affinity: 'water', atLeast: 6 },
+    program: { effects: [{ op: 'transform-self', form: 'site:form' }, { op: 'place-rubble', at: 'source', flooded: true }] } } };
+  const form = { attack: 5, cardType: 'minion', defense: 5, elements: ['water'], form: true, manaCost: null, provides: 'water', subtypes: ['Monster'], thresholds };
+  const printed = { ...authority, cards: authority.cards.map((card) => (card.stableId === 'site' ? { ...card, attack: 5, defense: 5, elements: ['water' as const] } : card)) };
+  const merge = (forms: object) => mergeConvertedCards({ schemaVersion: 1, status: 'unreviewed', refused: [],
+    cards: [{ cardId: 'site', name: 'Synthetic site', facts: site, forms }] }, printed, pool);
+  const merged = merge({ 'site:form': form });
+  assert.deepEqual([...merged.unreviewed], ['site', 'site:form']);
+  assert.equal(merged.notInFile.has('site:form'), false);
+  assert.throws(() => merge({ 'site:form': { ...form, attack: 6 } }), /source power/);
+  assert.throws(() => merge({ small: form }), /this card alone/);
+  assert.throws(() => merge({ 'other:form': form }), /this card alone/);
+});
+
 test('converted cards make a deck playable and are named as unreviewed', async () => {
   const converted = (facts: object, name = 'Synthetic unbound') =>
     ({ schemaVersion: 1, status: 'unreviewed', sources: {}, refused: [], cards: [{ cardId: 'unbound', name, facts }] });

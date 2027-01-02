@@ -55,14 +55,15 @@ export function readNotes(value: JsonValue): (row: VerifiedCard) => NoteMeaning 
 }
 
 /** The engine reads the card in a real game before anyone else may. Its own words say why not. */
-export async function engineRefusal(client: RustSessionClient, facts: Json): Promise<string | undefined> {
+export async function engineRefusal(client: RustSessionClient, facts: Json, forms: Readonly<Record<string, Json>> = {}): Promise<string | undefined> {
   const avatar = facts.cardType === 'avatar';
   const manifest = scenarioManifest({
     affinity: {}, avatars: avatar ? { north: 'card' } : {}, cards: {}, hand: avatar ? [] : ['card'], mana: 0, realm: [], rubble: [], subject: 'card', top: { atlas: [], spellbook: [] }, when: [],
-  }, facts, {});
+  }, facts, forms);
   try {
     // The TypeScript side has its own field table, and the game commands read cards through it.
     validateCardDefinition(facts as unknown as GameCardDefinition, 'card');
+    for (const [id, form] of Object.entries(forms)) validateCardDefinition(form as unknown as GameCardDefinition, id);
     await client.newSession(canonicalJson(manifest));
     return undefined;
   } catch (error) {
@@ -70,7 +71,7 @@ export async function engineRefusal(client: RustSessionClient, facts: Json): Pro
   }
 }
 
-export type ConvertedCard = Readonly<{ cardId: string; facts: Json; name: string }>;
+export type ConvertedCard = Readonly<{ cardId: string; facts: Json; forms?: Readonly<Record<string, Json>>; name: string }>;
 export type ConvertedCards = Readonly<{
   /** Always. Nobody has compared this data with the card. */
   status: 'unreviewed';
@@ -95,8 +96,10 @@ export async function convertCards(
     const result = convertCard(row, extensions, notes(row), ids);
     const reasons = result.status === 'refused' ? result.reasons
       : held.has(row.name) ? ['on hold: a rules point or a check is still open']
-      : [await engineRefusal(client, result.facts)].filter((reason) => reason !== undefined);
-    if (result.status === 'converted' && reasons.length === 0) cards.push({ cardId: row.cardId, facts: result.facts, name: row.name });
+      : [await engineRefusal(client, result.facts, result.forms)].filter((reason) => reason !== undefined);
+    if (result.status === 'converted' && reasons.length === 0) cards.push({
+      cardId: row.cardId, facts: result.facts, ...(result.forms ? { forms: result.forms } : {}), name: row.name,
+    });
     else refused.push({ cardId: row.cardId, name: row.name, reasons });
   }
   return { cards, refused };

@@ -5,7 +5,7 @@ import { squaresAhead, squaresAround, squaresTurned } from './grid.ts';
 type Json = Readonly<Record<string, JsonValue>>;
 
 export type Conversion = Readonly<{ card: string }> & (
-  | Readonly<{ status: 'converted'; facts: Json }>
+  | Readonly<{ status: 'converted'; facts: Json; /** Minion forms it turns into, by id. They are no cards. */ forms?: Readonly<Record<string, Json>> }>
   /** Every part that has no engine form. The card must not be loaded. */
   | Readonly<{ status: 'refused'; reasons: readonly string[] }>
 );
@@ -741,6 +741,19 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
     && is([{ op: 'cant', act: 'enter', at: [{ term: 'here' }], recipients: [{ term: 'grounded' }, { term: 'minion' }] }], list)) {
     return { blocksGroundMinionEntryWhileMinionAtop: true };
   }
+  // What disables a minion here neither runs out nor goes along when it leaves.
+  if (card.type === 'site' && target === undefined && is({ kind: 'static' }, shell)
+    && is([{ op: 'holdDuration', of: 'disable', recipients: [{ term: 'here' }, { term: 'minion' }], endsWhen: 'leaves' }], list)) {
+    return { disabledHereUntilLeaving: true };
+  }
+  const again: Record<string, JsonValue> = {};
+  if (card.type === 'site' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell)
+    && matches([{ op: 'retrigger', event: 'genesis', recipients: [{ term: 'ally' }, { term: 'nearby' }, { term: 'site' }, { term: 'sub', type: '$type' }] }], list, again)) {
+    const subtype = SITE_SUBTYPES[String(again.type)];
+    // The engine leaves the site itself out, which is only the same when it isn't of that kind.
+    if (subtype === undefined || !Array.isArray(card.stats.subtypes) || card.stats.subtypes.includes(subtype)) no('sites of that kind');
+    return { genesisProgram: { effects: [{ op: 'reactivate-genesis', subtype: subtype! }] } };
+  }
   const holder = [{ term: 'bearer' }];
   const offered = [{ term: 'n', n: 1 }, { term: 'rarity', r: 'ordinary' }, { term: 'mine' }, { term: 'spell' }, { term: 'zone', z: 'collection' }];
   if (card.type === 'artifact' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'sacrifice' }] }, shell)
@@ -773,12 +786,29 @@ const AWAY = [{ term: 'nearby', of: [{ term: 'ally' }, { term: 'unit' }], not: t
 /** Cards whose abilities the engine has together as one fact, any limit on where they are cast included. */
 const EDGE = [{ anyOf: [{ term: 'edgeColumn' }, { term: 'edgeRow' }] }, { term: 'location' }];
 
+/** Carried up from anywhere that isn't the surface, whoever carries it. */
+const RISEN = { event: 'enters', who: [{ term: 'self' }], at: [{ term: 'region', r: 'surface' }, { term: 'location' }], from: [{ term: 'region', r: 'surface', not: true }, { term: 'location' }] };
 const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; facts: Json }>[] = [
   {
     // It lies around the whole realm, and nothing moves or changes it.
     type: 'minion', facts: { occupiesOuterSquares: true }, abilities: [
       { kind: 'static', effects: [{ op: 'cantBe', act: 'modified' }] }, { kind: 'static', effects: [{ op: 'extendFootprint', recipients: EDGE }] },
       { kind: 'static', effects: [{ op: 'ignore', s: 'regionSurvival' }] }, { kind: 'static', effects: [{ op: 'restrictPlacement', to: EDGE }] },
+    ],
+  },
+  {
+    // It is cast under a water site the opponent picks, and given up for cards once someone carries it up.
+    type: 'artifact', facts: {
+      castEntry: { chosenBy: 'opponent', region: 'underwater', site: 'controlled-water' }, surfacedSacrificeToDraw: 2,
+    }, abilities: [
+      { kind: 'triggered', trigger: [RISEN], condition: { cond: 'exists', of: [{ term: 'bearer' }] }, effects: [
+        { op: 'select', as: 'r1', recipients: [{ term: 'controller', of: [{ term: 'self' }] }] }, { op: 'sacrifice' },
+        { op: 'draw', n: 2, recipients: [{ term: 'ref', label: 'r1' }] },
+      ] },
+      { kind: 'replacement', trigger: [{ event: 'enters', who: [{ term: 'self' }], how: 'cast' }], effects: [{ op: 'instead', do: [{ op: 'deploy', to: [
+        { term: 'at', of: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'chosenBy', who: [{ term: 'opponent' }] }, { term: 'site' }, { term: 'water' }] },
+        { term: 'region', r: 'underwater' },
+      ] }] }] },
     ],
   },
   {
@@ -1001,6 +1031,38 @@ function erupting(card: VerifiedCard): Json | undefined {
 function whole(card: VerifiedCard): Json | undefined {
   return evened(card) ?? erupting(card) ?? WHOLE.find(({ abilities, type }) => card.type === type && card.abilities.length === abilities.length
     && abilities.every((ability) => card.abilities.some((own) => is(ability, own))))?.facts;
+}
+
+type Awakened = Readonly<{ facts: Json; form: readonly [id: string, facts: Json] }>;
+
+/** A site that may become a minion over flooded Rubble. The minion is the same card, so it gives the same element. */
+function awakened(card: VerifiedCard, ids: CardIds): Awakened | undefined {
+  const found: Record<string, JsonValue> = {};
+  const [ability] = card.abilities;
+  if (card.type !== 'site' || card.abilities.length !== 1 || card.keywords.length > 0 || !matches({
+    kind: 'activated', condition: { cond: 'threshold', e: '$e', n: '$least' }, effects: [
+      { op: 'becomeMinion', power: '$power', type: '$type' }, { op: 'token', name: 'rubble', at: [{ term: 'here' }] },
+      { op: 'setTerrain', t: 'flooded', recipients: [{ term: 'it' }] },
+    ],
+  }, ability, found) || !ELEMENTS.includes(String(found.e))) return undefined;
+  const { attack, defense, elements, threshold } = card.stats;
+  const power = amount(found.power, 'power');
+  if (attack !== power || defense !== power) no('a power that is not the printed one');
+  if (found.type !== 'monster') no('a minion form of another kind');
+  const given = Object.entries(isObject(threshold) ? threshold : {}).filter(([, count]) => count !== 0);
+  const element = given[0]?.[0];
+  if (given.length !== 1 || given[0]![1] !== 1 || !Array.isArray(elements) || elements.length !== 1) return no('a minion form without exactly one element');
+  const id = `${cardId(nameKey(card.name), ids)}:form`;
+  return {
+    facts: { activatedProgram: {
+      cost: [], requires: { affinity: found.e!, atLeast: amount(found.least, 'affinity') },
+      program: { effects: [{ op: 'transform-self', form: id }, { op: 'place-rubble', at: 'source', flooded: true }] },
+    } },
+    form: [id, {
+      attack: power, cardType: 'minion', defense: power, elements: [element!], form: true, manaCost: null, provides: element!,
+      subtypes: ['Monster'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
+    }],
+  };
 }
 
 const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal', 'ranged', 'stealth', 'submerge', 'voidwalk', 'ward', 'waterbound']);
@@ -1445,10 +1507,19 @@ export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, 
     && ['newShapes', 'openPoints', 'unsettledClauses'].some((key) => said((card.provenance as Json)[key]))) fail('its translation has open points');
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
   const together = whole(card);
+  let form: Awakened['form'] | undefined;
+  add('its minion form', () => {
+    const awake = awakened(card, ids);
+    form = awake?.form;
+    return awake?.facts ?? {};
+  });
+  if (card.type === 'site' && form === undefined && [card.stats.attack, card.stats.defense].some(said)) fail('a site with power');
   if (facts.trap === true) {
     add('its abilities', () => trap(card, ids));
   } else if (together) add('its abilities', () => together);
-  else card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once', ids)); });
+  else if (form === undefined) card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once', ids)); });
   if (note === 'squares-at-once' && !JSON.stringify(facts).includes('"damage-grid"')) fail('its note is about damage squares it does not have');
-  return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : { card: card.name, facts, status: 'converted' };
+  return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : {
+    card: card.name, facts, ...(form === undefined ? {} : { forms: Object.fromEntries([form]) }), status: 'converted',
+  };
 }
