@@ -133,6 +133,8 @@ function printedDifferences(source: NormalizedCard, definition: GameCardDefiniti
       if (facts[flag] !== undefined && facts[flag] !== (definition.subtypes ?? []).includes(name)) refuse(flag);
     }
   }
+  // What a spell costs can depend on its rarity.
+  if (['minion', 'magic', 'aura'].includes(definition.cardType) && facts.rarity !== undefined && facts.rarity !== source.rarity) refuse('rarity');
   if ((definition.cardType === 'minion' || definition.cardType === 'site')
     && (facts.ordinary === true) !== (source.rarity === 'ordinary')) refuse('ordinary');
   // Everything else has no exception. Official keywords have to be read first, and a second face is always refused.

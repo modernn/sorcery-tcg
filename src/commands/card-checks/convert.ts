@@ -13,6 +13,9 @@ export type Conversion = Readonly<{ card: string }> & (
 /** `defenseInferred` and `defenseFrom` say where a defense was read, not what it is. */
 const STATS = new Set(['attack', 'cost', 'defense', 'defenseFrom', 'defenseInferred', 'elements', 'life', 'marked', 'rarity', 'subtypes', 'threshold']);
 const ELEMENTS = ['earth', 'fire', 'water', 'air'];
+const RARITIES = ['ordinary', 'exceptional', 'elite', 'unique'];
+/** How the notation writes a run of thresholds. */
+const LETTERS: Readonly<Record<string, string>> = { a: 'air', e: 'earth', f: 'fire', w: 'water' };
 const NONE = { air: 0, earth: 0, fire: 0, water: 0 };
 
 function isObject(value: JsonValue | undefined): value is Json {
@@ -48,13 +51,16 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
   if (elements.some((element) => !ELEMENTS.includes(element))) fail('elements are unreadable');
   const inOrder = ELEMENTS.filter((element) => elements.includes(element));
   const subtypes = [...new Set(words('subtypes'))].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-  const ordinary = String(stats.rarity).toLowerCase() === 'ordinary' ? { ordinary: true } : {};
+  const rarity = String(stats.rarity).toLowerCase();
+  const ordinary = rarity === 'ordinary' ? { ordinary: true } : {};
+  // What a spell costs can depend on it. A token may have none.
+  const listed = RARITIES.includes(rarity) ? { rarity } : {};
   switch (type) {
     case 'minion':
       if (stats.subtypes === undefined) fail('its subtypes are not listed');
       return {
         attack: number('attack'), cardType: type, defense: number('defense'), elements: inOrder, manaCost: number('cost'),
-        ...ordinary, subtypes, thresholds: threshold,
+        ...ordinary, ...listed, subtypes, thresholds: threshold,
         // Only a person who has seen the printed card can say this.
         ...(stats.marked === true ? { collectionMark: true } : {}),
         // No card has this subtype, so cards about it can only mean the name.
@@ -73,7 +79,7 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
         // The rules ask for this word in a site's name.
         ...(/\bRiver\b/u.test(card.name) ? { isRiver: true } : {}),
         // The engine only asks this of a site when something may lie on ordinary and exceptional ones alone.
-        ...(['elite', 'unique'].includes(String(stats.rarity).toLowerCase()) ? { uniqueOrLegendary: true } : {}),
+        ...(['elite', 'unique'].includes(rarity) ? { uniqueOrLegendary: true } : {}),
         ...(given.some(([, count]) => count > 1) ? { siteAffinity: threshold } : {}),
       };
     }
@@ -83,11 +89,10 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
       return {
         attack: number('attack'), cardType: type, defense: number('defense'), drawSpell: false, life: number('life'),
       };
-    case 'magic': case 'aura': return { cardType: type, elements: inOrder, manaCost: number('cost'), ...ordinary, thresholds: threshold };
+    case 'magic': case 'aura': return { cardType: type, elements: inOrder, manaCost: number('cost'), ...ordinary, ...listed, thresholds: threshold };
     case 'artifact': {
       if (stats.subtypes === undefined) fail('its subtypes are not listed');
-      const rarity = String(stats.rarity).toLowerCase();
-      if (!['ordinary', 'exceptional', 'elite', 'unique'].includes(rarity)) fail('its rarity is not listed');
+      if (!RARITIES.includes(rarity)) fail('its rarity is not listed');
       return { cardType: type, elements: inOrder, manaCost: number('cost'), rarity, subtypes, thresholds: threshold };
     }
     default: fail(`unknown card type ${type}`); return {};
@@ -257,11 +262,11 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
         return [{ op: 'summon-token', token: cardId(made.name, before.ids ?? {}), count: 1, destination }];
       }
     }
-    // With two players there is one enemy Avatar, and its player is the opponent.
+    // With two players there is one enemy Avatar, and its player is the opponent. The engine counts from the loser's side.
     const held = [{ term: 'controlledBy', who: [{ term: 'it' }] }, { term: 'nearby' }, { term: 'site' }];
     if (!magic && is({ control: 'foreach', of: [{ term: 'avatar' }, { term: 'enemy' }], effects: [
       { op: 'loseLife', n: { quantity: 'count', of: held }, recipients: [{ term: 'it' }] },
-    ] }, effect)) return [{ op: 'lose-life', who: 'opponent', amount: { sites: { area: 'near-source', controller: 'enemy' } } }];
+    ] }, effect)) return [{ op: 'lose-life', who: 'opponent', amount: { sites: { area: 'near-source', controller: 'allied' } } }];
     const found: Record<string, JsonValue> = {};
     if (!matches({ control: 'foreach', of: '$who', effects: [{ op: 'heal', n: HELD_WATER, recipients: [{ term: 'it' }] }] }, effect, found)) return no('"foreach"');
     const { controller, kind, other, pick, place } = units(found.who, 'heal');
@@ -347,6 +352,13 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
       const made = { op: 'summon-token', token: cardId(effect.name, before.ids ?? {}), count: effect.n === undefined ? 1 : amount(effect.n, 'token') };
       if (effect.recipients !== undefined && (magic || !is([{ term: 'opponent' }], effect.recipients))) no('token: whose');
       const whose = effect.recipients === undefined ? {} : { controller: 'opponent' };
+      if (!magic && is([{ term: 'carriedBy', who: [{ term: 'self' }] }], effect.at) && effect.recipients === undefined) {
+        return [{ ...made, op: 'conjure-token', destination: 'source', placement: 'carried' }];
+      }
+      // Several tokens all go to the one site that is picked.
+      if (magic && made.count > 1 && is([{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'site' }], effect.at)) {
+        return [{ ...made, destination: { 'choose-site': { area: 'realm', controller: 'allied' } } }];
+      }
       if (!magic && is([{ term: 'here' }], effect.at)) return [{ ...made, destination: 'source', ...whose }];
       if (magic && is([{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'site' }], effect.at)) {
         return [{ op: 'choose-site', area: 'allied' }, { ...made, destination: 'chosen' }];
@@ -376,7 +388,19 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
         { op: 'tap', recipients: { bound: 0 } },
       ];
     }
+    case 'provide': {
+      const given: Record<string, JsonValue> = {};
+      if (magic || !matches({ op: 'provide', r: 'threshold', v: '$v', duration: { until: 'thisTurn' } }, effect, given)) no('"provide": what, or how long');
+      return [{ op: 'provide-affinity', elements: letters(given.v) }];
+    }
+    case 'modCost': {
+      const dearer: Record<string, JsonValue> = {};
+      const theirs = [{ term: 'spell' }, { term: 'castBy', who: [{ term: 'opponent' }] }];
+      if (!matches({ op: 'modCost', n: '$n', recipients: theirs, duration: { until: 'duringTheirNextTurn' } }, effect, dearer)) no('"modCost": of what, or how long');
+      return [{ op: 'raise-costs-next-turn', amount: amount(dearer.n, 'cost') }];
+    }
     case 'skipUntap':
+      if (targeted === 'unit' && is({ op: 'skipUntap', recipients: [{ term: 'target' }] }, effect)) return [{ op: 'skip-next-untap', recipients: 'target' }];
       if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
       return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
     case 'disable':
@@ -486,6 +510,7 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
       return [{ op: 'choose-direction' }, shot(effect)];
     case 'damage': {
       only(effect, 'damage', 'op', 'n', 'recipients');
+      if (!magic && is([{ term: 'here' }, { term: 'site' }], effect.recipients)) return [{ op: 'damage-source-site', amount: amount(effect.n, 'damage') }];
       if (is([{ term: 'target' }], effect.recipients)) {
         return targeted === 'unit' ? [{ op: 'damage', amount: amount(effect.n, 'damage'), recipients: 'target' }] : no('damage to a target it never picks');
       }
@@ -740,6 +765,52 @@ function taken(card: VerifiedCard, effect: JsonValue): Json | undefined {
     ? { op: 'lose-keyword', keyword: found.kw!, recipients: deprived(card, found.who, 'lost keyword', found.kw === 'stealth') } : undefined;
 }
 
+/** A run of thresholds, one letter for each. */
+function letters(value: JsonValue | undefined): string[] {
+  const all = typeof value === 'string' && value.length > 0 ? [...value].map((letter) => LETTERS[letter]) : [];
+  const known = all.filter((element) => element !== undefined);
+  return known.length > 0 && known.length === all.length ? known : no('thresholds: which');
+}
+
+/** Mana, thresholds and prices that are there all the time, or nothing if it is another kind of effect. */
+function economy(card: VerifiedCard, effect: JsonValue): Json | undefined {
+  const found: Record<string, JsonValue> = {};
+  if (isObject(effect) && effect.op === 'provide') {
+    const { recipients, ...rest } = effect;
+    const own = recipients === undefined || is([{ term: 'controller', of: [{ term: 'self' }] }], recipients);
+    const given = (): Json | undefined => {
+      if (matches({ op: 'provide', r: 'mana', v: '$v' }, rest, found)) return { mana: amount(Number(found.v), 'mana') };
+      if (matches({ op: 'provide', r: 'threshold', v: '$v' }, rest, found)) return { elements: letters(found.v) };
+      return undefined;
+    };
+    if (own && matches({ op: 'provide', r: 'mana', n: '$n', per: { quantity: 'count', of: '$who' } }, rest, found)) {
+      return { op: 'provide', mana: amount(found.n, 'mana'), per: { count: standing(card, found.who, 'mana') } };
+    }
+    const what = given() ?? no('"provide": what');
+    // A site already gives its own controller its mana and its thresholds.
+    if (own && card.type !== 'site') return { op: 'provide', ...what };
+    if (card.type !== 'site' || !is([{ term: 'player' }], recipients)) return no('"provide": for whom');
+    const printed = Array.isArray(card.stats.elements) ? card.stats.elements.map((element) => String(element).toLowerCase()).sort() : [];
+    const same = Array.isArray(what.elements) ? JSON.stringify([...what.elements].sort()) === JSON.stringify(printed) : what.mana === 1;
+    return same ? { op: 'provide', ...what, opponent: true } : no('"provide": other than the site itself gives');
+  }
+  if (!matches({ op: 'modCost', n: '$n', recipients: '$who' }, effect, found) || typeof found.n !== 'number') return undefined;
+  const size = amount(Math.abs(found.n), 'cost');
+  const part: { kind?: string; rarity?: string; to?: string } = {};
+  for (const term of terms(found.who!, 'cost')) {
+    if (part.kind === undefined && (is({ term: 'minion' }, term) || is({ term: 'spell' }, term))) part.kind = String(term.term);
+    else if (part.rarity === undefined && is({ term: 'rarity', r: term.r ?? null }, term) && RARITIES.includes(String(term.r))) part.rarity = String(term.r);
+    else if (part.to === undefined && is({ term: 'castTo', place: [{ term: 'self' }] }, term)) part.to = 'source';
+    else if (part.to === undefined && is({ term: 'castTo', place: [{ term: 'nearby' }, { term: 'site' }] }, term)) part.to = 'near-source';
+    else no(`cost: selector ${String(term.term)}`);
+  }
+  if (part.kind === undefined) return no('cost: of what');
+  return {
+    op: 'change-costs', cards: { kind: part.kind, ...(part.rarity ? { rarity: part.rarity } : {}) },
+    [found.n < 0 ? 'less' : 'more']: size, ...(part.to ? { to: part.to } : {}),
+  };
+}
+
 /** Other ways to move that are there all the time, or nothing if it is another kind of effect. */
 function ways(card: VerifiedCard, effect: JsonValue): Json | undefined {
   const empty = [{ term: 'occupied', by: [{ term: 'other' }, { term: 'unit' }], not: true }, { term: 'land' }, { term: 'site' }];
@@ -976,7 +1047,7 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
       op: 'disable', recipients: [THINGS, { term: 'atop', of: [{ term: 'affected' }, { term: 'site' }] }],
     }, effect)) facts.disableMinionsAndArtifactsAtopAffectedSites = true;
     else {
-      const rule = card.type === 'aura' ? undefined : forbidden(card, effect) ?? taken(card, effect) ?? ways(card, effect);
+      const rule = card.type === 'aura' ? undefined : forbidden(card, effect) ?? taken(card, effect) ?? ways(card, effect) ?? economy(card, effect);
       if (!rule) return no(`"${label(effect)}" all the time`);
       program.push(rule);
     }
