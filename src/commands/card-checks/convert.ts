@@ -762,6 +762,70 @@ const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; 
   },
 ];
 
+const TRAP = { keyword: 'trap' };
+
+/** What a Trap does when it is sprung, which counts both levels of a site. Only effects known from end to end. */
+function sprung(effects: readonly JsonValue[], target: JsonValue | undefined): Json {
+  const found: Record<string, JsonValue> = {};
+  const fits = (...pattern: readonly JsonValue[]): boolean => {
+    for (const key of Object.keys(found)) delete found[key];
+    return matches([...pattern], effects as JsonValue[], found);
+  };
+  const hurt = (...recipients: readonly Json[]): Json => ({ op: 'damage', n: '$n', recipients: [...recipients] });
+  const damage = (recipients: JsonValue): Json => ({ op: 'damage', amount: amount(found.n, 'damage'), recipients });
+  const minion = { term: 'minion' };
+  const aimed = [{ term: 'target' }];
+  if (target === undefined) {
+    if (fits(hurt({ term: 'region', r: 'surface' }, minion))) {
+      return { effects: [damage({ query: { area: { realm: { region: 'surface' } }, kind: 'minion' } })] };
+    }
+    if (fits(hurt({ term: 'adjacent' }, minion))) return { effects: [damage({ query: { area: 'source', kind: 'minion', relation: 'adjacent-sites' } })] };
+    if (fits(hurt({ term: 'n', n: 1 }, { term: 'here' }, { term: 'unit' }))) {
+      return { effects: [{ op: 'choose-unit', relation: 'source-site' }, damage('chosen')] };
+    }
+    // Tapping moves no one, so the minions named again there are the same ones.
+    const there = [{ term: 'at', of: [{ term: 'it' }] }, minion];
+    if (fits(
+      { op: 'select', recipients: [{ term: 'n', n: 1 }, { term: 'adjacent' }, { term: 'site' }] },
+      { op: 'tap', recipients: there }, { op: 'skipUntap', recipients: there },
+    )) {
+      const recipients = { query: { area: 'chosen-site', kind: 'minion' } };
+      return { effects: [{ op: 'choose-site', area: 'adjacent-to-source' }, { op: 'tap', recipients }, { op: 'skip-next-untap', recipients }] };
+    }
+  } else if (is([[{ anyOf: [{ term: 'kw', kw: 'immobile' }, { term: 'disabled' }] }, { term: 'adjacent' }, minion]], target)) {
+    if (fits({ op: 'destroy', recipients: aimed })) {
+      return {
+        selection: { kind: 'unit', unitKind: 'minion', relation: 'adjacent-sites', disabled: true, orImmobile: true },
+        effects: [{ op: 'destroy', recipients: 'target' }],
+      };
+    }
+  } else if (is([[{ term: 'here', not: true }, { term: 'adjacent' }, { term: 'location' }]], target)) {
+    if (fits(hurt({ term: 'at', of: aimed }, { term: 'unit' }))) {
+      return { selection: { kind: 'location', relation: 'bordering-sites' }, effects: [damage({ query: { area: 'location' } })] };
+    }
+  }
+  return no('a Trap with another effect');
+}
+
+/** The whole of a Trap: one ability, sprung once for mana. Once is what the keyword says, so no limit is written. */
+function trap(card: VerifiedCard): Json {
+  const [ability] = card.abilities;
+  if (card.keywords.length !== 1 || card.abilities.length !== 1 || !isObject(ability)) return no('a Trap with more or less than its one ability');
+  if (!Array.isArray(card.stats.elements) || card.stats.elements.length !== 1) no('a Trap without exactly one element');
+  const { effects, target, ...shell } = ability;
+  const found: Record<string, JsonValue> = {};
+  const paid = { kind: 'activated', cost: [{ cost: 'mana', n: '$n' }] };
+  const needy = !matches(paid, shell, found);
+  if (needy && (!matches({ ...paid, condition: { cond: 'threshold', e: '$e', n: '$least' } }, shell, found) || !ELEMENTS.includes(String(found.e)))) {
+    no('how a Trap is sprung');
+  }
+  return { activatedProgram: {
+    limit: 'once-per-game', cost: [{ cost: 'mana', amount: amount(found.n, 'mana') }],
+    ...(needy ? { requires: { affinity: found.e!, atLeast: amount(found.least, 'affinity') } } : {}),
+    program: sprung(Array.isArray(effects) ? effects : [], target),
+  } };
+}
+
 /** Two abilities that each raise the lower of the same two affinities to the higher one. */
 function evened(card: VerifiedCard): Json | undefined {
   if (card.type !== 'site' || card.abilities.length !== 2) return undefined;
@@ -789,6 +853,7 @@ const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal',
 function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   const found: Record<string, JsonValue> = {};
   if (card.type === 'minion' && matches({ keyword: '$name' }, keyword, found) && FLAGS.has(String(found.name))) return { [String(found.name)]: true };
+  if (card.type === 'site' && is(TRAP, keyword)) return { trap: true };
   if (card.type === 'minion' && is({ keyword: 'outerbound' }, keyword)) return { outerbound: true };
   if (card.type === 'minion' && matches({ keyword: 'ranged', n: '$n' }, keyword, found)) return { ranged: true, rangedSteps: amount(found.n, 'reach') };
   if (card.type === 'minion' && is({ keyword: 'spellcaster' }, keyword)) return { spellcaster: true };
@@ -1084,7 +1149,11 @@ export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, 
     && ['newShapes', 'openPoints', 'unsettledClauses'].some((key) => said((card.provenance as Json)[key]))) fail('its translation has open points');
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
   const together = whole(card);
-  if (together) add('its abilities', () => together);
+  if (facts.trap === true) {
+    // The engine has no word for an Ordinary Trap: face down each one passes for Ordinary.
+    delete facts.ordinary;
+    add('its abilities', () => trap(card));
+  } else if (together) add('its abilities', () => together);
   else card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
   if (note === 'squares-at-once' && !JSON.stringify(facts).includes('"damage-grid"')) fail('its note is about damage squares it does not have');
   return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : { card: card.name, facts, status: 'converted' };

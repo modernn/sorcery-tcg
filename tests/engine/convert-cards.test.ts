@@ -599,6 +599,24 @@ const column = (dir: string): Json => {
   );
 };
 
+/** A Trap, face down until mana springs it once. */
+const snare = (effects: readonly JsonValue[], more: Json = {}, extra: object = {}): Row =>
+  row('snare', 'site', [{ kind: 'activated', cost: [{ cost: 'mana', n: 2 }], effects: [...effects], ...more }], {
+    keywords: [{ keyword: 'trap' }], stats: { elements: ['Earth'], rarity: 'Ordinary', subtypes: [], threshold: { earth: 1 } }, ...extra,
+  });
+const sprung = (program: Json, requires: Json = {}): Json => ({
+  cardType: 'site', elements: ['earth'], subtypes: [], trap: true,
+  activatedProgram: { limit: 'once-per-game', cost: [{ cost: 'mana', amount: 2 }], ...requires, program },
+});
+const beside: Json = { term: 'adjacent' };
+const minions: Json = { term: 'minion' };
+const held = [minions, { term: 'at', of: it1 }];
+const stuck = { anyOf: [{ term: 'disabled' }, { term: 'kw', kw: 'immobile' }] };
+const drift = (word: string, ...who: readonly Json[]): Json[] => [
+  { op: 'select', recipients: [{ term: 'site' }, { term: 'n', n: 1 }, beside] }, { op: word, recipients: held }, { op: 'skipUntap', recipients: [...held, ...who] },
+];
+const hitThere = damage(3, [{ term: 'unit' }, { term: 'at', of: [{ term: 'target' }] }]);
+
 /** Shapes the engine got for one card at a time. */
 const single: readonly (readonly [Row, Json])[] = [
   [row('dozing fog', 'minion', [{ ...breaking, effects: [
@@ -746,6 +764,23 @@ const single: readonly (readonly [Row, Json])[] = [
     alsoArtifact: true, attack: 2, cannotBeDisabled: true, cannotBeForciblyMoved: true, cardType: 'minion', defense: 4, elements: [], manaCost: 3,
     subtypes: ['Automaton'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
   }],
+  [snare([damage(5, [minions, { term: 'region', r: 'surface' }])], { condition: { cond: 'threshold', e: 'earth', n: 2 } }), sprung(
+    { effects: [{ op: 'damage', amount: 5, recipients: { query: { area: { realm: { region: 'surface' } }, kind: 'minion' } } }] },
+    { requires: { affinity: 'earth', atLeast: 2 } })],
+  [snare(drift('tap')), sprung({ effects: [
+    { op: 'choose-site', area: 'adjacent-to-source' },
+    { op: 'tap', recipients: { query: { area: 'chosen-site', kind: 'minion' } } },
+    { op: 'skip-next-untap', recipients: { query: { area: 'chosen-site', kind: 'minion' } } }] })],
+  [snare([damage(2, [{ term: 'unit' }, { term: 'here' }, { term: 'n', n: 1 }])]), sprung({ effects: [
+    { op: 'choose-unit', relation: 'source-site' }, { op: 'damage', amount: 2, recipients: 'chosen' }] })],
+  [snare([damage(2, [minions, beside])], {}, { stats: { elements: ['Earth'], rarity: 'Unique', subtypes: ['Pond'], threshold: { earth: 1 } } }), {
+    ...sprung({ effects: [{ op: 'damage', amount: 2, recipients: { query: { area: 'source', kind: 'minion', relation: 'adjacent-sites' } } }] }),
+    subtypes: ['Pond'], uniqueOrLegendary: true }],
+  [snare([{ op: 'destroy', recipients: [{ term: 'target' }] }], { target: [[minions, beside, stuck]] }), sprung({
+    selection: { kind: 'unit', unitKind: 'minion', relation: 'adjacent-sites', disabled: true, orImmobile: true },
+    effects: [{ op: 'destroy', recipients: 'target' }] })],
+  [snare([hitThere], { target: [[{ term: 'location' }, beside, { term: 'here', not: true }]] }), sprung({
+    selection: { kind: 'location', relation: 'bordering-sites' }, effects: [{ op: 'damage', amount: 3, recipients: { query: { area: 'location' } } }] })],
   [row('open tarn', 'site', [raised('lt', 'air', 'air', 'water'), raised('gt', 'water', 'air', 'water')], plain), {
     cardType: 'site', elements: [], subtypes: [], evensAffinity: ['water', 'air'],
   }],
@@ -759,6 +794,18 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a spell or a site from hand', row('x', 'minion', [drawOrPlay('spellbook')]), /"choose"/u],
   ['more damage only beside a site', row('x', 'site', [worse('adjacent')], plain), /"grantAbility"/u],
   ['a trail left in any place', row('x', 'minion', [scorched('location')]), /how a minion/u],
+  ['a mana ability on a site that is no Trap', snare([damage(2, [minions, beside])], {}, { keywords: [] }), /how a site's activated ability starts/u],
+  ['a Trap of two elements', snare([damage(2, [minions, beside])], {}, {
+    stats: { elements: ['Air', 'Earth'], rarity: 'Ordinary', subtypes: [], threshold: { air: 1, earth: 1 } } }), /exactly one element/u],
+  ['a Trap that is sprung by tapping', snare([damage(2, [minions, beside])], { cost: [{ cost: 'tap' }] }), /how a Trap is sprung/u],
+  ['a Trap that says how often', snare([damage(2, [minions, beside])], { limit: { limit: 'oncePerTurn' } }), /how a Trap is sprung/u],
+  ['a Trap with a second keyword', snare([damage(2, [minions, beside])], {}, { keywords: [{ keyword: 'trap' }, { keyword: 'ward' }] }), /one ability/u],
+  ['a Trap that hits units nearby', snare([damage(2, [minions, { term: 'nearby' }])]), /another effect/u],
+  ['a Trap that holds only some of them', snare(drift('tap', { term: 'enemy' })), /another effect/u],
+  ['a Trap that wakes them', snare(drift('untap')), /another effect/u],
+  ['a Trap for what is only disabled', snare([{ op: 'destroy', recipients: [{ term: 'target' }] }], { target: [[minions, beside, { term: 'disabled' }]] }), /another effect/u],
+  ['a Trap that can hit its own square', snare([hitThere], { target: [[{ term: 'location' }, beside]] }), /another effect/u],
+  ['a minion that is a Trap', row('x', 'minion', [], { keywords: [{ keyword: 'trap' }] }), /keyword trap on a minion/u],
   ['a swing that is not the same each way', row('x', 'minion', [swing(1)]), /"choose"/u],
   ['a spell of its own that others may cast', row('x', 'minion', [ownDraw('ally')]), /draw with to/u],
   ['a column replaced from the far side', row('x', 'magic', [column('north')]), /"select"/u],
