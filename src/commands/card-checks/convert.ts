@@ -167,12 +167,14 @@ function group(value: JsonValue | undefined, what: string, targeted: string | un
 
 /** What the shot does where it hits, by distance when the amount falls with each step. */
 function shot(effect: Json): Json {
-  only(effect, 'projectile', 'op', 'hit', 'piercing', 'dir');
+  only(effect, 'projectile', 'op', 'hit', 'piercing', 'dir', 'range');
   const piercing = effect.piercing === true ? { piercing: true } : effect.piercing === undefined ? {} : no('projectile: piercing');
   const hits = Array.isArray(effect.hit) && effect.hit.length === 1 && isObject(effect.hit[0]) ? effect.hit[0] : no('projectile: more than one result');
   if (is({ op: 'damage', n: '$n', recipients: [{ term: 'it' }] }, hits)) {
-    return { op: 'projectile', amount: amount(hits.n, 'projectile damage'), ...piercing };
+    const range = effect.range === undefined ? {} : { range: amount(effect.range, 'projectile range') };
+    return { op: 'projectile', amount: amount(hits.n, 'projectile damage'), ...piercing, ...range };
   }
+  if (effect.range !== undefined) no('projectile: a range beside damage by distance');
   const found: Record<string, JsonValue> = {};
   const step = { quantity: 'step' };
   if (!matches({
@@ -201,8 +203,11 @@ const SUBTYPES: Readonly<Record<string, string>> = Object.fromEntries([
 
 /** What "it" or "that" means to the next effect: the site just chosen, the units just affected, or the source having surfaced. */
 type Before = { it?: 'site' | 'units' | 'surfaced' };
-/** Minions and artifacts together, which only submerging can name. */
+/** Minions and artifacts together, which only submerging and destroying can name. */
 const THINGS = { anyOf: [{ term: 'artifact' }, { term: 'minion' }] };
+/** Any artifact, and a minion only while it is disabled. */
+const BROKEN = [{ anyOf: [{ term: 'artifact' }, { term: 'disabled' }] }, THINGS];
+const NAP = { until: 'untilYourNextTurn' };
 /** The size of the body of water that "it" is in. */
 const HELD_WATER = {
   quantity: 'count', of: [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }], of: [{ term: 'it' }] }, { term: 'site' }, { term: 'water' }],
@@ -215,8 +220,11 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
     only(effect, 'repeat', 'control', 'n', 'effects');
     const times = amount(effect.n, 'repeat');
     const inner = Array.isArray(effect.effects) ? effect.effects : [];
+    if (inner.length !== 1 || !isObject(inner[0]) || inner[0].op !== 'projectile') return no('repeat of anything but one shot');
+    // With no word on the direction, each shot is aimed as it is shot.
+    if (inner[0].dir === undefined) return Array.from({ length: times }, () => [{ op: 'choose-direction' }, shot(inner[0] as Json)]).flat();
+    if (inner[0].dir !== 'same') return no('repeat of anything but one shot');
     // One direction is picked for the whole series.
-    if (inner.length !== 1 || !isObject(inner[0]) || inner[0].op !== 'projectile' || inner[0].dir !== 'same') return no('repeat of anything but one shot');
     return [{ op: 'choose-direction' }, ...Array.from({ length: times }, () => shot(inner[0] as Json))];
   }
   if (effect.control === 'foreach') {
@@ -231,6 +239,11 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
   }
   if (effect.control === 'may') {
     only(effect, 'may', 'control', 'effects');
+    // Declining is picking no minion.
+    if (!magic && is([{ op: 'toZone', z: 'hand', recipients: [{ term: 'n', n: 1 }, { term: 'here' }, { term: 'minion' }] }], effect.effects)) {
+      delete before.it;
+      return [{ op: 'choose-unit', relation: 'here', kind: 'minion', optional: true }, { op: 'return-to-hand', recipients: 'chosen' }];
+    }
     const inner = Array.isArray(effect.effects) && effect.effects.length > 0 ? effect.effects : no('may: nothing to do');
     const ops = inner.flatMap((next) => operations(next, targeted, before, magic));
     // What follows can't count on something that may not have happened.
@@ -287,9 +300,23 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
       if (it !== 'units' || !is({ op: 'skipUntap', recipients: [{ term: 'it' }] }, effect)) no('skipped untap: whose');
       return [{ op: 'skip-next-untap', recipients: { bound: 0 } }];
     case 'disable':
+      // A group is only taken as the whole effect: see series().
       if (targeted !== 'unit' || !is([{ term: 'target' }], effect.recipients)) no('"disable": whom');
-      if (!is({ op: 'disable', recipients: [{ term: 'target' }], duration: { until: 'untilYourNextTurn' } }, effect)) no('"disable": how long');
+      if (!is({ op: 'disable', recipients: [{ term: 'target' }], duration: NAP }, effect)) no('"disable": how long');
       return [{ op: 'disable', recipients: 'target', duration: 'until-your-next-turn' }];
+    case 'destroy':
+      if (targeted === 'minion-or-artifact' && is({ op: 'destroy', recipients: [{ term: 'target' }] }, effect)) {
+        return [{ op: 'destroy-cards', recipients: 'target' }];
+      }
+      if (magic || !is({ op: 'destroy', recipients: [...BROKEN, { term: 'nearby' }] }, effect)) no('"destroy": what');
+      return [{ op: 'destroy-cards', recipients: { query: { area: 'near-source', kind: 'artifact-or-disabled-minion' } } }];
+    case 'playSite':
+      // Which Rubble is picked before the site is seen, a provisional reading.
+      if (magic || !is({
+        op: 'playSite', to: [{ term: 'name', name: 'rubble' }, { term: 'adjacent' }],
+        recipients: [{ term: 'top', deck: 'atlas' }, { term: 'mine' }, { term: 'site' }],
+      }, effect)) no('"playSite": which, or where');
+      return [{ op: 'choose-site', area: 'adjacent-rubble' }, { op: 'play-top-site', site: 'chosen' }];
     case 'strike':
       if (magic || targeted !== 'unit' || !is({ op: 'strike', what: [{ term: 'target' }] }, effect)) no('strike: whom');
       return [{ op: 'strike', striker: 'source', recipients: 'target' }];
@@ -386,12 +413,19 @@ function selection(target: JsonValue, magic = false): Json {
     const subtype = SUBTYPES[String(found.type)] ?? no(`target: near a ${String(found.type)}`);
     return { kind: 'location', relation: 'nearby', orNear: { kind: 'minion', controller: 'allied', subtype } };
   }
+  if (magic && is([...BROKEN, { term: 'nearby', of: [{ term: 'caster' }] }], target[0])) {
+    return { kind: 'minion-or-artifact', relation: 'nearby', disabled: true };
+  }
   const wanted = terms(target[0], 'target');
   // Without "of" the notation measures from the card itself. A spell is measured from its caster.
   if (magic && is([{ term: 'nearby', of: [{ term: 'caster' }] }, { term: 'unit' }], wanted)) return { kind: 'unit', relation: 'nearby' };
   if (matches([{ term: 'within', n: '$n', of: [{ term: 'caster' }] }, { term: 'location' }], wanted, found)) {
     return { kind: 'location', relation: { measured: amount(found.n, 'target distance') } };
   }
+  if (!magic && matches([{ term: 'within', n: '$n' }, { term: 'location' }], wanted, found)) {
+    return { kind: 'location', relation: { measured: amount(found.n, 'target distance') } };
+  }
+  if (!magic && is([{ term: 'adjacent' }, { term: 'location' }], wanted)) return { kind: 'location', relation: 'adjacent' };
   if (wanted.length === 2 && wanted.some((term) => is({ term: 'site' }, term))) {
     const where = wanted.find((term) => !is({ term: 'site' }, term));
     if (is({ term: 'nearby' }, where) || is({ term: 'adjacent' }, where)) return { kind: 'site', relation: where!.term! };
@@ -403,9 +437,11 @@ function selection(target: JsonValue, magic = false): Json {
     return rest.unitKind === 'minion' ? { ...rest, power: 'less-than-source' } : no('target: whose power');
   }
   const { controller, kind, other, pick, place } = units(wanted, 'target');
-  if (controller || pick !== undefined) no('target: whose unit it is');
+  if (controller === 'allied' || pick !== undefined) no('target: whose unit it is');
   const relation = place?.area === 'source-body-of-water' ? 'source-body-of-water' : place ? place.relation ?? no('target: where it is') : 'anywhere';
-  return { kind: 'unit', relation, ...(kind ? { unitKind: kind } : {}), ...(other ? { excludeSource: true } : {}) };
+  return {
+    kind: 'unit', relation, ...(kind ? { unitKind: kind } : {}), ...(controller ? { controller } : {}), ...(other ? { excludeSource: true } : {}),
+  };
 }
 
 /** A minion strikes the unit its player may pick, and itself when none is picked. */
@@ -418,7 +454,7 @@ function strikeOrSelf(card: VerifiedCard, target: JsonValue | undefined, effects
   const wanted = terms(target[0], 'target');
   if (wanted.filter((term) => is({ term: 'upTo', n: 1 }, term)).length !== 1) no('strike: a target that must be picked');
   const selected = selection([wanted.filter((term) => !is({ term: 'upTo', n: 1 }, term))]);
-  if (selected.kind !== 'unit') no('strike: whom');
+  if (selected.kind !== 'unit' || selected.controller) no('strike: whom');
   const hit = (declared: boolean): Json[] => [
     { op: 'if', condition: { 'target-declared': declared }, then: 1 }, { op: 'strike', striker: 'source', recipients: declared ? 'target' : 'source' },
   ];
@@ -453,6 +489,10 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
       && is([{ op: 'cant', act: 'strikeBack' }], effects as JsonValue[])) {
       return { staticProgram: { effects: [{ op: 'cannot', act: 'strike-back', recipients: 'self' }] } };
     }
+    if (card.type === 'minion' && is({ cond: 'exists', of: [{ term: 'kw', kw: 'stealth' }, ...self] }, condition)
+      && is([{ op: 'grantKw', kw: 'lethal' }], effects as JsonValue[])) {
+      return { staticProgram: { condition: 'source-has-stealth', effects: [{ op: 'grant-keyword', keyword: 'lethal', recipients: 'self' }] } };
+    }
     return no('its condition');
   }
   const facts: Record<string, JsonValue> = {};
@@ -485,6 +525,15 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
     }
     else if (card.type === 'minion' && is({ op: 'allow', act: 'summon', at: [{ term: 'site' }] }, effect)) facts.summonToAnySite = true;
     else if (card.type === 'minion' && is({ op: 'cantBe', act: 'damaged', by: [{ term: 'magic' }] }, effect)) facts.preventsDamageFrom = 'magic';
+    else if (card.type === 'minion' && is({ op: 'cantBe', act: 'targeted', by: [{ term: 'magic' }] }, effect)) facts.cannotBeTargetedByMagic = true;
+    else if (card.type === 'magic' && matches({ op: 'allow', act: 'cast', what: self, recipients: [{ anyOf: '$kinds' }] }, effect, found)) {
+      const kinds = terms(found.kinds!, 'who else casts it').map((term) => {
+        const subtype = is({ term: 'sub', type: term.type ?? null }, term) ? SUBTYPES[String(term.type)] : undefined;
+        return subtype ?? no('who else casts it');
+      });
+      if (new Set(kinds).size !== kinds.length) no('who else casts it');
+      facts.alsoCastBy = kinds.sort();
+    }
     else if (card.type === 'minion' && is({ op: 'connectEdges', edge: 'topBottom', movers: self }, effect)) facts.connectsTopBottom = true;
     else return no(`"${label(effect)}" all the time`);
   }
@@ -497,7 +546,16 @@ const EACH_TURN = { limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf'
 
 /** What using an activated ability takes, or nothing when the engine can't say it. */
 function activation(card: VerifiedCard, shell: Json): Json | undefined {
-  if (card.type === 'minion' && is({ kind: 'activated', ...EACH_TURN }, shell)) return { limit: 'once-per-turn' };
+  if (card.type === 'minion') {
+    if (is({ kind: 'activated', ...EACH_TURN }, shell)) return { limit: 'once-per-turn' };
+    if (is({ kind: 'activated', limit: { limit: 'oncePerGame' } }, shell)) return { limit: 'once-per-game' };
+    if (is({ kind: 'activated', cost: [{ cost: 'breakKw', kw: 'stealth' }] }, shell)) return { cost: [{ cost: 'break-stealth' }] };
+    // No owner is named, so the dead minion may come from either cemetery.
+    const dead = [{ term: 'n', n: 1 }, { term: 'minion' }, { term: 'zone', z: 'cemetery' }];
+    if (is({ kind: 'activated', cost: [{ cost: 'banish', of: dead }, { cost: 'tap' }] }, shell)) {
+      return { cost: [{ cost: 'tap' }, { cost: 'banish-one-dead', kind: 'minion' }] };
+    }
+  }
   if (card.type === 'minion' || card.type === 'avatar') return is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) ? { cost: [{ cost: 'tap' }] } : undefined;
   if (card.type !== 'site') return undefined;
   if (is({ kind: 'activated', ...EACH_TURN }, shell)) return { limit: 'once-per-turn' };
@@ -610,6 +668,8 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   return undefined;
 }
 
+const AWAY = [{ term: 'nearby', of: [{ term: 'ally' }, { term: 'unit' }], not: true }, { term: 'location' }];
+
 /** Cards whose abilities the engine has together as one fact, any limit on where they are cast included. */
 const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; facts: Json }>[] = [
   {
@@ -652,6 +712,23 @@ const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; 
       }] },
     ],
   },
+  {
+    // Anywhere, but only away from its friends. Either half alone would be another card.
+    type: 'minion', facts: { mustBeCastAwayFromAllies: true, summonToAnySite: true }, abilities: [
+      { kind: 'static', effects: [{ op: 'allow', act: 'cast', at: AWAY }] },
+      { kind: 'static', effects: [{ op: 'restrictCast', to: AWAY }] },
+    ],
+  },
+  {
+    // It drags down whoever enters its water, and is spent by that.
+    type: 'aura', facts: { atEntersPlaceProgram: {
+      who: 'minion', place: 'affected-water-site', limit: 'every-time',
+      program: { effects: [{ op: 'submerge', recipients: 'entered' }, { op: 'return-source-to-hand' }] },
+    } }, abilities: [{
+      kind: 'triggered', trigger: [{ event: 'enters', who: [{ term: 'minion' }], at: [{ term: 'affected' }, { term: 'site' }, { term: 'water' }] }],
+      effects: [{ op: 'submerge', recipients: [{ term: 'ev' }] }, { op: 'toZone', z: 'hand' }],
+    }],
+  },
 ];
 
 function whole(card: VerifiedCard): Json | undefined {
@@ -664,6 +741,8 @@ const FLAGS = new Set(['airborne', 'burrowing', 'charge', 'landbound', 'lethal',
 function keywordFacts(card: VerifiedCard, keyword: JsonValue): Json {
   const found: Record<string, JsonValue> = {};
   if (card.type === 'minion' && matches({ keyword: '$name' }, keyword, found) && FLAGS.has(String(found.name))) return { [String(found.name)]: true };
+  if (card.type === 'minion' && is({ keyword: 'outerbound' }, keyword)) return { outerbound: true };
+  if (card.type === 'minion' && matches({ keyword: 'ranged', n: '$n' }, keyword, found)) return { ranged: true, rangedSteps: amount(found.n, 'reach') };
   if (card.type === 'minion' && is({ keyword: 'spellcaster' }, keyword)) return { spellcaster: true };
   if (card.type === 'minion' && matches({ keyword: 'spellcaster', e: '$e' }, keyword, found)) {
     // Several elements are written with a stroke between them.
@@ -709,6 +788,108 @@ function pattern(effects: readonly JsonValue[], selected: Json | undefined, atOn
   return impact && [{ op: 'choose-direction' }, { op: 'projectile' }, impact];
 }
 
+/** Effects that only mean one thing together, as engine operations. Each list is matched from end to end. */
+function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Json | undefined): readonly Json[] | undefined {
+  const found: Record<string, JsonValue> = {};
+  const fits = (...pattern: readonly JsonValue[]): boolean => {
+    for (const key of Object.keys(found)) delete found[key];
+    return matches([...pattern], effects as JsonValue[], found);
+  };
+  const magic = card.type === 'magic';
+  const target = [{ term: 'target' }];
+  const at = { term: 'at', of: target };
+  const disables = 'until-your-next-turn';
+  // One sentence hurts and disables the same units, so it is one event.
+  if (selected?.kind === 'location'
+    && fits({ op: 'damage', n: '$n', recipients: '$who' }, { op: 'disable', recipients: '$who', duration: NAP })) {
+    return [{ op: 'damage', amount: amount(found.n, 'damage'), recipients: group(found.who, 'damage', 'location', magic), disables }];
+  }
+  if (card.type === 'minion' && !selected && fits({ op: 'disable', recipients: '$who', duration: NAP })) {
+    return [{ op: 'disable', recipients: group(found.who, '"disable"', undefined, magic), duration: disables }];
+  }
+  if (card.type === 'minion' && selected?.kind === 'unit' && selected.controller === 'enemy' && fits(
+    { op: 'move', n: 1, toward: [{ term: 'here' }], recipients: target },
+    {
+      control: 'if', condition: { cond: 'exists', of: [{ term: 'tapped', not: true }, { term: 'target' }] },
+      effects: [{ op: 'tap', recipients: target }],
+    },
+  )) return [{ op: 'step', recipients: 'target', within: 'closer-to-source', layer: 'same' }, { op: 'tap', recipients: 'target' }];
+  if (card.type === 'minion' && !selected && fits({ op: 'move', to: [{ term: 'adjacent' }, { term: 'site' }, { term: 'water' }] })) {
+    return [{ op: 'step', recipients: 'source', within: 'adjacent-water-site', layer: 'any' }];
+  }
+  if (!magic) return undefined;
+  if (selected?.kind === 'site' && selected.terrain === 'water' && fits(
+    { op: 'move', n: 1, toward: target, recipients: [{ term: 'adjacent', of: target }, { term: 'minion' }] },
+    { op: 'submerge', recipients: [at, { term: 'minion' }] },
+  )) {
+    return [
+      { op: 'step', within: 'onto-target', layer: 'same', recipients: { query: { area: 'location', relation: 'adjacent', kind: 'minion' } } },
+      { op: 'submerge', recipients: { query: { area: 'location', kind: 'minion' } } },
+    ];
+  }
+  if (selected) return undefined;
+  if (fits(
+    { op: 'sacrifice', recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'site' }] },
+    { control: 'if', condition: { cond: 'done' }, effects: [{ op: 'draw', n: '$n', deck: 'atlas' }] },
+  )) {
+    return [
+      { op: 'choose-site', area: 'allied' }, { op: 'if', condition: { 'site-chosen': true }, then: 2 },
+      { op: 'sacrifice-site', site: 'chosen' }, { op: 'draw', zone: 'atlas', count: amount(found.n, 'draw') },
+    ];
+  }
+  // Measured from where the shot hit. Measured from the unit it hit, a large one would reach further, which the engine can't say.
+  const hurt = { op: 'damage', n: '$n', recipients: [{ term: 'it' }] };
+  const around = (of: string): Json => ({ op: 'disable', recipients: [{ term: 'adjacent', of: [{ term: of }] }, { term: 'unit' }], duration: NAP });
+  if (fits({ op: 'projectile', hit: [hurt, around('it')] })) no('projectile: units around the unit it hit, not around the impact');
+  if (fits({ op: 'projectile', hit: [hurt, around('projectile')] })) {
+    return [
+      { op: 'choose-direction' }, { op: 'projectile', amount: amount(found.n, 'projectile damage') },
+      { op: 'disable', duration: disables, recipients: { query: { area: 'impact', relation: 'adjacent' } } },
+    ];
+  }
+  // Both grids start from one square beside the caster, which gives the direction. The rules make a grid one event.
+  const caster = [{ term: 'caster' }];
+  const unit = { term: 'unit' };
+  const anywhere = { anyOf: [{ term: 'site' }, { term: 'void' }] };
+  const first = [{ term: 'ref', label: '$first' }];
+  const beside = (word: string): Json => ({
+    op: 'select', as: '$first',
+    recipients: [anywhere, { term: 'n', n: 1 }, { term: word, of: caster, not: true }, { term: 'adjacent', of: caster }],
+  });
+  const atSite = (n: string, ...where: readonly JsonValue[]): Json => ({
+    op: 'damage', n, recipients: [{ term: 'at', of: [...where, { term: 'site' }] }, { term: 'other', than: caster }, unit],
+  });
+  const square = (n: string, forward: number, side = 0): Json => ({ amount: amount(found[n], 'damage'), forward, side });
+  // Straight on: what borders the first square and is not near the caster.
+  if (fits(
+    beside('at'), atSite('$a', { term: 'at', of: caster }), atSite('$b', { term: 'at', of: first }),
+    atSite('$c', { term: 'nearby', of: caster, not: true }, { term: 'adjacent', of: first }),
+  )) {
+    return [{ op: 'choose-direction' }, {
+      op: 'damage-grid', anchor: 'shot-origin', atSites: true, excludeCaster: true, squares: [square('a', 0), square('b', 1), square('c', 2)],
+    }];
+  }
+  const region = { term: 'same', prop: 'region', as: caster };
+  const rest = [anywhere, { term: 'place', of: caster, not: true }, { term: 'adjacent', of: first }];
+  // The first square, and the three that border it apart from the caster's own.
+  if (fits(
+    beside('place'), { op: 'damage', n: '$a', recipients: [region, { term: 'at', of: first }, unit] },
+    { op: 'damage', n: '$b', recipients: [region, { term: 'at', of: [...rest, { term: 'other', than: first }] }, unit] },
+    { op: 'disable', recipients: [region, { term: 'at', of: rest }, unit], duration: NAP },
+  )) {
+    return [{ op: 'choose-direction' }, {
+      op: 'damage-grid', anchor: 'shot-origin', disables, squares: [square('b', 1, -1), square('a', 1), square('b', 1, 1), square('b', 2)],
+    }];
+  }
+  return undefined;
+}
+
+/** A program for the first time the minion enters each corner. */
+const CORNER = {
+  kind: 'triggered', trigger: [{ event: 'enters', who: [{ term: 'self' }], at: [{ term: 'corner' }] }],
+  limit: { limit: 'nth', n: 1, period: 'game', per: 'corner' },
+};
+
 function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions, atOnce: boolean): Json {
   if (!isObject(ability)) return no('unreadable ability');
   if (ability.kind === 'extension') {
@@ -724,6 +905,11 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
     if (target !== undefined || !is({ kind: 'static' }, rest)) no('a static ability with more to it');
     return continuous(card, condition, list);
   }
+  if (card.type === 'minion' && target === undefined && is(CORNER, shell)) {
+    const before: Before = {};
+    const program = { effects: list.flatMap((effect) => operations(effect, undefined, before, false)) };
+    return { atEntersPlaceProgram: { who: 'self', place: 'corner', limit: 'first-per-place', program } };
+  }
   const problems: string[] = [];
   const attempt = <T>(work: () => T): T | undefined => {
     try { return work(); } catch (error) {
@@ -737,7 +923,10 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   if (strikes && place !== undefined && place !== 'activatedProgram') return { [place]: strikes };
   const selected = target === undefined ? undefined : attempt(() => selection(target, card.type === 'magic'));
   const before: Before = {};
-  const ops = attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected && String(selected.kind), before, place === 'effectProgram')) ?? []);
+  const together = attempt(() => series(card, list, selected));
+  // The engine can ask for an enemy, but so far only where the whole effect is known.
+  if (selected?.controller && !together) problems.push('target: whose unit it is');
+  const ops = together ?? attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected && String(selected.kind), before, place === 'effectProgram')) ?? []);
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
   const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
     || ops.some((op) => op.op === 'damage-grid' && op.anchor === 'target');

@@ -452,7 +452,214 @@ const wanders = (n: number): Json[] => [
   }] },
 ];
 
+const MINION: Json = {
+  attack: 1, cardType: 'minion', defense: 3, elements: ['fire'], manaCost: 2, ordinary: true, subtypes: ['Beast', 'Mortal'],
+  thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+};
+const MAGIC: Json = { cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 } };
+const nap = { until: 'untilYourNextTurn' };
+const disables = 'until-your-next-turn';
+const broken = [{ anyOf: [{ term: 'disabled' }, { term: 'artifact' }] }, things];
+const target = [{ term: 'target' }];
+const breaking = { kind: 'activated', cost: [{ cost: 'breakKw', kw: 'stealth' }] };
+const eachTurn = { kind: 'activated', limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: you } };
+const away = [{ term: 'location' }, { term: 'nearby', of: [{ term: 'unit' }, { term: 'ally' }], not: true }];
+const origin = [{ term: 'caster' }];
+const next = [{ term: 'ref', label: 'ahead' }];
+const anySquare = { anyOf: [{ term: 'void' }, { term: 'site' }] };
+const aheadOf = (word: string): Json => ({
+  op: 'select', as: 'ahead', recipients: [{ term: 'n', n: 1 }, anySquare, { term: 'adjacent', of: origin }, { term: word, of: origin, not: true }],
+});
+const siteHit = (n: number, ...where: readonly JsonValue[]): Json =>
+  damage(n, [{ term: 'unit' }, { term: 'other', than: origin }, { term: 'at', of: [{ term: 'site' }, ...where] }]);
+const stream = (n: number): Json[] => [
+  aheadOf('at'), siteHit(n, { term: 'at', of: origin }), siteHit(7, { term: 'at', of: next }),
+  siteHit(6, { term: 'adjacent', of: next }, { term: 'nearby', of: origin, not: true }),
+];
+const sameRegion = { term: 'same', prop: 'region', as: origin };
+const fan = [anySquare, { term: 'adjacent', of: next }, { term: 'place', of: origin, not: true }];
+const puff = (until: string): Json[] => [
+  aheadOf('place'), damage(7, [sameRegion, { term: 'unit' }, { term: 'at', of: next }]),
+  damage(5, [sameRegion, { term: 'unit' }, { term: 'at', of: [...fan, { term: 'other', than: next }] }]),
+  { op: 'disable', duration: { until }, recipients: [sameRegion, { term: 'unit' }, { term: 'at', of: fan }] },
+];
+const coldShot = (of: string): Json => ({ op: 'projectile', hit: [
+  damage(5, it1), { op: 'disable', duration: nap, recipients: [{ term: 'unit' }, { term: 'adjacent', of: [{ term: of }] }] },
+] });
+const summoned = (term: string): Json => ({ control: 'may', effects: [
+  { op: 'toZone', z: 'hand', recipients: [{ term: 'minion' }, { term, ...(term === 'n' ? { n: 1 } : {}) }, { term: 'here' }] },
+] });
+const corner = (period: string): Json => ({
+  ...when('enters', [{ term: 'self' }]), trigger: [{ event: 'enters', who: [{ term: 'self' }], at: [{ term: 'corner' }] }],
+  limit: { limit: 'nth', n: 1, period, per: 'corner' }, effects: [{ op: 'draw', n: 2 }],
+});
+const undertow = (z: string): Json => ({
+  kind: 'triggered', trigger: [{ event: 'enters', who: [{ term: 'minion' }], at: [{ term: 'water' }, { term: 'site' }, { term: 'affected' }] }],
+  effects: [{ op: 'submerge', recipients: [{ term: 'ev' }] }, { op: 'toZone', z }],
+});
+const offered = (...effects: readonly JsonValue[]): Json => ({ kind: 'spell', effects });
+const given = (n: number, deck: string): Json[] => [
+  { op: 'sacrifice', recipients: [{ term: 'site' }, { term: 'ally' }, { term: 'n', n: 1 }] },
+  { control: 'if', condition: { cond: 'done' }, effects: [{ op: 'draw', n, deck }] },
+];
+const rallied = (term: string): Json => ({
+  kind: 'spell', target: [[{ term: 'water' }, { term: 'site' }]], effects: [
+    { op: 'move', n: 1, toward: target, recipients: [{ term: 'minion' }, { term, of: target }] },
+    { op: 'submerge', recipients: [{ term: 'minion' }, { term: 'at', of: target }] },
+  ],
+});
+const chill = (who: string): Json => ({
+  ...when('genesis'), target: [[{ term: 'location' }, { term: 'adjacent' }]], effects: [
+    damage(4, [{ term: 'minion' }, { term: 'at', of: target }]),
+    { op: 'disable', duration: nap, recipients: [{ term: who }, { term: 'at', of: target }] },
+  ],
+});
+const beckon = (whose: string): Json => ({
+  ...eachTurn, target: [[{ term: 'unit' }, { term: whose }, { term: 'nearby' }]], effects: [
+    { op: 'move', n: 1, toward: [{ term: 'here' }], recipients: target },
+    { control: 'if', condition: { cond: 'exists', of: [{ term: 'target' }, { term: 'tapped', not: true }] }, effects: [{ op: 'tap', recipients: target }] },
+  ],
+});
+const lit = (kw: string): Json => ({
+  kind: 'static', condition: { cond: 'exists', of: [{ term: 'self' }, { term: 'kw', kw: 'stealth' }] }, effects: [{ op: 'grantKw', kw }],
+});
+const buried = (extra: readonly JsonValue[]): Json => ({
+  kind: 'activated', cost: [{ cost: 'banish', of: [{ term: 'minion' }, { term: 'n', n: 1 }, { term: 'zone', z: 'cemetery' }, ...extra] }, { cost: 'tap' }],
+  target: [[{ term: 'location' }, { term: 'within', n: 2 }]], effects: [damage(4, [{ term: 'unit' }, { term: 'at', of: target }])],
+});
+
+/** Shapes the engine got for one card at a time. */
+const single: readonly (readonly [Row, Json])[] = [
+  [row('dozing fog', 'minion', [{ ...breaking, effects: [
+    { op: 'disable', duration: nap, recipients: [{ term: 'other' }, { term: 'nearby' }, { term: 'minion' }] }] }], { keywords: [{ keyword: 'stealth' }] }), {
+    ...MINION, stealth: true, activatedProgram: { cost: [{ cost: 'break-stealth' }], program: { effects: [{
+      op: 'disable', duration: disables, recipients: { query: { area: 'source', relation: 'nearby', kind: 'minion', excludeSource: true } },
+    }] } },
+  }],
+  [row('scrap sweep', 'minion', [{ ...breaking, effects: [{ op: 'destroy', recipients: [{ term: 'nearby' }, ...broken] }] }], { keywords: [{ keyword: 'stealth' }] }), {
+    ...MINION, stealth: true, activatedProgram: { cost: [{ cost: 'break-stealth' }], program: { effects: [
+      { op: 'destroy-cards', recipients: { query: { area: 'near-source', kind: 'artifact-or-disabled-minion' } } }] } },
+  }],
+  [row('hammer tap', 'magic', [{ kind: 'spell', target: [[{ term: 'nearby', of: origin }, ...broken]], effects: [{ op: 'destroy', recipients: target }] }]), {
+    ...MAGIC, effectProgram: {
+      effects: [{ op: 'destroy-cards', recipients: 'target' }], selection: { kind: 'minion-or-artifact', relation: 'nearby', disabled: true },
+    },
+  }],
+  [row('one stone', 'minion', [{ kind: 'activated', limit: { limit: 'oncePerGame' }, effects: [shot(4)] }]), {
+    ...MINION, activatedProgram: { limit: 'once-per-game', program: { effects: [{ op: 'choose-direction' }, { op: 'projectile', amount: 4 }] } },
+  }],
+  [row('usher', 'minion', [{ ...when('genesis'), effects: [summoned('n')] }]), {
+    ...MINION, genesisProgram: { effects: [
+      { op: 'choose-unit', relation: 'here', kind: 'minion', optional: true }, { op: 'return-to-hand', recipients: 'chosen' }] },
+  }],
+  [row('mason', 'minion', [{ ...when('genesis'), effects: [{
+    op: 'playSite', to: [{ term: 'adjacent' }, { term: 'name', name: 'rubble' }], recipients: [{ term: 'site' }, { term: 'mine' }, { term: 'top', deck: 'atlas' }],
+  }] }]), {
+    ...MINION, genesisProgram: { effects: [{ op: 'choose-site', area: 'adjacent-rubble' }, { op: 'play-top-site', site: 'chosen' }] },
+  }],
+  [row('trade land', 'magic', [offered(...given(2, 'atlas'))]), {
+    ...MAGIC, effectProgram: { effects: [
+      { op: 'choose-site', area: 'allied' }, { op: 'if', condition: { 'site-chosen': true }, then: 2 },
+      { op: 'sacrifice-site', site: 'chosen' }, { op: 'draw', zone: 'atlas', count: 2 }] },
+  }],
+  [row('shaded archer', 'minion', [lit('lethal')], { keywords: [{ keyword: 'ranged', n: 2 }] }), {
+    ...MINION, ranged: true, rangedSteps: 2, staticProgram: {
+      condition: 'source-has-stealth', effects: [{ op: 'grant-keyword', keyword: 'lethal', recipients: 'self' }] },
+  }],
+  [row('rim dweller', 'minion', [], { keywords: [{ keyword: 'outerbound' }] }), { ...MINION, outerbound: true }],
+  [row('cold landing', 'minion', [chill('minion')]), {
+    ...MINION, genesisProgram: {
+      effects: [{ op: 'damage', amount: 4, recipients: { query: { area: 'location', kind: 'minion' } }, disables }],
+      selection: { kind: 'location', relation: 'adjacent' },
+    },
+  }],
+  [row('numbing shot', 'magic', [offered(coldShot('projectile'))]), {
+    ...MAGIC, effectProgram: { effects: [
+      { op: 'choose-direction' }, { op: 'projectile', amount: 5 },
+      { op: 'disable', duration: disables, recipients: { query: { area: 'impact', relation: 'adjacent' } } }] },
+  }],
+  [row('short darts', 'magic', [offered({ control: 'repeat', n: 2, effects: [shot(4, { range: 3 })] })]), {
+    ...MAGIC, effectProgram: { effects: [
+      { op: 'choose-direction' }, { op: 'projectile', amount: 4, range: 3 }, { op: 'choose-direction' }, { op: 'projectile', amount: 4, range: 3 }] },
+  }],
+  [row('long stream', 'magic', [offered(...stream(9))]), {
+    ...MAGIC, effectProgram: { effects: [{ op: 'choose-direction' }, {
+      op: 'damage-grid', anchor: 'shot-origin', atSites: true, excludeCaster: true,
+      squares: [{ amount: 9, forward: 0, side: 0 }, { amount: 7, forward: 1, side: 0 }, { amount: 6, forward: 2, side: 0 }],
+    }] },
+  }],
+  [row('wide puff', 'magic', [
+    { kind: 'static', effects: [{ op: 'allow', act: 'cast', what: [{ term: 'self' }], recipients: [{ anyOf: [{ term: 'sub', type: 'troll' }, { term: 'sub', type: 'giant' }] }] }] },
+    offered(...puff('untilYourNextTurn')),
+  ]), {
+    ...MAGIC, alsoCastBy: ['Giant', 'Troll'], effectProgram: { effects: [{ op: 'choose-direction' }, {
+      op: 'damage-grid', anchor: 'shot-origin', disables, squares: [
+        { amount: 5, forward: 1, side: -1 }, { amount: 7, forward: 1, side: 0 }, { amount: 5, forward: 1, side: 1 }, { amount: 5, forward: 2, side: 0 }],
+    }] },
+  }],
+  [row('beckoner', 'minion', [beckon('enemy')]), {
+    ...MINION, activatedProgram: { limit: 'once-per-turn', program: {
+      effects: [{ op: 'step', recipients: 'target', within: 'closer-to-source', layer: 'same' }, { op: 'tap', recipients: 'target' }],
+      selection: { kind: 'unit', relation: 'nearby', controller: 'enemy' },
+    } },
+  }],
+  [row('raft', 'minion', [{ ...eachTurn, effects: [{ op: 'move', to: [{ term: 'water' }, { term: 'site' }, { term: 'adjacent' }] }] }]), {
+    ...MINION, activatedProgram: { limit: 'once-per-turn', program: {
+      effects: [{ op: 'step', recipients: 'source', within: 'adjacent-water-site', layer: 'any' }] } },
+  }],
+  [row('blank stare', 'minion', [{ kind: 'static', effects: [{ op: 'cantBe', act: 'targeted', by: [{ term: 'magic' }] }] }]), {
+    ...MINION, cannotBeTargetedByMagic: true,
+  }],
+  [row('hermit', 'minion', [
+    { kind: 'static', effects: [{ op: 'restrictCast', to: away }] }, { kind: 'static', effects: [{ op: 'allow', act: 'cast', at: away }] },
+  ]), { ...MINION, mustBeCastAwayFromAllies: true, summonToAnySite: true }],
+  [row('grave tar', 'minion', [buried([])]), {
+    ...MINION, activatedProgram: { cost: [{ cost: 'tap' }, { cost: 'banish-one-dead', kind: 'minion' }], program: {
+      effects: [{ op: 'damage', amount: 4, recipients: { query: { area: 'location' } } }], selection: { kind: 'location', relation: { measured: 2 } },
+    } },
+  }],
+  [row('rising call', 'magic', [rallied('adjacent')]), {
+    ...MAGIC, effectProgram: {
+      effects: [
+        { op: 'step', within: 'onto-target', layer: 'same', recipients: { query: { area: 'location', relation: 'adjacent', kind: 'minion' } } },
+        { op: 'submerge', recipients: { query: { area: 'location', kind: 'minion' } } },
+      ],
+      selection: { kind: 'site', relation: 'anywhere', terrain: 'water' },
+    },
+  }],
+  [row('corner scout', 'minion', [corner('game')]), {
+    ...MINION, atEntersPlaceProgram: { who: 'self', place: 'corner', limit: 'first-per-place', program: { effects: [{ op: 'draw-card', count: 2 }] } },
+  }],
+  [row('undertow', 'aura', [undertow('hand')]), {
+    cardType: 'aura', elements: ['water'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 1 }, atEntersPlaceProgram: {
+      who: 'minion', place: 'affected-water-site', limit: 'every-time',
+      program: { effects: [{ op: 'submerge', recipients: 'entered' }, { op: 'return-source-to-hand' }] },
+    },
+  }],
+];
+
 const bad: readonly (readonly [string, Row, RegExp])[] = [
+  ['a shot that disables around the unit it hit', row('x', 'magic', [offered(coldShot('it'))]), /not around the impact/u],
+  ['a shot with its range and a falling amount', row('x', 'magic', [offered({ op: 'projectile', range: 2, hit: [{
+    control: 'if', condition: { cond: 'compare', op: 'le', a: { quantity: 'step' }, b: 1 },
+    effects: [damage(1, it1)].map((hit) => ({ ...hit, n: { quantity: 'sub', a: 6, b: { quantity: 'step' } } })),
+  }] })]), /range beside/u],
+  ['a stream of too much', row('x', 'magic', [offered(...stream(99))]), /not a plain number/u],
+  ['a puff that disables for this turn only', row('x', 'magic', [offered(...puff('thisTurn'))]), /"disable"/u],
+  ['damage to some and a disable of others', row('x', 'minion', [chill('unit')]), /"disable": whom/u],
+  ['a lure of any unit', row('x', 'minion', [beckon('ally')]), /whose unit/u],
+  ['a keyword other than Lethal under Stealth', row('x', 'minion', [lit('charge')]), /its condition/u],
+  ['Stealth broken by a site', row('x', 'site', [{ ...breaking, effects: [{ op: 'draw' }] }]), /how a site/u],
+  ['a dead minion of a named owner', row('x', 'minion', [buried([{ term: 'mine' }])]), /how a minion/u],
+  ['every minion returned', row('x', 'minion', [{ ...when('genesis'), effects: [summoned('ally')] }]), /"toZone"/u],
+  ['a site traded for spells', row('x', 'magic', [offered(...given(2, 'spellbook'))]), /"sacrifice"/u],
+  ['a call to minions from further off', row('x', 'magic', [rallied('nearby')]), /move: whom/u],
+  ['a corner once each turn', row('x', 'minion', [corner('turn')]), /how a minion/u],
+  ['an undertow that leaves for the cemetery', row('x', 'aura', [undertow('cemetery')]), /how an aura/u],
+  ['a cast anywhere away from allies, with no limit', row('x', 'minion', [{ kind: 'static', effects: [{ op: 'allow', act: 'cast', at: away }] }]), /all the time/u],
+  ['a cast by an unknown kind', row('x', 'magic', [
+    { kind: 'static', effects: [{ op: 'allow', act: 'cast', what: [{ term: 'self' }], recipients: [{ anyOf: [{ term: 'sub', type: 'snail' }] }] }] }, offered({ op: 'draw' }),
+  ]), /who else casts it/u],
   ['a note', row('x', 'minion', [], { notes: ['read me'] }), /note/u],
   ['open points', row('x', 'minion', [], { provenance: { openPoints: ['?'] } }), /open points/u],
   ['an unknown row field', { ...row('x', 'minion', []), lost: 'text' } as Row, /unknown field/u],
@@ -548,7 +755,7 @@ void describe('converting checked translations to engine data', () => {
   before(async () => { client = await RustSessionClient.start(); });
   after(async () => { await client.close(); });
 
-  for (const [card, facts] of [...good, ...older]) {
+  for (const [card, facts] of [...good, ...older, ...single]) {
     void it(`converts ${card.name}, and the engine takes it`, async () => {
       assert.deepEqual(convertCard(card), { card: card.name, facts, status: 'converted' });
       assert.deepEqual(await convertCards(client, [card], {}), { cards: [{ cardId: card.cardId, facts, name: card.name }], refused: [] });
