@@ -172,12 +172,15 @@ impl Game {
     pub(super) fn changed_cost(
         &self,
         seat: Seat,
-        (is_minion, rarity): (bool, Option<crate::deck::Rarity>),
+        (minion, rarity): (Option<&MinionFacts>, Option<crate::deck::Rarity>),
         printed: u64,
         to: Option<Cell>,
     ) -> u64 {
         use crate::ability::{CostedKind, CostedSites, StaticEffect};
 
+        if minion.is_some_and(|minion| self.dragon_is_free(seat, minion, to)) {
+            return 0;
+        }
         let mut more: u64 = self
             .position
             .dearer_turns
@@ -189,7 +192,7 @@ impl Game {
             })
             .map(|dearer| u64::from(dearer.amount))
             .sum();
-        let mut less = 0;
+        let mut less = u64::from(minion.is_some_and(|minion| self.knight_is_cheaper(seat, minion)));
         if self.rules.suppressors.costs {
             let units = self
                 .position
@@ -220,7 +223,7 @@ impl Game {
                         }
                     };
                     if there
-                        && (is_minion || cards.kind == CostedKind::Spell)
+                        && (minion.is_some() || cards.kind == CostedKind::Spell)
                         && cards.rarity.is_none_or(|wanted| rarity == Some(wanted))
                     {
                         more += u64::from(*dearer);
@@ -249,8 +252,8 @@ impl Game {
             let CardFacts::Aura(facts) = &definition.facts else {
                 continue;
             };
-            if u64::from(player.mana)
-                < self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None)
+            if self.spell_funds(seat)
+                < self.changed_cost(seat, (None, facts.rarity), facts.mana_cost, None)
                 || !self.thresholds_met(seat, facts.thresholds)
             {
                 continue;
@@ -615,7 +618,7 @@ impl Game {
             );
             Some(self.changed_cost(
                 seat,
-                (true, minion.rarity),
+                (Some(minion), minion.rarity),
                 printed_cost.saturating_sub(discount),
                 Some(cell),
             ))

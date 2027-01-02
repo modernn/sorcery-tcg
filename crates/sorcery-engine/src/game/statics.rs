@@ -29,6 +29,8 @@ pub(super) struct Moments {
     pub(super) attack_start: Option<Cell>,
     /// The sites that had their first attack on that turn, when some card asks.
     pub(super) attacked_from: Option<(u64, Vec<IdentityHash>)>,
+    /// What changes the price of a player's spells this turn.
+    pub(super) deals: [super::spell_deals::SpellDeals; 2],
 }
 
 impl Moments {
@@ -44,6 +46,14 @@ impl Moments {
             }
             if let Some(from) = &self.attacked_from {
                 value["attackedFrom"] = serde_json::json!(from);
+            }
+            if self.deals != <[super::spell_deals::SpellDeals; 2]>::default() {
+                value["spellDeals"] = serde_json::json!(
+                    self.deals
+                        .iter()
+                        .map(super::spell_deals::SpellDeals::value)
+                        .collect::<Vec<_>>()
+                );
             }
             value
         })

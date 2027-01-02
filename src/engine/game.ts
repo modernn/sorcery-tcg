@@ -116,7 +116,8 @@ type SpecialOperation = 'opponent-discards-random' | 'near-avatars-discard-rando
   | 'draw-per-void-minion' | 'draw-per-unique-ally' | 'draw-per-rarity' | 'draw-per-undead-or-instrument'
   | 'each-draws-per-faerie' | 'lose-per-evil' | 'fill-life' | 'halve-most-life' | 'shuffle-spellbook'
   | 'reveal-opponent-hand' | 'reveal-top-spell' | 'look-top-seven' | 'take-looked' | 'looked-to-bottom'
-  | 'trade-held-card' | 'pay-one' | 'hold-unit' | 'fight-held' | 'ward-chosen-site' | 'transform-chosen-site';
+  | 'trade-held-card' | 'pay-one' | 'hold-unit' | 'fight-held' | 'ward-chosen-site' | 'transform-chosen-site'
+  | 'life-pays-next-spell' | 'host-next-dragon';
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
   /** Limits the minions, but no artifact, to those that are disabled now. */
@@ -185,6 +186,7 @@ type StaticSpecial = 'kill-below-near'
   | 'cast-all-but-fire'
   | 'cast-all-but-ordinary'
   | 'trap-avatars'
+  | 'first-knight-cheaper'
   | 'undefended-first-attack'
   | 'stop-projectiles'
   | 'bar-summons-ahead'
@@ -3948,6 +3950,8 @@ function validateEffectProgram(
         'halve-most-life': [['magic'], true],
         'shuffle-spellbook': [['genesis', 'activated'], true],
         'pay-one': [['genesis', 'site-genesis'], last?.op === 'may'],
+        'life-pays-next-spell': [['magic'], true],
+        'host-next-dragon': [['activated'], true],
         'hold-unit': [['genesis', 'activated'], earlier.some(({ op }) => op === 'choose-unit')],
         'fight-held': [['genesis', 'activated'], last?.op === 'choose-unit'
           && earlier.some(({ op, what }) => op === 'special' && what === 'hold-unit')],
@@ -4484,6 +4488,7 @@ function validateStaticProgram(
         'cast-all-but-fire': ['minion'],
         'cast-all-but-ordinary': ['minion'],
         'trap-avatars': ['aura'],
+        'first-knight-cheaper': ['avatar'],
         'undefended-first-attack': ['site'],
         'stop-projectiles': ['site'],
         'bar-summons-ahead': ['site'],

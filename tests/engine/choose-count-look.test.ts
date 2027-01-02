@@ -72,3 +72,13 @@ test('fights, transformations and paid marks name what they need', () => {
   check(site({ ...ally, relation: 'nearby', kind: 'minion', optional: true }, may(3), special('pay-one'),
     { op: 'tap', recipients: 'chosen' }, { op: 'give-ward', recipients: 'chosen' }));
 });
+
+test('deals on spells have one kind of source each', () => {
+  check(magic(special('life-pays-next-spell')));
+  refused(genesis(special('life-pays-next-spell')));
+  const cost = [{ cost: 'tap' }];
+  check(minion({ activatedProgram: { cost, program: { effects: [special('host-next-dragon')] } } }));
+  const staticProgram = { effects: [special('first-knight-cheaper')] };
+  check({ cardType: 'avatar', attack: 1, defense: 1, life: 20, drawSpell: false, staticProgram });
+  refused(minion({ staticProgram }));
+});

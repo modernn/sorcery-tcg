@@ -152,11 +152,11 @@ impl Game {
                         .saturating_sub(count.saturating_mul(2))
                         == *mana_cost
                 })
-                && *mana_cost <= u64::from(player.mana)
+                && *mana_cost <= self.spell_funds(seat)
         };
         let payment_matches = if sacrifices.is_empty() {
             match payment_mode {
-                None => destination.mana_cost == *mana_cost && *mana_cost <= u64::from(player.mana),
+                None => destination.mana_cost == *mana_cost && *mana_cost <= self.spell_funds(seat),
                 Some(SummonPaymentMode::RandomCardDiscard) => {
                     *mana_cost == 0
                         && facts.alternative_summon_payment
@@ -195,11 +195,17 @@ impl Game {
         } else {
             None
         };
-        let paid_mana = u16::try_from(*mana_cost).map_err(|_| GameError::IllegalAction)?;
+        let spell = self.position.players[player_index].hand_spellbook[hand_index].card_id;
+        let paid_mana = self.pay_for_spell(
+            seat,
+            *mana_cost,
+            (spell, card_instance_id),
+            Some(*cell),
+            outcomes,
+        )?;
         let (card, discarded_card) = {
             let player = &mut self.position.players[player_index];
             let card = player.hand_spellbook.remove(hand_index);
-            player.mana -= paid_mana;
             player.air_thresholds_cast_this_turn = next_air_thresholds_cast_this_turn;
             let discarded_card = discarded.map(|(zone, original_index)| {
                 let discarded_card = match zone {

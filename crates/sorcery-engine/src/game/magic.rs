@@ -159,13 +159,15 @@ impl Game {
         };
         let air = u16::try_from(facts.thresholds.get(Element::Air))
             .map_err(|_| GameError::IllegalAction)?;
-        let paid_mana = u16::try_from(*mana_cost).map_err(|_| GameError::IllegalAction)?;
+        let paid_mana = self.pay_for_spell(
+            seat,
+            *mana_cost,
+            (compact_card_id, card_instance_id),
+            None,
+            outcomes,
+        )?;
         let player = &mut self.position.players[player_index];
         let card = player.hand_spellbook.remove(hand_index);
-        player.mana = player
-            .mana
-            .checked_sub(paid_mana)
-            .ok_or(GameError::IllegalAction)?;
         player.air_thresholds_cast_this_turn = player
             .air_thresholds_cast_this_turn
             .map(|cast_air| cast_air.checked_add(air).ok_or(GameError::IllegalAction))
@@ -445,8 +447,8 @@ impl Game {
             .into_iter()
             .find_map(|(kind, instance_id)| (instance_id == *caster_instance_id).then_some(kind));
         if caster_kind.is_none()
-            || self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None)
-                > u64::from(player.mana)
+            || self.changed_cost(seat, (None, facts.rarity), facts.mana_cost, None)
+                > self.spell_funds(seat)
             || !self.thresholds_met(seat, facts.thresholds)
             || facts
                 .pay_life_as_additional_cost
@@ -490,7 +492,7 @@ impl Game {
         );
         let thresholds = facts.thresholds;
         let magic_origin = DamageOrigin::magic(thresholds);
-        let cost = self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None);
+        let cost = self.changed_cost(seat, (None, facts.rarity), facts.mana_cost, None);
         let mana_paid = u16::try_from(cost).map_err(|_| GameError::IllegalAction)?;
         let life_paid = facts.pay_life_as_additional_cost;
         let next_air_thresholds_cast_this_turn = player
@@ -641,8 +643,14 @@ impl Game {
         };
         let compact_card_id = card.card_id;
         let owner = card.owner;
+        self.pay_for_spell(
+            seat,
+            mana_paid.into(),
+            (compact_card_id, card_instance_id),
+            None,
+            outcomes,
+        )?;
         let player = &mut self.position.players[player_index];
-        player.mana -= mana_paid;
         player.air_thresholds_cast_this_turn = next_air_thresholds_cast_this_turn;
         let mut held_magic = if compiled_magic
             || holds_magic_for_destroy_cohort

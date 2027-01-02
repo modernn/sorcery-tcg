@@ -202,6 +202,21 @@ impl Game {
                     || json!({"amount": 1, "seat": seat, "sourceInstanceId": source}),
                 );
             }
+            Special::LifePaysNextSpell => {
+                self.life_pays_next_spell(seat);
+                outcomes.push(
+                    "spell-deal-made",
+                    || json!({"deal": "life-for-mana", "seat": seat, "sourceInstanceId": source}),
+                );
+            }
+            Special::HostNextDragon => {
+                let host = frame.source.realm.clone().ok_or(GameError::IllegalAction)?;
+                self.host_next_dragon(seat, host);
+                outcomes.push(
+                    "spell-deal-made",
+                    || json!({"deal": "free-dragon", "seat": seat, "sourceInstanceId": source}),
+                );
+            }
             Special::HoldUnit => frame.held_unit.clone_from(&frame.chosen),
             Special::FightHeld | Special::WardChosenSite | Special::TransformChosenSite => {
                 self.fight_or_transform(frame, what, outcomes)?

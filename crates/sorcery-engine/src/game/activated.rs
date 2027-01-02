@@ -1616,7 +1616,7 @@ impl Game {
         let extra_targets = u64::try_from(pending.targets.len().saturating_sub(1))
             .map_err(|_| GameError::IllegalAction)?;
         let mana_paid =
-            self.changed_cost(pending.seat, (false, facts.rarity), facts.mana_cost, None)
+            self.changed_cost(pending.seat, (None, facts.rarity), facts.mana_cost, None)
                 + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(extra_targets);
         let mana_paid = u16::try_from(mana_paid).map_err(|_| GameError::IllegalAction)?;
         let life_paid = facts.pay_life_as_additional_cost;
@@ -1664,11 +1664,14 @@ impl Game {
             .remove(hand_index);
         let owner = card.owner;
         let compact_card_id = card.card_id;
+        self.pay_for_spell(
+            action.seat,
+            mana_paid.into(),
+            (compact_card_id, &card.instance_id),
+            None,
+            outcomes,
+        )?;
         let player = &mut self.position.players[player_index];
-        player.mana = player
-            .mana
-            .checked_sub(mana_paid)
-            .ok_or(GameError::IllegalAction)?;
         player.air_thresholds_cast_this_turn = next_air_thresholds_cast_this_turn;
         self.position.players[seat_index(owner)].cemetery.push(card);
         self.position.pending_chain_magic = PendingField::Resolved;

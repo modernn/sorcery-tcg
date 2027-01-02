@@ -90,6 +90,7 @@ mod site_programs;
 mod site_programs_tests;
 mod site_transition;
 mod sites;
+mod spell_deals;
 mod spellcast;
 mod state_view;
 mod static_suppression;

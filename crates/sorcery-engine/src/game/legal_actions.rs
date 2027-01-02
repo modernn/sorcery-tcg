@@ -184,10 +184,10 @@ impl Game {
         };
         let chosen_count =
             u64::try_from(pending.targets.len()).map_err(|_| GameError::IllegalAction)?;
-        let cost = self.changed_cost(pending.seat, (false, facts.rarity), facts.mana_cost, None);
+        let cost = self.changed_cost(pending.seat, (None, facts.rarity), facts.mana_cost, None);
         let mana_paid =
             cost + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(chosen_count.saturating_sub(1));
-        let can_resolve = u64::from(player.mana) >= mana_paid
+        let can_resolve = self.spell_funds(pending.seat) >= mana_paid
             && facts
                 .pay_life_as_additional_cost
                 .is_none_or(|amount| player.avatar.life >= u16::from(amount))
@@ -216,7 +216,7 @@ impl Game {
             );
         }
         let next_mana = cost + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(chosen_count);
-        if u64::from(player.mana) >= next_mana {
+        if self.spell_funds(pending.seat) >= next_mana {
             let previous = pending.targets.last().ok_or(GameError::IllegalAction)?;
             for target in
                 self.chain_magic_targets(pending.seat, &caster, previous, &pending.targets)?
@@ -1288,8 +1288,8 @@ impl Game {
             let CardFacts::Magic(facts) = &definition.facts else {
                 continue;
             };
-            if u64::from(player.mana)
-                < self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None)
+            if self.spell_funds(seat)
+                < self.changed_cost(seat, (None, facts.rarity), facts.mana_cost, None)
                 || !self.thresholds_met(seat, facts.thresholds)
                 || facts
                     .pay_life_as_additional_cost
@@ -1518,7 +1518,7 @@ impl Game {
                             .iter()
                             .any(|candidate| candidate.instance_id != card.instance_id));
                 let payments = [
-                    (destination.mana_cost <= u64::from(player.mana)).then_some((
+                    (destination.mana_cost <= self.spell_funds(seat)).then_some((
                         destination.mana_cost,
                         None,
                         None,
@@ -1551,7 +1551,7 @@ impl Game {
                         let mana_cost = destination
                             .mana_cost
                             .saturating_sub(count.saturating_mul(2));
-                        if mana_cost <= u64::from(player.mana) {
+                        if mana_cost <= self.spell_funds(seat) {
                             sacrifice_payments.push((mana_cost, None, Some(sacrificed)));
                         }
                     }
@@ -2933,9 +2933,9 @@ impl Game {
             let Some(printed) = facts.mana_cost.filter(|_| !facts.token) else {
                 continue;
             };
-            let mana_cost = self.changed_cost(seat, (false, facts.rarity), printed, None);
+            let mana_cost = self.changed_cost(seat, (None, facts.rarity), printed, None);
             if !artifact_effect_supported(facts.effect)
-                || u64::from(player.mana) < mana_cost
+                || self.spell_funds(seat) < mana_cost
                 || !self.thresholds_met(seat, facts.thresholds)
             {
                 continue;

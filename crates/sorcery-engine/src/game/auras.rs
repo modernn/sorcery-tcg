@@ -58,14 +58,12 @@ impl Game {
         );
         let air = u16::try_from(facts.thresholds.get(Element::Air))
             .map_err(|_| GameError::IllegalAction)?;
-        let cost = self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None);
-        let paid_mana = u16::try_from(cost).map_err(|_| GameError::IllegalAction)?;
+        let cost = self.changed_cost(seat, (None, facts.rarity), facts.mana_cost, None);
+        let spell = self.position.players[player_index].hand_spellbook[hand_index].card_id;
+        let paid_mana =
+            self.pay_for_spell(seat, cost, (spell, card_instance_id), None, outcomes)?;
         let player = &mut self.position.players[player_index];
         let card = player.hand_spellbook.remove(hand_index);
-        player.mana = player
-            .mana
-            .checked_sub(paid_mana)
-            .ok_or(GameError::IllegalAction)?;
         player.air_thresholds_cast_this_turn = player
             .air_thresholds_cast_this_turn
             .map(|cast_air| cast_air.checked_add(air).ok_or(GameError::IllegalAction))

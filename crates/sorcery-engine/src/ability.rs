@@ -3286,6 +3286,8 @@ pub enum StaticSpecial {
     CastAllButOrdinary,
     /// Avatars inside can't leave, heal or be defended.
     TrapAvatars,
+    /// The controller's first spell each turn that is a Knight costs one less.
+    FirstKnightCheaper,
 }
 
 impl StaticSpecial {
@@ -3308,6 +3310,7 @@ impl StaticSpecial {
             | Self::CastAllButFire
             | Self::CastAllButOrdinary => &[StaticHost::Minion],
             Self::TrapAvatars => &[StaticHost::Aura],
+            Self::FirstKnightCheaper => &[StaticHost::Avatar],
         }
     }
 }
@@ -3417,6 +3420,10 @@ pub enum Special {
     WardChosenSite,
     /// The site the chosen unit is at turns into the chosen card, whoever controls it.
     TransformChosenSite,
+    /// The controller pays for their next spell this turn with life.
+    LifePaysNextSpell,
+    /// The controller's next Dragon this turn is free if cast to where the source is.
+    HostNextDragon,
 }
 
 impl Special {
@@ -3452,6 +3459,8 @@ impl Special {
             | Self::WardChosenSite
             | Self::TransformChosenSite => &[Magic],
             Self::PayOne => &[Genesis, SiteGenesis],
+            Self::LifePaysNextSpell => &[Magic],
+            Self::HostNextDragon => &[Activated],
             Self::HoldUnit | Self::FightHeld => &[Genesis, Activated],
             Self::SacrificeCardThenDone
             | Self::DoneIfChosen
@@ -3517,6 +3526,8 @@ impl Special {
             | Self::RevealOpponentHand
             | Self::RevealTopSpell
             | Self::LookTopSeven
+            | Self::LifePaysNextSpell
+            | Self::HostNextDragon
             | Self::LookedToBottom => true,
             Self::PayOne => matches!(earlier.last(), Some(Effect::May { .. })),
             Self::FightHeld => {
