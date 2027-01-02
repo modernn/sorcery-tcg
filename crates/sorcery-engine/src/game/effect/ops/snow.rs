@@ -105,7 +105,7 @@ impl Game {
                 "moving every site over something in the void".to_owned(),
             ));
         }
-        self.move_sites(&pairs);
+        self.move_sites(frame, &pairs);
         for (instance_id, location) in in_void {
             if let Some(unit) = self
                 .position

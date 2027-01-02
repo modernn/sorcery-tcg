@@ -38,9 +38,10 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let Some(site) = self.position.sites[cell.index()].clone().filter(|site| {
-            !self.position.players[seat_index(site.controller)]
-                .atlas
-                .is_empty()
+            !self.site_stays_put(cell)
+                && !self.position.players[seat_index(site.controller)]
+                    .atlas
+                    .is_empty()
         }) else {
             return Ok(());
         };

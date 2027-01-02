@@ -122,7 +122,7 @@ impl Game {
             ));
         }
         self.refuse_waiting_entries()?;
-        self.move_sites(&run);
+        self.move_sites(frame, &run);
         let source_id = frame.source.instance_id.clone();
         let rubble = identity_hash(&json!({
             "cell": gap,

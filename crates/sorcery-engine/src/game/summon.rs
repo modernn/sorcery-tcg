@@ -1094,7 +1094,7 @@ impl Game {
                 .iter()
                 .all(|cell| self.underground_location_exists(*cell));
         if can_move {
-            self.position.units[target_index].region = Region::Underground;
+            self.sink_minion(target_index, Region::Underground);
             let cell = self.position.units[target_index].location;
             outcomes.push("minion-burrowed", || {
                 json!({
@@ -1207,7 +1207,7 @@ impl Game {
                 .iter()
                 .all(|cell| self.location_exists_in_region(*cell, Region::Underwater));
         if can_move {
-            self.position.units[target_index].region = Region::Underwater;
+            self.sink_minion(target_index, Region::Underwater);
             let cell = self.position.units[target_index].location;
             outcomes.push("minion-submerged", || {
                 json!({

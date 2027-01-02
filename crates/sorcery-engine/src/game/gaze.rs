@@ -64,6 +64,16 @@ impl Game {
         }
     }
 
+    /// An effect takes a minion to another layer of the squares it is on.
+    pub(super) fn sink_minion(&mut self, unit_index: usize, region: crate::board::Region) {
+        let unit = &mut self.position.units[unit_index];
+        let (instance_id, layer) = (unit.card.instance_id.clone(), unit.region);
+        unit.region = region;
+        let cells = Self::unit_occupied_cells(unit).to_vec();
+        self.end_rest(&instance_id);
+        self.record_minion_trail(&instance_id, (layer, &cells));
+    }
+
     /// Casting and using an ability end the rest of whoever does it.
     pub(super) fn end_rest_of_actor(&mut self, descriptor: &ActionDescriptor) {
         if self.position.gazes.is_none() {
@@ -78,6 +88,7 @@ impl Game {
             ("casterInstanceId", true),
             ("sourceInstanceId", kind.starts_with("activate")),
             ("unitInstanceId", unit),
+            ("shooterInstanceId", true),
         ] {
             let actor = self
                 .position

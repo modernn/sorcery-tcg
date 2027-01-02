@@ -2650,13 +2650,13 @@ impl Game {
         Ok(())
     }
 
-    /// What an attacker that says so deals beyond the damage that kills each minion it strikes.
-    fn excess_attack_damage(
+    /// For an attacker whose excess damage goes on to the site: what kills each unit it strikes,
+    /// in their order. An Avatar takes whatever it is dealt. Empty for any other attacker.
+    fn damage_needed_to_kill(
         &self,
         pending: &PendingCombat,
         lethal: bool,
-        hits: &[(UnitDamageStatus, u16)],
-    ) -> Result<u16, GameError> {
+    ) -> Result<Vec<Option<u16>>, GameError> {
         let attacks = pending.origin == FightOrigin::Attack
             && pending.original_target.is_some()
             && self.position.units.iter().any(|unit| {
@@ -2665,23 +2665,27 @@ impl Game {
                     && !self.minion_abilities_lost(unit)
             });
         if !attacks {
-            return Ok(0);
+            return Ok(Vec::new());
         }
-        let mut excess = 0_u16;
-        for (target, (_, amount)) in pending.combatants.iter().zip(hits) {
-            // An Avatar takes whatever it is dealt.
-            let Some(unit) = self.position.units.iter().find(|unit| {
-                matches!(target, UnitTarget::Minion { instance_id, .. }
-                    if *instance_id == unit.card.instance_id)
-            }) else {
-                continue;
-            };
-            let (_, defense, _) = self.minion_current_stats(unit)?;
-            let left = u16::from(defense).saturating_sub(unit.damage).max(1);
-            let needed = if lethal { 1 } else { left };
-            excess = excess.saturating_add(amount.saturating_sub(needed));
-        }
-        Ok(excess)
+        pending
+            .combatants
+            .iter()
+            .map(|target| {
+                self.position
+                    .units
+                    .iter()
+                    .find(|unit| {
+                        matches!(target, UnitTarget::Minion { instance_id, .. }
+                            if *instance_id == unit.card.instance_id)
+                    })
+                    .map(|unit| {
+                        let (_, defense, _) = self.minion_current_stats(unit)?;
+                        let left = u16::from(defense).saturating_sub(unit.damage).max(1);
+                        Ok(if lethal { 1 } else { left })
+                    })
+                    .transpose()
+            })
+            .collect()
     }
 
     /// Damage lands on the site the minion is on, whoever has it. Rubble takes none.
@@ -2843,10 +2847,10 @@ impl Game {
             })
             .collect::<Result<Vec<_>, GameError>>()?;
 
-        let excess = if attacker_can_strike {
-            self.excess_attack_damage(pending, attacker.lethal, &combatant_statuses)?
+        let needed = if attacker_can_strike {
+            self.damage_needed_to_kill(pending, attacker.lethal)?
         } else {
-            0
+            Vec::new()
         };
 
         let mut stealth_losses = Vec::new();
@@ -2922,6 +2926,15 @@ impl Game {
                 combatant_results.push((target.clone(), result));
             }
         }
+        // Only what was really dealt counts, after Ward and prevention.
+        let excess = combatant_results
+            .iter()
+            .zip(needed)
+            .filter_map(|((_, result), needed)| {
+                let dealt = result.dealt_by_source.first().copied().unwrap_or(0);
+                needed.map(|needed| dealt.saturating_sub(needed))
+            })
+            .fold(0_u16, u16::saturating_add);
         if excess > 0 {
             self.hit_site_under(&attacker_id, excess, outcomes)?;
         }

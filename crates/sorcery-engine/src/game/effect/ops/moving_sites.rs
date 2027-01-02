@@ -28,7 +28,7 @@ impl Game {
         if own == other || self.site_stays_put(own) || self.site_stays_put(other) {
             return Ok(());
         }
-        self.move_sites(&[(own, other), (other, own)]);
+        self.move_sites(frame, &[(own, other), (other, own)]);
         let source = &frame.source.instance_id;
         outcomes.push(
             "sites-swapped",
@@ -40,7 +40,10 @@ impl Game {
 
     /// Moves the sites of these squares, each pair from one to another, so that every square left
     /// is also entered. Large units and Auras over several squares stay; the rest goes along.
-    pub(in crate::game) fn move_sites(&mut self, moved: &[(Cell, Cell)]) {
+    pub(in crate::game) fn move_sites(&mut self, frame: &mut EffectFrame, moved: &[(Cell, Cell)]) {
+        if let Some(site) = &mut frame.chosen_site {
+            site.follow(moved);
+        }
         let swapped = |cell: Cell| {
             moved
                 .iter()

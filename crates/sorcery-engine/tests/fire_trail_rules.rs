@@ -122,3 +122,24 @@ fn an_avatar_burns_what_it_leaves_and_not_itself() {
         },
     );
 }
+
+#[test]
+fn being_burrowed_by_an_effect_leaves_the_surface() {
+    let mut cards = cards();
+    cards["dig"] = spell("magic", &json!({"burrowTargetMinionOrArtifact":true}));
+    scenario(
+        &cards,
+        &LAND,
+        &["runner", "blaze", "dig", "plain", "plain", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            let runner = summon(session, "runner", "C4", None)?;
+            ignite(session, &runner)?;
+            let (_, events) = act(session, |d| {
+                d["cardId"] == "dig" && d.to_string().contains(runner.as_str().unwrap())
+            })?;
+            assert!(burns(&events) >= 1);
+            Some(())
+        },
+    );
+}

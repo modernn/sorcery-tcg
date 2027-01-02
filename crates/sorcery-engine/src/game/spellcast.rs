@@ -54,6 +54,7 @@ impl Game {
             || self.position.pending_damage_order.is_some()
             || self.position.pending_trigger_order.is_some()
             || self.position.pending_ability_choice.is_some()
+            || self.position.after_genesis_answer.is_some()
         {
             return Ok(());
         }

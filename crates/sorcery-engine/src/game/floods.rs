@@ -79,15 +79,16 @@ pub(super) fn changes_own_terrain(facts: &MinionFacts) -> bool {
 }
 
 impl Game {
-    /// Records the age of a flooding minion that has just entered.
+    /// Records the age of a flooding minion that has just entered or become another card.
     pub(super) fn record_flood_source(&mut self, instance_id: &IdentityHash) {
         if !self.rules.has_continuous_flood {
             return;
         }
         let units = &self.position.units;
-        self.position
-            .flood_sources
-            .retain(|source| units.iter().any(|unit| source.unit.matches(&unit.card)));
+        self.position.flood_sources.retain(|source| {
+            source.unit.instance_id() != instance_id
+                && units.iter().any(|unit| source.unit.matches(&unit.card))
+        });
         let Some(unit) = units
             .iter()
             .find(|unit| unit.card.instance_id == *instance_id)

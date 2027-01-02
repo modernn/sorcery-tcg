@@ -132,6 +132,8 @@ impl Game {
                 "seat": seat,
             })
         });
+        self.record_flood_source(&new.instance_id);
+        self.settle_carried_flood_layers();
         self.position.state_version += 1;
         self.settle_consequences(outcomes)?;
         Ok(())

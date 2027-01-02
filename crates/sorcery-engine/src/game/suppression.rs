@@ -158,7 +158,15 @@ impl Game {
     }
 
     /// A minion that left every site that kept it disabled is free of what disabled it there.
-    pub(super) fn end_kept_disables(&mut self, unit_index: usize, before: &[Cell]) {
+    pub(super) fn end_kept_disables(
+        &mut self,
+        unit_index: usize,
+        (layer, before): (super::Region, &[Cell]),
+    ) {
+        let seat = self.position.units[unit_index].controller;
+        if self.shielded_from_sites((layer, before, seat)) {
+            return;
+        }
         let after = Self::unit_occupied_cells(&self.position.units[unit_index]).to_vec();
         let keepers = |cells: &[Cell]| -> Vec<IdentityHash> {
             cells

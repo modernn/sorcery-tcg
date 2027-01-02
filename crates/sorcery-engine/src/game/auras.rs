@@ -223,7 +223,7 @@ impl Game {
             {
                 continue;
             }
-            self.position.units[index].region = Region::Underwater;
+            self.sink_minion(index, Region::Underwater);
             let cell = self.position.units[index].location;
             let seat = self.position.units[index].controller;
             submerged.push((

@@ -29,6 +29,11 @@ pub(super) fn cast_parts(descriptor: &ActionDescriptor) -> Option<(&IdentityHash
             caster_instance_id,
             ..
         }
+        | ActionDescriptor::BeginChainMagic {
+            card_instance_id,
+            caster_instance_id,
+            ..
+        }
         | ActionDescriptor::CastMagic {
             card_instance_id,
             caster_instance_id,

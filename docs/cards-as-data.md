@@ -367,6 +367,7 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - `{"op":"replace-sites","sites":"column-forward"}` in a Magic: from the caster's back row
   forward in its column, each site is banished and the top of its controller's atlas is played in
   its place. That Genesis, its questions included, is done before the next site goes.
+  A site that can't be moved, destroyed or modified stays.
 - `"oneSided": true` on a `damage-grid` from the shot's origin allows squares that differ left
   and right. They turn with the direction and are never mirrored.
 

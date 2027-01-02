@@ -189,3 +189,30 @@ fn large_minions_it_could_turn_or_strand_are_refused() {
         assert_eq!(game.is_ok(), loads, "{:?}", game.err());
     }
 }
+
+#[test]
+fn the_terrain_it_carries_follows_the_new_card() {
+    let flood = json!({"staticProgram":{"effects":[{"op":"flood","site":"source"}]}});
+    for floods_after in [false, true] {
+        let (mut man, mut beast) = (mortal(0, 3), bear(1, 1));
+        let wet = if floods_after { &mut beast } else { &mut man };
+        *wet = common::with(wet.clone(), &flood);
+        scenario(
+            &json!({"bear":beast,"mortal":man,"plain":others()["plain"]}),
+            &LAND,
+            &["bear", "mortal", "plain", "bear", "mortal", "plain"],
+            |session| {
+                play_site(session, "land", "C4")?;
+                summon(session, "mortal", "C4", None)?;
+                act(session, |d| d["kind"] == "activate-program")?;
+                let water = session
+                    .public_view(sorcery_engine::contract::Seat::North)
+                    .unwrap()["players"]["north"]["affinity"]["water"]
+                    .as_u64();
+                assert_eq!(water, Some(u64::from(floods_after)));
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}

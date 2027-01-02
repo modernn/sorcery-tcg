@@ -103,3 +103,38 @@ fn it_only_counts_while_it_attacks() {
         },
     );
 }
+
+#[test]
+fn nothing_is_left_over_when_ward_takes_the_strike() {
+    let beast =
+        minion(&json!({"charge":true,"attack":5,"defense":9,"excessAttackDamageHitsSite":true}));
+    scenario(
+        &json!({"beast":beast,"wall":minion(&json!({"defense":2,"ward":true}))}),
+        &LAND,
+        &["beast", "wall", "plain", "beast", "wall", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            let wall = summon(session, "wall", "C1", None)?;
+            pass(session, "atlas")?;
+            let beast = summon(session, "beast", "C1", None)?;
+            act(session, |d| {
+                d["kind"] == "move-and-attack"
+                    && d["unitInstanceId"] == beast
+                    && d["to"]["cell"] == "C1"
+            })?;
+            act(session, |d| {
+                d["kind"] == "declare-attack" && d.to_string().contains(wall.as_str().unwrap())
+            })?;
+            while act(session, |d| {
+                d["kind"].as_str().unwrap().starts_with("close-")
+            })
+            .is_some()
+            {}
+            assert!(unit(session, &wall).is_some());
+            assert_eq!(life(session, "south"), 20);
+            Some(())
+        },
+    );
+}

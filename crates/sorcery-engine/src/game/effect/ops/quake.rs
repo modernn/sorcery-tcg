@@ -91,7 +91,7 @@ impl Game {
             .filter(|(from, to)| from != to)
             .collect();
         if !moved.is_empty() {
-            self.move_sites(&moved);
+            self.move_sites(frame, &moved);
             let source = &frame.source.instance_id;
             outcomes.push(
                 "sites-rearranged",
@@ -153,12 +153,13 @@ impl Game {
             .collect::<Vec<_>>();
         artifacts.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         for (instance_id, ..) in &minions {
-            self.position
+            let index = self
+                .position
                 .units
-                .iter_mut()
-                .find(|unit| unit.card.instance_id == *instance_id)
-                .ok_or(GameError::IllegalAction)?
-                .region = Region::Underground;
+                .iter()
+                .position(|unit| unit.card.instance_id == *instance_id)
+                .ok_or(GameError::IllegalAction)?;
+            self.sink_minion(index, Region::Underground);
         }
         for (instance_id, _, bearer, cell) in &artifacts {
             let stays_carried = bearer.as_ref().is_some_and(|bearer| {
