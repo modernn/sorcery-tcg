@@ -649,6 +649,27 @@ const skid = (n = 99, ...rest: readonly Json[]): Json => offered({ op: 'move', n
   { term: 'unit' }, { term: 'n', n: 1 }, { anyOf: [{ term: 'enemy' }, { term: 'ally' }] }, { anyOf: [{ term: 'disabled' }, { term: 'ally' }] }] }, ...rest);
 const nudge = (word: string): Json => ({ op: 'push', recipients: [minions, { term: 'n', n: 1 }, damagePlace(
   { term: 'site' }, { term: 'connected', via: [{ term: 'word', word }, { term: 'site' }] })] });
+const lies = (...of: readonly Json[]): Json => ({ kind: 'static', condition: { any: of.map((what) => (
+  { cond: 'exists', of: [{ term: 'zone', z: 'cemetery' }, what, { term: 'mine' }] })) }, effects: [{ op: 'grantKw', kw: 'charge' }] });
+const calm = (...acts: readonly string[]): Json[] => [
+  { ...when('startTurn', [{ term: 'you' }]), effects: [{ op: 'destroy' }] },
+  ...acts.flatMap((act) => [[{ term: 'site' }, { term: 'affected' }], [{ term: 'unit' }, { term: 'atop', of: [{ term: 'site' }, { term: 'affected' }] }]]
+    .map((recipients) => ({ kind: 'static', effects: [{ op: 'cantBe', act, recipients }] }))),
+];
+const fuse = (who: string, to: Json): Json[] => [
+  { kind: 'static', effects: [{ op: 'restrictPlacement', to: [to] }] },
+  { ...when('startTurn', [{ term: who }]), effects: [
+    damage(6, [{ term: 'unit' }, damagePlace({ term: 'site' }, { term: 'here' })]),
+    damage(4, [{ term: 'unit' }, damagePlace({ term: 'site' }, { term: 'adjacent' }, { term: 'here', not: true })]),
+    damage(2, [{ term: 'unit' }, damagePlace({ term: 'site' }, { term: 'nearby' }, { term: 'adjacent', not: true })]),
+    { op: 'destroy', recipients: [damagePlace({ term: 'site' }, { term: 'here' }), { anyOf: [{ term: 'site' }, { term: 'object' }] }] },
+  ] },
+];
+const shuffle = (w: number, label = 'a'): Json => offered(
+  { op: 'select', as: 'a', recipients: [{ term: 'site' }, { term: 'block', w, h: 2 }] },
+  { control: 'may', effects: [{ op: 'rearrange', recipients: [{ term: 'ref', label: 'a' }] }] },
+  { op: 'burrow', recipients: [damagePlace({ term: 'ref', label }), { anyOf: [{ term: 'minion' }, { term: 'artifact' }] }] });
+const WET_AURA: Json = { cardType: 'aura', elements: ['water'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 1 } };
 const hitThere = damage(3, [{ term: 'unit' }, { term: 'at', of: [{ term: 'target' }] }]);
 
 /** Shapes the engine got for one card at a time. */
@@ -845,6 +866,14 @@ const single: readonly (readonly [Row, Json])[] = [
   [row('long skid', 'magic', [skid(99, { op: 'draw', deck: 'atlas' })]), { ...MAGIC, effectProgram: { effects: [
     { op: 'choose-unit', relation: 'anywhere', alliedOnly: true, orDisabledEnemy: true }, { op: 'choose-direction' },
     { op: 'slide', recipients: 'chosen' }, { op: 'draw', zone: 'atlas', count: 1 }] } }],
+  [row('grave runner', 'minion', [lies({ term: 'word', word: 'bear' }, { term: 'site' })]), { ...MINION, staticProgram: {
+    condition: 'cemetery-has-site-or-bear', effects: [{ op: 'grant-keyword', keyword: 'charge', recipients: 'self' }] } }],
+  [row('Invented Bear', 'minion', []), { ...MINION, isBear: true }],
+  [row('Invented Bears', 'minion', []), { ...MINION, isBear: true }],
+  [row('Invented Beard', 'minion', []), MINION],
+  [row('white calm', 'aura', calm('intercepted', 'attacked')), { ...WET_AURA, shelterAffectedSitesUntilControllerTurn: true }],
+  [row('slow fuse', 'aura', fuse('you', { term: 'site' })), { ...WET_AURA, atStartOfControllerTurnErupt: [6, 4, 2] }],
+  [row('shuffled ground', 'magic', [shuffle(2)]), { ...MAGIC, effectProgram: { effects: [{ op: 'rearrange-area' }, { op: 'burrow-area' }] } }],
   [row('gusty hill', 'site', [{ ...everyTurn, effects: [toss('minion')] }]), {
     cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
       { op: 'choose-unit', relation: 'here', kind: 'minion' }, { op: 'choose-site', area: 'near-source' },
@@ -887,6 +916,13 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a breaker that hurts itself', row('x', 'minion', [quit({ cond: 'done' })]), /"sacrifice"/u],
   ['a landing that hurts the one who lands', row('x', 'magic', [stamp()]), /"select"/u],
   ['a skid of two steps', row('x', 'magic', [skid(2)]), /move/u],
+  ['Charge from a buried site alone', row('x', 'minion', [lies({ term: 'site' })]), /its condition/u],
+  ['Charge from another buried word', row('x', 'minion', [lies({ term: 'site' }, { term: 'word', word: 'wolf' })]), /its condition/u],
+  ['a calm that allows interception', row('x', 'aura', calm('attacked')), /"cantBe"/u],
+  ['a fuse on every turn', row('x', 'aura', fuse('player', { term: 'site' })), /starts/u],
+  ['a fuse on ordinary sites only', row('x', 'aura', fuse('you', { term: 'rarity', r: 'ordinary' })), /starts/u],
+  ['a shuffle of a wider area', row('x', 'magic', [shuffle(3)]), /"select"/u],
+  ['a shuffle that buries another area', row('x', 'magic', [shuffle(2, 'b')]), /"select"/u],
   ['a Trap that walks a unit away', snare([toss('unit', 'forced')]), /another effect/u],
   ['a Trap with one shot unlike the others', snare([burst(2, 5)]), /another effect/u],
   ['a Trap with more shots than directions', snare([burst(5)]), /more directions/u],

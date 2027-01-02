@@ -54,6 +54,8 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
       return {
         attack: number('attack'), cardType: type, defense: number('defense'), elements: inOrder, manaCost: number('cost'),
         ...ordinary, subtypes, thresholds: threshold,
+        // No card has this subtype, so cards about it can only mean the name.
+        ...(/\bBears?\b/u.test(card.name) ? { isBear: true } : {}),
       };
     case 'site': {
       // A site gives one of each of its elements unless its threshold says more.
@@ -502,6 +504,12 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
       && is([{ op: 'grantKw', kw: 'lethal' }], effects as JsonValue[])) {
       return { staticProgram: { condition: 'source-has-stealth', effects: [{ op: 'grant-keyword', keyword: 'lethal', recipients: 'self' }] } };
     }
+    const buried = (what: Json): Json => ({ cond: 'exists', of: [{ term: 'mine' }, what, { term: 'zone', z: 'cemetery' }] });
+    const [site, bear] = [buried({ term: 'site' }), buried({ term: 'word', word: 'bear' })];
+    if (card.type === 'minion' && [[site, bear], [bear, site]].some((any) => is({ any }, condition))
+      && is([{ op: 'grantKw', kw: 'charge' }], effects as JsonValue[])) {
+      return { staticProgram: { condition: 'cemetery-has-site-or-bear', effects: [{ op: 'grant-keyword', keyword: 'charge', recipients: 'self' }] } };
+    }
     return no('its condition');
   }
   // All four edges are two facts for the engine.
@@ -731,6 +739,16 @@ const AWAY = [{ term: 'nearby', of: [{ term: 'ally' }, { term: 'unit' }], not: t
 /** Cards whose abilities the engine has together as one fact, any limit on where they are cast included. */
 const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; facts: Json }>[] = [
   {
+    // Nobody fights its sites or what is on them until its controller's next turn.
+    type: 'aura', facts: { shelterAffectedSitesUntilControllerTurn: true }, abilities: [
+      ...['attacked', 'intercepted'].flatMap((act) => [
+        [{ term: 'affected' }, { term: 'site' }],
+        [{ term: 'atop', of: [{ term: 'affected' }, { term: 'site' }] }, { term: 'unit' }],
+      ].map((recipients) => ({ kind: 'static', effects: [{ op: 'cantBe', act, recipients }] }))),
+      { kind: 'triggered', trigger: [{ event: 'startTurn', who: [{ term: 'you' }] }], effects: [{ op: 'destroy' }] },
+    ],
+  },
+  {
     // It burns where it lies and moves on every turn.
     type: 'aura', facts: { atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent: 3 }, abilities: [
       { kind: 'triggered', trigger: [{ event: 'endTurn', who: [{ term: 'player' }] }], effects: [
@@ -906,8 +924,25 @@ function evened(card: VerifiedCard): Json | undefined {
   return undefined;
 }
 
+/** An Aura on one site that burns outward as its controller's turn starts and then destroys all that is in its square. */
+function erupting(card: VerifiedCard): Json | undefined {
+  if (card.type !== 'aura' || card.abilities.length !== 2) return undefined;
+  const found: Record<string, JsonValue> = {};
+  const burn = (n: string, ...where: readonly Json[]): Json =>
+    ({ op: 'damage', n, recipients: [{ term: 'at', of: [...where, { term: 'site' }] }, { term: 'unit' }] });
+  const here = { term: 'here' };
+  const burst = { kind: 'triggered', trigger: [{ event: 'startTurn', who: [{ term: 'you' }] }], effects: [
+    burn('$here', here), burn('$beside', { ...here, not: true }, { term: 'adjacent' }),
+    burn('$corner', { term: 'adjacent', not: true }, { term: 'nearby' }),
+    { op: 'destroy', recipients: [{ anyOf: [{ term: 'object' }, { term: 'site' }] }, { term: 'at', of: [here, { term: 'site' }] }] },
+  ] };
+  const oneSite = { kind: 'static', effects: [{ op: 'restrictPlacement', to: [{ term: 'site' }] }] };
+  if (!card.abilities.some((own) => is(oneSite, own)) || !card.abilities.some((own) => matches(burst, own, found))) return undefined;
+  return { atStartOfControllerTurnErupt: ['here', 'beside', 'corner'].map((place) => amount(found[place], 'damage')) };
+}
+
 function whole(card: VerifiedCard): Json | undefined {
-  return evened(card) ?? WHOLE.find(({ abilities, type }) => card.type === type && card.abilities.length === abilities.length
+  return evened(card) ?? erupting(card) ?? WHOLE.find(({ abilities, type }) => card.type === type && card.abilities.length === abilities.length
     && abilities.every((ability) => card.abilities.some((own) => is(ability, own))))?.facts;
 }
 
@@ -1103,6 +1138,13 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
     ];
   }
   if (selected) return undefined;
+  const area = [{ term: 'ref', label: '$area' }];
+  // Leaving every site where it is counts as an order too, so the engine asks for no yes or no.
+  if (fits(
+    { op: 'select', as: '$area', recipients: [{ term: 'block', w: 2, h: 2 }, { term: 'site' }] },
+    { control: 'may', effects: [{ op: 'rearrange', recipients: area }] },
+    { op: 'burrow', recipients: [THINGS, { term: 'at', of: area }] },
+  )) return [{ op: 'rearrange-area' }, { op: 'burrow-area' }];
   const columns = wave(effects);
   if (columns) return [{ op: 'choose-direction', sideways: true }, { op: 'damage-wave', amounts: columns }];
   const it = [{ term: 'it' }];
