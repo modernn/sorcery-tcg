@@ -53,15 +53,18 @@ export async function readTemplates(directory: string): Promise<readonly Templat
 }
 
 /** Tokens a card makes are part of its engine data. Absent when any of them has none. */
-function tokensFor(definition: Json, pool: ReadonlyMap<string, PresetCardBinding>): Readonly<Record<string, Json>> {
+function tokensFor(
+  definition: Json, pool: ReadonlyMap<string, PresetCardBinding>, converted?: ReadonlyMap<string, Json>,
+): Readonly<Record<string, Json>> {
   const tokens: Record<string, Json> = {};
   const queue = [...tokenDependencies(definition as unknown as PresetCardBinding['definition'])];
   while (queue.length > 0) {
     const id = queue.pop()!;
-    const binding = pool.get(id);
-    if (id in tokens || !binding) continue;
-    tokens[id] = binding.definition as unknown as Json;
-    queue.push(...tokenDependencies(binding.definition));
+    // A minion form is in no pool. It comes with the converted card.
+    const token = pool.get(id)?.definition as unknown as Json | undefined ?? converted?.get(id);
+    if (id in tokens || !token) continue;
+    tokens[id] = token;
+    queue.push(...tokenDependencies(token as unknown as PresetCardBinding['definition']));
   }
   return tokens;
 }
@@ -92,13 +95,13 @@ export async function checkCard(
   return { card: card.name, gaps, results, status, templates: used };
 }
 
-/** Data from the converter, by card ID. A card it refused has none, whatever older data exists. */
+/** Data from the converter, by card ID, with the minion forms under theirs. A card it refused has none, whatever older data exists. */
 async function readConverted(authorityRoot: string, path: string): Promise<ReadonlyMap<string, Json>> {
   const read = await readBoundedWithinAuthorityRoot(authorityRoot, path, MAX_BYTES);
   if (read.status !== 'ok') throw new Error('--facts must be a private file from the converter');
   const file = parseJsonWithDuplicateKeyCheck(Buffer.from(read.bytes).toString('utf8')) as unknown as ConvertedCards;
   if (file.status !== 'unreviewed' || file.schemaVersion !== 1) throw new Error('--facts is not a file from the converter');
-  return new Map(file.cards.map(({ cardId, facts }) => [cardId, facts]));
+  return new Map(file.cards.flatMap(({ cardId, facts, forms }) => [[cardId, facts] as const, ...Object.entries(forms ?? {})]));
 }
 
 export async function pinned(path: string | undefined): Promise<PinnedSessionJsonExecutable | undefined> {
@@ -143,7 +146,7 @@ export async function main(argv: readonly string[]): Promise<string> {
       const definition = converted ? converted.get(card.cardId)
         : pool.get(card.cardId)?.definition as unknown as Json | undefined;
       reports.push(await checkCard(() => RustSessionClient.start(engine), card, templates, definition,
-        definition === undefined ? {} : tokensFor(definition, pool)));
+        definition === undefined ? {} : tokensFor(definition, pool, converted)));
     }
   }));
   reports.sort((a, b) => a.card < b.card ? -1 : 1);

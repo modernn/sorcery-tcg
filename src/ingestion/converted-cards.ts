@@ -4,7 +4,7 @@ import { canonicalJson, parseJsonWithDuplicateKeyCheck, type JsonValue } from '.
 import { assertOfficialDetailsCovered, type PrivateCardSnapshot, type ReviewedOfficialDetails } from '../authority/private-cards.ts';
 import type { NormalizedCard } from '../authority/schemas.ts';
 import { readBoundedWithinAuthorityRoot } from '../authority/validate-bundle.ts';
-import { validateCardDefinition, type GameCardDefinition } from '../engine/game.ts';
+import { tokenDependencies, validateCardDefinition, type GameCardDefinition } from '../engine/game.ts';
 import { assertPrintedCardFacts, type PresetCardBinding } from './preset-card-pool.ts';
 
 const identity = { cardId: z.string().min(1).max(256), name: z.string().min(1).max(256) };
@@ -12,7 +12,8 @@ const identity = { cardId: z.string().min(1).max(256), name: z.string().min(1).m
 const convertedCardsSchema = z.object({
   schemaVersion: z.literal(1),
   status: z.literal('unreviewed'),
-  cards: z.array(z.object({ ...identity, facts: z.record(z.string(), z.unknown()) })).max(10_000),
+  cards: z.array(z.object({ ...identity, facts: z.record(z.string(), z.unknown()),
+    forms: z.record(z.string().min(1).max(256), z.record(z.string(), z.unknown())).optional() })).max(10_000),
   refused: z.array(z.object(identity)).max(10_000),
 });
 
@@ -175,6 +176,18 @@ export function mergeConvertedCards(
     if (found.some((field) => !field.includes('+'))) unusedDifference.delete(row.name);
     pool.set(row.cardId, { definition, presetIds: ['converted-unreviewed'] });
     unreviewed.add(row.cardId);
+    for (const [id, facts] of Object.entries(row.forms ?? {})) {
+      const form = facts as unknown as GameCardDefinition;
+      validateCardDefinition(form, `converted.${id}`);
+      if (form.cardType !== 'minion' || form.form !== true || sources.has(id) || pool.has(id) || !tokenDependencies(definition).includes(id)) {
+        throw new Error(`not a minion form of this card alone: ${row.name}`);
+      }
+      // The form is the same card, so its numbers are the ones printed on it.
+      if (form.attack !== source.attack || form.defense !== source.defense) throw new Error(`minion form differs from source power: ${row.name}`);
+      pool.set(id, { definition: form, presetIds: ['converted-unreviewed'] });
+      seen.add(id);
+      unreviewed.add(id);
+    }
   }
   if (unusedDifference.size > 0) {
     throw new Error(`not a converted card whose numbers differ from the snapshot: ${[...unusedDifference].join(', ')}`);
