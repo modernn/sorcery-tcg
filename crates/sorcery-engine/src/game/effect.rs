@@ -1195,6 +1195,24 @@ impl Game {
                     outcomes,
                 );
             }
+            // Whoever walks step by step does nothing more once a step took it out of the realm.
+            if frame.cursor < program.effects.len()
+                && frame
+                    .source
+                    .realm
+                    .as_ref()
+                    .is_some_and(|source| !self.realm_reference_exists(source))
+                && program.effects[..frame.cursor].iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Special {
+                            what: crate::ability::Special::Advance
+                        }
+                    )
+                })
+            {
+                frame.cursor = program.effects.len();
+            }
             let effect = program.effects.get(frame.cursor);
             let Some(effect) = effect else {
                 // The cursor stands one past the end once the activation itself is over.

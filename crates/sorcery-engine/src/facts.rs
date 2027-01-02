@@ -2084,7 +2084,11 @@ fn parse_site_genesis_program(
                 disables: None,
             } if cohort.area == UnitArea::Location
                 && cohort.kind == Some(UnitKind::Minion)
-                && cohort.relation.is_none()
+                // The declared site's surface, or every level of it.
+                && matches!(
+                    cohort.relation,
+                    None | Some(crate::ability::SpatialRelation::SourceSite)
+                )
                 && cohort.subtype.is_none()
                 && cohort.without_keyword.is_none()
                 && !cohort.disabled

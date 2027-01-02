@@ -105,7 +105,17 @@ impl Game {
         let cells: Vec<Cell> = match area {
             CardArea::Realm => Cell::ALL.to_vec(),
             CardArea::NearSource => return Err(GameError::IllegalAction),
-            CardArea::SourceSite => self.effect_anchor(&frame.source)?.1,
+            CardArea::SourceSite => {
+                let (region, cells) = self.effect_anchor(&frame.source)?;
+                // A minion below has nobody beside it to send under.
+                let below = region != Region::Surface
+                    && frame
+                        .source
+                        .realm
+                        .as_ref()
+                        .is_some_and(|source| self.referenced_unit(source).is_some());
+                if below { Vec::new() } else { cells }
+            }
             CardArea::Location => {
                 let binding = frame.location.as_ref().ok_or(GameError::IllegalAction)?;
                 if binding.state != BindingState::Active

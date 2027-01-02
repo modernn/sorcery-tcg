@@ -3100,7 +3100,7 @@ function validateEffectProgram(
         `${path}.selection source-body-of-water is supported only for site Genesis programs`,
       );
     }
-    const everyLevel = entry === 'site-activated' && (value.kind === 'location'
+    const everyLevel = namesLevels(entry) && (value.kind === 'location'
       ? relation === 'adjacent-sites' || relation === 'bordering-sites' || relation === 'source-site'
       : relation === 'adjacent-sites' || relation === 'source-site' || relation === 'source-rivers');
     const sameSquare = relation === 'here' && value.kind === 'unit' && (entry === 'genesis' || entry === 'activated' || entry === 'magic');
@@ -3602,9 +3602,9 @@ function validateEffectProgram(
       }
     }
     for (const query of queries) {
-      if (entry !== 'site-activated' && (query.relation === 'adjacent-sites' || query.relation === 'source-site'
+      if (!namesLevels(entry) && (query.relation === 'adjacent-sites' || query.relation === 'source-site'
         || query.relation === 'source-rivers')) {
-        throw new RangeError(`${effectPath} query relation is supported only for site activated programs`);
+        throw new RangeError(`${effectPath} query relation is unsupported`);
       }
       if (query.area === 'source-body-of-water' && query.relation != null) {
         throw new RangeError(`${effectPath} query source-body-of-water cannot use a relation`);
@@ -3790,7 +3790,7 @@ function validateEffectProgram(
       const measured = relation !== null && typeof relation === 'object' && !Array.isArray(relation)
         ? (relation as Record<string, unknown>).measured : undefined;
       if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent' && relation !== 'here'
-        && !(entry === 'site-activated' && (relation === 'adjacent-sites' || relation === 'source-site'
+        && !(namesLevels(entry) && (relation === 'adjacent-sites' || relation === 'source-site'
           || relation === 'source-rivers'))
         && (typeof measured !== 'number' || !Number.isInteger(measured) || measured < 1 || measured > 255
           || Object.keys(relation as object).length !== 1)) {
@@ -4257,6 +4257,11 @@ function namedCondition(value: unknown): boolean {
 }
 
 /** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
+/** Programs whose relations may reach above and below a site alike. */
+function namesLevels(entry: string | undefined): boolean {
+  return entry === 'site-activated' || entry === 'site-genesis' || entry === 'genesis';
+}
+
 function validateStaticProgram(
   program: unknown,
   path: string,
@@ -4832,7 +4837,8 @@ function validateSiteGenesisProgram(
       !['area', 'controller', 'excludeCaster', 'excludeSource', 'kind', 'orSubtype', 'relation', 'subtype',
         'withoutKeyword'].includes(key));
     if (extra) throw new RangeError(`${path}.effects[${index}].recipients.query.${extra} is unsupported`);
-    if (query?.area !== 'location' || query.kind !== 'minion' || query.relation != null
+    if (query?.area !== 'location' || query.kind !== 'minion'
+      || (query.relation != null && query.relation !== 'source-site')
       || query.subtype != null || query.orSubtype != null || query.withoutKeyword != null
       || (query.excludeSource !== undefined && query.excludeSource !== false)
       || (query.controller !== undefined

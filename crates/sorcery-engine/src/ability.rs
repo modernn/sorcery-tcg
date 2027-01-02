@@ -4951,10 +4951,9 @@ const ADMISSION: &[Admission] = {
             allowed: &[SiteActivated],
             refusal: "sites-near-source is unsupported for {entry} programs",
         },
-        // Only a site's own ability names both levels of a site.
         Admission {
             need: Need::EveryLevel,
-            allowed: &[SiteActivated],
+            allowed: &[Genesis, SiteGenesis, SiteActivated],
             refusal: "a relation through every level is unsupported for {entry} programs",
         },
         Admission {

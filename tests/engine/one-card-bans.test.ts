@@ -25,3 +25,13 @@ test('each ban belongs to one kind of card', () => {
   check({ ...spell, cardType: 'aura', ...ban('trap-avatars') });
   assert.throws(() => check(minion(ban('trap-avatars'))), RangeError);
 });
+
+test('a Genesis may reach every level of a site', () => {
+  const sting = (area: string, relation: string) => ({ op: 'damage', amount: 1,
+    recipients: { query: { area, relation, kind: 'minion' } } });
+  const selection = { kind: 'site', relation: 'nearby' };
+  check(minion({ genesisProgram: { effects: [sting('source', 'adjacent-sites')] } }));
+  check(site({ genesisProgram: { selection, effects: [sting('location', 'source-site')] } }));
+  assert.throws(() => check(site({ genesisProgram: { selection, effects: [sting('location', 'nearby')] } })), RangeError);
+  assert.throws(() => check(minion({ atEndOfControllerTurnProgram: { effects: [sting('source', 'adjacent-sites')] } })), RangeError);
+});

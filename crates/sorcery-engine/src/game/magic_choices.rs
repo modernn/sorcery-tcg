@@ -736,6 +736,7 @@ impl Game {
         if let Some(ability) = &definition.abilities.magic {
             let mut choices =
                 self.compiled_magic_choices(seat, caster_instance_id, ability.selection)?;
+            self.drop_unbeaten_targets(seat, ability, &mut choices);
             if ability.destroys_target() {
                 // A minion already dying cannot be destroyed again.
                 choices.retain(|choice| {

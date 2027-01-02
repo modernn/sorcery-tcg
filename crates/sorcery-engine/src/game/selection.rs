@@ -445,6 +445,45 @@ impl Game {
         }
     }
 
+    /// Where the spell wants an ally stronger than its target, only a target that has one counts.
+    pub(super) fn drop_unbeaten_targets(
+        &self,
+        seat: Seat,
+        program: &crate::ability::AbilityProgram,
+        choices: &mut Vec<MagicChoice>,
+    ) {
+        use crate::ability::{Effect, UnitTrait};
+        let Some(Effect::ChooseUnit(spec)) = program.effects.first() else {
+            return;
+        };
+        if spec.only != Some(UnitTrait::StrongerThanTarget)
+            || spec.optional
+            || spec.relation != SpatialRelation::Anywhere
+            || !spec.allied_only
+        {
+            return;
+        }
+        let power = |unit: &UnitTarget| match unit {
+            UnitTarget::Avatar { seat, .. } => Some(u16::from(self.avatar_entry_power(*seat))),
+            UnitTarget::Minion { instance_id, .. } => self.minion_power_now(instance_id).ok(),
+        };
+        let strongest = self
+            .controlled_allies(seat)
+            .iter()
+            .filter(|ally| {
+                spec.kind
+                    .is_none_or(|kind| kind == super::unit_target_kind(ally))
+            })
+            .filter_map(power)
+            .max();
+        choices.retain(|choice| {
+            choice
+                .target
+                .as_ref()
+                .is_none_or(|target| power(target) < strongest)
+        });
+    }
+
     pub(super) fn compiled_magic_choices(
         &self,
         seat: Seat,
