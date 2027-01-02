@@ -495,6 +495,10 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
     }
     return no('its condition');
   }
+  // All four edges are two facts for the engine.
+  if (card.type === 'minion' && is([{ op: 'connectEdges', edge: 'all', movers: self }], effects as JsonValue[])) {
+    return { connectsSides: true, connectsTopBottom: true };
+  }
   const facts: Record<string, JsonValue> = {};
   const program: Json[] = [];
   for (const effect of effects) {
@@ -535,6 +539,12 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
       facts.alsoCastBy = kinds.sort();
     }
     else if (card.type === 'minion' && is({ op: 'connectEdges', edge: 'topBottom', movers: self }, effect)) facts.connectsTopBottom = true;
+    else if (card.type === 'minion' && is({
+      op: 'connectEdges', edge: 'topBottom', movers: [{ term: 'projectile' }, { term: 'createdBy' }],
+    }, effect)) facts.projectilesConnectTopBottom = true;
+    else if (card.type === 'aura' && is({
+      op: 'disable', recipients: [THINGS, { term: 'atop', of: [{ term: 'affected' }, { term: 'site' }] }],
+    }, effect)) facts.disableMinionsAndArtifactsAtopAffectedSites = true;
     else return no(`"${label(effect)}" all the time`);
   }
   if (Object.keys(facts).length + program.length !== effects.length) no('the same thing twice');
@@ -641,6 +651,11 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
       if (subtype !== undefined) return prevention({ from: { site: { subtype } } });
     }
   }
+  if (card.type === 'minion' && target === undefined
+    && is({ kind: 'replacement', condition: { cond: 'exists', of: [{ term: 'attacking' }, { term: 'self' }] } }, shell)
+    && is([{ op: 'preventDamage' }], list)) {
+    return { staticProgram: { condition: 'source-attacking', effects: [{ op: 'prevent-damage', recipients: 'self' }] } };
+  }
   const spell = card.type === 'magic' ? ownSpell(shell, target, list) : undefined;
   if (spell) return spell;
   if (card.type === 'minion' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell) && is([{
@@ -663,7 +678,11 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
       with: { gain: 'power', amount: amount(burnt.n, 'power'), duration: 'this-turn' },
     }] } };
   }
-  const firstTime = { kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: 'self' }] }], limit: { limit: 'nth', n: 1 } };
+  const firstDamage = { trigger: [{ event: 'damaged', who: [{ term: 'self' }] }], limit: { limit: 'nth', n: 1 } };
+  const firstTime = { kind: 'replacement', ...firstDamage };
+  if (card.type === 'minion' && target === undefined && is({ kind: 'triggered', ...firstDamage }, shell) && is([{ op: 'untap' }], list)) {
+    return { untapsAtFirstDamageEachTurn: true };
+  }
   if (card.type === 'minion' && target === undefined && is(firstTime, shell) && is([{ op: 'preventDamage' }], list)) return prevention({ limit: 'first-each-turn' });
   return undefined;
 }
@@ -731,8 +750,25 @@ const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; 
   },
 ];
 
+/** Two abilities that each raise the lower of the same two affinities to the higher one. */
+function evened(card: VerifiedCard): Json | undefined {
+  if (card.type !== 'site' || card.abilities.length !== 2) return undefined;
+  const held = (e: string): Json => ({ quantity: 'threshold', e, of: [{ term: 'you' }] });
+  for (const first of ELEMENTS) for (const second of ELEMENTS) {
+    if (first === second) continue;
+    const [a, b] = [held(first), held(second)];
+    const raise = (op: string, e: string): Json => ({
+      kind: 'static', condition: { cond: 'compare', op, a, b }, effects: [{ op: 'gainAffinity', e, n: { quantity: 'absDiff', a, b } }],
+    });
+    if ([raise('gt', second), raise('lt', first)].every((ability) => card.abilities.some((own) => is(ability, own)))) {
+      return { evensAffinity: ELEMENTS.filter((element) => element === first || element === second) };
+    }
+  }
+  return undefined;
+}
+
 function whole(card: VerifiedCard): Json | undefined {
-  return WHOLE.find(({ abilities, type }) => card.type === type && card.abilities.length === abilities.length
+  return evened(card) ?? WHOLE.find(({ abilities, type }) => card.type === type && card.abilities.length === abilities.length
     && abilities.every((ability) => card.abilities.some((own) => is(ability, own))))?.facts;
 }
 

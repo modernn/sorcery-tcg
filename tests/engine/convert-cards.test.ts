@@ -528,6 +528,22 @@ const buried = (extra: readonly JsonValue[]): Json => ({
   target: [[{ term: 'location' }, { term: 'within', n: 2 }]], effects: [damage(4, [{ term: 'unit' }, { term: 'at', of: target }])],
 });
 
+const connects = (edge: string, ...movers: readonly JsonValue[]): Json => ({ kind: 'static', effects: [{ op: 'connectEdges', edge, movers }] });
+const ownShots = [{ term: 'createdBy' }, { term: 'projectile' }];
+const stilled = (word: string): Json => ({
+  kind: 'static', effects: [{ op: 'disable', recipients: [things, { term: word, of: [{ term: 'affected' }, { term: 'site' }] }] }],
+});
+const roused = (n: number): Json => ({ ...when('damaged', [{ term: 'self' }]), limit: { limit: 'nth', n }, effects: [{ op: 'untap' }] });
+const unharmed = (act: string): Json => ({
+  kind: 'replacement', condition: { cond: 'exists', of: [{ term: act }, { term: 'self' }] }, effects: [{ op: 'preventDamage' }],
+});
+const raised = (op: string, e: string, one: string, two: string): Json => {
+  const held = (element: string): Json => ({ quantity: 'threshold', e: element, of: you });
+  const [a, b] = [held(one), held(two)];
+  return { kind: 'static', condition: { cond: 'compare', op, a, b }, effects: [{ op: 'gainAffinity', e, n: { quantity: 'absDiff', a, b } }] };
+};
+const plain = { stats: { elements: ['None'], subtypes: [], threshold: {} } };
+
 /** Shapes the engine got for one card at a time. */
 const single: readonly (readonly [Row, Json])[] = [
   [row('dozing fog', 'minion', [{ ...breaking, effects: [
@@ -636,9 +652,33 @@ const single: readonly (readonly [Row, Json])[] = [
       program: { effects: [{ op: 'submerge', recipients: 'entered' }, { op: 'return-source-to-hand' }] },
     },
   }],
+  [row('rim shooter', 'minion', [connects('topBottom', ...ownShots)], { keywords: [{ keyword: 'ranged' }] }), {
+    ...MINION, ranged: true, projectilesConnectTopBottom: true,
+  }],
+  [row('world walker', 'minion', [connects('all', { term: 'self' })]), { ...MINION, connectsSides: true, connectsTopBottom: true }],
+  [row('hard frost', 'aura', [stilled('atop')]), {
+    cardType: 'aura', elements: ['water'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 1 }, disableMinionsAndArtifactsAtopAffectedSites: true,
+  }],
+  [row('light sleeper', 'minion', [roused(1)]), { ...MINION, untapsAtFirstDamageEachTurn: true }],
+  [row('headlong', 'minion', [unharmed('attacking')]), {
+    ...MINION, staticProgram: { condition: 'source-attacking', effects: [{ op: 'prevent-damage', recipients: 'self' }] },
+  }],
+  [row('level ground', 'site', [raised('gt', 'fire', 'earth', 'fire'), raised('lt', 'earth', 'earth', 'fire')], plain), {
+    cardType: 'site', elements: [], subtypes: [], evensAffinity: ['earth', 'fire'],
+  }],
+  [row('open tarn', 'site', [raised('lt', 'air', 'air', 'water'), raised('gt', 'water', 'air', 'water')], plain), {
+    cardType: 'site', elements: [], subtypes: [], evensAffinity: ['water', 'air'],
+  }],
 ];
 
 const bad: readonly (readonly [string, Row, RegExp])[] = [
+  ['shots of everyone over the edges', row('x', 'minion', [connects('topBottom', { term: 'projectile' })]), /"connectEdges"/u],
+  ['its own shots over every edge', row('x', 'minion', [connects('all', ...ownShots)]), /"connectEdges"/u],
+  ['an Aura that disables below ground too', row('x', 'aura', [stilled('at')]), /"disable"/u],
+  ['an untap at the second damage', row('x', 'minion', [roused(2)]), /how a minion/u],
+  ['no damage while defending', row('x', 'minion', [unharmed('defending')]), /replacement/u],
+  ['one affinity raised and never the other', row('x', 'site', [raised('gt', 'fire', 'earth', 'fire')], plain), /its condition/u],
+  ['the higher affinity raised', row('x', 'site', [raised('gt', 'earth', 'earth', 'fire'), raised('lt', 'fire', 'earth', 'fire')], plain), /its condition/u],
   ['a shot that disables around the unit it hit', row('x', 'magic', [offered(coldShot('it'))]), /not around the impact/u],
   ['a shot with its range and a falling amount', row('x', 'magic', [offered({ op: 'projectile', range: 2, hit: [{
     control: 'if', condition: { cond: 'compare', op: 'le', a: { quantity: 'step' }, b: 1 },
