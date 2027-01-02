@@ -187,6 +187,46 @@ impl Game {
         Ok(())
     }
 
+    /// The card on the square if it is one of these sites and has a working Genesis program.
+    pub(in crate::game) fn site_genesis_named(
+        &self,
+        cell: crate::board::Cell,
+        named: &str,
+    ) -> Option<super::CardId> {
+        let site = self.position.sites[cell.index()].as_ref()?;
+        let CardFacts::Site(facts) = &self.rules.cards[usize::from(site.card.card_id.0)].facts
+        else {
+            return None;
+        };
+        let fits = facts.genesis_program.is_some()
+            && !self.site_abilities_lost(cell)
+            && facts.subtypes.iter().flatten().any(|own| own == named);
+        fits.then_some(site.card.card_id)
+    }
+
+    /// Whoever controls the chosen site has its Genesis ability once more.
+    pub(in crate::game) fn set_off_chosen_genesis(
+        &mut self,
+        frame: &EffectFrame,
+    ) -> Result<(), GameError> {
+        let Some(cell) = self.chosen_site_cell(frame) else {
+            return Ok(());
+        };
+        let Some(site) = self.position.sites[cell.index()].as_ref() else {
+            return Ok(());
+        };
+        let trigger = GenesisTrigger::Compiled(self.effect_frame(
+            site.card.card_id,
+            AbilityEntry::Genesis,
+            Self::site_effect_source(site, cell, site.controller),
+            None,
+            None,
+            None,
+        )?);
+        self.position.waiting_entries.push(trigger);
+        Ok(())
+    }
+
     /// The rules do not settle a waiting site Genesis whose site stays but loses its ability
     /// or changes controller. A site that left is dropped when the program starts.
     pub(super) fn check_waiting_site_genesis(&self, frame: &EffectFrame) -> Result<(), GameError> {

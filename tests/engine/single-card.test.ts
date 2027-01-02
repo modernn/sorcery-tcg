@@ -55,3 +55,17 @@ test('each one-card rule has its own kind of card', () => {
   }
   check({ cardType: 'site', elements: ['air'], ...rule('evil-costs-life') });
 });
+
+test('casting, killing, fighting and coming up set abilities off', () => {
+  const when = (moment: string, ...effects: object[]) => ({ whenProgram: { when: { [moment]: {} }, program: { effects } } });
+  const artifact = { ...spell, cardType: 'artifact', elements: ['earth'], subtypes: ['Relic'] };
+  const ring = when('caster-casts', pick({ targets: true, optional: true }), special('done-unless-chosen'),
+    { op: 'damage', recipients: 'chosen', amount: 1 }, { op: 'heal', who: 'controller', amount: 1 });
+  check({ ...artifact, ...ring });
+  check(minion(when('comes-up', { op: 'choose-site', area: 'desert-near-source' }, { op: 'may', then: 1 }, special('set-off-genesis'))));
+  refused(minion(when('comes-up', special('set-off-genesis'))));
+  check(minion(when('first-fight', special('untap-source'))));
+  refused({ ...artifact, ...when('first-fight', special('untap-source')) });
+  check(minion(when('kills-in-attack', { op: 'may', then: 1 }, { op: 'draw', zone: 'spellbook', count: 1 })));
+  check(magic(special('double-next-strike')));
+});

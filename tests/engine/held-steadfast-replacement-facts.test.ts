@@ -10,7 +10,7 @@ const magic = (effect: object) => validateCardDefinition(
 
 test('an artifact minion must hold its place', () => {
   assert.doesNotThrow(() => minion({ alsoArtifact: true, cannotBeDisabled: true, cannotBeForciblyMoved: true }));
-  for (const extra of [{ alsoArtifact: true }, { cannotBeDisabled: false }, { cannotBeForciblyMoved: 1 }]) {
+  for (const extra of [{ alsoArtifact: false }, { cannotBeDisabled: false }, { cannotBeForciblyMoved: 1 }]) {
     assert.throws(() => minion(extra), RangeError, JSON.stringify(extra));
   }
 });

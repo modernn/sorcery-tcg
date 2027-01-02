@@ -2,7 +2,7 @@
 
 use super::super::{EffectFrame, EffectSettlement, Game, GameError, OutcomeLog, UnitKind};
 use crate::ability::{Special, TemporaryModifierKind, UnitSet};
-use crate::game::{Seat, UnitTarget, seat_index};
+use crate::game::{Seat, UnitTarget, json, seat_index};
 
 impl Game {
     pub(super) fn boon_or_theft(
@@ -30,6 +30,46 @@ impl Game {
                     None,
                     outcomes,
                 )
+            }
+            Special::UntapSource => {
+                if let Some((id, UnitKind::Minion, _)) =
+                    self.effect_recipients(frame, UnitSet::Source)?.pop()
+                    && let Some(unit) = self
+                        .position
+                        .units
+                        .iter_mut()
+                        .find(|unit| unit.card.instance_id == id && unit.tapped)
+                {
+                    unit.tapped = false;
+                    outcomes.push(
+                        "unit-untapped",
+                        || json!({"instanceId": id, "sourceInstanceId": id}),
+                    );
+                }
+                Ok(())
+            }
+            Special::DoubleNextStrike => {
+                let seat = frame.source.controller;
+                let avatar = &self.position.players[seat_index(seat)].avatar;
+                let mut allies = vec![(avatar.card.instance_id.clone(), UnitKind::Avatar, seat)];
+                allies.extend(
+                    self.position
+                        .units
+                        .iter()
+                        .filter(|unit| unit.controller == seat)
+                        .map(|unit| (unit.card.instance_id.clone(), UnitKind::Minion, seat)),
+                );
+                for ally in allies {
+                    self.grant_unit_modifier(
+                        ally,
+                        TemporaryModifierKind::NextStrikeDouble,
+                        1,
+                        &frame.source.instance_id,
+                        None,
+                        outcomes,
+                    )?;
+                }
+                Ok(())
             }
             Special::WitchingHour => self.witching_hour(frame, outcomes),
             _ => self.take_warded_near(frame, outcomes),

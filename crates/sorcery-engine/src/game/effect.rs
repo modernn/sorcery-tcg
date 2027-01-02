@@ -1803,9 +1803,10 @@ impl Game {
                     }
                     let targets = self.effect_recipients(&frame, recipients)?;
                     let allocated = match frame.entry {
-                        AbilityEntry::Entry | AbilityEntry::EntersPlace | AbilityEntry::Moment => {
+                        AbilityEntry::Entry | AbilityEntry::EntersPlace => {
                             return Err(GameError::IllegalAction);
                         }
+                        AbilityEntry::Moment => "trigger-damage-allocated",
                         AbilityEntry::Magic => "magic-damage-allocated",
                         AbilityEntry::Genesis => "genesis-damage-allocated",
                         AbilityEntry::Activated

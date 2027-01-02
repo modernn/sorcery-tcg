@@ -112,7 +112,7 @@ type SpecialOperation = 'opponent-discards-random' | 'near-avatars-discard-rando
   | 'banish-site' | 'shuffle-in-card' | 'hold-card' | 'raise-both' | 'sacrifice-card' | 'sacrifice-card-or-skip'
   | 'push-all' | 'slide-column' | 'recall-chosen' | 'haul-target' | 'face-forward' | 'advance'
   | 'burrow-source' | 'hold-site' | 'swap-held-site'
-  | 'sacrifice-card-then-done' | 'done' | 'done-if-chosen' | 'done-unless-three-dead'
+  | 'sacrifice-card-then-done' | 'done' | 'done-if-chosen' | 'done-unless-chosen' | 'done-unless-three-dead'
   | 'draw-per-void-minion' | 'draw-per-unique-ally' | 'draw-per-rarity' | 'draw-per-undead-or-instrument'
   | 'each-draws-per-faerie' | 'lose-per-evil' | 'fill-life' | 'halve-most-life' | 'shuffle-spellbook'
   | 'reveal-opponent-hand' | 'reveal-top-spell' | 'look-top-seven' | 'take-looked' | 'looked-to-bottom'
@@ -120,7 +120,7 @@ type SpecialOperation = 'opponent-discards-random' | 'near-avatars-discard-rando
   | 'life-pays-next-spell' | 'host-next-dragon' | 'gain-one-mana' | 'draw-shown-for-pain' | 'throw-lender'
   | 'roll-for-spells' | 'destroy-chosen-card' | 'banish-chosen-artifact' | 'shot-ahead' | 'haul-hit'
   | 'sacrifice-all-for-power' | 'discard-both' | 'ask-again' | 'random-boon' | 'witching-hour' | 'take-warded-near'
-  | 'sacrifice-self' | 'look-next-five' | 'looked-to-bottom-shuffled';
+  | 'sacrifice-self' | 'set-off-genesis' | 'untap-source' | 'double-next-strike' | 'look-next-five' | 'looked-to-bottom-shuffled';
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
   /** Limits the minions, but no artifact, to those that are disabled now. */
@@ -340,7 +340,11 @@ type Moment =
   | Readonly<{ 'minion-dies-nearby': Readonly<{ drowned?: true; enemy?: true }> }>
   | Readonly<{ 'source-damaged': Readonly<Record<string, never>> }>
   | Readonly<{ 'player-draws': Readonly<{ opponent?: true }> }>
-  | Readonly<{ 'bearer-casts-magic-on-ally': Readonly<Record<string, never>> }>;
+  | Readonly<{ 'bearer-casts-magic-on-ally': Readonly<Record<string, never>> }>
+  | Readonly<{ 'caster-casts': Readonly<Record<string, never>> }>
+  | Readonly<{ 'kills-in-attack': Readonly<Record<string, never>> }>
+  | Readonly<{ 'comes-up': Readonly<Record<string, never>> }>
+  | Readonly<{ 'first-fight': Readonly<Record<string, never>> }>;
 /** An ability that triggers when something happens; the event's place or unit counts as chosen. */
 type MomentAbility = Readonly<{ program: EffectProgram; when: Moment }>;
 /** An ability units near a card have because of it; they tap to use it. */
@@ -537,7 +541,7 @@ type EffectProgramEffect =
   | Readonly<{ op: 'choose-site';
     area: 'adjacent-to-source' | 'bordering-source' | 'near-source' | 'near-source-body-of-water' | 'adjacent-rubble' | 'allied' | 'other-than-target'
       /** With nothing at it at all. */
-      | 'empty-in-own-back-row' | 'empty-near-source' | 'adjacent-without-avatar';
+      | 'empty-in-own-back-row' | 'empty-near-source' | 'adjacent-without-avatar' | 'river-near-source' | 'desert-near-source';
   }>
   /** `source` is only for Genesis: the site the minion is at. */
   | Readonly<{ op: 'sacrifice-site'; site: 'chosen' | 'source' }>
@@ -3683,7 +3687,7 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath} cannot be guarded by a condition`);
       }
       if (!['adjacent-to-source', 'bordering-source', 'near-source', 'near-source-body-of-water', 'adjacent-rubble', 'allied', 'other-than-target',
-        'empty-in-own-back-row', 'empty-near-source', 'adjacent-without-avatar'].includes(value.area as string)
+        'empty-in-own-back-row', 'empty-near-source', 'adjacent-without-avatar', 'river-near-source', 'desert-near-source'].includes(value.area as string)
         || (value.area === 'other-than-target' && record(candidate.selection).kind !== 'site')) {
         throw new RangeError(`${effectPath}.area is unsupported`);
       }
@@ -3974,6 +3978,7 @@ function validateEffectProgram(
         'sacrifice-card-then-done': [['genesis'], last?.op === 'choose-card' && last.from === 'own-realm'],
         'done': [['genesis', 'site-genesis', 'turn-start', 'activated'], true],
         'done-if-chosen': [['genesis'], earlier.some(({ op }) => op === 'choose-unit')],
+        'done-unless-chosen': [['genesis'], earlier.some(({ op }) => op === 'choose-unit')],
         'done-unless-three-dead': [['turn-end'], true],
         'draw-per-void-minion': [['genesis'], true],
         'draw-per-unique-ally': [['magic'], true],
@@ -4004,6 +4009,9 @@ function validateEffectProgram(
         'random-boon': [['turn-start'], true],
         'witching-hour': [['magic'], true],
         'sacrifice-self': [['activated'], true],
+        'set-off-genesis': [['genesis'], earlier.some(({ op }) => op === 'choose-site')],
+        'untap-source': [['genesis'], true],
+        'double-next-strike': [['magic'], true],
         'take-warded-near': [['genesis'], true],
         'look-next-five': [['deathrite'], true],
         'looked-to-bottom-shuffled': [['deathrite'], true],
@@ -5231,6 +5239,10 @@ function validateMomentAbility(
   const details = record(when)[moment!];
   const hosts: Readonly<Record<string, readonly string[]>> = {
     'bearer-casts-magic-on-ally': ['artifact'],
+    'caster-casts': ['artifact', 'avatar', 'minion'],
+    'comes-up': ['minion'],
+    'first-fight': ['minion'],
+    'kills-in-attack': ['avatar', 'minion'],
     'minion-dies-nearby': ['artifact', 'avatar', 'minion', 'site'],
     'player-draws': ['artifact', 'avatar', 'minion', 'site'],
     'source-damaged': ['minion'],
@@ -5254,7 +5266,9 @@ function validateMomentAbility(
     `${path}.program`, undefined, 'genesis',
   );
   const worked = (effects as readonly EffectProgramEffect[]).every((effect) =>
-    ['may', 'if', 'heal', 'lose-life', 'draw', 'draw-card'].includes(effect.op)
+    ['may', 'if', 'heal', 'lose-life', 'draw', 'draw-card', 'choose-unit', 'choose-site'].includes(effect.op)
+    || (effect.op === 'damage' && effect.recipients === 'chosen')
+    || (effect.op === 'special' && ['set-off-genesis', 'untap-source', 'done-unless-chosen'].includes(effect.what))
     || (effect.op === 'give-ward' && effect.recipients === 'chosen')
     || (effect.op === 'summon-token' && effect.count === 1
       && (effect.destination as unknown) === 'chosen-location'));

@@ -253,9 +253,10 @@ impl Game {
                         }
                 }))
             }
-            ChoiceSiteArea::NearSource | ChoiceSiteArea::EmptyNearSource => {
-                cells.extend(self.sites_near(&anchor))
-            }
+            ChoiceSiteArea::NearSource
+            | ChoiceSiteArea::EmptyNearSource
+            | ChoiceSiteArea::RiverNearSource
+            | ChoiceSiteArea::DesertNearSource => cells.extend(self.sites_near(&anchor)),
             ChoiceSiteArea::BorderingSource => cells.extend(
                 anchor
                     .iter()
@@ -290,6 +291,14 @@ impl Game {
             cells.retain(|cell| {
                 self.position.sites[cell.index()].is_some() && self.nothing_at(*cell)
             });
+        }
+        let named = match area {
+            ChoiceSiteArea::RiverNearSource => Some("River"),
+            ChoiceSiteArea::DesertNearSource => Some("Desert"),
+            _ => None,
+        };
+        if let Some(named) = named {
+            cells.retain(|cell| self.site_genesis_named(*cell, named).is_some());
         }
         if area == ChoiceSiteArea::AdjacentWithoutAvatar {
             cells.retain(|cell| {

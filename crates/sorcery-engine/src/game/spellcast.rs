@@ -36,7 +36,7 @@ impl Game {
                 }
             }
         }
-        Ok(())
+        self.note_spellcast(instance_id)
     }
 
     /// Ends the Stealth of those whose spells have resolved, Deathrites and choices included.

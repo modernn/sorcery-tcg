@@ -203,6 +203,12 @@ impl TemporaryModifiers {
         });
     }
 
+    /// Drops what this source gave.
+    pub(super) fn forget(&mut self, kind: TemporaryModifierKind, source: &IdentityHash) {
+        self.entries
+            .retain(|entry| entry.kind != kind || entry.source_instance_id != *source);
+    }
+
     #[must_use]
     pub(super) fn has(&self, kind: TemporaryModifierKind) -> bool {
         self.entries.iter().any(|modifier| modifier.kind == kind)

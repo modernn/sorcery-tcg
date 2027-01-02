@@ -33,6 +33,8 @@ pub(super) struct Moments {
     pub(super) deals: [super::spell_deals::SpellDeals; 2],
     /// The Barricades that break once the damage of this moment is dealt.
     pub(super) breaking: Vec<IdentityHash>,
+    /// Who has been in a fight on that turn, when some card asks.
+    pub(super) fought: Option<(u64, Vec<IdentityHash>)>,
 }
 
 impl Moments {
@@ -45,6 +47,9 @@ impl Moments {
             }
             if !self.breaking.is_empty() {
                 value["breaking"] = serde_json::json!(self.breaking);
+            }
+            if let Some(fought) = &self.fought {
+                value["fought"] = serde_json::json!(fought);
             }
             if let Some(start) = &self.attack_start {
                 value["attackStart"] = serde_json::json!(start);

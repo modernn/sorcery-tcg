@@ -6,9 +6,9 @@
 use super::effect::{EffectSource, RealmReference};
 use super::triggers::GenesisTrigger;
 use super::{
-    AbilityEntry, ActionDescriptor, CardId, Cell, DamageOrigin, Game, GameError, IdentityHash,
-    IssuedAction, Location, OutcomeLog, Phase, Region, Seat, UnitDamageSource, UnitPosition,
-    UnitTarget,
+    AbilityEntry, ActionDescriptor, CardId, Cell, DamageOrigin, FightOrigin, Game, GameError,
+    IdentityHash, IssuedAction, Location, OutcomeLog, PendingCombat, Phase, Region, Seat,
+    UnitDamageSource, UnitPosition, UnitTarget,
 };
 use crate::ability::Moment;
 use crate::facts::MinionFacts;
@@ -180,6 +180,77 @@ impl Game {
             matches!(watcher.when, Moment::SourceDamaged {})
                 && watcher.source.instance_id == *instance_id
         })
+    }
+
+    pub(super) fn note_spellcast(&mut self, caster: &IdentityHash) -> Result<(), GameError> {
+        if !self.rules.has_moments {
+            return Ok(());
+        }
+        self.note_moment(None, None, |watcher| {
+            matches!(watcher.when, Moment::CasterCasts {})
+                && watcher
+                    .bearer
+                    .as_ref()
+                    .unwrap_or(&watcher.source.instance_id)
+                    == caster
+        })
+    }
+
+    pub(super) fn note_surfacing(&mut self, instance_id: &IdentityHash) -> Result<(), GameError> {
+        if !self.rules.has_moments {
+            return Ok(());
+        }
+        self.note_moment(None, None, |watcher| {
+            matches!(watcher.when, Moment::ComesUp {}) && watcher.source.instance_id == *instance_id
+        })
+    }
+
+    /// Notes a fight that is over, before its dead leave.
+    pub(super) fn note_fight(
+        &mut self,
+        combat: &PendingCombat,
+        dead: &[IdentityHash],
+        defeated: &[Seat],
+    ) -> Result<(), GameError> {
+        if !self.rules.has_moments {
+            return Ok(());
+        }
+        let attacker = &combat.attacker_instance_id;
+        let killed = combat.origin == FightOrigin::Attack
+            && combat.combatants.iter().any(|enemy| {
+                enemy.seat() != combat.attacking_seat
+                    && match enemy {
+                        UnitTarget::Avatar { seat, .. } => defeated.contains(seat),
+                        UnitTarget::Minion { instance_id, .. } => dead.contains(instance_id),
+                    }
+            });
+        if killed {
+            self.note_moment(None, None, |watcher| {
+                matches!(watcher.when, Moment::KillsInAttack {})
+                    && watcher.source.instance_id == *attacker
+            })?;
+        }
+        let turn = self.position.turn_number;
+        let fighters: Vec<_> = combat
+            .combatants
+            .iter()
+            .map(|unit| unit.instance_id().clone())
+            .chain([attacker.clone()])
+            .collect();
+        let fought = self
+            .position
+            .moments
+            .fought
+            .take()
+            .filter(|(then, _)| *then == turn)
+            .map_or_else(Vec::new, |(_, fought)| fought);
+        self.note_moment(None, None, |watcher| {
+            matches!(watcher.when, Moment::FirstFight {})
+                && fighters.contains(&watcher.source.instance_id)
+                && !fought.contains(&watcher.source.instance_id)
+        })?;
+        self.position.moments.fought = Some((turn, fought.into_iter().chain(fighters).collect()));
+        Ok(())
     }
 
     pub(super) fn note_draw(&mut self, seat: Seat) {

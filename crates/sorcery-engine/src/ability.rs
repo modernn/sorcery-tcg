@@ -3431,6 +3431,8 @@ pub enum Special {
     Done,
     /// The program ends here if the last `choose-unit` found a unit.
     DoneIfChosen,
+    /// The program ends here if no unit was chosen.
+    DoneUnlessChosen,
     /// The program ends here unless three minions lie in the controller's cemetery.
     DoneUnlessThreeDead,
     /// The controller draws one spell for each minion in the void.
@@ -3512,6 +3514,12 @@ pub enum Special {
     WitchingHour,
     /// The controller takes control of every enemy minion near the source that has a Ward.
     TakeWardedNear,
+    /// The Genesis ability of the chosen site triggers again.
+    SetOffGenesis,
+    /// The source untaps.
+    UntapSource,
+    /// The next strike this turn by an ally of the controller deals double damage.
+    DoubleNextStrike,
     /// The source, a minion, is sacrificed. This can be all its ability costs.
     SacrificeSelf,
     /// The controller looks at their next five spells.
@@ -3573,6 +3581,8 @@ impl Special {
             Self::RandomBoon => &[TurnStart],
             Self::WitchingHour => &[Magic],
             Self::SacrificeSelf => &[Activated],
+            Self::SetOffGenesis | Self::UntapSource | Self::DoneUnlessChosen => &[Genesis],
+            Self::DoubleNextStrike => &[Magic],
             Self::TakeWardedNear => &[Genesis],
             Self::LookNextFive | Self::LookedToBottomShuffled => &[Deathrite],
             Self::HoldUnit | Self::FightHeld => &[Genesis, Activated],
@@ -3650,6 +3660,8 @@ impl Special {
             | Self::RandomBoon
             | Self::WitchingHour
             | Self::SacrificeSelf
+            | Self::UntapSource
+            | Self::DoubleNextStrike
             | Self::TakeWardedNear
             | Self::LookNextFive
             | Self::LookedToBottomShuffled
@@ -3715,14 +3727,16 @@ impl Special {
                     .iter()
                     .any(|effect| matches!(effect, Effect::ChooseUnit(_)))
             }
-            Self::DoneIfChosen | Self::HoldUnit | Self::WardChosenSite => earlier
-                .iter()
-                .any(|effect| matches!(effect, Effect::ChooseUnit(_))),
+            Self::DoneIfChosen | Self::DoneUnlessChosen | Self::HoldUnit | Self::WardChosenSite => {
+                earlier
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ChooseUnit(_)))
+            }
             Self::TakeLooked => matches!(card(), Some((CardZone::Looked, _, true, false))),
             Self::TradeHeldCard => {
                 matches!(card(), Some((CardZone::CollectionLikeHeld, _, _, false)))
             }
-            Self::BanishSite => earlier
+            Self::BanishSite | Self::SetOffGenesis => earlier
                 .iter()
                 .any(|effect| matches!(effect, Effect::ChooseSite { .. })),
             Self::ShuffleInCard => {
@@ -4270,6 +4284,10 @@ pub enum ChoiceSiteArea {
     EmptyInOwnBackRow,
     /// A site near the source, or its own, with nothing at it.
     EmptyNearSource,
+    /// A River near the source, or its own, with a Genesis ability.
+    RiverNearSource,
+    /// A Desert near the source, or its own, with a Genesis ability.
+    DesertNearSource,
 }
 
 /// Sites that count as adjacent for movement.
@@ -4479,6 +4497,8 @@ strict_words!(ChoiceSiteArea {
     NearSourceBodyOfWater = "near-source-body-of-water",
     EmptyInOwnBackRow = "empty-in-own-back-row",
     EmptyNearSource = "empty-near-source",
+    RiverNearSource = "river-near-source",
+    DesertNearSource = "desert-near-source",
     AdjacentRubble = "adjacent-rubble",
     AdjacentWithoutAvatar = "adjacent-without-avatar",
     Allied = "allied",
@@ -4739,6 +4759,14 @@ pub enum Moment {
     /// The source artifact's bearer casts a Magic whose only pick is one allied minion, which is
     /// the program's chosen unit.
     BearerCastsMagicOnAlly {},
+    /// The source, or the bearer of the source artifact, casts a spell.
+    CasterCasts {},
+    /// The source attacks, and an enemy dies in the fight.
+    KillsInAttack {},
+    /// The source comes up from below a site.
+    ComesUp {},
+    /// The source was in a fight, for the first time this turn.
+    FirstFight {},
 }
 
 impl MomentAbility {
@@ -4771,7 +4799,7 @@ impl MomentAbility {
                 optional: false,
                 subtype: None,
             })),
-            Moment::SourceDamaged {} | Moment::PlayerDraws { .. } => None,
+            _ => None,
         };
         let mut checked = ability.program.clone();
         checked.effects = given
@@ -4780,7 +4808,14 @@ impl MomentAbility {
             .collect();
         checked.validate()?;
         let fits = match ability.when {
-            Moment::SourceDamaged {} => host == StaticHost::Minion,
+            Moment::SourceDamaged {} | Moment::ComesUp {} | Moment::FirstFight {} => {
+                host == StaticHost::Minion
+            }
+            Moment::KillsInAttack {} => matches!(host, StaticHost::Minion | StaticHost::Avatar),
+            Moment::CasterCasts {} => matches!(
+                host,
+                StaticHost::Minion | StaticHost::Avatar | StaticHost::Artifact
+            ),
             Moment::BearerCastsMagicOnAlly {} => host == StaticHost::Artifact,
             Moment::MinionDiesNearby { .. } | Moment::PlayerDraws { .. } => {
                 host != StaticHost::Aura
@@ -4799,6 +4834,17 @@ impl MomentAbility {
                         | Effect::LoseLife { .. }
                         | Effect::Draw { .. }
                         | Effect::DrawCard { .. }
+                        | Effect::ChooseUnit(_)
+                        | Effect::ChooseSite { .. }
+                        | Effect::Damage {
+                            recipients: UnitSet::Chosen,
+                            ..
+                        }
+                        | Effect::Special {
+                            what: Special::SetOffGenesis
+                                | Special::UntapSource
+                                | Special::DoneUnlessChosen,
+                        }
                         | Effect::GiveWard {
                             recipients: UnitSet::Chosen
                         }

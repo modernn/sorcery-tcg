@@ -110,8 +110,8 @@ impl Game {
         let source = frame.source.instance_id.clone();
         match what {
             Special::Done => self.end_program(frame)?,
-            Special::DoneIfChosen => {
-                if frame.chosen.is_some() {
+            Special::DoneIfChosen | Special::DoneUnlessChosen => {
+                if frame.chosen.is_some() == (what == Special::DoneIfChosen) {
                     self.end_program(frame)?;
                 }
             }
@@ -234,9 +234,12 @@ impl Game {
                 }
             }
             Special::BanishChosenArtifact => self.banish_chosen_artifact(frame, outcomes)?,
-            Special::RandomBoon | Special::WitchingHour | Special::TakeWardedNear => {
-                self.boon_or_theft(frame, what, outcomes)?
-            }
+            Special::SetOffGenesis => self.set_off_chosen_genesis(frame)?,
+            Special::RandomBoon
+            | Special::UntapSource
+            | Special::DoubleNextStrike
+            | Special::WitchingHour
+            | Special::TakeWardedNear => self.boon_or_theft(frame, what, outcomes)?,
             Special::HoldUnit => frame.held_unit.clone_from(&frame.chosen),
             Special::FightHeld | Special::WardChosenSite | Special::TransformChosenSite => {
                 self.fight_or_transform(frame, what, outcomes)?

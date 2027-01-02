@@ -2400,6 +2400,19 @@ impl Game {
             .temporary_modifiers_mut(kind, seat, instance_id)?
             .take(TemporaryModifierKind::NextStrikeDouble);
         for source in sources {
+            // One spell for every ally is good for a single strike.
+            for unit in &mut self.position.units {
+                unit.temporary_modifiers.forget(
+                    TemporaryModifierKind::NextStrikeDouble,
+                    &source.source_instance_id,
+                );
+            }
+            for player in &mut self.position.players {
+                player.avatar.temporary_modifiers.forget(
+                    TemporaryModifierKind::NextStrikeDouble,
+                    &source.source_instance_id,
+                );
+            }
             outcomes.push("next-strike-double-consumed", || {
                 json!({
                     "instanceId": instance_id,
@@ -3144,6 +3157,7 @@ impl Game {
                     .map_or(usize::MAX, |index| index + 1)
             }
         });
+        self.note_fight(&pending, &dead_minions, &defeated_avatars)?;
         self.position.pending_combat = None;
         self.position.decision_seat = self.position.active_seat;
         self.position.phase = Phase::Main;

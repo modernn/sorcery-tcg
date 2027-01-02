@@ -186,7 +186,7 @@ fn what_looks_at_artifacts_alone_refuses_an_artifact_minion() {
     let encoded = manifest(1, &old, &LAND, &["rock", "old", "plain"]);
     assert!(Session::new(&encoded).is_err());
     let loose = json!({"rock":minion(&json!({"alsoArtifact":true}))});
-    assert!(Session::new(&manifest(1, &loose, &LAND, &["rock", "plain", "plain"])).is_err());
+    assert!(Session::new(&manifest(1, &loose, &LAND, &["rock", "plain", "plain"])).is_ok());
 }
 
 #[test]
