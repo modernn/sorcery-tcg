@@ -4,6 +4,11 @@
 use super::*;
 
 impl UnitPosition {
+    /// Whether it covers more than one square.
+    pub(super) const fn is_large(&self) -> bool {
+        self.rings_realm || self.occupied_cells.is_some()
+    }
+
     /// Untaps the minion, unless it owes a skipped untap, which this uses up instead.
     pub(super) fn untap(&mut self) -> bool {
         if !self.tapped || std::mem::take(&mut self.skips_next_untap) {

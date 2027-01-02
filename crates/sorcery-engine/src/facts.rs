@@ -627,6 +627,8 @@ pub struct MinionFacts {
     pub must_be_cast_to_water_site: bool,
     pub nearby_avatars_may_discard_card_to_gain_control_of_this: bool,
     pub nearby_enemies_permanently_lose_stealth: bool,
+    /// It covers every square along the edge, survives there, and nothing changes or moves it.
+    pub occupies_outer_squares: bool,
     pub occupies_square_area_two: bool,
     pub ordinary: bool,
     pub other_controlled_mortals_power_bonus: bool,
@@ -1361,6 +1363,7 @@ const MINION_FIELDS: &[&str] = &[
     "mustBeCastToWaterSite",
     "nearbyAvatarsMayDiscardCardToGainControlOfThis",
     "nearbyEnemiesPermanentlyLoseStealth",
+    "occupiesOuterSquares",
     "occupiesSquareArea",
     "ordinary",
     "otherControlledMortalsPowerBonus",
@@ -1394,6 +1397,17 @@ const MINION_FIELDS: &[&str] = &[
     "voidwalk",
     "ward",
     "waterbound",
+];
+
+/// All a minion may have beside covering the whole edge.
+const OUTER_SQUARES_FIELDS: &[&str] = &[
+    "attack",
+    "cardType",
+    "defense",
+    "manaCost",
+    "occupiesOuterSquares",
+    "subtypes",
+    "thresholds",
 ];
 
 /// Parses one public card definition into a type that cannot retain invalid raw states.
@@ -3601,6 +3615,19 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let may_step_after_ranged_strike = true_only(object, "mayStepAfterRangedStrike", path)?;
     let movement_restriction = parse_movement_restriction(object, path)?;
     let occupies_square_area_two = fixed_integer(object, "occupiesSquareArea", 2, path)?;
+    let occupies_outer_squares = true_only(object, "occupiesOuterSquares", path)?;
+    if occupies_outer_squares
+        && let Some(field) = object.iter().find_map(|(field, value)| {
+            (!OUTER_SQUARES_FIELDS.contains(&field.as_str()) && *value != Value::Bool(false))
+                .then_some(field)
+        })
+    {
+        // Nothing can change it, so what another ability would do there is unsettled.
+        return Err(FactError::new(
+            format!("{path}.occupiesOuterSquares"),
+            format!("cannot be combined with {field}"),
+        ));
+    }
     if occupies_square_area_two
         && static_program
             .as_ref()
@@ -3933,6 +3960,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             "nearbyEnemiesPermanentlyLoseStealth",
             path,
         )?,
+        occupies_outer_squares,
         occupies_square_area_two,
         ordinary,
         other_controlled_mortals_power_bonus: fixed_integer(

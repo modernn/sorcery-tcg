@@ -52,7 +52,7 @@ impl Game {
             avatar.location = swapped(avatar.location).unwrap_or(avatar.location);
         }
         for unit in &mut self.position.units {
-            if unit.occupied_cells.is_none() {
+            if !unit.is_large() {
                 unit.location = swapped(unit.location).unwrap_or(unit.location);
             }
         }

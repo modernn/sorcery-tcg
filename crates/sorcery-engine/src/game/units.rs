@@ -527,9 +527,45 @@ impl Game {
             .iter()
             .find(|unit| unit.card.instance_id == *instance_id)
             .is_some_and(|unit| {
-                self.minion_facts_of(unit).cannot_be_forcibly_moved
-                    && !self.minion_abilities_lost(unit)
+                unit.rings_realm
+                    || self.minion_facts_of(unit).cannot_be_forcibly_moved
+                        && !self.minion_abilities_lost(unit)
             })
+    }
+
+    /// Whether the minion covers the whole edge of the realm, so that it never goes anywhere.
+    pub(super) fn minion_rings_realm(&self, instance_id: &IdentityHash) -> bool {
+        self.position
+            .units
+            .iter()
+            .any(|unit| unit.rings_realm && unit.card.instance_id == *instance_id)
+    }
+
+    /// Takes off whatever an effect put on a minion that nothing changes, and keeps its fixed
+    /// place on a square that exists.
+    pub(super) fn settle_unchangeable_minions(&mut self) {
+        let footing = Cell::OUTER_SQUARES
+            .into_iter()
+            .find(|cell| self.surface_location_exists(*cell));
+        for index in 0..self.position.units.len() {
+            if !self.position.units[index].rings_realm {
+                continue;
+            }
+            let location = self.position.units[index].location;
+            let stands =
+                Cell::OUTER_SQUARES.contains(&location) && self.surface_location_exists(location);
+            let unit = &mut self.position.units[index];
+            unit.region = Region::Surface;
+            unit.stealthed = false;
+            unit.warded = false;
+            unit.carried_lance_count = 0;
+            unit.disable_effects.clear();
+            unit.disabled_until_damaged = false;
+            unit.temporary_modifiers = TemporaryModifiers::new();
+            if let Some(cell) = footing.filter(|_| !stands) {
+                unit.location = cell;
+            }
+        }
     }
 
     pub(super) fn minion_is_silenced(&self, unit: &UnitPosition) -> bool {
@@ -555,13 +591,14 @@ impl Game {
         granted: bool,
     ) -> bool {
         (printed && !self.minion_abilities_lost(unit))
-            || (granted && !self.minion_is_disabled(unit))
+            || (granted && !unit.rings_realm && !self.minion_is_disabled(unit))
     }
 
     /// A minion entering where Silence or Disable already applies has no printed ability to
     /// give it a Ward or Stealth mark or a Lance. What a minion already holds is not
     /// affected by a later Silence.
     pub(super) fn without_silenced_entry_marks(&self, mut unit: UnitPosition) -> UnitPosition {
+        unit.rings_realm = self.minion_facts_of(&unit).occupies_outer_squares;
         if continuous::EffectiveView::new(self)
             .silenced_cells(Self::unit_occupied_cells(&unit), None)
             || self.minion_is_disabled(&unit)
@@ -706,6 +743,9 @@ impl Game {
     }
 
     pub(super) fn unit_occupied_cells(unit: &UnitPosition) -> &[Cell] {
+        if unit.rings_realm {
+            return &Cell::OUTER_SQUARES;
+        }
         unit.occupied_cells.as_ref().map_or_else(
             || std::slice::from_ref(&unit.location),
             |area| area.as_slice(),
@@ -950,6 +990,9 @@ impl Game {
             .iter()
             .position(|unit| unit.card.instance_id == *instance_id)
             .ok_or(GameError::IllegalAction)?;
+        if self.position.units[unit_index].rings_realm {
+            return Ok(());
+        }
         let joined_edges = self.minion_joined_edges(&self.position.units[unit_index]);
         let before = Self::unit_occupied_cells(&self.position.units[unit_index]).to_vec();
         let layer = self.position.units[unit_index].region;
@@ -1315,6 +1358,9 @@ impl Game {
         else {
             return Err(GameError::IllegalAction);
         };
+        if unit.rings_realm {
+            return Ok((facts.attack.into(), facts.defense.into(), false));
+        }
         let mut bonus = unit
             .temporary_modifiers
             .amount(TemporaryModifierKind::Power)
@@ -1376,6 +1422,9 @@ impl Game {
         unit: &UnitPosition,
         facts: &MinionFacts,
     ) -> Result<usize, GameError> {
+        if unit.rings_realm {
+            return Ok(0);
+        }
         if self.minion_is_disabled(unit) {
             return Ok(1);
         }

@@ -1180,6 +1180,8 @@ export type GameCardDefinition =
     alsoArtifact?: true;
     isBear?: true;
     cannotBeDisabled?: true;
+    /** It covers the whole edge of the realm, survives there, and nothing changes or moves it. */
+    occupiesOuterSquares?: true;
     /** Nothing but its own steps moves it. */
     cannotBeForciblyMoved?: true;
     /** Each time it moves off a site it damages every unit there, on every layer. */
@@ -2268,7 +2270,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact cannotBeDisabled cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -5097,8 +5099,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     throw new RangeError(`${path}.connectsSides is not supported for a minion that occupies several squares`);
   }
   for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'isBear', 'alsoArtifact',
-    'cannotBeDisabled', 'cannotBeForciblyMoved'] as const) {
+    'cannotBeDisabled', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
+  }
+  if (card.occupiesOuterSquares === true) {
+    const alone = ['attack', 'cardType', 'defense', 'manaCost', 'occupiesOuterSquares', 'subtypes', 'thresholds'];
+    const other = Object.entries(card).find(([field, value]) => value !== false && value !== undefined && !alone.includes(field));
+    if (other !== undefined) throw new RangeError(`${path}.occupiesOuterSquares cannot be combined with ${other[0]}`);
   }
   if (card.alsoArtifact === true && card.cannotBeForciblyMoved !== true) {
     throw new RangeError(`${path}.alsoArtifact requires a minion that cannot be forcibly moved`);
@@ -6400,6 +6407,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.untapsAtFirstDamageEachTurn === true ? { untapsAtFirstDamageEachTurn: true as const } : {}),
             ...(card.isBear === true ? { isBear: true as const } : {}),
             ...(card.alsoArtifact === true ? { alsoArtifact: true as const } : {}),
+            ...(card.occupiesOuterSquares === true ? { occupiesOuterSquares: true as const } : {}),
             ...(card.cannotBeDisabled === true ? { cannotBeDisabled: true as const } : {}),
             ...(card.cannotBeForciblyMoved === true ? { cannotBeForciblyMoved: true as const } : {}),
             ...(card.atLeavesSiteDamageEachUnitThere

@@ -124,6 +124,9 @@ impl Game {
         expires_at_seat: Option<Seat>,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if self.minion_rings_realm(&instance_id) {
+            return Ok(());
+        }
         self.temporary_modifiers_mut(kind, seat, &instance_id)?
             .grant_until(modifier, amount, source.clone(), expires_at_seat);
         outcomes.push(modifier.grant_event(), || {

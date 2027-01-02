@@ -213,7 +213,9 @@ impl Game {
                         .to_owned(),
                 ));
             }
+            let silenced = silenced && !facts.occupies_outer_squares;
             let disabled = (silenced || !facts.cannot_be_disabled)
+                && !facts.occupies_outer_squares
                 && ((facts.waterbound
                     && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
                     || (facts.outerbound && !Self::on_outer_square(subject.cells))

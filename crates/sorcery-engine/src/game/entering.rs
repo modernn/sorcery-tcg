@@ -290,7 +290,7 @@ impl Game {
                     .any(|cell| cell == to.cell)
         });
         let watching = corners || self.entry_auras().next().is_some();
-        if passes || leaves || watching && unit.occupied_cells.is_some() {
+        if passes || leaves || watching && unit.is_large() {
             return Err(unresolved("a watched place on an unrecorded way"));
         }
         Ok(())

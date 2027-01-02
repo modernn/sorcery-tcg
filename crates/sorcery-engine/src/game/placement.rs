@@ -349,7 +349,9 @@ impl Game {
             );
             Some(printed_cost.saturating_sub(discount))
         };
-        if minion.occupies_square_area_two {
+        if minion.occupies_outer_squares {
+            self.outer_squares_destination(seat, minion, |cell| summon_cell(cell, false))
+        } else if minion.occupies_square_area_two {
             Self::minion_square_areas(minion)
                 .filter(|cells| {
                     (!minion.must_be_cast_to_outer_column || cells[0].in_outer_file())
@@ -379,6 +381,36 @@ impl Game {
             destinations.extend(self.void_summon_destinations(minion, printed_cost, false));
             destinations
         }
+    }
+
+    /// The one place for a minion that covers the whole edge: it needs one square there where the
+    /// minion could go, and every site there must let it in.
+    fn outer_squares_destination(
+        &self,
+        seat: Seat,
+        minion: &MinionFacts,
+        summon_cell: impl Fn(Cell) -> Option<u64>,
+    ) -> Vec<SummonDestination> {
+        let cells = Cell::OUTER_SQUARES;
+        let power = self.prospective_minion_entry_power(seat, minion, &cells, None);
+        if cells
+            .iter()
+            .any(|cell| self.site_prevents_power_entry(*cell, power))
+        {
+            return Vec::new();
+        }
+        cells
+            .into_iter()
+            .filter_map(|cell| summon_cell(cell).map(|mana_cost| (mana_cost, cell)))
+            .min()
+            .map(|(mana_cost, cell)| SummonDestination {
+                cell,
+                cells: None,
+                mana_cost,
+                region: None,
+            })
+            .into_iter()
+            .collect()
     }
 
     /// Surface plus every lower layer the whole 2x2 can occupy.
@@ -568,7 +600,11 @@ impl Game {
         seat: Seat,
         minion: &MinionFacts,
     ) -> Vec<SummonDestination> {
-        if minion.occupies_square_area_two {
+        if minion.occupies_outer_squares {
+            self.outer_squares_destination(seat, minion, |cell| {
+                self.surface_location_exists(cell).then_some(0)
+            })
+        } else if minion.occupies_square_area_two {
             Self::minion_square_areas(minion)
                 .filter(|cells| {
                     self.square_allows_power_entry(

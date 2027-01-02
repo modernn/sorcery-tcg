@@ -524,6 +524,14 @@ Three moves belong to a site's own ability:
   damage once to every unit at the locations the move left, all at once and before any attack. A
   unit that dies on the way still burns what it left. Two such spells burn separately.
 
+### A minion that covers the whole edge
+
+`occupiesOuterSquares`, alone beside the minion's stats and types, makes it cover all 14 outer
+squares at once. It is cast there when its player could cast a minion at one of them, survives there
+without sites, and never moves, but it attacks and defends wherever it stands. Nothing disables or
+silences it, gives it marks or abilities, or changes its power; it can be damaged, destroyed, tapped
+and taken over.
+
 ### Protection, and an ability in the cemetery
 
 `grant` may give `takes-no-damage` (`this-turn` or `until-your-next-turn`) and `cannot-be-disabled`

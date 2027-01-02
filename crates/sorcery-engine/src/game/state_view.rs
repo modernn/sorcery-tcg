@@ -897,7 +897,8 @@ impl Game {
         if let Some(turn) = unit.last_picked_up_artifacts_turn {
             object.insert("lastPickedUpArtifactsTurn".to_owned(), json!(turn));
         }
-        if let Some(cells) = unit.occupied_cells {
+        if unit.is_large() {
+            let cells = Self::unit_occupied_cells(unit);
             object.insert("occupiedCells".to_owned(), json!(cells));
         }
         if unit.planar_gate_voidwalk {

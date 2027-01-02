@@ -897,6 +897,7 @@ impl Game {
             last_picked_up_artifacts_turn: None,
             location: cell,
             occupied_cells,
+            rings_realm: false,
             planar_gate_voidwalk: false,
             skips_next_untap: false,
             region: location.region,
@@ -1318,7 +1319,7 @@ impl Game {
         }
         let mut carried_minion_instance_ids = Vec::new();
         for unit in &mut self.position.units {
-            if unit.location == source_cell && unit.occupied_cells.is_none() {
+            if unit.location == source_cell && !unit.is_large() {
                 unit.location = target_cell;
                 carried_minion_instance_ids.push(unit.card.instance_id.clone());
             }

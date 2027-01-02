@@ -169,7 +169,7 @@ impl Game {
                     .position
                     .units
                     .iter()
-                    .any(|unit| reference.matches(&unit.card) && unit.occupied_cells.is_some())
+                    .any(|unit| reference.matches(&unit.card) && unit.is_large())
         });
         if (chose_equipment || self.turn_programs_resolving())
             && self.position.pending_deathrites.is_none()

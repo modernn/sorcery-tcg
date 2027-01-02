@@ -931,6 +931,7 @@ impl Game {
         if self.position.terminal.is_some() || self.position.pending_deathrites.is_some() {
             return Ok(());
         }
+        self.settle_unchangeable_minions();
         // A lost mark can end a control and with it a power bonus. Whatever that kills dies
         // together with what its region no longer holds.
         let control_ended = self.settle_lost_ability_marks_without_settlement(outcomes)?;
@@ -1045,6 +1046,9 @@ impl Game {
     /// A void occupant is never killed: losing the void or the ability to walk it banishes the
     /// unit outright, exactly as a lost lower location kills a burrowed or submerged one.
     pub(super) fn region_disposition(&self, unit: &UnitPosition) -> RegionDisposition {
+        if unit.rings_realm {
+            return RegionDisposition::Survives;
+        }
         let banishes = unit.region == Region::Void;
         let stranded = Self::unit_occupied_cells(unit)
             .iter()

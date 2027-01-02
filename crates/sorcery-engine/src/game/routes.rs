@@ -494,11 +494,13 @@ impl Game {
             cell: pending.cell,
             region: pending.region,
         };
+        let covers = self.minion_rings_realm(instance_id) && Cell::OUTER_SQUARES.contains(&to.cell);
         let ends = |end: Location| {
-            profile.occupied_cells.map_or(end == to, |area| {
-                Self::translate_footprint(area, start.cell, end.cell, profile.joined_edges)
-                    .is_some_and(|cells| cells.contains(&to.cell))
-            })
+            covers
+                || profile.occupied_cells.map_or(end == to, |area| {
+                    Self::translate_footprint(area, start.cell, end.cell, profile.joined_edges)
+                        .is_some_and(|cells| cells.contains(&to.cell))
+                })
         };
         let Some(mut map) = RouteMap::new(self, instance_id, start, profile) else {
             return Ok(());

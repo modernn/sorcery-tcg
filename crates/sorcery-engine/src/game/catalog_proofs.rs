@@ -118,6 +118,7 @@ fn test_minion(
     occupied_cells: Option<SquareArea>,
 ) -> UnitPosition {
     UnitPosition {
+        rings_realm: false,
         card: CardInstance {
             realm_entry: 0,
             card_id,
@@ -2784,6 +2785,7 @@ pub fn rule_catalog_0723_rubble_at_nearby_location_is_valid_activate_sparkmage_t
     north.domain_established = true;
     let candidate_card = north.hand_spellbook.remove(0);
     game.position.units.push(UnitPosition {
+        rings_realm: false,
         card: candidate_card,
         carried_lance_count: 0,
         controller: Seat::North,

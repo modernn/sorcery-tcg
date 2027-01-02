@@ -1357,12 +1357,19 @@ impl Game {
             .ok_or(GameError::IllegalAction)?;
         if start != from.cell
             || !self.route_is_allowed(unit_instance_id, from, profile, path)
-            || profile
-                .occupied_cells
-                .map_or(final_anchor.cell != pending_cell, |area| {
-                    Self::translate_footprint(area, start, final_anchor.cell, profile.joined_edges)
+            || !(self.minion_rings_realm(unit_instance_id)
+                && Cell::OUTER_SQUARES.contains(&pending_cell))
+                && profile
+                    .occupied_cells
+                    .map_or(final_anchor.cell != pending_cell, |area| {
+                        Self::translate_footprint(
+                            area,
+                            start,
+                            final_anchor.cell,
+                            profile.joined_edges,
+                        )
                         .is_none_or(|cells| !cells.contains(&pending_cell))
-                })
+                    })
         {
             return Err(GameError::IllegalAction);
         }

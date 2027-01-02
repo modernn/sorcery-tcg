@@ -51,6 +51,24 @@ impl Cell {
         Self(19),
     ];
 
+    /// The squares along the edge of the realm.
+    pub const OUTER_SQUARES: [Self; 14] = [
+        Self(0),
+        Self(1),
+        Self(2),
+        Self(3),
+        Self(4),
+        Self(7),
+        Self(8),
+        Self(11),
+        Self(12),
+        Self(15),
+        Self(16),
+        Self(17),
+        Self(18),
+        Self(19),
+    ];
+
     /// Every in-bounds two-by-two area, ordered by its file-major anchor.
     pub const SQUARE_AREAS: [SquareArea; 12] = [
         [Self(0), Self(1), Self(4), Self(5)],

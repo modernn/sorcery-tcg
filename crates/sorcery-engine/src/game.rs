@@ -619,6 +619,8 @@ struct UnitPosition {
     last_picked_up_artifacts_turn: Option<u64>,
     location: Cell,
     occupied_cells: Option<SquareArea>,
+    /// It covers every outer square, whatever `location` says.
+    rings_realm: bool,
     /// Voidwalk borrowed from a Planar Gate, kept only while the unit stays in the void.
     planar_gate_voidwalk: bool,
     region: Region,
@@ -659,6 +661,7 @@ impl SummonPlacement {
             last_picked_up_artifacts_turn: None,
             location: self.location,
             occupied_cells: self.occupied_cells,
+            rings_realm: false,
             planar_gate_voidwalk: false,
             region: self.region,
             skips_next_untap: false,
@@ -2057,6 +2060,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         must_be_cast_to_water_site: _,
         nearby_avatars_may_discard_card_to_gain_control_of_this: _,
         nearby_enemies_permanently_lose_stealth: _,
+        occupies_outer_squares: _,
         occupies_square_area_two: _,
         ordinary: _,
         other_controlled_mortals_power_bonus: _,

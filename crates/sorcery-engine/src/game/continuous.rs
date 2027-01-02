@@ -47,6 +47,9 @@ impl<'a> EffectiveView<'a> {
     }
 
     pub(super) fn silenced(&self, unit: &UnitPosition) -> bool {
+        if unit.rings_realm {
+            return false;
+        }
         unit.temporary_modifiers.has(TemporaryModifierKind::Silence)
             || self.silenced_cells(Game::unit_occupied_cells(unit), None)
             || (self.game.minion_facts_of(unit).also_artifact
@@ -61,11 +64,12 @@ impl<'a> EffectiveView<'a> {
 
     /// Whether an ability, its own or given, keeps the minion from being disabled. Silence takes that away.
     pub(super) fn cannot_be_disabled(&self, unit: &UnitPosition) -> bool {
-        (self.game.minion_facts_of(unit).cannot_be_disabled
-            || unit
-                .temporary_modifiers
-                .has(TemporaryModifierKind::CannotBeDisabled))
-            && !self.silenced(unit)
+        unit.rings_realm
+            || (self.game.minion_facts_of(unit).cannot_be_disabled
+                || unit
+                    .temporary_modifiers
+                    .has(TemporaryModifierKind::CannotBeDisabled))
+                && !self.silenced(unit)
     }
 
     /// Rubble is a site here too. Entry queries may project the incoming site before its
