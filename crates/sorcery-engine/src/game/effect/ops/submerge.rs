@@ -2,6 +2,7 @@
 
 use super::super::{BindingState, EffectFrame, Game, GameError, OutcomeLog};
 use crate::ability::{CardArea, CardKind, CardSet, TargetWord, UnitSet};
+use crate::game::UnitKind;
 use crate::game::{ArtifactPlacement, Cell, IdentityHash, Region, UnitTarget};
 use std::collections::BTreeSet;
 
@@ -60,7 +61,15 @@ impl Game {
             let units = self.position.units.iter().map(|unit| &unit.card);
             minions.extend(
                 units
-                    .filter(|card| binding.reference.matches(card))
+                    .filter(|card| {
+                        binding.reference.matches(card)
+                            && !self.unit_shielded_from(
+                                frame.card_id,
+                                UnitKind::Minion,
+                                card.owner,
+                                &card.instance_id,
+                            )
+                    })
                     .map(|card| card.instance_id.clone()),
             );
             let cards = self

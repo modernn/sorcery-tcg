@@ -75,6 +75,7 @@ mod resolution;
 mod resolution_tests;
 mod routes;
 mod selection;
+mod shield;
 #[cfg(test)]
 mod site_affinity_tests;
 #[cfg(test)]
@@ -213,6 +214,8 @@ pub struct Position {
     damage_raises: Vec<DamageRaise>,
     /// Sites an ability silenced or disabled.
     site_marks: Vec<suppression::SiteMark>,
+    /// Sites near which a player's units are affected only by units.
+    unit_shields: Vec<shield::UnitShield>,
     /// Minions disabled while another card is in the realm.
     held_minions: Vec<suppression::HeldMinion>,
     /// Spells that wait for the one minion that may cast them.
@@ -2124,6 +2127,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         is_bear: _,
         also_artifact: _,
         cannot_be_disabled: _,
+        nearby_allies_unaffected_by_sites: _,
         cannot_be_forcibly_moved: _,
         lethal: _,
         heals_controller_for_strike_damage: _,
@@ -2267,6 +2271,7 @@ impl Game {
         }
         continuous::ensure_suppression_context_supported(&cards)?;
         ensure_reactivated_genesis_supported(&cards)?;
+        shield::ensure_shields_supported(&cards)?;
         let canonical_cards_json = canonical_json(&Value::Object(
             cards
                 .iter()
@@ -2361,6 +2366,7 @@ impl Game {
                 site_floods: Vec::new(),
                 damage_raises: Vec::new(),
                 site_marks: Vec::new(),
+                unit_shields: Vec::new(),
                 held_minions: Vec::new(),
                 held_spells: Vec::new(),
                 collection_cast: None,

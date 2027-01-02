@@ -713,7 +713,7 @@ impl AbilityProgram {
                         return Err(format!("{path} must stand alone"));
                     }
                 }
-                Effect::UseTrapAgain { .. } => {
+                Effect::ShieldNearby {} | Effect::UseTrapAgain { .. } => {
                     if self.effects.len() != 1 || self.selection.is_some() {
                         return Err(format!("{path} must stand alone"));
                     }
@@ -1388,6 +1388,7 @@ impl AbilityProgram {
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
+            | Effect::ShieldNearby {}
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -1473,6 +1474,7 @@ impl AbilityProgram {
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
+            | Effect::ShieldNearby {}
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -1817,6 +1819,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::CastFromCollection { .. })),
+                Need::ShieldNearby => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ShieldNearby {})),
                 Need::UseTrapAgain => self
                     .effects
                     .iter()
@@ -2536,6 +2542,7 @@ impl Effect {
             | Self::CastFromCollection { .. }
             | Self::ReactivateGenesis { .. }
             | Self::UseTrapAgain { .. }
+            | Self::ShieldNearby {}
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
@@ -2643,6 +2650,7 @@ impl Effect {
             | Self::CastFromCollection { .. }
             | Self::ReactivateGenesis { .. }
             | Self::UseTrapAgain { .. }
+            | Self::ShieldNearby {}
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
@@ -3112,6 +3120,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
+            | Effect::ShieldNearby {}
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -3613,6 +3622,7 @@ enum Need {
     CastFromCollection,
     ReactivateGenesis,
     UseTrapAgain,
+    ShieldNearby,
     RollFromCollection,
     DrawOrPlaySite,
     DrawHeldSpell,
@@ -3832,6 +3842,11 @@ const ADMISSION: &[Admission] = {
             need: Need::CastFromCollection,
             allowed: &[SiteGenesis],
             refusal: "cast-from-collection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::ShieldNearby,
+            allowed: &[EntryContext::SiteGenesis],
+            refusal: "shield-nearby is unsupported for {entry} programs",
         },
         Admission {
             need: Need::UseTrapAgain,
@@ -5150,6 +5165,9 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         requires: Option<CollectionRequirement>,
     },
+    /// Until the controller's next turn their units near the source are affected only by units.
+    ShieldNearby {},
+
     /// The controller may use one Trap that lies face up beside the source again, whoever has it,
     /// for this much less mana.
     UseTrapAgain {

@@ -13,6 +13,8 @@ type SupportedCaster<'a> = (&'a UnitPosition, CasterCapability);
 pub(super) struct EffectiveView<'a> {
     game: &'a Game,
     capabilities: OnceCell<Vec<SupportedCaster<'a>>>,
+    /// Whether a minion's shield from sites counts. Asking who is shielded must not ask it again.
+    shields: bool,
 }
 
 impl<'a> EffectiveView<'a> {
@@ -20,6 +22,27 @@ impl<'a> EffectiveView<'a> {
         Self {
             game,
             capabilities: OnceCell::new(),
+            shields: true,
+        }
+    }
+
+    pub(super) const fn without_shields(game: &'a Game) -> Self {
+        Self {
+            game,
+            capabilities: OnceCell::new(),
+            shields: false,
+        }
+    }
+
+    pub(super) fn abilities_lost(&self, unit: &UnitPosition) -> bool {
+        self.disabled(unit) || self.silenced(unit)
+    }
+
+    fn disables_kept(&self, unit: &UnitPosition) -> bool {
+        if self.shields {
+            self.game.disable_keeper(unit).is_some()
+        } else {
+            self.game.unshielded_disable_keeper(unit).is_some()
         }
     }
 
@@ -84,8 +107,7 @@ impl<'a> EffectiveView<'a> {
     /// Whether an Aura disables minions standing here. Entry queries may project the incoming site.
     pub(super) fn disabled_atop(
         &self,
-        region: Region,
-        cells: &[Cell],
+        (region, cells, seat): super::shield::Standing<'_>,
         incoming_site: Option<Cell>,
     ) -> bool {
         region == Region::Surface
@@ -96,6 +118,7 @@ impl<'a> EffectiveView<'a> {
                         AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites,
                     )
             })
+            && !self.game.shielded_from_all_but_units((region, cells, seat))
     }
 
     fn independently_disabled(&self, unit: &UnitPosition) -> bool {
@@ -106,9 +129,9 @@ impl<'a> EffectiveView<'a> {
             || unit
                 .disable_effects
                 .iter()
-                .any(|effect| !effect.overstayed || self.game.disable_keeper(unit).is_some())
-            || self.game.minion_is_held(unit)
-            || self.disabled_atop(unit.region, Game::unit_occupied_cells(unit), None)
+                .any(|effect| !effect.overstayed || self.disables_kept(unit))
+            || self.game.minion_is_held(unit, self.disables_kept(unit))
+            || self.disabled_atop(Game::minion_standing(unit), None)
         {
             return true;
         }

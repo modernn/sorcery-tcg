@@ -302,6 +302,13 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - `{"op":"reactivate-genesis","subtype":"Desert"}` is a whole site Genesis program: the Genesis of
   each other nearby site of that subtype its controller has happens again, in the order they
   choose. Every site in the game must list its subtypes, and such a Genesis must be a program.
+- `{"op":"shield-nearby"}` is a whole site Genesis program: until its controller's next turn their
+  units near the site, whoever they are at the time, are affected only by units. Magic, Auras, loose
+  artifacts and sites deal them no damage, don't move, disable, tap or destroy them and give them
+  nothing. They can still be picked, they go along with a site that moves, and a carried artifact
+  keeps working. The minion fact `nearbyAlliesUnaffectedBySites` does the same against sites alone for
+  the minion, its nearby allies and its Avatar, as long as it has its abilities. Loading refuses an
+  older fact that would reach past a shield (`src/game/shield.rs` lists those that fit).
 - `{"op":"use-trap-again","discount":1}` is a whole site Genesis program. Once the site has
   settled, its controller may activate one Trap that lies face up on a bordering site, whoever
   controls that site, or refuse. It costs that much less mana, its affinity is still needed, and the

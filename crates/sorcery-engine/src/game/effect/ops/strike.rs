@@ -37,7 +37,8 @@ impl Game {
         {
             return Ok(None);
         }
-        let targets = self.effect_recipients(frame, recipients)?;
+        // The striker is a unit, whatever makes it strike.
+        let targets = self.listed_units(frame, recipients)?;
         Ok((!targets.is_empty()).then_some((striker, targets)))
     }
 

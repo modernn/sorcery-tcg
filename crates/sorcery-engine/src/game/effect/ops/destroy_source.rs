@@ -93,6 +93,7 @@ impl Game {
                 exclude: None,
             });
             minions.extend(everyone.into_iter().map(|(id, _, _)| id));
+            self.keep_reachable(frame.card_id, &mut minions);
             for artifact in &self.position.artifacts {
                 if self.artifact_location(artifact)?.cell == cell[0] {
                     artifacts.push(artifact.card.instance_id.clone());

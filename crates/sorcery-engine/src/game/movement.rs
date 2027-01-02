@@ -748,6 +748,7 @@ impl Game {
         };
         !facts.blocks_ground_minion_entry_while_minion_atop
             || self.site_abilities_lost(candidate.cell)
+            || self.shielded_from_sites((current.region, &[current.cell], profile.seat))
             || !self.position.units.iter().any(|unit| {
                 unit.region == Region::Surface && Self::unit_occupies_cell(unit, candidate.cell)
             })

@@ -233,6 +233,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::CastFromCollection { .. }
         | Effect::ReactivateGenesis { .. }
         | Effect::UseTrapAgain { .. }
+        | Effect::ShieldNearby {}
         | Effect::SacrificeSource {}
         | Effect::ScorchSurface { .. }
         | Effect::MoveSourceWest {}

@@ -90,16 +90,20 @@ impl Game {
     }
 
     /// Whether the minion is disabled by something that is still in the realm.
-    pub(super) fn minion_is_held(&self, unit: &UnitPosition) -> bool {
+    pub(super) fn minion_is_held(&self, unit: &UnitPosition, kept: bool) -> bool {
         self.position.held_minions.iter().any(|held| {
-            held.unit.matches(&unit.card)
-                && (self.realm_reference_exists(&held.source)
-                    || self.disable_keeper(unit).is_some())
+            held.unit.matches(&unit.card) && (self.realm_reference_exists(&held.source) || kept)
         })
     }
 
     /// The site the minion is on, when that site keeps disabled minions as they are.
     pub(super) fn disable_keeper(&self, unit: &UnitPosition) -> Option<&IdentityHash> {
+        self.unshielded_disable_keeper(unit)
+            .filter(|_| !self.shielded_from_sites(Self::minion_standing(unit)))
+    }
+
+    /// The same if nothing shielded the minion from sites.
+    pub(super) fn unshielded_disable_keeper(&self, unit: &UnitPosition) -> Option<&IdentityHash> {
         Self::unit_occupied_cells(unit)
             .iter()
             .find_map(|cell| self.disable_keeper_at(*cell))
@@ -288,6 +292,7 @@ impl Game {
 
     /// Ends what lasted until this player's turn and forgets what nothing can show any more.
     pub(super) fn end_suppression(&mut self, next_seat: Seat, outcomes: &mut OutcomeLog<'_>) {
+        self.end_unit_shields(next_seat);
         if self.position.site_marks.is_empty() && self.position.held_minions.is_empty() {
             return;
         }

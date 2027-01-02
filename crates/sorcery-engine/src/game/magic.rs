@@ -1288,6 +1288,12 @@ impl Game {
                     outcomes,
                 );
             }
+            MagicEffect::TeleportTargetMinionArtifactOrAuraOneDiagonal
+            | MagicEffect::BurrowTargetMinionOrArtifact
+                if target.as_ref().is_some_and(|target| {
+                    let (kind, seat) = (super::unit_target_kind(target), target.seat());
+                    self.unit_shielded_from(compact_card_id, kind, seat, target.instance_id())
+                }) => {}
             MagicEffect::TeleportTargetMinionArtifactOrAuraOneDiagonal => {
                 let destination = target_location.ok_or(GameError::IllegalAction)?;
                 if let Some(target) = target.as_ref() {
@@ -1401,7 +1407,7 @@ impl Game {
                 else {
                     return Err(GameError::IllegalAction);
                 };
-                self.burrow_everything_at(&[*cell], card_instance_id, outcomes)?;
+                self.burrow_everything_at(&[*cell], (compact_card_id, card_instance_id), outcomes)?;
             }
             MagicEffect::BurrowTargetMinionOrArtifact => {
                 if let Some(artifact_instance_id) = target_artifact_instance_id {
@@ -1569,6 +1575,7 @@ impl Game {
                     };
                     victims.push(unit.card.instance_id.clone());
                 }
+                self.keep_reachable(compact_card_id, &mut victims);
                 let dead_minions = self.destroy_minions(victims, card_instance_id, outcomes)?;
                 if !dead_minions.is_empty() {
                     self.begin_minion_deaths(
@@ -1698,7 +1705,7 @@ impl Game {
                     .map(|aura| aura.card.instance_id.clone())
                     .collect();
                 aura_ids.sort_unstable();
-                let hybrids: Vec<IdentityHash> = self
+                let mut hybrids: Vec<IdentityHash> = self
                     .position
                     .units
                     .iter()
@@ -1709,6 +1716,7 @@ impl Game {
                     })
                     .map(|unit| unit.card.instance_id.clone())
                     .collect();
+                self.keep_reachable(compact_card_id, &mut hybrids);
                 // Everything there goes at once; only then does anything die of it.
                 let mut dead_minions = self.destroy_minions(hybrids, card_instance_id, outcomes)?;
                 for instance_id in &artifact_ids {

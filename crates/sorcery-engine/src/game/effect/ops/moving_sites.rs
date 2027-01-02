@@ -86,6 +86,9 @@ impl Game {
         for flood in &mut self.position.site_floods {
             flood.follow(moved);
         }
+        for shield in &mut self.position.unit_shields {
+            shield.follow(moved);
+        }
         for mark in &mut self.position.site_marks {
             mark.follow(moved);
         }
@@ -180,6 +183,9 @@ impl Game {
     ) -> Result<Vec<(IdentityHash, UnitKind, Seat)>, GameError> {
         let mut going = Vec::new();
         for (instance_id, kind, seat) in carried {
+            if self.unit_shielded_from(frame.card_id, kind, seat, &instance_id) {
+                continue;
+            }
             let target = unit_target(instance_id.clone(), kind, seat);
             let from = self.unit_target_location(&target)?;
             if let Some(to) = from.cell.translated(cell, next)

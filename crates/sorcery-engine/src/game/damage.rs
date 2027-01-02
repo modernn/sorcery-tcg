@@ -204,9 +204,6 @@ impl Game {
         instance_id: &IdentityHash,
         sources: &'a [(u16, UnitDamageSource)],
     ) -> Result<std::borrow::Cow<'a, [(u16, UnitDamageSource)]>, GameError> {
-        if self.position.damage_raises.is_empty() {
-            return Ok(std::borrow::Cow::Borrowed(sources));
-        }
         let avatar = &self.position.players[seat_index(seat)].avatar;
         let (region, cells) = match kind {
             UnitKind::Avatar => (Region::Surface, std::slice::from_ref(&avatar.location)),
@@ -220,6 +217,11 @@ impl Game {
                 (unit.region, Self::unit_occupied_cells(unit))
             }
         };
+        let standing = (region, cells, seat);
+        let reached: Vec<_> = sources
+            .iter()
+            .map(|(_, source)| !self.shielded_from(source.card, standing))
+            .collect();
         let more: u16 = self
             .position
             .damage_raises
@@ -227,6 +229,7 @@ impl Game {
             .filter(|raise| {
                 region != Region::Void
                     && Self::footprints_nearby(std::slice::from_ref(&raise.cell), cells)
+                    && !self.shielded_from_sites(standing)
             })
             .map(|raise| u16::from(raise.amount))
             .sum();
@@ -235,6 +238,13 @@ impl Game {
             for (amount, _) in sources.to_mut() {
                 if *amount > 0 {
                     *amount = amount.saturating_add(more);
+                }
+            }
+        }
+        if reached.contains(&false) {
+            for ((amount, _), reached) in sources.to_mut().iter_mut().zip(reached) {
+                if !reached {
+                    *amount = 0;
                 }
             }
         }

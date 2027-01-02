@@ -622,6 +622,8 @@ pub struct MinionFacts {
     pub is_bear: bool,
     /// Nothing disables it while it has its abilities.
     pub cannot_be_disabled: bool,
+    /// It and its nearby allies, its Avatar too, can't be affected by sites.
+    pub nearby_allies_unaffected_by_sites: bool,
     /// Nothing but its own steps moves it while it has its abilities.
     pub cannot_be_forcibly_moved: bool,
     pub lethal: bool,
@@ -1381,6 +1383,7 @@ const MINION_FIELDS: &[&str] = &[
     "alsoArtifact",
     "isBear",
     "cannotBeDisabled",
+    "nearbyAlliesUnaffectedBySites",
     "cannotBeForciblyMoved",
     "lethal",
     "healsControllerForStrikeDamage",
@@ -1741,7 +1744,8 @@ fn parse_site_genesis_program(
         [Effect::RaiseDamageNearby { .. }
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
-            | Effect::UseTrapAgain { .. }]
+            | Effect::UseTrapAgain { .. }
+            | Effect::ShieldNearby {}]
     ) && program.selection.is_none()
     {
         return Ok(Some(std::sync::Arc::new(program)));
@@ -3916,6 +3920,8 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let is_bear = true_only(object, "isBear", path)?;
     let also_artifact = true_only(object, "alsoArtifact", path)?;
     let cannot_be_disabled = true_only(object, "cannotBeDisabled", path)?;
+    let nearby_allies_unaffected_by_sites =
+        true_only(object, "nearbyAlliesUnaffectedBySites", path)?;
     let cannot_be_forcibly_moved = true_only(object, "cannotBeForciblyMoved", path)?;
     // An artifact that can be moved could be picked up, and no unit is carried yet.
     if also_artifact && !cannot_be_forcibly_moved {
@@ -4126,6 +4132,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         also_artifact,
         is_bear,
         cannot_be_disabled,
+        nearby_allies_unaffected_by_sites,
         cannot_be_forcibly_moved,
         lethal: optional_bool(object, "lethal", path)?,
         heals_controller_for_strike_damage: optional_bool(

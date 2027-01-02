@@ -122,7 +122,10 @@ impl Game {
         }
         let minions: Vec<_> = recipients
             .iter()
-            .filter(|(_, kind, _)| *kind == UnitKind::Minion)
+            .filter(|(id, kind, seat)| {
+                *kind == UnitKind::Minion
+                    && !self.unit_shielded_from(frame.card_id, *kind, *seat, id)
+            })
             .cloned()
             .collect();
         self.apply_disable_minions_until_next_turn(

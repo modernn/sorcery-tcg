@@ -106,7 +106,7 @@ impl Game {
     pub(in crate::game) fn burrow_everything_at(
         &mut self,
         cells: &[Cell],
-        source: &IdentityHash,
+        (card, source): (crate::game::CardId, &IdentityHash),
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         // Every surface occupant that fits underground is burrowed. A 2x2 that also
@@ -118,6 +118,7 @@ impl Game {
             .filter(|unit| {
                 unit.region == Region::Surface
                     && !self.minion_holds_fast(&unit.card.instance_id)
+                    && !self.shielded_from(card, Self::minion_standing(unit))
                     && Self::unit_occupied_cells(unit)
                         .iter()
                         .any(|cell| cells.contains(cell))

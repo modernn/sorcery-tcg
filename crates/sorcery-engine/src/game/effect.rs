@@ -692,7 +692,23 @@ impl Game {
         .then_some(binding.location)
     }
 
+    /// The units of a set that the program's card can affect. What a unit carries always can.
     pub(super) fn effect_recipients(
+        &self,
+        frame: &EffectFrame,
+        set: UnitSet,
+    ) -> Result<Vec<(IdentityHash, UnitKind, Seat)>, GameError> {
+        let mut units = self.listed_units(frame, set)?;
+        if !matches!(set, UnitSet::Bearer | UnitSet::Source) {
+            units.retain(|(id, kind, seat)| {
+                !self.unit_shielded_from(frame.card_id, *kind, *seat, id)
+            });
+        }
+        Ok(units)
+    }
+
+    /// Every unit of a set, for whatever only looks at them.
+    pub(super) fn listed_units(
         &self,
         frame: &EffectFrame,
         set: UnitSet,
@@ -1557,7 +1573,7 @@ impl Game {
                         return Err(GameError::IllegalAction);
                     }
                     let references = self
-                        .effect_recipients(&frame, UnitSet::Query(query))?
+                        .listed_units(&frame, UnitSet::Query(query))?
                         .into_iter()
                         .map(|(instance_id, kind, seat)| {
                             self.unit_reference(&match kind {
@@ -1671,7 +1687,11 @@ impl Game {
                 }
                 Effect::BurrowArea {} => {
                     if let Some(plan) = &frame.rearrangement {
-                        self.burrow_everything_at(&plan.area, &frame.source.instance_id, outcomes)?;
+                        self.burrow_everything_at(
+                            &plan.area,
+                            (frame.card_id, &frame.source.instance_id),
+                            outcomes,
+                        )?;
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }
@@ -1758,6 +1778,7 @@ impl Game {
                     }
                     frame.pending_settlement = Some(EffectSettlement::Consequences);
                 }
+                Effect::ShieldNearby {} => self.op_shield_nearby(&frame, outcomes)?,
                 Effect::UseTrapAgain { discount } => self.op_reuse_trap(&frame, discount)?,
                 Effect::ReactivateGenesis { ref subtype } => {
                     self.op_reactivate_genesis(&frame.source, subtype)?;
@@ -2113,13 +2134,13 @@ impl Game {
                 Effect::If { condition, then } => {
                     let met = match condition {
                         crate::ability::Condition::Exists { query, at_least } => {
-                            self.effect_recipients(&frame, UnitSet::Query(query))?.len()
+                            self.listed_units(&frame, UnitSet::Query(query))?.len()
                                 >= usize::from(at_least)
                         }
                         crate::ability::Condition::TotalPower { query, at_least } => {
                             let mut total = 0_u32;
                             for (instance_id, _, _) in
-                                self.effect_recipients(&frame, UnitSet::Query(query))?
+                                self.listed_units(&frame, UnitSet::Query(query))?
                             {
                                 total += u32::from(self.minion_power_now(&instance_id)?);
                             }
@@ -2231,7 +2252,7 @@ impl Game {
                     .map_err(|_| GameError::IllegalAction);
             }
             crate::ability::Quantity::Count { count } => {
-                self.effect_recipients(frame, UnitSet::Query(count))?.len()
+                self.listed_units(frame, UnitSet::Query(count))?.len()
             }
             crate::ability::Quantity::Sites { sites }
                 if sites.area == SiteDestinationArea::NearSource =>

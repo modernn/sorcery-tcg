@@ -154,6 +154,13 @@ impl Game {
                         .collect(),
                 );
             }
+            if !self.position.unit_shields.is_empty() {
+                let shields = self.position.unit_shields.iter();
+                object.insert(
+                    "unitShields".to_owned(),
+                    shields.map(shield::UnitShield::value).collect(),
+                );
+            }
             if !self.position.site_marks.is_empty() {
                 let marks = self.position.site_marks.iter();
                 object.insert(

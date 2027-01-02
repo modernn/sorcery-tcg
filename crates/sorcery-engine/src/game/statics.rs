@@ -219,7 +219,10 @@ impl Game {
                 && ((facts.waterbound
                     && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
                     || (facts.outerbound && !Self::on_outer_square(subject.cells))
-                    || view.disabled_atop(subject.region, subject.cells, subject.incoming_site)
+                    || view.disabled_atop(
+                        (subject.region, subject.cells, subject.controller),
+                        subject.incoming_site,
+                    )
                     || (facts.landbound
                         && !subject.cells.iter().any(|cell| self.is_land_site(*cell)))
                     || (!silenced

@@ -620,7 +620,9 @@ impl Game {
             .units
             .iter()
             .filter(|unit| {
-                unit.region == Region::Surface && Self::unit_occupied_cells(unit).contains(&cell)
+                unit.region == Region::Surface
+                    && Self::unit_occupied_cells(unit).contains(&cell)
+                    && !self.shielded_from_all_but_units(Self::minion_standing(unit))
             })
             .map(|unit| unit.card.instance_id.clone())
             .collect::<Vec<_>>();
