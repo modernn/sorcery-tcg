@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 
 import { canonicalJson, parseJsonWithDuplicateKeyCheck, type JsonValue } from '../authority/canonical-json.ts';
 import { identityHash } from '../authority/hash.ts';
-import { loadPrivateCardSnapshot, type PrivateCardSnapshot } from '../authority/private-cards.ts';
+import { loadPrivateCardRevision, loadPrivateCardSnapshot, type PrivateCardSnapshot } from '../authority/private-cards.ts';
 import { readBoundedWithinAuthorityRoot, resolveWithinAuthorityRoot } from '../authority/validate-bundle.ts';
 import {
   createGameManifest,
@@ -15,7 +15,7 @@ import {
   type GameManifest,
 } from '../engine/game.ts';
 import { createCardNameIndex, lookupListedName } from '../ingestion/card-name-index.ts';
-import { loadConvertedCards } from '../ingestion/converted-cards.ts';
+import { carryReviewedCards, loadConvertedCards, parseOfficialDetails } from '../ingestion/converted-cards.ts';
 import { buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
@@ -641,11 +641,13 @@ export async function main(argv: readonly string[]): Promise<string> {
     allowPositionals: false,
     strict: true,
     options: {
+      'card-snapshot': { type: 'string' },
       'batch-minutes': { type: 'string', default: String(DEFAULT_BATCH_MINUTES) },
       converted: { type: 'string' },
       'allow-printed-difference': { type: 'string', multiple: true },
       'keep-reviewed': { type: 'string', multiple: true },
       decks: { type: 'string', default: BETA_STARTER_IDS.join(',') },
+      'official-details': { type: 'string' },
       'output-id': { type: 'string' },
       pieces: { type: 'string' },
       player: { type: 'string', default: 'baseline' },
@@ -677,17 +679,32 @@ export async function main(argv: readonly string[]): Promise<string> {
     if (read.status !== 'ok') throw new Error('--pieces must be a private JSON file of at most 1 MiB');
     missingPieces = parseMissingPieces(parseJsonWithDuplicateKeyCheck(Buffer.from(read.bytes).toString('utf8')));
   }
-  const authority = await loadPrivateCardSnapshot(
+  const installed = await loadPrivateCardSnapshot(
     resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), REPOSITORY_ROOT);
-  const reviewed = await loadReviewedCardBindings(authorityRoot, authority,
-    buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
+  const bound = await loadReviewedCardBindings(authorityRoot, installed,
+    buildPresetCardPool(installed, await loadPrivateScenarioCatalog()));
+  // The reviewed cards belong to the installed snapshot. Another one gets only those that are the same in it.
+  const snapshot = values['card-snapshot'];
+  if (snapshot === undefined && values['official-details'] !== undefined) {
+    throw new TypeError('--official-details only applies with --card-snapshot');
+  }
+  let officialDetails: ReturnType<typeof parseOfficialDetails> | undefined;
+  if (values['official-details'] !== undefined) {
+    const read = await readBoundedWithinAuthorityRoot(authorityRoot, values['official-details'], 1_048_576);
+    if (read.status !== 'ok') throw new Error('--official-details must be a private JSON file of at most 1 MiB');
+    officialDetails = parseOfficialDetails(parseJsonWithDuplicateKeyCheck(Buffer.from(read.bytes).toString('utf8')));
+  }
+  const authority = snapshot === undefined ? installed : await loadPrivateCardRevision(snapshot, REPOSITORY_ROOT);
+  const reviewed = snapshot === undefined ? bound : carryReviewedCards(bound, installed, authority, officialDetails);
   const keepReviewed = values['keep-reviewed'] ?? [];
   const allowPrintedDifference = values['allow-printed-difference'] ?? [];
   if (values.converted === undefined && keepReviewed.length + allowPrintedDifference.length > 0) {
     throw new TypeError('--keep-reviewed and --allow-printed-difference only apply with --converted');
   }
   const cards = values.converted === undefined ? { pool: reviewed }
-    : await loadConvertedCards(authorityRoot, values.converted, authority, reviewed, { allowPrintedDifference, keepReviewed });
+    : await loadConvertedCards(authorityRoot, values.converted, authority, reviewed, {
+      allowPrintedDifference, keepReviewed, ...(officialDetails === undefined ? {} : { officialDetails }),
+    });
   const report = await runStarterGauntlet({
     ...cards,
     authority,

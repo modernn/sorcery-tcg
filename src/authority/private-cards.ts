@@ -67,7 +67,14 @@ export async function loadPrivateCardSnapshot(
   repositoryRoot = process.cwd(),
 ): Promise<PrivateCardSnapshot> {
   const config = parseJsonWithDuplicateKeyCheck(await readFile(scenarioPath, 'utf8'));
-  const revisionId = revisionIdFromScenario(config);
+  return await loadPrivateCardRevision(revisionIdFromScenario(config), repositoryRoot);
+}
+
+/** One installed revision by its name, whichever one the scenarios use. */
+export async function loadPrivateCardRevision(
+  revisionId: string,
+  repositoryRoot = process.cwd(),
+): Promise<PrivateCardSnapshot> {
   const revisionRoot = resolve(repositoryRoot, '.local', 'authority', 'revisions', revisionId);
   if (basename(revisionRoot) !== revisionId) {
     throw new Error('private revision ID must be one path segment');

@@ -16,7 +16,7 @@ import {
   type GameReport,
 } from '../../src/commands/run-starter-gauntlet.ts';
 import { STARTER_DECK_LISTS } from '../../src/commands/starter-deck-presets.ts';
-import { mergeConvertedCards } from '../../src/ingestion/converted-cards.ts';
+import { carryReviewedCards, mergeConvertedCards, parseOfficialDetails } from '../../src/ingestion/converted-cards.ts';
 import { createGameManifest, type GameCardDefinition } from '../../src/engine/game.ts';
 import { RustSessionClient, type RustLegalAction } from '../../src/engine/rust-engine.ts';
 import {
@@ -77,6 +77,38 @@ test('a deck with any unbound card or token is named and never playable', () => 
   assert.equal(caller.spec, null);
   assert.deepEqual(caller.missing.map(({ name, reason }) => [name, reason]),
     [['Synthetic token', 'token-without-binding']]);
+});
+
+test('a newer snapshot takes only the cards that are the same in it, with their keywords read', () => {
+  const listed = { back: null, category: 'Spell', keywords: ['Synthetic one', 'Synthetic two'], slot: null, umbrellas: [] };
+  const newer = (change: object): PrivateCardSnapshot => ({ ...authority, revisionId: 'synthetic-newer',
+    cards: authority.cards.map((card) => (card.stableId === 'small' ? { ...card, ...change } : card)) });
+  const read = (...keywords: string[]) => parseOfficialDetails({ cards: [{ name: 'Synthetic small', keywords, umbrellas: [] }] });
+  const carried = (change: object, details?: ReturnType<typeof read>) => carryReviewedCards(pool, authority, newer(change), details);
+  assert.deepEqual(carried({ printingSlugs: ['synthetic'] }), pool);
+  assert.deepEqual([...pool.keys()].filter((id) => !carried({ rulesText: 'Synthetic' }).has(id)), ['small']);
+  const officialDetails = listed;
+  assert.equal(carried({ officialDetails }).has('small'), false);
+  assert.equal(carried({ officialDetails }, read('Synthetic one')).has('small'), false);
+  assert.equal(carried({ officialDetails }, read('Synthetic two', 'Synthetic one')).has('small'), true);
+
+  const converted = { schemaVersion: 1, status: 'unreviewed', refused: [], cards: [{ cardId: 'small', name: 'Synthetic small', facts: facts.small }] };
+  const merge = (details?: ReturnType<typeof read>) => mergeConvertedCards(converted, newer({ officialDetails }), pool,
+    details === undefined ? {} : { officialDetails: details });
+  assert.throws(() => merge(), /official keywords/);
+  assert.throws(() => merge(read('Synthetic one')), /official keywords/);
+  assert.ok(merge(read('Synthetic two', 'Synthetic one')).unreviewed.has('small'));
+  assert.throws(() => parseOfficialDetails({ cards: [...Array(2)].map(() => ({ name: 'Synthetic', keywords: [], umbrellas: [] })) }), /twice/);
+});
+
+test('an Automaton is converted as a minion that is an artifact, and nothing else is', () => {
+  const merge = (change: object, extra: object) => mergeConvertedCards({ schemaVersion: 1, status: 'unreviewed', refused: [],
+    cards: [{ cardId: 'small', name: 'Synthetic small', facts: { ...facts.small, subtypes: ['Automaton'], ...extra } }] },
+  { ...authority, cards: authority.cards.map((card) => (card.stableId === 'small' ? { ...card, subtypes: ['Automaton'], ...change } : card)) }, pool);
+  assert.ok(merge({ cardType: 'artifact' }, { alsoArtifact: true, cannotBeForciblyMoved: true }).unreviewed.has('small'));
+  assert.throws(() => merge({ cardType: 'artifact' }, {}), /cardType/);
+  assert.throws(() => merge({}, { alsoArtifact: true, cannotBeForciblyMoved: true }), /cardType/);
+  assert.throws(() => merge({ cardType: 'artifact', attack: 3 }, { alsoArtifact: true, cannotBeForciblyMoved: true }), /attack/);
 });
 
 test('converted cards make a deck playable and are named as unreviewed', async () => {
