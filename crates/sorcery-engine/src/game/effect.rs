@@ -2103,13 +2103,14 @@ impl Game {
                 Effect::Disable {
                     recipients,
                     duration,
+                    swallows,
                 } => {
                     // An effect never disables an Avatar unless it names Avatars, and none
                     // does (Codex 30561063).
                     let mut recipients = self.effect_recipients(&frame, recipients)?;
                     recipients.retain(|(_, kind, _)| *kind == UnitKind::Minion);
                     if duration == EffectDuration::WhileSourceInRealm {
-                        self.hold_minions(&frame, &recipients, outcomes)?;
+                        self.hold_minions(&frame, &recipients, swallows, outcomes)?;
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                         continue;
                     }

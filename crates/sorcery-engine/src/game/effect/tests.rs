@@ -1272,6 +1272,7 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
             Effect::Disable {
                 recipients: UnitSet::Bound(7),
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
+                swallows: false,
             },
             Effect::Draw {
                 zone: DeckZone::Spellbook,
@@ -3249,6 +3250,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
         vec![Effect::Disable {
             recipients: query,
             duration: crate::ability::EffectDuration::UntilYourNextTurn,
+            swallows: false,
         }],
     );
     let query_frame = game
@@ -3288,6 +3290,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
             Effect::Disable {
                 recipients: UnitSet::Chosen,
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
+                swallows: false,
             },
         ],
     );
@@ -3370,6 +3373,7 @@ fn disable_settles_before_an_ordered_draw_tail() {
                     disabled: false,
                 }),
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
+                swallows: false,
             },
             Effect::Draw {
                 zone: DeckZone::Spellbook,
@@ -3527,6 +3531,7 @@ fn disable_settlement_survives_region_and_static_power_interruptions() {
             Effect::Disable {
                 recipients: UnitSet::Target,
                 duration: crate::ability::EffectDuration::UntilYourNextTurn,
+                swallows: false,
             },
             Effect::Draw {
                 zone: DeckZone::Spellbook,

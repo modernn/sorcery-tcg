@@ -289,6 +289,15 @@ pub struct BearerUnitStrike {
     pub destroy_after_strike: bool,
 }
 
+/// Which minions a card in hand can be put onto, for the difference of the two costs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnsFromHand {
+    /// One of these; `Bear` also fits a minion marked as one.
+    pub subtypes: Box<[String]>,
+    /// Affinity its player needs.
+    pub thresholds: Thresholds,
+}
+
 /// Artifact facts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ArtifactFacts {
@@ -650,6 +659,10 @@ pub struct MinionFacts {
     pub other_controlled_mortals_power_bonus: bool,
     pub other_nearby_allies_power_bonus: bool,
     /// Continuous effects authored as card data.
+    /// Its player may turn a minion into it straight from the hand.
+    pub turns_from_hand: Option<TurnsFromHand>,
+    /// The realm's edges can't be joined, crossed or shifted while it has its abilities.
+    pub seals_realm_edges: bool,
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub provides: Option<Element>,
     pub ranged: bool,
@@ -967,6 +980,27 @@ fn valid_subtype_name(name: &str) -> bool {
 }
 
 /// Full subtype data is optional for legacy bindings, but explicit lists are canonical.
+fn parse_turns_from_hand(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<TurnsFromHand>, FactError> {
+    let Some(value) = object.get("turnsFromHand") else {
+        return Ok(None);
+    };
+    let path = format!("{path}.turnsFromHand");
+    let value = value
+        .as_object()
+        .ok_or_else(|| FactError::new(&path, "must be an object"))?;
+    reject_unknown(value, &["subtypes", "thresholds"], &path)?;
+    let subtypes = parse_subtypes(value, &path)?
+        .filter(|subtypes| !subtypes.is_empty())
+        .ok_or_else(|| FactError::new(&path, "must name the subtypes it can be put onto"))?;
+    Ok(Some(TurnsFromHand {
+        subtypes,
+        thresholds: parse_thresholds(value, &path)?,
+    }))
+}
+
 fn parse_subtypes(
     object: &Map<String, Value>,
     path: &str,
@@ -1383,6 +1417,8 @@ const MINION_FIELDS: &[&str] = &[
     "alsoArtifact",
     "isBear",
     "cannotBeDisabled",
+    "sealsRealmEdges",
+    "turnsFromHand",
     "nearbyAlliesUnaffectedBySites",
     "cannotBeForciblyMoved",
     "lethal",
@@ -4185,6 +4221,8 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             1,
             path,
         )?,
+        turns_from_hand: parse_turns_from_hand(object, path)?,
+        seals_realm_edges: true_only(object, "sealsRealmEdges", path)?,
         static_program,
         provides: parse_provides(object, path)?,
         ranged,

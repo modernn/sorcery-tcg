@@ -48,11 +48,17 @@ impl SiteMark {
 pub(super) struct HeldMinion {
     unit: RealmReference,
     source: RealmReference,
+    /// The source carries it along wherever it goes.
+    swallowed: bool,
 }
 
 impl HeldMinion {
     pub(super) fn value(&self) -> Value {
-        json!({"source": self.source.value(), "unit": self.unit.value()})
+        let mut value = json!({"source": self.source.value(), "unit": self.unit.value()});
+        if self.swallowed {
+            value["swallowed"] = json!(true);
+        }
+        value
     }
 }
 
@@ -170,7 +176,7 @@ impl Game {
         let card = &unit.card;
         self.position
             .held_minions
-            .retain(|held| !held.unit.matches(card));
+            .retain(|held| held.swallowed || !held.unit.matches(card));
     }
 
     /// Silences or disables sites. They are fixed now; a site played later is not among them.
@@ -255,10 +261,26 @@ impl Game {
         &mut self,
         frame: &EffectFrame,
         recipients: &[(IdentityHash, UnitKind, Seat)],
+        swallowed: bool,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let source = frame.source.realm.clone().ok_or(GameError::IllegalAction)?;
         for (instance_id, _, seat) in recipients {
+            if swallowed {
+                let small = |id: &IdentityHash| {
+                    self.position.units.iter().any(|unit| {
+                        unit.card.instance_id == *id && !unit.is_large() && !unit.rings_realm
+                    })
+                };
+                if !small(instance_id)
+                    || !small(source.instance_id())
+                    || self.minion_cannot_be_disabled(instance_id)
+                {
+                    return Err(GameError::UnsupportedMechanic(
+                        "swallowing a large minion or one that can't be disabled".to_owned(),
+                    ));
+                }
+            }
             if self.minion_cannot_be_disabled(instance_id) {
                 continue;
             }
@@ -273,6 +295,7 @@ impl Game {
             let held = HeldMinion {
                 unit: RealmReference::from_card(&unit.card),
                 source: source.clone(),
+                swallowed,
             };
             if self.position.held_minions.contains(&held) {
                 continue;
@@ -286,6 +309,53 @@ impl Game {
                     "whileSourceInRealm": true,
                 })
             });
+        }
+        Ok(())
+    }
+
+    /// Who carries the minion, while that one is in the realm.
+    fn swallower(&self, card: &CardInstance) -> Option<&UnitPosition> {
+        self.position
+            .held_minions
+            .iter()
+            .filter(|held| held.swallowed && held.unit.matches(card))
+            .find_map(|held| {
+                self.position
+                    .units
+                    .iter()
+                    .find(|unit| held.source.matches(&unit.card))
+            })
+    }
+
+    pub(super) fn minion_is_swallowed(&self, instance_id: &IdentityHash) -> bool {
+        self.position.units.iter().any(|unit| {
+            unit.card.instance_id == *instance_id && self.swallower(&unit.card).is_some()
+        })
+    }
+
+    /// A swallowed minion that is teleported is free and no longer disabled by what had it.
+    pub(super) fn release_swallowed(&mut self, instance_id: &IdentityHash) {
+        self.position
+            .held_minions
+            .retain(|held| !held.swallowed || held.unit.instance_id() != instance_id);
+    }
+
+    /// Brings every swallowed minion to where its carrier is now.
+    pub(super) fn carry_swallowed(&mut self) -> Result<(), GameError> {
+        while let Some((instance_id, location)) = self.position.units.iter().find_map(|unit| {
+            let carrier = self.swallower(&unit.card)?;
+            let location = Location {
+                cell: carrier.location,
+                region: carrier.region,
+            };
+            (location
+                != Location {
+                    cell: unit.location,
+                    region: unit.region,
+                })
+            .then(|| (unit.card.instance_id.clone(), location))
+        }) {
+            self.relocate_minion(&instance_id, location, None)?;
         }
         Ok(())
     }

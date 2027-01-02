@@ -128,7 +128,7 @@ impl Game {
             joined_edges: if lost {
                 JoinedEdges::default()
             } else {
-                facts.joined_edges
+                self.edges_joined_by(facts)
             },
             maximum_cost: (lost || !facts.immobile).then_some(maximum_cost),
             moving_minion: true,

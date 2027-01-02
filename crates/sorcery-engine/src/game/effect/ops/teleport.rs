@@ -88,7 +88,7 @@ impl Game {
         let Some(target) = self.teleported_minion(frame)? else {
             return Ok(false);
         };
-        if self.minion_holds_fast(target.instance_id()) {
+        if self.minion_resists_teleport(target.instance_id()) {
             return Ok(false);
         }
         let from = self.unit_target_location(&target)?;

@@ -57,6 +57,7 @@ mod entering;
 mod entry_equipment_tests;
 mod fire_trails;
 mod floods;
+mod from_hand;
 mod held_spells;
 mod legal_actions;
 mod magic;
@@ -2127,6 +2128,8 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         is_bear: _,
         also_artifact: _,
         cannot_be_disabled: _,
+        turns_from_hand: _,
+        seals_realm_edges: _,
         nearby_allies_unaffected_by_sites: _,
         cannot_be_forcibly_moved: _,
         lethal: _,
@@ -2272,6 +2275,7 @@ impl Game {
         continuous::ensure_suppression_context_supported(&cards)?;
         ensure_reactivated_genesis_supported(&cards)?;
         shield::ensure_shields_supported(&cards)?;
+        from_hand::ensure_large_minions_supported(&cards)?;
         let canonical_cards_json = canonical_json(&Value::Object(
             cards
                 .iter()

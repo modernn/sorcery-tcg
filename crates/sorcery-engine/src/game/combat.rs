@@ -817,7 +817,7 @@ impl Game {
                     if self.minion_abilities_lost(unit) {
                         JoinedEdges::default()
                     } else {
-                        facts.joined_edges
+                        self.edges_joined_by(facts)
                     },
                     true,
                     self.minion_entry_power(unit)?,

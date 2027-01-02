@@ -268,6 +268,11 @@ impl Game {
             {
                 self.apply_artifact_collection_cast_action(action, outcomes)
             }
+            ActionDescriptor::ActivateProgram {
+                source_instance_id, ..
+            } if self.in_hand(action.seat, source_instance_id) => {
+                self.apply_hand_turn_action(action, outcomes)
+            }
             ActionDescriptor::ActivateProgram { .. } => {
                 self.apply_activated_program_action(action, outcomes)
             }

@@ -156,9 +156,9 @@ fn the_ball_takes_everyone_along_and_counts_them() {
             checkpoint(session);
             act(session, |d| d["shotDirection"] == "south")?;
             assert_eq!(place(session, &big), "C3");
-            assert_eq!(damage(session, &big), 1);
+            assert_eq!(damage(session, &big), 2);
             assert_eq!(place(session, &sneak), "C3");
-            assert_eq!(damage(session, &sneak), 0);
+            assert_eq!(damage(session, &sneak), 2, "Stealth doesn't hide it");
             let now = state(session);
             assert_eq!(now["players"]["north"]["avatar"]["location"], "C4");
             assert_eq!(now["players"]["north"]["avatar"]["life"], 20);

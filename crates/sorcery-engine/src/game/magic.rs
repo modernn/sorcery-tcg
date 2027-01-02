@@ -2286,9 +2286,10 @@ impl Game {
                 .iter()
                 .zip(arrival.iter())
                 .all(|(left, right)| left == right);
-        if stays || self.minion_holds_fast(ally.instance_id()) {
+        if stays || self.minion_resists_teleport(ally.instance_id()) {
             return Ok(false);
         }
+        self.release_swallowed(ally.instance_id());
         let to = self.move_unit_target_to(ally, destination, outcomes)?;
         let instance_id = ally.instance_id().clone();
         let ally_seat = ally.seat();

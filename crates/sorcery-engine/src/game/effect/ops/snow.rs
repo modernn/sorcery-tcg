@@ -45,6 +45,9 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let direction = frame.shot.ok_or(GameError::IllegalAction)?.direction;
+        if self.edges_sealed() {
+            return Ok(());
+        }
         let pairs: Vec<(Cell, Cell)> = Cell::ALL
             .into_iter()
             .map(|from| {
@@ -205,7 +208,7 @@ impl Game {
     }
 
     /// Rolls a ball from the caster's square in the chosen direction. It gathers every other unit
-    /// it can hit and takes them to where it stops, and each takes as much damage as there are.
+    /// it meets, Stealth or not, and takes them to where it stops, and each takes as much damage as there are.
     pub(in crate::game) fn op_snowball(
         &mut self,
         frame: &mut EffectFrame,
@@ -230,15 +233,18 @@ impl Game {
                     exclude: caster.as_ref(),
                 })
                 .into_iter()
-                .filter(|(id, _, _)| {
-                    !met.contains(id)
-                        && !self.position.units.iter().any(|unit| {
-                            unit.card.instance_id == *id && self.minion_has_active_stealth(unit)
-                        })
-                })
+                .filter(|(id, _, _)| !met.contains(id))
                 .collect();
             met.extend(joining.iter().map(|(id, _, _)| id.clone()));
             gathered.extend(joining);
+            if gathered
+                .iter()
+                .any(|(id, _, _)| self.minion_is_swallowed(id))
+            {
+                return Err(GameError::UnsupportedMechanic(
+                    "gathering a minion that another one carries".to_owned(),
+                ));
+            }
             let Some(next) = beyond(cell, shot.direction)
                 .filter(|next| self.location_exists_in_region(*next, shot.region))
             else {

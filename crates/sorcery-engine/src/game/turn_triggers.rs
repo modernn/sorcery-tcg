@@ -498,7 +498,7 @@ impl Game {
         let profile = MovementProfile {
             airborne: self.minion_has_airborne(unit, facts),
             cause: MovementCause::CardEffect,
-            joined_edges: facts.joined_edges,
+            joined_edges: self.edges_joined_by(facts),
             maximum_cost: None,
             moving_minion: true,
             occupied_cells: unit_occupied_cells,

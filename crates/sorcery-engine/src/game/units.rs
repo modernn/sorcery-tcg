@@ -523,6 +523,11 @@ impl Game {
     /// Whether nothing but its own steps moves the minion: no push, pull, teleport, burrowing
     /// or submerging by something else.
     pub(super) fn minion_holds_fast(&self, instance_id: &IdentityHash) -> bool {
+        self.minion_is_swallowed(instance_id) || self.minion_resists_teleport(instance_id)
+    }
+
+    /// The same for a teleport, which also frees a swallowed minion.
+    pub(super) fn minion_resists_teleport(&self, instance_id: &IdentityHash) -> bool {
         self.position
             .units
             .iter()
@@ -779,7 +784,7 @@ impl Game {
 
     pub(super) fn minion_joined_edges(&self, unit: &UnitPosition) -> JoinedEdges {
         match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
-            CardFacts::Minion(facts) => facts.joined_edges,
+            CardFacts::Minion(facts) => self.edges_joined_by(facts),
             _ => JoinedEdges::default(),
         }
     }
@@ -1026,7 +1031,10 @@ impl Game {
             self.record_minion_ambush(&instance_id, &[])?;
             self.record_surfaced_artifacts(&instance_id)?;
         }
-        Ok(())
+        if self.position.held_minions.is_empty() {
+            return Ok(());
+        }
+        self.carry_swallowed()
     }
 
     pub(super) fn minion_occupied_site_incarnations(

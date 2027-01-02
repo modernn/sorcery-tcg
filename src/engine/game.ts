@@ -392,6 +392,7 @@ type EffectProgramEffect =
     op: 'disable';
     recipients: EffectProgramRecipients;
     duration: 'until-your-next-turn' | 'while-source-in-realm';
+    swallows?: true;
   }>
   /** What the sites lose: abilities; abilities and affinity; or abilities, affinity and mana. */
   | Readonly<{
@@ -1303,6 +1304,8 @@ export type GameCardDefinition =
     alsoArtifact?: true;
     isBear?: true;
     cannotBeDisabled?: true;
+    sealsRealmEdges?: true;
+    turnsFromHand?: Readonly<{ subtypes: readonly string[]; thresholds: GameThresholds }>;
     nearbyAlliesUnaffectedBySites?: true;
     /** It covers the whole edge of the realm, survives there, and nothing changes or moves it. */
     occupiesOuterSquares?: true;
@@ -2411,7 +2414,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled sealsRealmEdges turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2468,7 +2471,7 @@ const EFFECT_FIELDS = {
   'damage-grid': ['anchor', 'atSites', 'disables', 'excludeCaster', 'oneSided', 'squares'],
   'damage-wave': ['amounts'],
   'destroy': ['recipients'],
-  'disable': ['duration', 'recipients'],
+  'disable': ['duration', 'recipients', 'swallows'],
   'draw': ['count', 'from', 'zone'],
   'draw-card': ['count'],
   'draw-held-spell': [],
@@ -3558,6 +3561,10 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath} must be the last operation of a Genesis program`);
     }
     if (value.op === 'disable') {
+      if (value.swallows !== undefined && (value.swallows !== true || steps.length !== 1
+        || value.duration !== 'while-source-in-realm' || value.recipients !== 'target')) {
+        throw new RangeError(`${effectPath}.swallows needs one target and while-source-in-realm, alone`);
+      }
       // The group may include Avatars, who are left as they are; Avatars alone are not settled.
       const named = record(value.recipients);
       const kind = value.recipients === 'target' ? record(candidate.selection).unitKind
@@ -5408,8 +5415,23 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   if (card.connectsSides === true && 'occupiesSquareArea' in card) {
     throw new RangeError(`${path}.connectsSides is not supported for a minion that occupies several squares`);
   }
+  if (card.turnsFromHand !== undefined) {
+    const turn = card.turnsFromHand;
+    if (typeof turn !== 'object' || turn === null || Object.keys(turn).sort().join() !== 'subtypes,thresholds'
+      || !Array.isArray(turn.subtypes) || turn.subtypes.length === 0
+      || !turn.subtypes.every((name: unknown) => typeof name === 'string' && name.length > 0)
+      || typeof turn.thresholds !== 'object' || turn.thresholds === null) {
+      throw new RangeError(`${path}.turnsFromHand needs subtypes and thresholds`);
+    }
+    for (const element of elements) {
+      if (!Number.isSafeInteger(turn.thresholds[element]) || turn.thresholds[element] < 0) {
+        throw new RangeError(`${path}.turnsFromHand.thresholds.${element} must be a non-negative integer`);
+      }
+    }
+    rejectUnknownThresholds(card.turnsFromHand.thresholds, `${path}.turnsFromHand`, elements);
+  }
   for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'isBear', 'alsoArtifact',
-    'cannotBeDisabled', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
+    'cannotBeDisabled', 'sealsRealmEdges', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
   }
   if (card.occupiesOuterSquares === true) {
@@ -6749,6 +6771,10 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.alsoArtifact === true ? { alsoArtifact: true as const } : {}),
             ...(card.occupiesOuterSquares === true ? { occupiesOuterSquares: true as const } : {}),
             ...(card.cannotBeDisabled === true ? { cannotBeDisabled: true as const } : {}),
+            ...(card.sealsRealmEdges === true ? { sealsRealmEdges: true as const } : {}),
+            ...(card.turnsFromHand !== undefined ? { turnsFromHand: {
+              subtypes: [...card.turnsFromHand.subtypes], thresholds: { ...card.turnsFromHand.thresholds },
+            } } : {}),
             ...(card.nearbyAlliesUnaffectedBySites === true ? { nearbyAlliesUnaffectedBySites: true as const } : {}),
             ...(card.cannotBeForciblyMoved === true ? { cannotBeForciblyMoved: true as const } : {}),
             ...(card.atLeavesSiteDamageEachUnitThere

@@ -940,7 +940,17 @@ impl AbilityProgram {
                 Effect::Disable {
                     recipients,
                     duration,
+                    swallows,
                 } => {
+                    if *swallows
+                        && (*duration != EffectDuration::WhileSourceInRealm
+                            || *recipients != UnitSet::Target
+                            || self.effects.len() != 1)
+                    {
+                        return Err(format!(
+                            "{path}.swallows needs one target and while-source-in-realm, alone"
+                        ));
+                    }
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     if only_kind(*recipients, self.selection, previous_choice, &bound_sets)
                         == Some(UnitKind::Avatar)
@@ -5262,7 +5272,7 @@ pub enum Effect {
         )]
         disables: Option<EffectDuration>,
     },
-    /// A piercing projectile from the caster that gathers every other unit it can hit, takes them
+    /// A piercing projectile from the caster that gathers every other unit it meets, takes them
     /// to where it stops and deals each of them one damage for every unit gathered.
     Snowball {},
     /// Floods the chosen site: it is a water site in addition to what it was.
@@ -5390,6 +5400,9 @@ pub enum Effect {
         recipients: UnitSet,
         /// The supported duration for this operation.
         duration: EffectDuration,
+        /// The source also carries the minion, which only a teleport frees.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        swallows: bool,
     },
 }
 
@@ -6032,6 +6045,7 @@ mod tests {
                 Effect::Disable {
                     recipients: UnitSet::Bound(3),
                     duration: EffectDuration::UntilYourNextTurn,
+                    swallows: false,
                 },
             ]
             .into_boxed_slice(),
@@ -6178,6 +6192,7 @@ mod tests {
             effects: vec![Effect::Disable {
                 recipients: UnitSet::Target,
                 duration: EffectDuration::UntilYourNextTurn,
+                swallows: false,
             }]
             .into_boxed_slice(),
         };
@@ -6186,6 +6201,7 @@ mod tests {
         program.effects[0] = Effect::Disable {
             recipients: UnitSet::Target,
             duration: EffectDuration::ThisTurn,
+            swallows: false,
         };
         assert!(
             program
@@ -6206,6 +6222,7 @@ mod tests {
         program.effects[0] = Effect::Disable {
             recipients: UnitSet::Target,
             duration: EffectDuration::UntilYourNextTurn,
+            swallows: false,
         };
         assert!(program.validate().unwrap_err().contains("can be disabled"));
     }

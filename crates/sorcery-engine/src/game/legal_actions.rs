@@ -1624,6 +1624,7 @@ impl Game {
             }
         }
         self.append_activated_program_actions(actions, seat)?;
+        self.append_hand_turns(actions, seat)?;
         self.append_area_damage_actions(actions, seat);
         self.append_discard_random_damage_actions(actions, seat);
         self.append_discard_to_gain_control_actions(actions, seat)?;
@@ -2632,7 +2633,7 @@ impl Game {
     pub(super) fn projectiles_join_top_bottom(&self, shooter: &UnitPosition) -> bool {
         matches!(
             &self.rules.cards[usize::from(shooter.card.card_id.0)].facts,
-            CardFacts::Minion(facts) if facts.projectiles_join_top_bottom
+            CardFacts::Minion(facts) if facts.projectiles_join_top_bottom && !self.edges_sealed()
         ) && !self.minion_abilities_lost(shooter)
     }
 

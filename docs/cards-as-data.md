@@ -302,6 +302,18 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - `{"op":"reactivate-genesis","subtype":"Desert"}` is a whole site Genesis program: the Genesis of
   each other nearby site of that subtype its controller has happens again, in the order they
   choose. Every site in the game must list its subtypes, and such a Genesis must be a program.
+- The minion fact `turnsFromHand`, such as `{"subtypes":["Mortal"],"thresholds":{...}}`: in the main
+  phase its player may turn a minion of one of those subtypes into it from the hand, whoever has it,
+  for the difference of the two mana costs, or nothing when the other costs more. The realm object
+  goes on, untapped: its identity, damage, controller, marks and what it carries stay. Nothing is
+  cast or enters. The old card is banished.
+- The minion fact `sealsRealmEdges`: while it is in the realm with its abilities nothing joins or
+  crosses the realm's edges, and `shift-rows` moves no site.
+- `disable` with `"swallows":true`, one target and `while-source-in-realm`: the source also carries the
+  minion, on its own square and level. It stays in the realm, untaps and can be attacked, and nobody
+  can push, pull, burrow or drop it. A teleport frees it, and then it isn't disabled. It is free when
+  the source leaves the realm, not when that is silenced. Large minions and ones that can't be
+  disabled stop the game.
 - `{"op":"shield-nearby"}` is a whole site Genesis program: until its controller's next turn their
   units near the site, whoever they are at the time, are affected only by units. Magic, Auras, loose
   artifacts and sites deal them no damage, don't move, disable, tap or destroy them and give them
@@ -553,7 +565,7 @@ Three moves belong to a Magic:
   surface units forward from each as `carry-forward` does. Once all of it has stopped, every surface
   unit where it stopped takes the damage and is disabled.
 - `{"op": "snowball"}` after `choose-direction`: a piercing projectile from the caster that takes
-  every other unit it can hit along to where it stops, and deals each as much damage as there are
+  every other unit it meets, Stealth or not, along to where it stops, and deals each as much damage as there are
   units gathered. It does nothing when it can't leave the caster's square.
 
 `choose-direction` may say `another: true`, which leaves out the directions the program already used.

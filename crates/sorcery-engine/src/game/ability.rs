@@ -519,6 +519,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 [Effect::Disable {
                     recipients: UnitSet::Target,
                     duration: EffectDuration::UntilYourNextTurn,
+                    swallows: false,
                 }],
             ));
         }
