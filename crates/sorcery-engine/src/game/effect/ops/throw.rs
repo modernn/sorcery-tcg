@@ -13,9 +13,10 @@ impl Game {
     pub(in crate::game) fn op_throw(
         &mut self,
         frame: &mut EffectFrame,
+        recipients: UnitSet,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let Some((instance_id, kind, seat)) = self.effect_recipients(frame, UnitSet::Chosen)?.pop()
+        let Some((instance_id, kind, seat)) = self.effect_recipients(frame, recipients)?.pop()
         else {
             return Ok(());
         };

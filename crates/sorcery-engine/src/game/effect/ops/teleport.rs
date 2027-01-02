@@ -3,6 +3,7 @@
 use super::super::{
     EffectFrame, EffectSettlement, Game, GameError, OutcomeLog, UnitSet, UnitTarget,
 };
+use crate::ability::SpatialRelation;
 use crate::game::choices::AbilityChoiceSpec;
 use crate::game::{Location, SquareArea, UnitKind};
 
@@ -168,5 +169,58 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         self.begin_ability_location_choice(frame, AbilityChoiceSpec::TeleportPlace, outcomes)
+    }
+
+    fn source_unit(&self, frame: &EffectFrame) -> Result<Option<UnitTarget>, GameError> {
+        Ok(self
+            .effect_recipients(frame, UnitSet::Source)?
+            .pop()
+            .map(|(instance_id, kind, seat)| super::pull::unit_target(instance_id, kind, seat)))
+    }
+
+    /// Every other place in its own layer the source could teleport to.
+    pub(in crate::game) fn source_teleport_places(
+        &self,
+        frame: &EffectFrame,
+        to: crate::ability::SourceSitesRelation,
+    ) -> Result<Vec<Location>, GameError> {
+        let Some(unit) = self.source_unit(frame)? else {
+            return Ok(Vec::new());
+        };
+        if self.minion_resists_teleport(unit.instance_id()) {
+            return Ok(Vec::new());
+        }
+        let &[cell] = self.unit_target_occupied_cells(&unit)? else {
+            return Err(GameError::UnsupportedMechanic(
+                "a large unit that teleports itself is unresolved".to_owned(),
+            ));
+        };
+        let region = self.unit_target_location(&unit)?.region;
+        let power = self.unit_target_entry_power(&unit)?;
+        let relation = match to {
+            crate::ability::SourceSitesRelation::Adjacent => SpatialRelation::Adjacent,
+            crate::ability::SourceSitesRelation::Nearby => SpatialRelation::Nearby,
+        };
+        let mut places = self.selected_locations(region, &[cell], relation);
+        places.retain(|place| {
+            place.cell != cell
+                && place.region == region
+                && self.teleport_cells_allowed(&[cell], &[place.cell], region, power)
+        });
+        Ok(places)
+    }
+
+    pub(in crate::game) fn answer_source_teleport(
+        &mut self,
+        frame: &mut EffectFrame,
+        location: Location,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let unit = self.source_unit(frame)?.ok_or(GameError::IllegalAction)?;
+        let source = frame.source.instance_id.clone();
+        if self.teleport_unit(&unit, location, None, None, &source, outcomes)? {
+            frame.pending_settlement = Some(EffectSettlement::Region);
+        }
+        Ok(())
     }
 }

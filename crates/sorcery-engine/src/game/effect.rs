@@ -1583,6 +1583,15 @@ impl Game {
                         return self.begin_teleport_choice(frame, outcomes);
                     }
                 }
+                Effect::TeleportSource { to } => {
+                    if !self.source_teleport_places(&frame, to)?.is_empty() {
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::TeleportSource(to),
+                            outcomes,
+                        );
+                    }
+                }
                 Effect::ChooseUnit(spec) => {
                     return self.begin_ability_unit_choice(frame, spec, outcomes);
                 }
@@ -1680,7 +1689,9 @@ impl Game {
                         );
                     }
                 }
-                Effect::Throw { .. } => self.op_throw(&mut frame, outcomes)?,
+                Effect::Throw { recipients, .. } => {
+                    self.op_throw(&mut frame, recipients, outcomes)?
+                }
                 Effect::Emerge {} => match self.emerging_places(&frame)?[..] {
                     [] => {}
                     [place] => self.emerge_at(&mut frame, place, outcomes)?,
@@ -1904,6 +1915,11 @@ impl Game {
                         within,
                         layer,
                     };
+                    let flies = within == crate::ability::StepWithin::FlyToTarget;
+                    // It goes on flying until it has arrived or nothing leads closer.
+                    if flies && !self.step_destinations(&frame, rule)?.is_empty() {
+                        frame.cursor -= 1;
+                    }
                     if self.op_step(&mut frame, rule, outcomes)? {
                         return self.begin_ability_location_choice(
                             frame,

@@ -242,8 +242,8 @@ impl AbilityProgram {
                 }
                 Effect::Tap { recipients } | Effect::SkipNextUntap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
-                    // A declared Avatar can be tapped like any unit.
-                    if !(matches!(effect, Effect::Tap { .. }) && *recipients == UnitSet::Target)
+                    // An Avatar can be tapped like any unit.
+                    if !matches!(effect, Effect::Tap { .. })
                         && !minion_only(*recipients, self.selection, previous_choice, &bound_sets)
                     {
                         return Err(format!(
@@ -584,6 +584,24 @@ impl AbilityProgram {
                     && matches!(self.selection, Some(SelectionSpec::Site { .. })) => {}
                 Effect::Step {
                     recipients,
+                    within: StepWithin::AwayFromSource | StepWithin::OntoSource,
+                    layer: _,
+                } if matches!(recipients, UnitSet::Target | UnitSet::Chosen) => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                }
+                Effect::Step {
+                    recipients,
+                    within: StepWithin::FlyToTarget,
+                    layer: StepLayer::Any,
+                } if matches!(recipients, UnitSet::Source | UnitSet::Chosen)
+                    && matches!(self.selection, Some(SelectionSpec::Unit { .. })) =>
+                {
+                    if *recipients == UnitSet::Chosen {
+                        self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    }
+                }
+                Effect::Step {
+                    recipients,
                     within: StepWithin::Anywhere | StepWithin::AnywhereOrStay,
                     layer: _,
                 } if matches!(
@@ -712,11 +730,13 @@ impl AbilityProgram {
                 Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
                 Effect::Throw { recipients, .. } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
-                    if *recipients != UnitSet::Chosen {
-                        return Err(format!("{path}.recipients must be chosen"));
+                    if !matches!(recipients, UnitSet::Chosen | UnitSet::Target) {
+                        return Err(format!("{path}.recipients must be chosen or target"));
                     }
                 }
-                Effect::SwapSites { .. } | Effect::RearrangeArea {} => {}
+                Effect::SwapSites { .. }
+                | Effect::RearrangeArea {}
+                | Effect::TeleportSource { .. } => {}
                 Effect::BurrowArea {} => {
                     if !self.effects[..index]
                         .iter()
@@ -1483,6 +1503,7 @@ impl AbilityProgram {
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
+            | Effect::TeleportSource { .. }
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -1574,6 +1595,7 @@ impl AbilityProgram {
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
+            | Effect::TeleportSource { .. }
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -1833,7 +1855,17 @@ impl AbilityProgram {
                     matches!(effect, Effect::Step { within: StepWithin::CloserToSource | StepWithin::AdjacentWaterSite, .. })
                 }),
                 Need::OpenStep => self.effects.iter().any(|effect| {
-                    matches!(effect, Effect::Step { within: StepWithin::Anywhere | StepWithin::AnywhereOrStay, .. })
+                    matches!(
+                        effect,
+                        Effect::Step {
+                            within: StepWithin::Anywhere
+                                | StepWithin::AnywhereOrStay
+                                | StepWithin::AwayFromSource
+                                | StepWithin::OntoSource
+                                | StepWithin::FlyToTarget,
+                            ..
+                        } | Effect::TeleportSource { .. }
+                    )
                 }),
                 Need::LinkSites => self
                     .effects
@@ -1898,7 +1930,11 @@ impl AbilityProgram {
                             } | Effect::Grant {
                                 recipients: UnitSet::Source,
                                 ..
+                            } | Effect::Step {
+                                recipients: UnitSet::Source,
+                                ..
                             } | Effect::Teleport { .. }
+                                | Effect::TeleportSource { .. }
                                 | Effect::WardSourceSite {}
                         )
                     }) || matches!(
@@ -2691,6 +2727,7 @@ impl Effect {
             | Self::FloodSites { .. }
             | Self::SuppressSites { .. }
             | Self::RaiseDamageNearby { .. }
+            | Self::TeleportSource { .. }
             | Self::LinkSites { .. }
             | Self::DrawOrPlaySite {}
             | Self::DrawHeldSpell {}
@@ -2766,9 +2803,10 @@ impl Effect {
                 sites: SuppressedSites::NearSource | SuppressedSites::Source,
                 ..
             } => true,
-            Self::RaiseDamageNearby { .. } | Self::LinkSites { .. } | Self::ReplaceSites { .. } => {
-                true
-            }
+            Self::RaiseDamageNearby { .. }
+            | Self::TeleportSource { .. }
+            | Self::LinkSites { .. }
+            | Self::ReplaceSites { .. } => true,
             Self::Teleport { .. } | Self::SwapSites { .. } | Self::CarryForward { .. } => true,
             Self::DestroyCards { recipients } => matches!(
                 recipients,
@@ -3284,6 +3322,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
+            | Effect::TeleportSource { .. }
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -3519,6 +3558,12 @@ pub enum StepWithin {
     Anywhere,
     /// The same, and it may stay instead.
     AnywhereOrStay,
+    /// Wherever its own step takes it farther from the source.
+    AwayFromSource,
+    /// Onto the source's own square.
+    OntoSource,
+    /// Flying step after flying step along a shortest way, until it is where the target is.
+    FlyToTarget,
 }
 
 /// Which layer a step may lead to. Which one a printed card means is not settled for every card,
@@ -3595,6 +3640,9 @@ strict_words!(StepWithin {
     OntoTarget = "onto-target",
     Anywhere = "anywhere",
     AnywhereOrStay = "anywhere-or-stay",
+    AwayFromSource = "away-from-source",
+    OntoSource = "onto-source",
+    FlyToTarget = "fly-to-target",
 });
 strict_words!(StepLayer {
     Same = "same",
@@ -4003,7 +4051,7 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::OpenStep,
-            allowed: &[Magic, Genesis, Activated, TurnStart, TurnEnd],
+            allowed: &[Magic, Genesis, Activated, SiteActivated, TurnStart, TurnEnd],
             refusal: "a step anywhere is unsupported for {entry} programs",
         },
         Admission {
@@ -4209,7 +4257,7 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::MovesFromSite,
-            allowed: &[SiteActivated],
+            allowed: &[Genesis, Activated, SiteActivated],
             refusal: "throw, swap-sites and carry-forward are unsupported for {entry} programs",
         },
         // A trigger can go on without its target, and what is near it then is not settled.
@@ -5742,7 +5790,7 @@ pub enum Effect {
     /// Throws the chosen unit to the chosen site's surface. It is forced, passes over whatever is
     /// between, and enters there as by any other move.
     Throw {
-        /// The unit thrown, written `"chosen"`.
+        /// The unit thrown, the chosen one or the target.
         recipients: UnitSet,
         /// Where it lands.
         site: ChosenSite,
@@ -5970,6 +6018,12 @@ pub enum Effect {
         recipients: TargetWord,
         /// Where it goes.
         destination: SourceWord,
+    },
+    /// The source teleports to another place its controller picks as this resolves, in its own
+    /// layer. With nowhere to go it stays.
+    TeleportSource {
+        /// Which places may be picked.
+        to: SourceSitesRelation,
     },
     /// Captures the current identities matching a query for later operations.
     BindUnitSet {

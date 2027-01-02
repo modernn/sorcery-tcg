@@ -265,3 +265,149 @@ fn a_minion_steps_as_it_enters_and_strikes_where_it_arrives() {
         },
     );
 }
+
+/// Answers a pending target declaration with this unit.
+fn aim(session: &mut Session, id: &Value) -> Option<()> {
+    let id = id.as_str().unwrap().to_owned();
+    act(session, |d| {
+        d["kind"] != "move-and-attack" && d.to_string().contains(&id)
+    })
+    .map(|_| ())
+}
+
+#[test]
+fn a_target_steps_away_or_onto_the_source() {
+    for (within, recipient_at, offers) in [
+        ("away-from-source", "C3", vec!["C2"]),
+        ("onto-source", "C3", vec!["C4"]),
+    ] {
+        let cards = json!({"caller":minion(&json!({"genesisProgram":{
+            "selection":{"kind":"unit","unitKind":"minion","relation":"adjacent",
+                "controller":"enemy"},
+            "effects":[{"op":"tap","recipients":"target"},
+                {"op":"step","recipients":"target","within":within,"layer":"any"}]}}))});
+        scenario(
+            &cards,
+            &LAND,
+            &["caller", "plain", "caller", "plain", "caller", "plain"],
+            |session| {
+                column(session, ["land"; 4])?;
+                pass(session, "spellbook")?;
+                let enemy = summon(session, "plain", recipient_at, None)?;
+                pass(session, "spellbook")?;
+                summon(session, "caller", "C4", None)?;
+                aim(session, &enemy)?;
+                assert_eq!(unit(session, &enemy)?["location"], offers[0]);
+                assert_eq!(unit(session, &enemy)?["tapped"], true);
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn a_minion_flies_all_the_way_to_its_target() {
+    let cards = json!({"guardian":minion(&json!({"attack":4,"genesisProgram":{
+        "selection":{"kind":"unit","unitKind":"minion","relation":"anywhere",
+            "controller":"allied","power":"less-than-source"},
+        "effects":[{"op":"step","recipients":"source","within":"fly-to-target","layer":"any"},
+            {"op":"give-ward","recipients":"target"}]}}))});
+    scenario(
+        &cards,
+        &LAND,
+        &[
+            "guardian", "plain", "guardian", "plain", "guardian", "plain",
+        ],
+        |session| {
+            column(session, ["land"; 4])?;
+            let friend = summon(session, "plain", "C1", None)?;
+            let guardian = summon(session, "guardian", "C4", None)?;
+            aim(session, &friend)?;
+            assert_eq!(unit(session, &guardian)?["location"], "C1");
+            assert_eq!(unit(session, &friend)?["warded"], true);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_source_teleports_and_taps_everyone_else_there() {
+    let cards = json!({"giant":minion(&json!({"charge":true,"activatedProgram":{"limit":"once-per-turn","program":{"effects":[
+        {"op":"teleport-source","to":"nearby"},
+        {"op":"tap","recipients":{"query":{"area":"source","relation":"here",
+            "excludeSource":true}}}]}}}))});
+    scenario(
+        &cards,
+        &LAND,
+        &["giant", "plain", "giant", "plain", "giant", "plain"],
+        |session| {
+            column(session, ["land"; 4])?;
+            let friend = summon(session, "plain", "C3", None)?;
+            let giant = summon(session, "giant", "C4", None)?;
+            aim(session, &giant)?;
+            assert_eq!(offered(session), ["C3"]);
+            checkpoint(session);
+            choose(session, "C3")?;
+            assert_eq!(unit(session, &giant)?["location"], "C3");
+            assert_eq!(unit(session, &giant)?["tapped"], false);
+            assert_eq!(unit(session, &friend)?["tapped"], true);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_minion_throws_a_weaker_ally_here() {
+    let cards = json!({"thrower":minion(&json!({"attack":4,"charge":true,"activatedProgram":{"limit":"once-per-turn","program":{
+        "selection":{"kind":"unit","unitKind":"minion","relation":"here",
+            "controller":"allied","power":"less-than-source"},
+        "effects":[{"op":"choose-site","area":"near-source"},
+            {"op":"throw","recipients":"target","site":"chosen"}]}}}))});
+    scenario(
+        &cards,
+        &LAND,
+        &["thrower", "plain", "thrower", "plain", "thrower", "plain"],
+        |session| {
+            column(session, ["land"; 4])?;
+            let friend = summon(session, "plain", "C4", None)?;
+            summon(session, "thrower", "C4", None)?;
+            aim(session, &friend)?;
+            choose(session, "C3")?;
+            assert_eq!(unit(session, &friend)?["location"], "C3");
+            checkpoint(session);
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_site_enters_and_trades_places() {
+    let cards = json!({"giants":minion(&json!({"genesisProgram":{"effects":[
+        {"op":"choose-site","area":"bordering-source"},
+        {"op":"swap-sites","site":"chosen"}]}}))});
+    scenario(
+        &cards,
+        &LAND,
+        &["giants", "plain", "giants", "plain", "giants", "plain"],
+        |session| {
+            column(session, ["land"; 4])?;
+            let giants = summon(session, "giants", "C4", None)?;
+            let (c4, c3) = {
+                let sites = common::state(session)["realm"]["sites"].clone();
+                (sites["C4"].clone(), sites["C3"].clone())
+            };
+            if !offered(session).is_empty() {
+                choose(session, "C3")?;
+            }
+            let sites = common::state(session)["realm"]["sites"].clone();
+            assert_eq!(unit(session, &giants)?["location"], "C3");
+            assert_eq!(sites["C3"]["instanceId"], c4["instanceId"]);
+            assert_eq!(sites["C4"]["instanceId"], c3["instanceId"]);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

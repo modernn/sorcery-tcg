@@ -19,13 +19,32 @@ impl Game {
         self.card_effect_destinations_within(ally, from, 1)
     }
 
+    /// The same for a unit a card makes fly.
+    pub(super) fn flying_step_destinations(
+        &self,
+        ally: &UnitTarget,
+        from: Location,
+    ) -> Result<Vec<Location>, GameError> {
+        self.card_effect_destinations(ally, from, 1, true)
+    }
+
     pub(super) fn card_effect_destinations_within(
         &self,
         ally: &UnitTarget,
         from: Location,
         max_cost: usize,
     ) -> Result<Vec<Location>, GameError> {
-        let (held, profile) = match ally {
+        self.card_effect_destinations(ally, from, max_cost, false)
+    }
+
+    fn card_effect_destinations(
+        &self,
+        ally: &UnitTarget,
+        from: Location,
+        max_cost: usize,
+        flying: bool,
+    ) -> Result<Vec<Location>, GameError> {
+        let (held, mut profile) = match ally {
             UnitTarget::Avatar { instance_id, seat } => {
                 let avatar = &self.position.players[seat_index(*seat)].avatar;
                 if avatar.card.instance_id != *instance_id {
@@ -70,6 +89,7 @@ impl Game {
         if held {
             return Ok(vec![from]);
         }
+        profile.airborne |= flying;
         let mut destinations = Vec::new();
         let mut seen = BTreeSet::new();
         for path in self.movement_paths(ally.instance_id(), from, profile) {

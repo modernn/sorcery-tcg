@@ -303,7 +303,7 @@ type EffectProgramEffect =
   /** Only for Magic: damage by column from the edge the direction leaves, to units atop sites. */
   | Readonly<{ op: 'damage-wave'; amounts: readonly number[] }>
   /** Only for a site's own ability. */
-  | Readonly<{ op: 'throw'; recipients: 'chosen'; site: 'chosen' }>
+  | Readonly<{ op: 'throw'; recipients: 'chosen' | 'target'; site: 'chosen' }>
   /** Only for `atEntersPlaceProgram`: the burrowed source comes up where the enemy entered. */
   | Readonly<{ op: 'emerge' }>
   /** Only for a site's Genesis, alone: its controller may cast one named minion from the collection onto it. */
@@ -386,6 +386,17 @@ type EffectProgramEffect =
     recipients: 'source' | 'target' | 'chosen';
     within: 'anywhere' | 'anywhere-or-stay';
   }>
+  /** The unit's own step away from the source, or onto its square. */
+  | Readonly<{
+    layer: 'any' | 'same';
+    op: 'step';
+    recipients: 'target' | 'chosen';
+    within: 'away-from-source' | 'onto-source';
+  }>
+  /** Flying steps along a shortest way until the unit is where the target is. */
+  | Readonly<{ layer: 'any'; op: 'step'; recipients: 'source' | 'chosen'; within: 'fly-to-target' }>
+  /** The source teleports to another place in its layer, picked as this resolves. */
+  | Readonly<{ op: 'teleport-source'; to: 'adjacent' | 'nearby' }>
   /** Every minion beside the target site steps onto it if it can, all together. */
   | Readonly<{
     layer: 'same';
@@ -2576,6 +2587,7 @@ const EFFECT_FIELDS = {
   'destroy-cards': ['recipients'],
   'raise-damage-nearby': ['amount'],
   'link-sites': ['controller', 'sites'],
+  'teleport-source': ['to'],
   'reactivate-genesis': ['subtype'],
   'use-trap-again': ['discount'],
   'cast-marked-from-collection': ['subtype'],
@@ -2760,7 +2772,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
     case 'disable': case 'no-power': case 'grant-ranged': case 'mod-movement': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'no-crossing': case 'free-steps': case 'joined-edges': case 'linked-to-void': case 'step':
-    case 'suppress-sites': case 'raise-damage-nearby': case 'link-sites': case 'draw-or-play-site':
+    case 'suppress-sites': case 'raise-damage-nearby': case 'link-sites': case 'teleport-source': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
     case 'shift-rows': case 'snowball': case 'snowfall':
@@ -2903,7 +2915,7 @@ function validateEffectProgram(
     const everyLevel = entry === 'site-activated' && (value.kind === 'location'
       ? relation === 'adjacent-sites' || relation === 'bordering-sites' || relation === 'source-site'
       : relation === 'adjacent-sites' || relation === 'source-site' || relation === 'source-rivers');
-    const sameSquare = relation === 'here' && value.kind === 'unit' && entry === 'genesis';
+    const sameSquare = relation === 'here' && value.kind === 'unit' && (entry === 'genesis' || entry === 'activated');
     if (!throughWater && !everyLevel && !sameSquare && relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
       && (relation === null
         || typeof relation !== 'object'
@@ -3212,6 +3224,15 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath} a pull toward the ${value.toward} is unsupported here`);
       }
     }
+    const moves = ['magic', 'genesis', 'activated', 'site-activated', 'turn-start', 'turn-end'];
+    if (value.op === 'teleport-source') {
+      if (!['genesis', 'activated', 'turn-start', 'turn-end'].includes(entry as string)) {
+        throw new RangeError(`${effectPath} teleport-source is supported only for programs of a unit`);
+      }
+      if (value.to !== 'adjacent' && value.to !== 'nearby') {
+        throw new RangeError(`${effectPath}.to must be adjacent or nearby`);
+      }
+    }
     if (value.op === 'step') {
       if (value.layer !== 'same' && value.layer !== 'any') {
         throw new RangeError(`${effectPath}.layer must be same or any`);
@@ -3228,9 +3249,16 @@ function validateEffectProgram(
               && beside.area === 'location' && beside.kind === 'minion' && beside.relation === 'adjacent'
               && record(candidate.selection).kind === 'site'
             : value.within === 'anywhere' || value.within === 'anywhere-or-stay'
-              ? ['magic', 'genesis', 'activated', 'turn-start', 'turn-end'].includes(entry as string)
+              ? moves.includes(entry as string)
+                && !(value.recipients === 'source' && (entry === 'magic' || entry === 'site-activated'))
                 && ['source', 'target', 'chosen'].includes(value.recipients as string)
-              : value.within === 'body-of-water';
+              : value.within === 'away-from-source' || value.within === 'onto-source'
+                ? moves.includes(entry as string) && ['target', 'chosen'].includes(value.recipients as string)
+                : value.within === 'fly-to-target'
+                  ? moves.includes(entry as string) && !(value.recipients === 'source' && (entry === 'magic' || entry === 'site-activated'))
+                    && ['source', 'chosen'].includes(value.recipients as string)
+                    && value.layer === 'any' && record(candidate.selection).kind === 'unit'
+                  : value.within === 'body-of-water';
       if (!settled) throw new RangeError(`${effectPath} is an unsupported step`);
       if (value.within === 'body-of-water' && (value.recipients !== 'target'
         || record(candidate.selection).relation !== 'source-body-of-water')) {
@@ -3314,8 +3342,8 @@ function validateEffectProgram(
       }
     }
     if (value.op === 'throw' || value.op === 'swap-sites' || value.op === 'carry-forward') {
-      if (entry !== 'site-activated') {
-        throw new RangeError(`${effectPath} throw, swap-sites and carry-forward are supported only for site activated programs`);
+      if (!['site-activated', 'activated', 'genesis'].includes(entry as string)) {
+        throw new RangeError(`${effectPath} throw, swap-sites and carry-forward are supported only for site activated, activated and Genesis programs`);
       }
       if (value.op === 'carry-forward') {
         if (value.disables !== undefined && value.disables !== 'until-your-next-turn') {
@@ -3324,7 +3352,8 @@ function validateEffectProgram(
       } else if (!hasSiteChoice || value.site !== 'chosen') {
         throw new RangeError(`${effectPath}.site requires an earlier choose-site`);
       }
-      if (value.op === 'throw' && (value.recipients !== 'chosen' || !hasUnitChoice)) {
+      if (value.op === 'throw' && !(value.recipients === 'chosen' && hasUnitChoice
+        || value.recipients === 'target' && record(candidate.selection).kind === 'unit')) {
         throw new RangeError(`${effectPath}.recipients requires an earlier choose-unit`);
       }
     }

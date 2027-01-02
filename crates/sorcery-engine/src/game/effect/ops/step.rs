@@ -45,6 +45,10 @@ impl Game {
             StepWithin::CloserToSource => return self.steps_closer_to_source(frame, &target),
             StepWithin::AdjacentWaterSite => return self.steps_to_adjacent_water(&target),
             StepWithin::OntoTarget => return Err(GameError::IllegalAction),
+            StepWithin::AwayFromSource | StepWithin::OntoSource => {
+                return self.steps_by_source(frame, &target, rule);
+            }
+            StepWithin::FlyToTarget => return self.flights_to_target(frame, &target),
             StepWithin::Anywhere | StepWithin::AnywhereOrStay => {
                 let from = self.unit_target_location(&target)?;
                 let mut steps = self.card_effect_step_destinations(&target, from)?;
@@ -123,6 +127,100 @@ impl Game {
                     .iter()
                     .zip(occupied)
                     .any(|(moved, cell)| gap(*moved) < gap(*cell))
+        });
+        Ok(steps)
+    }
+
+    /// The unit's steps that lead away from the source, or onto its square.
+    fn steps_by_source(
+        &self,
+        frame: &EffectFrame,
+        target: &UnitTarget,
+        rule: StepRule,
+    ) -> Result<Vec<Location>, GameError> {
+        let (_, source) = self.effect_anchor(&frame.source)?;
+        let from = self.unit_target_location(target)?;
+        let connects = self.unit_target_joined_edges(target);
+        let footprint = self.stepping_footprint(target);
+        let gap = |cells: &[Cell]| {
+            cells
+                .iter()
+                .flat_map(|cell| source.iter().map(|other| cell.manhattan_distance(*other)))
+                .min()
+        };
+        let now = gap(self.unit_target_occupied_cells(target)?);
+        let mut steps = self.card_effect_step_destinations(target, from)?;
+        steps.retain(|to| {
+            let cells = Self::translated_footprint(footprint, from.cell, to.cell, connects);
+            *to != from
+                && (rule.layer == StepLayer::Any || to.region == from.region)
+                && if rule.within == StepWithin::OntoSource {
+                    now != Some(0) && cells.iter().any(|cell| source.contains(cell))
+                } else {
+                    gap(&cells) > now
+                }
+        });
+        Ok(steps)
+    }
+
+    /// The unit's flying steps that start a shortest way to the target; none once it is there.
+    fn flights_to_target(
+        &self,
+        frame: &EffectFrame,
+        unit: &UnitTarget,
+    ) -> Result<Vec<Location>, GameError> {
+        let Some((instance_id, kind, seat)) = self.effect_recipients(frame, UnitSet::Target)?.pop()
+        else {
+            return Ok(Vec::new());
+        };
+        let goal = super::pull::unit_target(instance_id, kind, seat);
+        let goals = self.unit_target_occupied_cells(&goal)?;
+        let from = self.unit_target_location(unit)?;
+        // Flying is over the surface, so nobody is reached below it or in the void.
+        if from.region != Region::Surface
+            || self.unit_target_location(&goal)?.region != Region::Surface
+            || goals.contains(&from.cell)
+        {
+            return Ok(Vec::new());
+        }
+        if self.stepping_footprint(unit).is_some() {
+            return Err(GameError::UnsupportedMechanic(
+                "a large unit that flies to another unit is unresolved".to_owned(),
+            ));
+        }
+        let mut reached = vec![(goals.to_vec(), 0_u8)];
+        let mut seen = goals.to_vec();
+        while let Some((cells, distance)) = reached.last() {
+            let next: Vec<_> = Cell::ALL
+                .into_iter()
+                .filter(|cell| {
+                    !seen.contains(cell)
+                        && self.position.sites[cell.index()].is_some()
+                        && cells.iter().any(|other| {
+                            cell.file_index().abs_diff(other.file_index()) <= 1
+                                && cell.rank_index().abs_diff(other.rank_index()) <= 1
+                        })
+                })
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            seen.extend(&next);
+            let distance = distance + 1;
+            reached.push((next, distance));
+        }
+        let distance = |cell: Cell| {
+            reached
+                .iter()
+                .find(|(cells, _)| cells.contains(&cell))
+                .map(|(_, distance)| *distance)
+        };
+        let Some(now) = distance(from.cell) else {
+            return Ok(Vec::new());
+        };
+        let mut steps = self.flying_step_destinations(unit, from)?;
+        steps.retain(|to| {
+            to.region == Region::Surface && distance(to.cell).is_some_and(|left| left < now)
         });
         Ok(steps)
     }

@@ -49,6 +49,8 @@ pub(super) enum AbilityChoiceSpec {
     ProjectileHit,
     May,
     TeleportPlace,
+    /// Where the source teleports to.
+    TeleportSource(crate::ability::SourceSitesRelation),
     /// Draw a site, or play one from hand.
     DrawOrPlaySite,
 }
@@ -173,6 +175,7 @@ impl Game {
             }
             AbilityChoiceSpec::SiteTokenLocation => self.site_token_location_choices(frame)?,
             AbilityChoiceSpec::TeleportPlace => self.teleport_choices(frame)?,
+            AbilityChoiceSpec::TeleportSource(to) => self.source_teleport_places(frame, *to)?,
             AbilityChoiceSpec::PullLanding => self.pull_landing_choices(frame)?,
             AbilityChoiceSpec::PushLanding => self.push_landings(frame)?,
             AbilityChoiceSpec::SnowStart => self.snow_choices(frame),
@@ -230,6 +233,7 @@ impl Game {
             AbilityChoiceSpec::Site(_) => frame.chosen_site = None,
             AbilityChoiceSpec::SiteTokenLocation
             | AbilityChoiceSpec::TeleportPlace
+            | AbilityChoiceSpec::TeleportSource(_)
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
             | AbilityChoiceSpec::SnowStart
@@ -300,6 +304,9 @@ impl Game {
             }
             AbilityChoiceSpec::TeleportPlace => {
                 self.answer_teleport_choice(&mut pending.frame, location, outcomes)?;
+            }
+            AbilityChoiceSpec::TeleportSource(_) => {
+                self.answer_source_teleport(&mut pending.frame, location, outcomes)?;
             }
             AbilityChoiceSpec::PullLanding => Self::decide_pull(&mut pending.frame, location.cell)?,
             AbilityChoiceSpec::Rearrange => {
@@ -432,6 +439,7 @@ impl Game {
             | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::TeleportPlace
+            | AbilityChoiceSpec::TeleportSource(_)
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
             | AbilityChoiceSpec::SnowStart
@@ -669,6 +677,7 @@ impl Game {
             | AbilityChoiceSpec::Site(_)
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::TeleportPlace
+            | AbilityChoiceSpec::TeleportSource(_)
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
             | AbilityChoiceSpec::SnowStart
@@ -715,6 +724,7 @@ impl Game {
                 | AbilityChoiceSpec::Direction(_)
                 | AbilityChoiceSpec::DrawOrPlaySite
                 | AbilityChoiceSpec::TeleportPlace
+                | AbilityChoiceSpec::TeleportSource(_)
                 | AbilityChoiceSpec::PushLanding
                 | AbilityChoiceSpec::SnowStart
                 | AbilityChoiceSpec::RiftPlace
@@ -756,6 +766,7 @@ impl Game {
                 AbilityChoiceSpec::May => "may",
                 AbilityChoiceSpec::DrawOrPlaySite => "draw-or-play-site",
                 AbilityChoiceSpec::TeleportPlace => "teleport-place",
+                AbilityChoiceSpec::TeleportSource(_) => "teleport-source",
                 AbilityChoiceSpec::PullLanding => "pull-landing",
                 AbilityChoiceSpec::PushLanding => "push-landing",
                 AbilityChoiceSpec::SnowStart => "snow-start",
