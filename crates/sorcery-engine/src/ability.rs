@@ -358,6 +358,7 @@ impl AbilityProgram {
                     disables,
                     at_sites,
                     exclude_caster: _,
+                    one_sided,
                 } => {
                     validate_disabling(*disables, &path)?;
                     if *at_sites && *anchor != GridAnchor::ShotOrigin {
@@ -383,7 +384,7 @@ impl AbilityProgram {
                         }
                         _ => {}
                     }
-                    validate_grid(*anchor, squares)
+                    validate_grid(*anchor, squares, *one_sided)
                         .map_err(|error| format!("{path}.squares {error}"))?;
                 }
                 Effect::Draw { count, .. } => {
@@ -634,6 +635,7 @@ impl AbilityProgram {
                         return Err(format!("{path}.amount must be positive"));
                     }
                 }
+                Effect::DrawHeldSpell {} | Effect::ReplaceSites { .. } => {}
                 Effect::DrawOrPlaySite {} => {
                     // What the new site's own Genesis asks would overlap with a later step.
                     if index + 1 != self.effects.len() {
@@ -1212,10 +1214,12 @@ impl AbilityProgram {
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
             | Effect::DrawOrPlaySite {}
+            | Effect::DrawHeldSpell {}
             | Effect::Submerge { .. }
             | Effect::ReturnToHand { .. }
             | Effect::SacrificeSite { .. }
             | Effect::PlayTopSite { .. }
+            | Effect::ReplaceSites { .. }
             | Effect::DestroyCards { .. }
             | Effect::Surface { .. }
             | Effect::ReturnSourceToHand {}
@@ -1271,10 +1275,12 @@ impl AbilityProgram {
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
             | Effect::DrawOrPlaySite {}
+            | Effect::DrawHeldSpell {}
             | Effect::Submerge { .. }
             | Effect::ReturnToHand { .. }
             | Effect::SacrificeSite { .. }
             | Effect::PlayTopSite { .. }
+            | Effect::ReplaceSites { .. }
             | Effect::DestroyCards { .. }
             | Effect::Surface { .. }
             | Effect::ReturnSourceToHand {}
@@ -1432,6 +1438,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::PlayTopSite { .. })),
+                Need::ReplaceSites => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ReplaceSites { .. })),
                 Need::ReturnToHand => self
                     .effects
                     .iter()
@@ -1562,6 +1572,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::DrawOrPlaySite {})),
+                Need::DrawHeldSpell => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::DrawHeldSpell {})),
                 Need::WhileSource => self.effects.iter().any(|effect| {
                     matches!(
                         effect,
@@ -2155,12 +2169,14 @@ impl Effect {
             | Self::ChooseDirection {}
             | Self::Projectile { .. }
             | Self::DamageGrid { .. }
+            | Self::ReplaceSites { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
             | Self::FloodSites { .. }
             | Self::SuppressSites { .. }
             | Self::RaiseDamageNearby { .. }
             | Self::DrawOrPlaySite {}
+            | Self::DrawHeldSpell {}
             | Self::ReturnSourceToHand {}
             | Self::ReturnToHand { .. }
             | Self::SacrificeSite { .. }
@@ -2223,7 +2239,7 @@ impl Effect {
                 sites: SuppressedSites::NearSource | SuppressedSites::Source,
                 ..
             } => true,
-            Self::RaiseDamageNearby { .. } => true,
+            Self::RaiseDamageNearby { .. } | Self::ReplaceSites { .. } => true,
             Self::Teleport { .. } => true,
             Self::DestroyCards { recipients } => matches!(
                 recipients,
@@ -2241,6 +2257,7 @@ impl Effect {
                 ..
             }
             | Self::DrawOrPlaySite {}
+            | Self::DrawHeldSpell {}
             | Self::Submerge { .. }
             | Self::ReturnToHand { .. }
             | Self::SacrificeSite { .. }
@@ -2669,10 +2686,12 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
             | Effect::DrawOrPlaySite {}
+            | Effect::DrawHeldSpell {}
             | Effect::Submerge { .. }
             | Effect::ReturnToHand { .. }
             | Effect::SacrificeSite { .. }
             | Effect::PlayTopSite { .. }
+            | Effect::ReplaceSites { .. }
             | Effect::DestroyCards { .. }
             | Effect::Surface { .. }
             | Effect::ReturnSourceToHand {}
@@ -3108,12 +3127,14 @@ enum Need {
     SuppressTarget,
     RaiseDamage,
     DrawOrPlaySite,
+    DrawHeldSpell,
     WhileSource,
     Submerge,
     DestroyCards,
     DisablingDamage,
     SacrificeSite,
     PlayTopSite,
+    ReplaceSites,
     ReturnToHand,
     Entered,
     ReturnSource,
@@ -3301,6 +3322,11 @@ const ADMISSION: &[Admission] = {
             refusal: "draw-or-play-site is unsupported for {entry} programs",
         },
         Admission {
+            need: Need::DrawHeldSpell,
+            allowed: &[Genesis],
+            refusal: "draw-held-spell is unsupported for {entry} programs",
+        },
+        Admission {
             need: Need::WhileSource,
             allowed: &[Genesis, TurnEnd],
             refusal: "disable while-source-in-realm is unsupported for {entry} programs",
@@ -3338,6 +3364,11 @@ const ADMISSION: &[Admission] = {
             need: Need::PlayTopSite,
             allowed: &[Genesis],
             refusal: "play-top-site is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::ReplaceSites,
+            allowed: &[Magic],
+            refusal: "replace-sites is unsupported for {entry} programs",
         },
         Admission {
             need: Need::ReturnToHand,
@@ -4032,6 +4063,14 @@ pub enum ProjectileAmount {
     ByLocation(Box<[u8]>),
 }
 
+/// Which sites a `replace-sites` replaces, and in which order.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReplacedSites {
+    /// The caster's column, from its controller's own back row forward.
+    ColumnForward,
+}
+
 /// The square a damage grid is measured from.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String", rename_all = "kebab-case")]
@@ -4088,7 +4127,14 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
-fn validate_grid(anchor: GridAnchor, squares: &[GridSquare]) -> Result<(), String> {
+fn validate_grid(
+    anchor: GridAnchor,
+    squares: &[GridSquare],
+    one_sided: bool,
+) -> Result<(), String> {
+    if one_sided && anchor != GridAnchor::ShotOrigin {
+        return Err("can be one-sided only from the shot's origin".to_owned());
+    }
     // The realm is five by four, so nothing further than four squares away exists.
     if squares.is_empty() || squares.len() > 81 {
         return Err("must list 1-81 squares".to_owned());
@@ -4107,7 +4153,7 @@ fn validate_grid(anchor: GridAnchor, squares: &[GridSquare]) -> Result<(), Strin
             return Err("must not repeat a square".to_owned());
         }
         // A printed grid may be turned and mirrored. Only a chosen direction settles a turn, and
-        // nothing settles a mirroring, so whatever is left open must not change the grid.
+        // only the one-sided mark rules out a mirroring, so what is left open must not change it.
         let same = |forward, side| {
             squares.contains(&GridSquare {
                 forward,
@@ -4115,7 +4161,7 @@ fn validate_grid(anchor: GridAnchor, squares: &[GridSquare]) -> Result<(), Strin
                 amount: square.amount,
             })
         };
-        if !same(square.forward, -square.side) {
+        if !one_sided && !same(square.forward, -square.side) {
             return Err("must be the same on its left and right".to_owned());
         }
         if anchor != GridAnchor::ShotOrigin && !same(square.side, square.forward) {
@@ -4429,6 +4475,20 @@ pub enum Effect {
             skip_serializing_if = "std::ops::Not::not"
         )]
         exclude_caster: bool,
+        /// The squares are printed on one side only. They turn with the chosen direction and are
+        /// never mirrored.
+        #[serde(
+            default,
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        one_sided: bool,
+    },
+    /// Banishes each of these sites and plays the top of its controller's atlas in its place, one
+    /// after another: each Genesis is done before the next site goes. Rubble stays.
+    ReplaceSites {
+        /// The sites and their order.
+        sites: ReplacedSites,
     },
     /// Performs an ordinary location choice, independent of declared targets.
     ChooseLocation {
@@ -4533,6 +4593,9 @@ pub enum Effect {
     /// The controller draws a site or plays one from their hand without tapping their Avatar,
     /// whichever can be done. Nothing happens when neither can.
     DrawOrPlaySite {},
+    /// The source draws its controller's top spell for itself. It waits outside the hand, only
+    /// the source may cast it, and it is buried when the source leaves the realm.
+    DrawHeldSpell {},
     /// Silences or disables sites.
     SuppressSites {
         /// The sites reached, fixed when this resolves.

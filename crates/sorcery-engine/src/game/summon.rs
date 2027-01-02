@@ -877,6 +877,7 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        let cannot = self.minion_cannot_be_disabled(instance_id);
         let unit = self
             .position
             .units
@@ -891,7 +892,7 @@ impl Game {
             );
             return Ok(());
         }
-        if unit.disabled_until_damaged {
+        if unit.disabled_until_damaged || cannot {
             return Ok(());
         }
         unit.disabled_until_damaged = true;
@@ -917,6 +918,9 @@ impl Game {
         for (instance_id, kind, target_seat) in recipients {
             if *kind != UnitKind::Minion {
                 return Err(GameError::IllegalAction);
+            }
+            if self.minion_cannot_be_disabled(instance_id) {
+                continue;
             }
             let unit = self
                 .position
@@ -1083,6 +1087,7 @@ impl Game {
             return Ok(());
         }
         let can_move = self.position.units[target_index].region == Region::Surface
+            && !self.minion_holds_fast(instance_id)
             && Self::unit_occupied_cells(&self.position.units[target_index])
                 .iter()
                 .all(|cell| self.underground_location_exists(*cell));
@@ -1195,6 +1200,7 @@ impl Game {
             return Ok(());
         }
         let can_move = self.position.units[target_index].region == Region::Surface
+            && !self.minion_holds_fast(instance_id)
             && Self::unit_occupied_cells(&self.position.units[target_index])
                 .iter()
                 .all(|cell| self.location_exists_in_region(*cell, Region::Underwater));

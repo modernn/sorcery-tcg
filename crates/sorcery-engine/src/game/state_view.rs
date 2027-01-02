@@ -140,6 +140,19 @@ impl Game {
                     marks.map(suppression::SiteMark::value).collect(),
                 );
             }
+            if let Some(next) = &self.position.after_genesis_answer {
+                object.insert(
+                    "afterGenesisAnswer".to_owned(),
+                    self.resolution_continuation_value(next),
+                );
+            }
+            if !self.position.held_spells.is_empty() {
+                let held = self.position.held_spells.iter().map(|held| {
+                    let card = self.cards_value(std::slice::from_ref(&held.card));
+                    json!({"card": card[0], "holder": held.holder.value()})
+                });
+                object.insert("heldSpells".to_owned(), held.collect());
+            }
             if !self.position.held_minions.is_empty() {
                 let held = self.position.held_minions.iter();
                 object.insert(

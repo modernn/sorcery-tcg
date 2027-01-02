@@ -34,7 +34,10 @@ impl Game {
             Phase::Genesis => self.append_genesis_actions(&mut actions)?,
             Phase::Intercept => self.append_intercept_actions(&mut actions)?,
             Phase::Mulligan => self.append_mulligan_actions(&mut actions)?,
-            Phase::Main => self.append_main_actions(&mut actions)?,
+            Phase::Main => {
+                self.append_main_actions(&mut actions)?;
+                self.append_held_spell_casts(self.position.decision_seat, &mut actions)?;
+            }
             Phase::Movement => self.append_basic_movement_actions(&mut actions)?,
             Phase::RandomChoice => self.append_random_choice_actions(&mut actions)?,
             Phase::RangedStep => self.append_ranged_step_actions(&mut actions)?,

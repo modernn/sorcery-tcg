@@ -501,6 +501,35 @@ impl Game {
         continuous::EffectiveView::new(self).disabled(unit)
     }
 
+    pub(super) fn minion_facts_of(&self, unit: &UnitPosition) -> &MinionFacts {
+        match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
+            CardFacts::Minion(facts) => facts,
+            _ => unreachable!("a unit in the realm is a minion"),
+        }
+    }
+
+    /// Whether its own ability keeps the minion from being disabled.
+    pub(super) fn minion_cannot_be_disabled(&self, instance_id: &IdentityHash) -> bool {
+        self.position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .is_some_and(|unit| continuous::EffectiveView::new(self).cannot_be_disabled(unit))
+    }
+
+    /// Whether nothing but its own steps moves the minion: no push, pull, teleport, burrowing
+    /// or submerging by something else.
+    pub(super) fn minion_holds_fast(&self, instance_id: &IdentityHash) -> bool {
+        self.position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .is_some_and(|unit| {
+                self.minion_facts_of(unit).cannot_be_forcibly_moved
+                    && !self.minion_abilities_lost(unit)
+            })
+    }
+
     pub(super) fn minion_is_silenced(&self, unit: &UnitPosition) -> bool {
         continuous::EffectiveView::new(self).silenced(unit)
     }

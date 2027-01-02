@@ -1,0 +1,153 @@
+//! A spell a minion drew for itself: it waits outside the hand and only that minion may cast it.
+
+#[allow(clippy::wildcard_imports)] // One module, split by area.
+use super::*;
+use effect::{EffectFrame, RealmReference};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct HeldSpell {
+    pub(super) card: CardInstance,
+    /// The exact minion in the realm that may cast it.
+    pub(super) holder: RealmReference,
+}
+
+/// The card and the caster of a cast.
+fn cast_parts(descriptor: &ActionDescriptor) -> Option<(&IdentityHash, &IdentityHash)> {
+    match descriptor {
+        ActionDescriptor::SummonMinion {
+            card_instance_id,
+            caster_instance_id,
+            ..
+        }
+        | ActionDescriptor::CastAura {
+            card_instance_id,
+            caster_instance_id,
+            ..
+        }
+        | ActionDescriptor::CastArtifact {
+            card_instance_id,
+            caster_instance_id,
+            ..
+        }
+        | ActionDescriptor::CastMagic {
+            card_instance_id,
+            caster_instance_id,
+            ..
+        } => Some((card_instance_id, caster_instance_id)),
+        _ => None,
+    }
+}
+
+impl Game {
+    /// The source draws its controller's top spell for itself.
+    pub(in crate::game) fn op_draw_held_spell(
+        &mut self,
+        frame: &EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let holder = frame.source.realm.clone().ok_or(GameError::IllegalAction)?;
+        if !self.realm_reference_exists(&holder) {
+            return Ok(());
+        }
+        let seat = frame.source.controller;
+        let deck = &mut self.position.players[seat_index(seat)].spellbook;
+        if deck.is_empty() {
+            self.finish_deck_empty(seat, outcomes);
+            return Ok(());
+        }
+        let card = deck.remove(0);
+        self.position.held_spells.push(HeldSpell { card, holder });
+        outcomes.push("spell-drawn", || {
+            json!({
+                "heldBySource": true,
+                "seat": seat,
+                "sourceInstanceId": frame.source.instance_id,
+            })
+        });
+        Ok(())
+    }
+
+    /// The held spells whose minion `seat` controls now.
+    pub(super) fn held_spells_of(&self, seat: Seat) -> impl Iterator<Item = &HeldSpell> {
+        self.position.held_spells.iter().filter(move |held| {
+            self.position
+                .units
+                .iter()
+                .any(|unit| unit.controller == seat && held.holder.matches(&unit.card))
+        })
+    }
+
+    /// Each held spell is offered as if it were in the hand, and only from its own minion.
+    pub(super) fn append_held_spell_casts(
+        &self,
+        seat: Seat,
+        actions: &mut Vec<IssuedAction>,
+    ) -> Result<(), GameError> {
+        let held: Vec<_> = self.held_spells_of(seat).cloned().collect();
+        for HeldSpell { card, holder } in held {
+            let mut projected = self.clone();
+            projected.position.held_spells.clear();
+            projected.position.players[seat_index(seat)]
+                .hand_spellbook
+                .push(card.clone());
+            let mut offered = Vec::new();
+            projected.append_main_actions(&mut offered)?;
+            actions.extend(offered.into_iter().filter(|action| {
+                cast_parts(&action.descriptor).is_some_and(|(spell, caster)| {
+                    *spell == card.instance_id && caster == holder.instance_id()
+                })
+            }));
+        }
+        Ok(())
+    }
+
+    /// Hands a held spell to the cast that is about to use it. Returns its identity.
+    pub(super) fn take_held_spell(
+        &mut self,
+        action: &IssuedAction,
+    ) -> Result<Option<IdentityHash>, GameError> {
+        let Some((spell, caster)) = cast_parts(&action.descriptor) else {
+            return Ok(None);
+        };
+        let Some(index) = self
+            .position
+            .held_spells
+            .iter()
+            .position(|held| held.card.instance_id == *spell)
+        else {
+            return Ok(None);
+        };
+        let held = self.position.held_spells.remove(index);
+        if held.holder.instance_id() != caster || !self.realm_reference_exists(&held.holder) {
+            return Err(GameError::IllegalAction);
+        }
+        self.position.players[seat_index(action.seat)]
+            .hand_spellbook
+            .push(held.card);
+        Ok(Some(spell.clone()))
+    }
+
+    /// A spell whose minion has left the realm goes to its owner's cemetery.
+    pub(super) fn bury_abandoned_spells(&mut self, outcomes: &mut OutcomeLog<'_>) {
+        if self.position.held_spells.is_empty() {
+            return;
+        }
+        for held in std::mem::take(&mut self.position.held_spells) {
+            if self.realm_reference_exists(&held.holder) {
+                self.position.held_spells.push(held);
+                continue;
+            }
+            let (instance_id, owner) = (held.card.instance_id.clone(), held.card.owner);
+            self.position.players[seat_index(owner)]
+                .cemetery
+                .push(held.card);
+            outcomes.push("held-spell-buried", || {
+                json!({
+                    "instanceId": instance_id,
+                    "owner": owner,
+                    "sourceInstanceId": held.holder.instance_id(),
+                })
+            });
+        }
+    }
+}

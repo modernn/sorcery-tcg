@@ -7,6 +7,7 @@ mod heal_units;
 mod may;
 mod projectile;
 mod pull;
+mod replace_sites;
 mod return_to_hand;
 mod sacrifice_site;
 mod step;

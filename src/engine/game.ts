@@ -259,6 +259,8 @@ type EffectProgramEffect =
     disables?: 'until-your-next-turn';
     excludeCaster?: boolean;
     op: 'damage-grid';
+    /** Printed on one side only: it turns with the chosen direction and is never mirrored. */
+    oneSided?: true;
     squares: readonly Readonly<{ amount: number; forward: number; side: number }>[];
   }>
   | Readonly<{
@@ -337,6 +339,10 @@ type EffectProgramEffect =
   | Readonly<{ amount: number; op: 'raise-damage-nearby' }>
   /** Draws a site or plays one from hand without tapping the Avatar; always the last operation. */
   | Readonly<{ op: 'draw-or-play-site' }>
+  /** The source draws its controller's top spell, and only the source may cast it. */
+  | Readonly<{ op: 'draw-held-spell' }>
+  /** Banishes each site and plays the top of its controller's atlas there, one after another. */
+  | Readonly<{ op: 'replace-sites'; sites: 'column-forward' }>
   | Readonly<{ op: 'give-stealth'; recipients: EffectProgramRecipients }>
   /** Several cards from either deck: the split is declared first, then they are drawn. */
   | Readonly<{ count?: number; op: 'draw-card' }>;
@@ -1089,6 +1095,11 @@ export type GameCardDefinition =
     connectsSides?: boolean;
     projectilesConnectTopBottom?: true;
     untapsAtFirstDamageEachTurn?: true;
+    /** An artifact as well as a minion; only for one that cannot be forcibly moved. */
+    alsoArtifact?: true;
+    cannotBeDisabled?: true;
+    /** Nothing but its own steps moves it. */
+    cannotBeForciblyMoved?: true;
     /** Each time it moves off a site it damages every unit there, on every layer. */
     atLeavesSiteDamageEachUnitThere?: number;
     deathriteDamageEachUnitHere?: number;
@@ -2174,7 +2185,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn alsoArtifact cannotBeDisabled cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2223,11 +2234,12 @@ const EFFECT_FIELDS = {
   'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'disables', 'recipients'],
-  'damage-grid': ['anchor', 'atSites', 'disables', 'excludeCaster', 'squares'],
+  'damage-grid': ['anchor', 'atSites', 'disables', 'excludeCaster', 'oneSided', 'squares'],
   'destroy': ['recipients'],
   'disable': ['duration', 'recipients'],
   'draw': ['count', 'from', 'zone'],
   'draw-card': ['count'],
+  'draw-held-spell': [],
   'draw-or-play-site': [],
   'flood-site': ['duration', 'site'],
   'flood-sites': ['duration', 'sites'],
@@ -2248,6 +2260,7 @@ const EFFECT_FIELDS = {
   'suppress-sites': ['duration', 'how', 'sites'],
   'destroy-cards': ['recipients'],
   'raise-damage-nearby': ['amount'],
+  'replace-sites': ['sites'],
   'return-to-hand': ['recipients'],
   'sacrifice-site': ['site'],
   'play-top-site': ['site'],
@@ -2281,7 +2294,7 @@ function validateCasterExclusion(
     validateCasterExclusion(child, `${path}.${key}`, hasSpellcaster, cohorts));
 }
 
-function validateDamageGrid(squares: unknown, directed: boolean, path: string): void {
+function validateDamageGrid(squares: unknown, directed: boolean, oneSided: boolean, path: string): void {
   if (!Array.isArray(squares) || squares.length < 1 || squares.length > 81) {
     throw new RangeError(`${path} must list 1-81 squares`);
   }
@@ -2299,7 +2312,8 @@ function validateDamageGrid(squares: unknown, directed: boolean, path: string): 
     amounts.set(key, amount);
     return { amount, forward, side };
   });
-  if (places.some(({ amount, forward, side }) => amounts.get(`${forward},${0 - side}`) !== amount)) {
+  if (!oneSided && places.some(({ amount, forward, side }) =>
+    amounts.get(`${forward},${0 - side}`) !== amount)) {
     throw new RangeError(`${path} must be the same on its left and right`);
   }
   if (!directed && places.some(({ amount, forward, side }) =>
@@ -2415,7 +2429,8 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth':
     case 'disable': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'step':
-    case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site': return;
+    case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
+    case 'draw-held-spell': case 'replace-sites': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -3056,7 +3071,11 @@ function validateEffectProgram(
       if (value.excludeCaster === true && entry !== 'magic') {
         throw new RangeError(`${effectPath}.excludeCaster requires a Magic program`);
       }
-      validateDamageGrid(value.squares, value.anchor === 'shot-origin', `${effectPath}.squares`);
+      if (value.oneSided !== undefined && (value.oneSided !== true || value.anchor !== 'shot-origin')) {
+        throw new RangeError(`${effectPath}.oneSided must be true and needs the shot-origin anchor`);
+      }
+      validateDamageGrid(value.squares, value.anchor === 'shot-origin', value.oneSided === true,
+        `${effectPath}.squares`);
     }
     if (value.op === 'choose-unit') {
       const flag = ['alliedOnly', 'excludeSource', 'optional']
@@ -3123,6 +3142,12 @@ function validateEffectProgram(
     if (value.op === 'raise-damage-nearby' && (entry !== 'site-genesis' || !Number.isInteger(value.amount)
       || Number(value.amount) < 1 || Number(value.amount) > 255)) {
       throw new RangeError(`${effectPath} needs a site Genesis and an amount of 1-255`);
+    }
+    if (value.op === 'draw-held-spell' && entry !== 'genesis') {
+      throw new RangeError(`${effectPath} is supported only for Genesis programs`);
+    }
+    if (value.op === 'replace-sites' && (entry !== 'magic' || value.sites !== 'column-forward')) {
+      throw new RangeError(`${effectPath} is supported only for column-forward in Magic programs`);
     }
     if (value.op === 'draw-or-play-site' && (entry !== 'genesis' || index + 1 !== effects.length)) {
       throw new RangeError(`${effectPath} must be the last operation of a Genesis program`);
@@ -4811,8 +4836,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   if (card.connectsSides === true && 'occupiesSquareArea' in card) {
     throw new RangeError(`${path}.connectsSides is not supported for a minion that occupies several squares`);
   }
-  for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn'] as const) {
+  for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'alsoArtifact',
+    'cannotBeDisabled', 'cannotBeForciblyMoved'] as const) {
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
+  }
+  if (card.alsoArtifact === true && card.cannotBeForciblyMoved !== true) {
+    throw new RangeError(`${path}.alsoArtifact requires a minion that cannot be forcibly moved`);
   }
   if (card.untapsAtFirstDamageEachTurn === true && (card.afterSurvivingDamageProgram !== undefined
     || card.staticProgram?.effects.some(({ op }) => op === 'prevent-damage'))) {
@@ -6096,6 +6125,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.connectsSides === true ? { connectsSides: true } : {}),
             ...(card.projectilesConnectTopBottom === true ? { projectilesConnectTopBottom: true as const } : {}),
             ...(card.untapsAtFirstDamageEachTurn === true ? { untapsAtFirstDamageEachTurn: true as const } : {}),
+            ...(card.alsoArtifact === true ? { alsoArtifact: true as const } : {}),
+            ...(card.cannotBeDisabled === true ? { cannotBeDisabled: true as const } : {}),
+            ...(card.cannotBeForciblyMoved === true ? { cannotBeForciblyMoved: true as const } : {}),
             ...(card.atLeavesSiteDamageEachUnitThere
               ? { atLeavesSiteDamageEachUnitThere: card.atLeavesSiteDamageEachUnitThere }
               : {}),

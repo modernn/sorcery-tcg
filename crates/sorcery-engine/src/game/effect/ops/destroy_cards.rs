@@ -31,11 +31,15 @@ impl Game {
                         or_subtype: None,
                         legacy_subtype_flags: false,
                         without_keyword: None,
-                        disabled: true,
+                        disabled: false,
                     }),
                 )?;
                 (
-                    minions.into_iter().map(|(id, _, _)| id).collect(),
+                    minions
+                        .into_iter()
+                        .map(|(id, _, _)| id)
+                        .filter(|id| self.is_disabled_minion(id) || self.is_artifact_minion(id))
+                        .collect(),
                     self.selected_artifacts(region, &cells, SpatialRelation::Nearby)
                         .into_iter()
                         .collect(),

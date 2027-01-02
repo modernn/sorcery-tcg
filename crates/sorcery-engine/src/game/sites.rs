@@ -1033,6 +1033,26 @@ impl Game {
         origin_state_version: u64,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        self.play_top_site(
+            seat,
+            target_cell,
+            target_rubble_instance_id,
+            origin_state_version,
+            true,
+            outcomes,
+        )
+    }
+
+    /// The same, where the caller may have put the Rubble there only to hold the place.
+    pub(super) fn play_top_site(
+        &mut self,
+        seat: Seat,
+        target_cell: Cell,
+        target_rubble_instance_id: &IdentityHash,
+        origin_state_version: u64,
+        rubble_was_there: bool,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
         let player_index = seat_index(seat);
         let top = self.position.players[player_index]
             .atlas
@@ -1065,13 +1085,15 @@ impl Game {
         self.drop_departed_site_floods();
         self.settle_covered_layers(target_cell, replacing_with_water);
         self.settle_overlay_layers(std::slice::from_ref(&target_cell));
-        outcomes.push("rubble-replaced", || {
-            json!({
-                "cell": target_cell,
-                "instanceId": target_rubble_instance_id,
-                "targetSiteInstanceId": card_instance_id,
-            })
-        });
+        if rubble_was_there {
+            outcomes.push("rubble-replaced", || {
+                json!({
+                    "cell": target_cell,
+                    "instanceId": target_rubble_instance_id,
+                    "targetSiteInstanceId": card_instance_id,
+                })
+            });
+        }
         outcomes.push("site-played", || {
             json!({
                 "cardId": card_id,

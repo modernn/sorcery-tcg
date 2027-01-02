@@ -251,6 +251,9 @@ impl Game {
         from: Location,
         cell: Cell,
     ) -> Result<bool, GameError> {
+        if self.minion_holds_fast(target.instance_id()) {
+            return Ok(false);
+        }
         let profile = self.haul_movement_profile(target)?;
         let occupied = self.unit_target_occupied_cells(target)?;
         let mut arrival = Vec::with_capacity(occupied.len());

@@ -586,6 +586,12 @@ pub struct MinionFacts {
     pub at_leaves_site_damage_each_unit_there: Option<u8>,
     /// The first damage dealt to it each turn untaps it, if it survives.
     pub untaps_at_first_damage_each_turn: bool,
+    /// It is an artifact as well as a minion.
+    pub also_artifact: bool,
+    /// Nothing disables it while it has its abilities.
+    pub cannot_be_disabled: bool,
+    /// Nothing but its own steps moves it while it has its abilities.
+    pub cannot_be_forcibly_moved: bool,
     pub lethal: bool,
     pub heals_controller_for_strike_damage: bool,
     /// Printed cost; explicit absence is admitted only for noncastable tokens.
@@ -1309,6 +1315,9 @@ const MINION_FIELDS: &[&str] = &[
     "outerbound",
     "atLeavesSiteDamageEachUnitThere",
     "untapsAtFirstDamageEachTurn",
+    "alsoArtifact",
+    "cannotBeDisabled",
+    "cannotBeForciblyMoved",
     "lethal",
     "healsControllerForStrikeDamage",
     "manaCost",
@@ -3454,6 +3463,16 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let landbound = optional_bool(object, "landbound", path)?;
     let outerbound = optional_bool(object, "outerbound", path)?;
     let untaps_at_first_damage_each_turn = true_only(object, "untapsAtFirstDamageEachTurn", path)?;
+    let also_artifact = true_only(object, "alsoArtifact", path)?;
+    let cannot_be_disabled = true_only(object, "cannotBeDisabled", path)?;
+    let cannot_be_forcibly_moved = true_only(object, "cannotBeForciblyMoved", path)?;
+    // An artifact that can be moved could be picked up, and no unit is carried yet.
+    if also_artifact && !cannot_be_forcibly_moved {
+        return Err(FactError::new(
+            format!("{path}.alsoArtifact"),
+            "requires a minion that cannot be forcibly moved",
+        ));
+    }
     // One memory of the turn's first damage, and no order between two answers to it.
     if untaps_at_first_damage_each_turn
         && (after_surviving_damage_program.is_some()
@@ -3652,6 +3671,9 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         )?
         .map(compact_u8),
         untaps_at_first_damage_each_turn,
+        also_artifact,
+        cannot_be_disabled,
+        cannot_be_forcibly_moved,
         lethal: optional_bool(object, "lethal", path)?,
         heals_controller_for_strike_damage: optional_bool(
             object,

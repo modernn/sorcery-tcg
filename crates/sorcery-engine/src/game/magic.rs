@@ -1308,6 +1308,7 @@ impl Game {
                     .iter()
                     .filter(|unit| {
                         unit.region == Region::Surface
+                            && !self.minion_holds_fast(&unit.card.instance_id)
                             && Self::unit_occupies_cell(unit, *cell)
                             && Self::unit_occupied_cells(unit).iter().all(|occupied| {
                                 self.location_exists_in_region(*occupied, Region::Underground)
@@ -2252,7 +2253,7 @@ impl Game {
                 .iter()
                 .zip(arrival.iter())
                 .all(|(left, right)| left == right);
-        if stays {
+        if stays || self.minion_holds_fast(ally.instance_id()) {
             return Ok(false);
         }
         let to = self.move_unit_target_to(ally, destination, outcomes)?;

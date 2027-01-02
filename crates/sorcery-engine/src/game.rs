@@ -55,6 +55,7 @@ mod entering;
 #[cfg(test)]
 mod entry_equipment_tests;
 mod floods;
+mod held_spells;
 mod legal_actions;
 mod magic;
 mod magic_choices;
@@ -176,6 +177,8 @@ pub struct Position {
     pending_genesis_spell: PendingField<PendingGenesisSpell>,
     pending_genesis_spell_order: PendingField<PendingGenesisSpellOrder>,
     pending_genesis_token: PendingField<PendingGenesisToken>,
+    /// A program that goes on once a site it played has its Genesis answer.
+    after_genesis_answer: Option<Box<ResolutionContinuation>>,
     pending_end_turn_aura: Option<PendingEndTurnAura>,
     /// Set while start- or end-of-turn triggers resolve, when any card has an authored one.
     turn_programs: Option<TurnPrograms>,
@@ -200,6 +203,8 @@ pub struct Position {
     site_marks: Vec<suppression::SiteMark>,
     /// Minions disabled while another card is in the realm.
     held_minions: Vec<suppression::HeldMinion>,
+    /// Spells that wait for the one minion that may cast them.
+    held_spells: Vec<held_spells::HeldSpell>,
     sites: [Option<SitePosition>; 20],
     state_version: u64,
     temporary_controls: Vec<TemporaryControl>,
@@ -2022,6 +2027,9 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         outerbound: _,
         at_leaves_site_damage_each_unit_there: _,
         untaps_at_first_damage_each_turn: _,
+        also_artifact: _,
+        cannot_be_disabled: _,
+        cannot_be_forcibly_moved: _,
         lethal: _,
         heals_controller_for_strike_damage: _,
         mana_cost: _,
@@ -2221,6 +2229,7 @@ impl Game {
                 pending_genesis_spell: PendingField::Absent,
                 pending_genesis_spell_order: PendingField::Absent,
                 pending_genesis_token: PendingField::Absent,
+                after_genesis_answer: None,
                 pending_end_turn_aura: None,
                 turn_programs: None,
                 pending_player_controllers: [None, None],
@@ -2240,6 +2249,7 @@ impl Game {
                 damage_raises: Vec::new(),
                 site_marks: Vec::new(),
                 held_minions: Vec::new(),
+                held_spells: Vec::new(),
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,
                 temporary_controls: Vec::new(),
@@ -2700,6 +2710,13 @@ impl Game {
             "mulliganComplete": player.mulligan_complete,
             "spellbookCount": player.spellbook.len(),
         });
+        let held: Vec<_> = self
+            .held_spells_of(owner)
+            .map(|held| observed_card(&held.card))
+            .collect();
+        if !held.is_empty() {
+            value["heldSpells"] = if own { json!(held) } else { json!(held.len()) };
+        }
         if player.mana_deficit > 0 {
             value["manaDeficit"] = json!(player.mana_deficit);
         }

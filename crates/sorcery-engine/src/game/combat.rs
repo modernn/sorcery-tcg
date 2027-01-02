@@ -744,7 +744,10 @@ impl Game {
         from: Location,
         next: Location,
     ) -> Result<bool, GameError> {
-        if next.region != Region::Surface || from.region != Region::Surface {
+        if next.region != Region::Surface
+            || from.region != Region::Surface
+            || self.minion_holds_fast(target.instance_id())
+        {
             return Ok(false);
         }
         let anchor = self.unit_target_location(target)?;

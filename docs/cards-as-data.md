@@ -288,8 +288,8 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - `{"op":"suppress-sites","sites":"near-source|source|target","how":...,"duration":...}` in a
   minion's Genesis or end-of-turn program. `silenced` takes a site's abilities, and it keeps its
   mana and printed affinity; `silenced-without-affinity` takes the affinity too; `disabled` takes
-  the mana as well. A site without affinity is land. The mark stays with that exact site. Rubble
-  is never reached.
+  the mana as well. A site without affinity is land. The mark stays with that exact site or
+  Rubble.
 - The duration `while-source-in-realm`, for `suppress-sites` and `disable`, lasts while that exact
   source is in the realm, even silenced or disabled.
 - `{"op":"raise-damage-nearby","amount":1}` is a whole site Genesis program: for this turn, each
@@ -298,6 +298,19 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
   from hand without tapping their Avatar, whichever can be done.
 - `"atLeavesSiteDamageEachUnitThere": 2` on a minion: each step off a site damages every unit
   still there, on every layer, before the next step.
+- `{"op":"draw-held-spell"}` in a minion's Genesis: the source draws its controller's top spell.
+  It waits outside the hand, only that minion may cast it, and it is buried when the minion leaves.
+  A cast that stops for another answer is refused.
+- `"cannotBeDisabled": true` and `"cannotBeForciblyMoved": true` last while the minion isn't
+  silenced. Its own steps, also those an effect tells it to take, still move it.
+- `"alsoArtifact": true` makes a minion an artifact too, for `minion-or-artifact`,
+  `artifact-or-disabled-minion` and Auras that silence artifacts. A manifest that also has an old
+  fixed artifact Magic is refused.
+- `{"op":"replace-sites","sites":"column-forward"}` in a Magic: from the caster's back row
+  forward in its column, each site is banished and the top of its controller's atlas is played in
+  its place. That Genesis, its questions included, is done before the next site goes.
+- `"oneSided": true` on a `damage-grid` from the shot's origin allows squares that differ left
+  and right. They turn with the direction and are never mirrored.
 
 ## Pulling units
 

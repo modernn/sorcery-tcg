@@ -193,18 +193,20 @@ impl Game {
                         .to_owned(),
                 ));
             }
-            let disabled = (facts.waterbound
-                && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
-                || (facts.outerbound && !Self::on_outer_square(subject.cells))
-                || view.disabled_atop(subject.region, subject.cells, subject.incoming_site)
-                || (facts.landbound && !subject.cells.iter().any(|cell| self.is_land_site(*cell)))
-                || (!silenced
-                    && view.enters_without_spellcaster(
-                        facts,
-                        subject.controller,
-                        subject.region,
-                        subject.cells,
-                    ));
+            let disabled = (silenced || !facts.cannot_be_disabled)
+                && ((facts.waterbound
+                    && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
+                    || (facts.outerbound && !Self::on_outer_square(subject.cells))
+                    || view.disabled_atop(subject.region, subject.cells, subject.incoming_site)
+                    || (facts.landbound
+                        && !subject.cells.iter().any(|cell| self.is_land_site(*cell)))
+                    || (!silenced
+                        && view.enters_without_spellcaster(
+                            facts,
+                            subject.controller,
+                            subject.region,
+                            subject.cells,
+                        )));
             sources.push(StaticSource {
                 instance_id: None,
                 controller: subject.controller,

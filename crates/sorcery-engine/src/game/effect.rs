@@ -252,6 +252,8 @@ pub(super) struct EffectFrame {
     pull: Option<PullPlan>,
     /// Sites and spells still to draw for the `draw-card` whose split was declared.
     draw_split: Option<(u8, u8)>,
+    /// Squares whose sites a `replace-sites` still has to replace, the next one first.
+    replacing: Option<std::collections::VecDeque<Cell>>,
     pub(super) magic: Option<CardInstance>,
     pending_settlement: Option<EffectSettlement>,
     /// Thresholds of the cards banished to pay for the ability, in canonical element order.
@@ -509,6 +511,7 @@ impl Game {
             surfaced: false,
             pull: None,
             draw_split: None,
+            replacing: None,
             magic,
             pending_settlement: None,
             banished_thresholds: None,
@@ -1435,6 +1438,7 @@ impl Game {
                         });
                     }
                 }
+                Effect::DrawHeldSpell {} => self.op_draw_held_spell(&frame, outcomes)?,
                 Effect::DrawOrPlaySite {} => {
                     if self.can_draw_or_play_site(frame.source.controller)? {
                         self.begin_draw_or_play_site(frame);
@@ -1645,6 +1649,7 @@ impl Game {
                     disables,
                     at_sites,
                     exclude_caster,
+                    one_sided: _,
                 } => {
                     let casualties = self.op_damage_grid(
                         &mut frame,
@@ -1790,6 +1795,24 @@ impl Game {
                     {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
+                }
+                Effect::ReplaceSites { .. } => {
+                    if frame.replacing.is_none() {
+                        frame.replacing = Some(self.column_forward(&frame)?.into());
+                    }
+                    let next = frame
+                        .replacing
+                        .as_mut()
+                        .and_then(std::collections::VecDeque::pop_front);
+                    let Some(cell) = next else {
+                        frame.replacing = None;
+                        continue;
+                    };
+                    // The same operation again for the next square, once all this has settled.
+                    frame.cursor -= 1;
+                    frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    self.replace_site(&frame, cell, outcomes)?;
+                    return self.continue_after_site(frame, outcomes);
                 }
                 Effect::PlayTopSite { .. } => {
                     let seat = frame.source.controller;
@@ -2462,6 +2485,9 @@ impl Game {
         }
         if let Some((sites, spells)) = frame.draw_split {
             value["drawSplit"] = json!({"sites": sites, "spells": spells});
+        }
+        if let Some(cells) = &frame.replacing {
+            value["replacing"] = json!(cells);
         }
         if !frame.bound_sets.is_empty() {
             value["boundUnitSets"] = json!(frame.bound_sets.iter().map(|(id, references)| json!({

@@ -141,7 +141,7 @@ impl Game {
         };
         let mut changed = Vec::new();
         for cell in cells {
-            if self.position.sites[cell.index()].is_none() || self.site_cannot_be_modified(cell) {
+            if self.site_cannot_be_modified(cell) {
                 continue;
             }
             let Some(site) = self.capture_site_destination(cell)? else {
@@ -177,6 +177,9 @@ impl Game {
     ) -> Result<(), GameError> {
         let source = frame.source.realm.clone().ok_or(GameError::IllegalAction)?;
         for (instance_id, _, seat) in recipients {
+            if self.minion_cannot_be_disabled(instance_id) {
+                continue;
+            }
             let unit = self
                 .position
                 .units

@@ -191,6 +191,15 @@ impl Game {
             .is_some_and(|(source, target)| target < source)
     }
 
+    /// Whether this is a minion in the realm that is an artifact too.
+    pub(super) fn is_artifact_minion(&self, instance_id: &IdentityHash) -> bool {
+        self.position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .is_some_and(|unit| self.minion_facts_of(unit).also_artifact)
+    }
+
     /// Whether this is a minion in the realm that is disabled now, for any reason.
     pub(super) fn is_disabled_minion(&self, instance_id: &IdentityHash) -> bool {
         self.position
@@ -249,9 +258,17 @@ impl Game {
                         relation,
                         power: None,
                         exclude_source: false,
-                        disabled,
+                        disabled: false,
                     }),
                 );
+                // A minion that is an artifact too needs no disabling.
+                choices.retain(|choice| {
+                    !disabled
+                        || choice.target.as_ref().is_some_and(|target| {
+                            self.is_disabled_minion(target.instance_id())
+                                || self.is_artifact_minion(target.instance_id())
+                        })
+                });
                 choices.extend(
                     self.selected_artifacts(region, anchor, relation)
                         .into_iter()

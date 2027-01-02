@@ -49,6 +49,19 @@ impl<'a> EffectiveView<'a> {
     pub(super) fn silenced(&self, unit: &UnitPosition) -> bool {
         unit.temporary_modifiers.has(TemporaryModifierKind::Silence)
             || self.silenced_cells(Game::unit_occupied_cells(unit), None)
+            || (self.game.minion_facts_of(unit).also_artifact
+                && Game::unit_occupied_cells(unit).iter().any(|cell| {
+                    self.game.surface_location_exists(*cell)
+                        && self.aura_covers_cell(
+                            *cell,
+                            AuraEffect::SilenceAffectedSitesAndArtifactsThere,
+                        )
+                }))
+    }
+
+    /// Whether its own ability keeps the minion from being disabled. Silence takes that away.
+    pub(super) fn cannot_be_disabled(&self, unit: &UnitPosition) -> bool {
+        self.game.minion_facts_of(unit).cannot_be_disabled && !self.silenced(unit)
     }
 
     /// Rubble is a site here too. Entry queries may project the incoming site before its
@@ -78,6 +91,9 @@ impl<'a> EffectiveView<'a> {
     }
 
     fn independently_disabled(&self, unit: &UnitPosition) -> bool {
+        if self.cannot_be_disabled(unit) {
+            return false;
+        }
         if unit.disabled_until_damaged
             || !unit.disable_effects.is_empty()
             || self.game.minion_is_held(unit)
@@ -239,9 +255,33 @@ impl Game {
     }
 }
 
+/// What names artifacts alone doesn't look among the minions yet.
+fn ensure_artifact_minions_supported(cards: &[CardDefinition]) -> Result<(), GameError> {
+    let hybrid = cards
+        .iter()
+        .find(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.also_artifact));
+    let artifacts_only = cards.iter().find(|card| {
+        matches!(&card.facts, CardFacts::Magic(facts) if matches!(facts.effect,
+            crate::facts::MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
+                | crate::facts::MagicEffect::DestroyOwnArtifactAtLocationForAreaDamage(_)
+                | crate::facts::MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
+                | crate::facts::MagicEffect::DestroyTargetArtifact
+                | crate::facts::MagicEffect::ReturnTargetArtifactFromOwnCemetery
+                | crate::facts::MagicEffect::ReturnTargetArtifactToOwnerHand))
+    });
+    if let (Some(hybrid), Some(other)) = (hybrid, artifacts_only) {
+        return Err(GameError::UnsupportedMechanic(format!(
+            "{} is an artifact that {} would have to reach",
+            hybrid.id, other.id
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn ensure_suppression_context_supported(
     cards: &[CardDefinition],
 ) -> Result<(), GameError> {
+    ensure_artifact_minions_supported(cards)?;
     for aura in cards.iter().filter(|card| {
         matches!(&card.facts, CardFacts::Aura(facts)
         if facts.effect == AuraEffect::SilenceAffectedSitesAndArtifactsThere)

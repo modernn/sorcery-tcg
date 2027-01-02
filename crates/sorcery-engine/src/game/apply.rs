@@ -109,11 +109,40 @@ impl Game {
         Ok(())
     }
 
+    pub(super) fn apply_action_with_log(
+        &mut self,
+        action: &IssuedAction,
+        outcomes: &mut OutcomeLog<'_>,
+        random_draws: Option<&mut Vec<EngineRandomDraw>>,
+        forced_random_outcome: Option<&IdentityHash>,
+    ) -> Result<(), GameError> {
+        let taken = if self.position.held_spells.is_empty() {
+            None
+        } else {
+            self.take_held_spell(action)?
+        };
+        self.dispatch_action(action, outcomes, random_draws, forced_random_outcome)?;
+        // A cast that waits for another answer keeps its card in the hand meanwhile.
+        if let Some(spell) = taken
+            && self.position.players[seat_index(action.seat)]
+                .hand_spellbook
+                .iter()
+                .any(|card| card.instance_id == spell)
+        {
+            return Err(GameError::UnsupportedMechanic(
+                "a held spell whose cast waits for another answer is unresolved".to_owned(),
+            ));
+        }
+        self.resume_after_genesis_answer(outcomes)?;
+        self.bury_abandoned_spells(outcomes);
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "closed typed dispatch keeps authoritative action routing explicit"
     )]
-    pub(super) fn apply_action_with_log(
+    fn dispatch_action(
         &mut self,
         action: &IssuedAction,
         outcomes: &mut OutcomeLog<'_>,
