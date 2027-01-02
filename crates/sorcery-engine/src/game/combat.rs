@@ -39,19 +39,23 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        let shooter_index = self
-            .position
-            .units
-            .iter()
-            .position(|unit| {
-                unit.controller == seat && unit.card.instance_id == *shooter_instance_id
-            })
-            .ok_or(GameError::IllegalAction)?;
+        let kind = self.shooter_kind(seat, shooter_instance_id);
         let strike = hit
             .as_ref()
-            .map(|_| self.combatant_strike_stats(UnitKind::Minion, seat, shooter_instance_id))
+            .map(|_| self.combatant_strike_stats(kind, seat, shooter_instance_id))
             .transpose()?;
-        self.position.units[shooter_index].tapped = true;
+        if kind == UnitKind::Avatar {
+            self.position.players[seat_index(seat)].avatar.tapped = true;
+        } else {
+            self.position
+                .units
+                .iter_mut()
+                .find(|unit| {
+                    unit.controller == seat && unit.card.instance_id == *shooter_instance_id
+                })
+                .ok_or(GameError::IllegalAction)?
+                .tapped = true;
+        }
         if let Some(pending) = self.position.pending_basic_movement.as_pending_mut() {
             pending.ranged_strike_used = true;
         }
@@ -65,7 +69,7 @@ impl Game {
             })
         });
         let Some(target) = hit else {
-            self.record_unit_interaction(UnitKind::Minion, seat, shooter_instance_id, outcomes)?;
+            self.record_unit_interaction(kind, seat, shooter_instance_id, outcomes)?;
             self.position.state_version += 1;
             return Ok(());
         };
@@ -124,6 +128,7 @@ impl Game {
         amount: u16,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        let kind = self.shooter_kind(seat, shooter_instance_id);
         let target_kind = match target {
             UnitTarget::Avatar { .. } => UnitKind::Avatar,
             UnitTarget::Minion { .. } => UnitKind::Minion,
@@ -160,10 +165,10 @@ impl Game {
         if strike.lance_count > 0 {
             self.break_lance(seat, shooter_instance_id, outcomes)?;
         }
-        self.consume_next_strike_double(UnitKind::Minion, seat, shooter_instance_id, outcomes)?;
+        self.consume_next_strike_double(kind, seat, shooter_instance_id, outcomes)?;
         // A hit breaks Stealth after concurrent strike effects, before Deathrites.
         // Reversion and damage must feed the same death cohort.
-        if self.mark_unit_interaction(UnitKind::Minion, seat, shooter_instance_id)? {
+        if self.mark_unit_interaction(kind, seat, shooter_instance_id)? {
             outcomes.push(
                 "stealth-lost",
                 || json!({ "instanceId": shooter_instance_id, "seat": seat }),
@@ -204,6 +209,19 @@ impl Game {
             self.reconcile_projectile_continuations()?;
         }
         Ok(())
+    }
+
+    fn shooter_kind(&self, seat: Seat, instance_id: &IdentityHash) -> UnitKind {
+        if self.position.players[seat_index(seat)]
+            .avatar
+            .card
+            .instance_id
+            == *instance_id
+        {
+            UnitKind::Avatar
+        } else {
+            UnitKind::Minion
+        }
     }
 
     pub(super) fn queue_ranged_step(
@@ -1789,9 +1807,14 @@ impl Game {
             return Err(GameError::IllegalAction);
         }
         let lone = match pending.defenders.as_slice() {
-            [UnitTarget::Minion { instance_id, seat }] if !original_target_participates => self
-                .combatant_cannot(UnitKind::Minion, *seat, instance_id, StaticAct::DefendAlone)?
-                .then(|| instance_id.clone()),
+            [defender] if !original_target_participates => self
+                .combatant_cannot(
+                    unit_target_kind(defender),
+                    defender.seat(),
+                    defender.instance_id(),
+                    StaticAct::DefendAlone,
+                )?
+                .then(|| defender.instance_id().clone()),
             _ => None,
         };
         let target = target.clone();

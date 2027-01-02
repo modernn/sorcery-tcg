@@ -736,6 +736,7 @@ impl AbilityProgram {
                 }
                 Effect::SwapSites { .. }
                 | Effect::RearrangeArea {}
+                | Effect::BreakWardsNearby {}
                 | Effect::TeleportSource { .. } => {}
                 Effect::BurrowArea {} => {
                     if !self.effects[..index]
@@ -1504,6 +1505,7 @@ impl AbilityProgram {
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
+            | Effect::BreakWardsNearby {}
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -1596,6 +1598,7 @@ impl AbilityProgram {
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
+            | Effect::BreakWardsNearby {}
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -1960,6 +1963,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::FloodSites { .. })),
+                Need::BreakWards => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::BreakWardsNearby {})),
                 Need::SuppressSites => self
                     .effects
                     .iter()
@@ -2728,6 +2735,7 @@ impl Effect {
             | Self::SuppressSites { .. }
             | Self::RaiseDamageNearby { .. }
             | Self::TeleportSource { .. }
+            | Self::BreakWardsNearby {}
             | Self::LinkSites { .. }
             | Self::DrawOrPlaySite {}
             | Self::DrawHeldSpell {}
@@ -2805,6 +2813,7 @@ impl Effect {
             } => true,
             Self::RaiseDamageNearby { .. }
             | Self::TeleportSource { .. }
+            | Self::BreakWardsNearby {}
             | Self::LinkSites { .. }
             | Self::ReplaceSites { .. } => true,
             Self::Teleport { .. } | Self::SwapSites { .. } | Self::CarryForward { .. } => true,
@@ -3323,6 +3332,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
+            | Effect::BreakWardsNearby {}
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -3377,6 +3387,11 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | StaticEffect::FreeSteps { .. }
             | StaticEffect::JoinedEdges { .. }
             | StaticEffect::LinkedToVoid {}
+            | StaticEffect::LoseKeyword { .. }
+            | StaticEffect::LosePower { .. }
+            | StaticEffect::StripMark { .. }
+            | StaticEffect::Suppress { .. }
+            | StaticEffect::SuppressSite { .. }
             | StaticEffect::NoCrossing { .. } => None,
         },
     };
@@ -3847,6 +3862,8 @@ enum Need {
     OpenStep,
     /// Sites joined for movement.
     LinkSites,
+    /// Breaking Wards near the source.
+    BreakWards,
     ExcludeSource,
     ExcludeCaster,
     Bearer,
@@ -4053,6 +4070,11 @@ const ADMISSION: &[Admission] = {
             need: Need::OpenStep,
             allowed: &[Magic, Genesis, Activated, SiteActivated, TurnStart, TurnEnd],
             refusal: "a step anywhere is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::BreakWards,
+            allowed: &[Genesis, SiteGenesis, Activated, TurnStart, TurnEnd],
+            refusal: "break-wards-nearby is unsupported for {entry} programs",
         },
         Admission {
             need: Need::LinkSites,
@@ -4540,6 +4562,49 @@ pub enum StaticEffect {
     },
     /// Units move between the source, a site, and any void as if they were adjacent.
     LinkedToVoid {},
+    /// Each matching minion has this much less power, never below 0.
+    LosePower {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// How much less, 1-100.
+        amount: u8,
+    },
+    /// Each matching minion is without this keyword, its own or given, whatever gave it.
+    LoseKeyword {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// What they lose.
+        keyword: LostKeyword,
+    },
+    /// Each matching minion loses this mark for good as soon as it matches.
+    StripMark {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// What they lose.
+        mark: StrippedMark,
+        /// Sites near the source lose it too; only for Ward.
+        #[serde(
+            default,
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        sites: bool,
+    },
+    /// Each matching minion is silenced or disabled. Of two sources that reach each other the one
+    /// that arrived first keeps working.
+    Suppress {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// Silenced or disabled.
+        how: MinionSuppression,
+    },
+    /// These sites are silenced or disabled.
+    SuppressSite {
+        /// Which sites.
+        sites: ReachedSites,
+        /// Silenced or disabled.
+        how: MinionSuppression,
+    },
     /// Units can't cross this on the ground: a step from one surface to another without flying.
     NoCrossing {
         /// What they can't cross.
@@ -4548,6 +4613,50 @@ pub enum StaticEffect {
         #[serde(default)]
         controller: ControllerRelation,
     },
+}
+
+/// A keyword a continuous effect takes away.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LostKeyword {
+    /// Airborne.
+    Airborne,
+    /// Charge.
+    Charge,
+    /// Stealth, while this lasts.
+    Stealth,
+}
+
+/// A mark a continuous effect takes away for good.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StrippedMark {
+    /// Stealth.
+    Stealth,
+    /// Ward.
+    Ward,
+}
+
+/// What a continuous effect does to a minion or a site as a whole.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MinionSuppression {
+    /// Without its own abilities.
+    Silenced,
+    /// Disabled.
+    Disabled,
+}
+
+/// Sites named from a continuous effect's source.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReachedSites {
+    /// The site the source is at.
+    Source,
+    /// The one in front of it, as its controller looks at the realm.
+    AheadOfSource,
+    /// Every other site near it.
+    OthersNearSource,
 }
 
 /// Something a continuous effect can forbid doing to a site.
@@ -4899,11 +5008,16 @@ impl StaticProgram {
             | StaticEffect::ModMovement { recipients, .. }
             | StaticEffect::FreeSteps { recipients, .. }
             | StaticEffect::JoinedEdges { recipients, .. }
+            | StaticEffect::LoseKeyword { recipients, .. }
+            | StaticEffect::LosePower { recipients, .. }
+            | StaticEffect::StripMark { recipients, .. }
+            | StaticEffect::Suppress { recipients, .. }
             | StaticEffect::Cannot { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
             StaticEffect::Flood { .. }
             | StaticEffect::SitesCannot { .. }
             | StaticEffect::LinkedToVoid {}
+            | StaticEffect::SuppressSite { .. }
             | StaticEffect::NoCrossing { .. } => false,
             StaticEffect::PreventDamage { .. } | StaticEffect::ReplaceDamage { .. } => false,
         })
@@ -5003,6 +5117,10 @@ impl StaticProgram {
                 | StaticEffect::GrantRanged { recipients, .. }
                 | StaticEffect::FreeSteps { recipients, .. }
                 | StaticEffect::JoinedEdges { recipients, .. }
+                | StaticEffect::LoseKeyword { recipients, .. }
+                | StaticEffect::LosePower { recipients, .. }
+                | StaticEffect::StripMark { recipients, .. }
+                | StaticEffect::Suppress { recipients, .. }
                 | StaticEffect::ModMovement { recipients, .. } => recipients,
                 StaticEffect::Cannot { act, recipients } => {
                     if *act == StaticAct::StrikeBack {
@@ -5013,12 +5131,22 @@ impl StaticProgram {
                     }
                     recipients
                 }
+                StaticEffect::SuppressSite { .. } => {
+                    if !matches!(host, StaticHost::Site | StaticHost::Artifact) {
+                        return Err(format!("{path} needs a site or artifact source"));
+                    }
+                    continue;
+                }
                 StaticEffect::SitesCannot { .. } => {
                     if host == StaticHost::Aura {
                         return Err(format!("{path} is unsupported for an Aura"));
                     }
                     continue;
                 }
+                StaticEffect::NoCrossing {
+                    border: StaticBorder::IntoSource,
+                    ..
+                } if host == StaticHost::Artifact => continue,
                 StaticEffect::NoCrossing { .. } | StaticEffect::LinkedToVoid {} => {
                     if host != StaticHost::Site {
                         return Err(format!("{path} needs a site source"));
@@ -5220,10 +5348,7 @@ impl StaticProgram {
                             .map_err(|error| format!("{path}.recipients {error}"))?;
                         let minions_only = matches!(
                             act,
-                            StaticAct::DefendAlone
-                                | StaticAct::Untap
-                                | StaticAct::SubmergeOrSurface
-                                | StaticAct::Leave
+                            StaticAct::Untap | StaticAct::SubmergeOrSurface | StaticAct::Leave
                         );
                         if minions_only && cohort.kind != Some(UnitKind::Minion) {
                             return Err(format!("{path}.recipients must be kind minion"));
@@ -5235,7 +5360,35 @@ impl StaticProgram {
                         }
                     }
                 },
+                StaticEffect::LosePower {
+                    amount: 0 | 101.., ..
+                } => return Err(format!("{path}.amount must be 1-100")),
+                StaticEffect::LosePower { recipients, .. }
+                | StaticEffect::LoseKeyword { recipients, .. }
+                | StaticEffect::StripMark { recipients, .. }
+                | StaticEffect::Suppress { recipients, .. } => {
+                    let StaticRecipients::Query(cohort) = recipients else {
+                        return Err(format!("{path}.recipients must be a query"));
+                    };
+                    validate_static_cohort(cohort)
+                        .map_err(|error| format!("{path}.recipients {error}"))?;
+                    if cohort.kind != Some(UnitKind::Minion) || cohort.disabled {
+                        return Err(format!("{path}.recipients must be kind minion"));
+                    }
+                    if let StaticEffect::StripMark {
+                        mark: StrippedMark::Stealth,
+                        sites: true,
+                        ..
+                    } = effect
+                    {
+                        return Err(format!("{path}.sites goes with ward"));
+                    }
+                    if matches!(effect, StaticEffect::Suppress { .. }) && self.condition.is_some() {
+                        return Err(format!("{path} cannot depend on a condition"));
+                    }
+                }
                 StaticEffect::SitesCannot { .. }
+                | StaticEffect::SuppressSite { .. }
                 | StaticEffect::NoCrossing { .. }
                 | StaticEffect::LinkedToVoid {} => {}
             }
@@ -6025,6 +6178,8 @@ pub enum Effect {
         /// Which places may be picked.
         to: SourceSitesRelation,
     },
+    /// Breaks the Ward of everything near the source, units and sites, whoever controls them.
+    BreakWardsNearby {},
     /// Captures the current identities matching a query for later operations.
     BindUnitSet {
         /// Small program-local identifier referenced by `UnitSet::Bound`.

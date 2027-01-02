@@ -217,6 +217,7 @@ impl Game {
             // Forced submerge fails if any occupied cell has no underwater location.
             if self.position.units[index].region != Region::Surface
                 || self.minion_holds_fast(&instance_id)
+                || self.held_between_levels(index)
                 || !Self::unit_occupied_cells(&self.position.units[index])
                     .iter()
                     .all(|cell| self.location_exists_in_region(*cell, Region::Underwater))

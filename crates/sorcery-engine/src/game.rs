@@ -89,6 +89,7 @@ mod site_transition;
 mod sites;
 mod spellcast;
 mod state_view;
+mod static_suppression;
 mod statics;
 mod summon;
 mod suppression;
@@ -147,6 +148,8 @@ pub struct RulesContext {
     has_continuous_control: bool,
     /// Whether any minion floods the site it is at, so their ages are kept.
     has_affinity_suppression: bool,
+    /// Whether any continuous effect silences or disables minions, or sites, or strips a mark.
+    suppressors: static_suppression::Suppressors,
     has_continuous_flood: bool,
     has_nearby_damage_prevention: bool,
     has_place_entry: bool,
@@ -2306,12 +2309,14 @@ impl Game {
                 .collect(),
         ))?;
         let gazes = gaze::has_gazes(&cards).then(Default::default);
+        let suppressors = static_suppression::Suppressors::of(&cards)?;
         let rules = Arc::new(RulesContext {
             authority_hash: manifest.authority.content_hash.clone(),
             has_continuous_control: cards.iter().any(|card| continuous_control(&card.facts).is_some()),
             has_affinity_suppression: cards.iter().any(|card| {
                 matches!(&card.facts, CardFacts::Minion(facts) if facts.site_provides_no_threshold)
-            }),
+            }) || suppressors.sites,
+            suppressors,
             has_continuous_flood: cards.iter().any(|card| floods::floods_own_site(&card.facts)),
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
             has_place_entry: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.at_enters_place.is_some()

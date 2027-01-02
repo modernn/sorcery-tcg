@@ -527,7 +527,7 @@ impl Game {
             .any(|instance_id| !prior_banishments.contains(instance_id));
         // Terrain changes with the minion that carried it, and what is below may die of that.
         let mut following_deaths = Vec::new();
-        if self.has_minion_terrain() && new_region_death && !new_banishment {
+        if new_region_death && !new_banishment {
             let new = regional_deaths
                 .iter()
                 .filter(|id| !prior_region_deaths.contains(id))

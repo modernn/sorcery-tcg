@@ -1531,6 +1531,7 @@ impl Game {
                         return Ok(());
                     }
                 }
+                Effect::BreakWardsNearby {} => self.op_break_wards_nearby(&frame, outcomes)?,
                 Effect::SuppressSites {
                     sites,
                     how,

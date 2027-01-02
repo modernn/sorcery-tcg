@@ -34,11 +34,11 @@ pub(super) struct StaticSubject<'a> {
 
 /// A source of continuous effects: a card in the realm, or the minion about to enter.
 #[derive(Clone, Copy)]
-struct StaticSource<'a> {
+pub(super) struct StaticSource<'a> {
     instance_id: Option<&'a IdentityHash>,
     controller: Seat,
-    region: Region,
-    cells: &'a [Cell],
+    pub(super) region: Region,
+    pub(super) cells: &'a [Cell],
     program: Option<&'a StaticProgram>,
     /// Printed minion facts of a minion source, for the lowered legacy effects.
     facts: Option<&'a MinionFacts>,
@@ -82,7 +82,7 @@ impl<'a> StaticSource<'a> {
     }
 
     /// The authored effects whose program condition holds, then the lowered legacy ones.
-    fn effects(self) -> impl Iterator<Item = StaticEffect> + 'a {
+    pub(super) fn effects(self) -> impl Iterator<Item = StaticEffect> + 'a {
         let authored = self
             .program
             .filter(|program| match program.condition {
@@ -182,7 +182,7 @@ impl Game {
     }
 
     /// The sources that are no minions: avatars, sites, artifacts and Auras.
-    fn standing_sources(&self) -> Vec<StaticSource<'_>> {
+    pub(super) fn standing_sources(&self) -> Vec<StaticSource<'_>> {
         static CELLS: [Cell; Cell::ALL.len()] = Cell::ALL;
         let facts = |card: &CardInstance| &self.rules.cards[usize::from(card.card_id.0)].facts;
         let mut sources = Vec::new();
@@ -257,9 +257,29 @@ impl Game {
         sources
     }
 
+    /// The minion as a source whose abilities work.
+    pub(super) fn suppressing_source<'a>(&'a self, unit: &'a UnitPosition) -> StaticSource<'a> {
+        let facts = self.minion_facts_of(unit);
+        StaticSource {
+            instance_id: Some(&unit.card.instance_id),
+            controller: unit.controller,
+            region: unit.region,
+            cells: Self::unit_occupied_cells(unit),
+            program: facts.static_program.as_deref(),
+            facts: Some(facts),
+            card: None,
+            bearer: None,
+            warded: unit.warded,
+            stealthed: unit.stealthed,
+            attacking: self.minion_is_attacking(&unit.card.instance_id),
+            bear_or_site_dead: self.bear_or_site_dead(facts, unit.controller),
+            abilities_lost: false,
+        }
+    }
+
     /// Every source of continuous effects as `subject` sees the realm: the minions in it
     /// and, when `subject` is a minion about to enter, that minion where it will stand.
-    fn static_sources<'a>(
+    pub(super) fn static_sources<'a>(
         &'a self,
         subject: StaticSubject<'a>,
     ) -> Result<Vec<StaticSource<'a>>, GameError> {
@@ -277,19 +297,8 @@ impl Game {
                 continue;
             }
             sources.push(StaticSource {
-                instance_id: Some(&unit.card.instance_id),
-                controller: unit.controller,
-                region: unit.region,
-                cells: Self::unit_occupied_cells(unit),
-                program: facts.static_program.as_deref(),
-                facts: Some(facts),
-                card: None,
-                bearer: None,
-                warded: unit.warded,
-                stealthed: unit.stealthed,
-                attacking: self.minion_is_attacking(&unit.card.instance_id),
-                bear_or_site_dead: self.bear_or_site_dead(facts, unit.controller),
                 abilities_lost: self.minion_abilities_lost(unit),
+                ..self.suppressing_source(unit)
             });
         }
         if let (None, Some(facts)) = (subject.instance_id, subject.minion) {
@@ -389,7 +398,7 @@ impl Game {
         Ok(bonus)
     }
 
-    fn static_recipient(
+    pub(super) fn static_recipient(
         &self,
         source: StaticSource<'_>,
         recipients: &StaticRecipients,
@@ -477,6 +486,21 @@ impl Game {
         })
     }
 
+    /// How much power continuous effects take from `subject`, after everything that adds to it.
+    pub(super) fn static_power_loss(&self, subject: StaticSubject<'_>) -> Result<u16, GameError> {
+        let mut loss = 0_u16;
+        for source in self.static_sources(subject)? {
+            for effect in source.effects() {
+                if let StaticEffect::LosePower { recipients, amount } = &effect
+                    && self.static_recipient(source, recipients, subject)?
+                {
+                    loss = loss.saturating_add(u16::from(*amount));
+                }
+            }
+        }
+        Ok(loss)
+    }
+
     /// Whether a continuous effect takes the printed power of `subject` away.
     pub(super) fn static_no_power(&self, subject: StaticSubject<'_>) -> Result<bool, GameError> {
         for source in self.static_sources(subject)? {
@@ -509,9 +533,8 @@ impl Game {
         Ok(bonus)
     }
 
-    /// The longest Ranged a continuous effect gives the minion.
-    pub(super) fn static_ranged_steps(&self, unit: &UnitPosition) -> Option<u8> {
-        let subject = Self::minion_subject(unit, self.minion_facts_of(unit));
+    /// The longest Ranged a continuous effect gives the unit.
+    pub(super) fn static_ranged_steps(&self, subject: StaticSubject<'_>) -> Option<u8> {
         // Manifest validation rules out an unanswerable recipient query.
         self.static_sources(subject)
             .ok()?
@@ -557,6 +580,13 @@ impl Game {
         act: StaticAct,
     ) -> Result<bool, GameError> {
         self.static_cannot(Self::minion_subject(unit, self.minion_facts_of(unit)), act)
+    }
+
+    /// Whether the minion can't go under water or come up from it, whoever makes it.
+    pub(super) fn held_between_levels(&self, index: usize) -> bool {
+        // Manifest validation rules out an unanswerable recipient query.
+        self.static_forbids(&self.position.units[index], StaticAct::SubmergeOrSurface)
+            .unwrap_or(false)
     }
 
     /// The same for any unit.
@@ -622,7 +652,8 @@ impl Game {
             return false;
         };
         sources.into_iter().any(|source| {
-            source.region != Region::Void
+            // A site is attacked on its surface, which is not near anything below or in the void.
+            source.region == Region::Surface
                 && source.effects().any(|effect| match effect {
                     StaticEffect::SitesCannot {
                         act: SiteAct::BeAttacked,
@@ -816,7 +847,7 @@ impl Game {
     }
 
     /// Whether any continuous effect in the realm satisfies `matches` for the minion `unit`.
-    fn any_static_effect(
+    pub(super) fn any_static_effect(
         &self,
         unit: &UnitPosition,
         matches: impl Fn(StaticSource<'_>, &StaticEffect, StaticSubject<'_>) -> Result<bool, GameError>,
@@ -1009,7 +1040,9 @@ impl Game {
                     .filter(reached)
                     .filter(|cell| {
                         let Some(site) = &self.position.sites[cell.index()] else {
-                            return false;
+                            // Rubble is a site too, without any element.
+                            return source_sites.element.is_none()
+                                && self.surface_location_exists(*cell);
                         };
                         let CardFacts::Site(facts) =
                             &self.rules.cards[usize::from(site.card.card_id.0)].facts

@@ -509,21 +509,25 @@ impl Game {
     ) -> u8 {
         let bonus =
             self.prospective_minion_entry_bonus(seat, facts, cells, Region::Surface, incoming_site);
-        let powerless = self
-            .static_no_power(super::statics::StaticSubject {
-                instance_id: None,
-                kind: super::UnitKind::Minion,
-                controller: seat,
-                region: Region::Surface,
-                cells,
-                minion: Some(facts),
-                incoming_site: incoming_site.map(|(cell, _)| cell),
-            })
-            .unwrap_or(false);
+        let subject = super::statics::StaticSubject {
+            instance_id: None,
+            kind: super::UnitKind::Minion,
+            controller: seat,
+            region: Region::Surface,
+            cells,
+            minion: Some(facts),
+            incoming_site: incoming_site.map(|(cell, _)| cell),
+        };
+        let powerless = self.static_no_power(subject).unwrap_or(false);
+        let loss = self.static_power_loss(subject).unwrap_or(0);
         let printed = |power: u8| if powerless { 0 } else { u16::from(power) };
         average_entry_power(
-            printed(facts.attack).saturating_add(bonus),
-            printed(facts.defense).saturating_add(bonus),
+            printed(facts.attack)
+                .saturating_add(bonus)
+                .saturating_sub(loss),
+            printed(facts.defense)
+                .saturating_add(bonus)
+                .saturating_sub(loss),
         )
     }
 
@@ -596,7 +600,16 @@ impl Game {
             self.site_prevents_power_entry(*cell, u8::MAX)
         });
         if has_bar
-            && self.prospective_minion_entry_bonus(seat, facts, cells, region, incoming_site) != 0
+            && (self.prospective_minion_entry_bonus(seat, facts, cells, region, incoming_site) != 0
+                || self.static_power_loss(super::statics::StaticSubject {
+                    instance_id: None,
+                    kind: super::UnitKind::Minion,
+                    controller: seat,
+                    region,
+                    cells,
+                    minion: Some(facts),
+                    incoming_site: incoming_site.map(|(cell, _)| cell),
+                })? != 0)
         {
             return Err(GameError::UnsupportedMechanic(
                 "token entry power timing with ongoing bonuses is unresolved".to_owned(),
@@ -1139,9 +1152,10 @@ impl Game {
 
     /// Official Fate is a Lose effect: a covered non-Ordinary site has no printed abilities.
     pub(super) fn site_abilities_lost(&self, cell: Cell) -> bool {
-        if self.site_is_suppressed(cell) {
-            return true;
-        }
+        self.site_is_suppressed(cell) || self.site_loses_abilities_to_auras(cell)
+    }
+
+    pub(super) fn site_loses_abilities_to_auras(&self, cell: Cell) -> bool {
         self.position.sites[cell.index()]
             .as_ref()
             .is_some_and(|site| {
@@ -1466,6 +1480,9 @@ impl Game {
         else {
             return false;
         };
+        if self.static_loses_keyword(unit, crate::ability::LostKeyword::Charge) {
+            return false;
+        }
         self.minion_has_keyword(
             unit,
             facts.charge,

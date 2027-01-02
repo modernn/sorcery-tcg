@@ -10,6 +10,16 @@ pub(super) enum RequiredAttack {
     AnyUnit,
 }
 
+/// Who shoots, and from which layer.
+#[derive(Clone, Copy)]
+pub(super) struct Shooter<'a> {
+    pub instance_id: &'a IdentityHash,
+    pub seat: Seat,
+    pub region: Region,
+    /// Whether its projectiles go over the joined top and bottom edges.
+    pub joined: bool,
+}
+
 impl Game {
     /// Enumerates typed legal actions in canonical order.
     ///
@@ -1604,6 +1614,16 @@ impl Game {
                 .ok_or_else(|| invalid("activate-mana action requires a label"))?;
             self.push_action(actions, descriptor, label);
         }
+        let avatar_id = &self.position.players[seat_index(seat)]
+            .avatar
+            .card
+            .instance_id;
+        for descriptor in self.ranged_projectile_descriptors(seat, avatar_id, false)? {
+            let label = descriptor
+                .state_independent_label()
+                .ok_or_else(|| invalid("shoot-projectile action requires a label"))?;
+            self.push_action(actions, descriptor, label);
+        }
         for unit in &self.position.units {
             for descriptor in
                 self.ranged_projectile_descriptors(seat, &unit.card.instance_id, false)?
@@ -2471,6 +2491,10 @@ impl Game {
         if !main && !movement {
             return Ok(Vec::new());
         }
+        let avatar = &self.position.players[seat_index(seat)].avatar;
+        if avatar.card.instance_id == *shooter_instance_id {
+            return Ok(self.avatar_shots(seat));
+        }
         let Some(shooter) =
             self.position.units.iter().find(|unit| {
                 unit.controller == seat && unit.card.instance_id == *shooter_instance_id
@@ -2506,6 +2530,45 @@ impl Game {
             .collect())
     }
 
+    /// The shots of an Avatar a continuous effect makes Ranged, in the Main phase.
+    fn avatar_shots(&self, seat: Seat) -> Vec<ActionDescriptor> {
+        let avatar = &self.position.players[seat_index(seat)].avatar;
+        if self.position.phase != Phase::Main || avatar.tapped {
+            return Vec::new();
+        }
+        let Some(steps) = self.static_ranged_steps(self.avatar_subject(seat)) else {
+            return Vec::new();
+        };
+        let range = usize::from(steps) + usize::from(self.site_extends_range(avatar.location));
+        let shooter = Shooter {
+            instance_id: &avatar.card.instance_id,
+            seat,
+            region: Region::Surface,
+            joined: false,
+        };
+        self.projectile_options_from(shooter, avatar.location, range)
+            .into_iter()
+            .map(|option| ActionDescriptor::ShootProjectile {
+                direction: option.direction,
+                hit: option.hit,
+                path: option.path,
+                shooter_instance_id: avatar.card.instance_id.clone(),
+            })
+            .collect()
+    }
+
+    /// Whether Ranged units atop the site on `cell` shoot one step further.
+    fn site_extends_range(&self, cell: Cell) -> bool {
+        self.position.sites[cell.index()]
+            .as_ref()
+            .is_some_and(|site| {
+                matches!(
+                    &self.rules.cards[usize::from(site.card.card_id.0)].facts,
+                    CardFacts::Site(facts) if facts.ranged_units_here_range_bonus
+                ) && !self.site_abilities_lost(cell)
+            })
+    }
+
     /// One cardinal step or the printed number, and one more for each range-bonus site the shooter is on.
     pub(super) fn ranged_projectile_range(&self, shooter: &UnitPosition) -> usize {
         let printed = match &self.rules.cards[usize::from(shooter.card.card_id.0)].facts {
@@ -2516,7 +2579,7 @@ impl Game {
         };
         // Ranged values don't add up.
         let printed = self
-            .static_ranged_steps(shooter)
+            .static_ranged_steps(Self::minion_subject(shooter, self.minion_facts_of(shooter)))
             .filter(|_| !self.minion_is_disabled(shooter))
             .map_or(printed, |steps| printed.max(usize::from(steps)));
         if shooter.region != Region::Surface {
@@ -2525,16 +2588,7 @@ impl Game {
         printed
             + Self::unit_occupied_cells(shooter)
                 .iter()
-                .filter(|cell| {
-                    self.position.sites[cell.index()]
-                    .as_ref()
-                    .is_some_and(|site| {
-                        matches!(
-                            &self.rules.cards[usize::from(site.card.card_id.0)].facts,
-                            CardFacts::Site(site_facts) if site_facts.ranged_units_here_range_bonus
-                        ) && !self.site_abilities_lost(**cell)
-                    })
-                })
+                .filter(|cell| self.site_extends_range(**cell))
                 .count()
     }
 
@@ -2543,21 +2597,31 @@ impl Game {
         shooter: &UnitPosition,
         maximum_steps: usize,
     ) -> Vec<ProjectileOption> {
+        let from = Shooter {
+            instance_id: &shooter.card.instance_id,
+            seat: shooter.controller,
+            region: shooter.region,
+            joined: self.projectiles_join_top_bottom(shooter),
+        };
         Self::unit_occupied_cells(shooter)
             .iter()
-            .flat_map(|cell| self.projectile_options_from(shooter, *cell, maximum_steps))
+            .flat_map(|cell| self.projectile_options_from(from, *cell, maximum_steps))
             .collect()
     }
 
     /// A projectile stays in the region it was shot from.
     pub(super) fn projectile_options_from(
         &self,
-        shooter: &UnitPosition,
+        shooter: Shooter<'_>,
         origin_cell: Cell,
         maximum_steps: usize,
     ) -> Vec<ProjectileOption> {
-        let seat = shooter.controller;
-        let shooter_instance_id = &shooter.card.instance_id;
+        let Shooter {
+            instance_id: shooter_instance_id,
+            seat,
+            joined,
+            ..
+        } = shooter;
         let origin = Location {
             cell: origin_cell,
             region: shooter.region,
@@ -2567,7 +2631,6 @@ impl Game {
         let ignored = |unit: &UnitPosition| {
             unit.controller == seat && Self::unit_occupies_cell(unit, origin_cell)
         };
-        let joined = self.projectiles_join_top_bottom(shooter);
         let mut options = Vec::new();
         for direction in [
             ProjectileDirection::East,

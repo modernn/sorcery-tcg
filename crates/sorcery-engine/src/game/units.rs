@@ -3,6 +3,8 @@
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
 
+use crate::ability::LostKeyword;
+
 impl Game {
     /// Whether a unit can still pay a tap cost: awake, untapped, and clear of summoning sickness.
     pub(super) fn unit_target_is_ready(&self, target: &UnitTarget) -> Result<bool, GameError> {
@@ -493,12 +495,13 @@ impl Game {
                 || self
                     .static_grants_keyword(unit, crate::ability::StaticKeyword::Airborne)
                     .unwrap_or(false),
-        ) && !Self::unit_occupied_cells(unit).iter().any(|cell| {
-            self.location_suppresses_airborne(Location {
-                cell: *cell,
-                region: unit.region,
+        ) && !self.static_loses_keyword(unit, LostKeyword::Airborne)
+            && !Self::unit_occupied_cells(unit).iter().any(|cell| {
+                self.location_suppresses_airborne(Location {
+                    cell: *cell,
+                    region: unit.region,
+                })
             })
-        })
     }
 
     pub(super) fn minion_is_disabled(&self, unit: &UnitPosition) -> bool {
@@ -619,10 +622,7 @@ impl Game {
     /// affected by a later Silence.
     pub(super) fn without_silenced_entry_marks(&self, mut unit: UnitPosition) -> UnitPosition {
         unit.rings_realm = self.minion_facts_of(&unit).occupies_outer_squares;
-        if continuous::EffectiveView::new(self)
-            .silenced_cells(Self::unit_occupied_cells(&unit), None)
-            || self.minion_is_disabled(&unit)
-        {
+        if continuous::EffectiveView::new(self).silenced(&unit) || self.minion_is_disabled(&unit) {
             unit.stealthed = false;
             unit.warded = false;
             unit.carried_lance_count = 0;
@@ -632,7 +632,9 @@ impl Game {
 
     /// A Stealth mark the minion already has survives Silence but not Disable.
     pub(super) fn minion_has_active_stealth(&self, unit: &UnitPosition) -> bool {
-        unit.stealthed && !self.minion_is_disabled(unit)
+        unit.stealthed
+            && !self.minion_is_disabled(unit)
+            && !self.static_loses_keyword(unit, LostKeyword::Stealth)
     }
 
     /// Whether any of `cells` is on the edge of the realm, where a square borders fewer than four.
@@ -681,7 +683,9 @@ impl Game {
             unit,
             facts.ranged || self.minion_atop_tower(unit),
             unit.temporary_modifiers.has(TemporaryModifierKind::Ranged)
-                || self.static_ranged_steps(unit).is_some(),
+                || self
+                    .static_ranged_steps(Self::minion_subject(unit, facts))
+                    .is_some(),
         )
     }
 
@@ -909,6 +913,7 @@ impl Game {
                 && !selected
                     .iter()
                     .any(|chosen| chosen.instance_id() == target.instance_id())
+                && !self.magic_cannot_target(target.instance_id())
                 && Self::footprints_nearby(previous_cells, std::slice::from_ref(&avatar.location))
             {
                 targets.push(target);
@@ -1341,6 +1346,7 @@ impl Game {
             }
             previous_source = Some(source_index);
         }
+        self.strip_marks(outcomes)?;
         let reverted = self.revert_matching_temporary_controls_without_settlement(
             outcomes,
             |effect, stealthed| {
@@ -1441,13 +1447,16 @@ impl Game {
                     &unit.card.instance_id,
                 )?,
         );
+        let loss = self.static_power_loss(Self::minion_subject(unit, facts))?;
         Ok((
             u16::from(attack)
                 .checked_add(bonus)
-                .ok_or(GameError::IllegalAction)?,
+                .ok_or(GameError::IllegalAction)?
+                .saturating_sub(loss),
             u16::from(defense)
                 .checked_add(bonus)
-                .ok_or(GameError::IllegalAction)?,
+                .ok_or(GameError::IllegalAction)?
+                .saturating_sub(loss),
             lethal,
         ))
     }

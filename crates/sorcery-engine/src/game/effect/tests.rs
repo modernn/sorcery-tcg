@@ -253,6 +253,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::SuppressSites { .. }
         | Effect::RaiseDamageNearby { .. }
         | Effect::TeleportSource { .. }
+        | Effect::BreakWardsNearby {}
         | Effect::LinkSites { .. }
         | Effect::DrawOrPlaySite {}
         | Effect::DrawHeldSpell {}

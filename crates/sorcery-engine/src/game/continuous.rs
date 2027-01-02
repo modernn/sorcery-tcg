@@ -4,6 +4,7 @@ use super::{
     ArtifactPosition, AuraEffect, CardDefinition, CardFacts, Cell, ElementSet, Game, GameError,
     Region, Seat, TemporaryModifierKind, UnitKind, UnitPosition,
 };
+use crate::ability::MinionSuppression;
 use crate::facts::{ArtifactEffect, MinionFacts};
 use std::cell::OnceCell;
 
@@ -15,6 +16,9 @@ pub(super) struct EffectiveView<'a> {
     capabilities: OnceCell<Vec<SupportedCaster<'a>>>,
     /// Whether a minion's shield from sites counts. Asking who is shielded must not ask it again.
     shields: bool,
+    /// Whether what continuous effects silence or disable counts. Asking which of those work
+    /// must not ask it again.
+    statics: bool,
 }
 
 impl<'a> EffectiveView<'a> {
@@ -23,6 +27,17 @@ impl<'a> EffectiveView<'a> {
             game,
             capabilities: OnceCell::new(),
             shields: true,
+            statics: true,
+        }
+    }
+
+    /// The minion as it would be without continuous effects that silence or disable.
+    pub(super) const fn without_statics(game: &'a Game) -> Self {
+        Self {
+            game,
+            capabilities: OnceCell::new(),
+            shields: true,
+            statics: false,
         }
     }
 
@@ -31,6 +46,7 @@ impl<'a> EffectiveView<'a> {
             game,
             capabilities: OnceCell::new(),
             shields: false,
+            statics: true,
         }
     }
 
@@ -74,6 +90,8 @@ impl<'a> EffectiveView<'a> {
             return false;
         }
         unit.temporary_modifiers.has(TemporaryModifierKind::Silence)
+            || (self.statics
+                && self.game.static_minion_suppression(unit) == Some(MinionSuppression::Silenced))
             || self.silenced_cells(Game::unit_occupied_cells(unit), None)
             || (self.game.minion_facts_of(unit).also_artifact
                 && Game::unit_occupied_cells(unit).iter().any(|cell| {
@@ -126,6 +144,8 @@ impl<'a> EffectiveView<'a> {
             return false;
         }
         if unit.disabled_until_damaged
+            || (self.statics
+                && self.game.static_minion_suppression(unit) == Some(MinionSuppression::Disabled))
             || unit
                 .disable_effects
                 .iter()

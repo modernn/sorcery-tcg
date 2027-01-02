@@ -229,6 +229,27 @@ type StaticEffect = Readonly<{
   op: 'joined-edges';
   recipients: StaticRecipients;
 }> | Readonly<{ op: 'linked-to-void' }> | Readonly<{
+  amount: number;
+  op: 'lose-power';
+  recipients: StaticRecipients;
+}> | Readonly<{
+  keyword: 'airborne' | 'charge' | 'stealth';
+  op: 'lose-keyword';
+  recipients: StaticRecipients;
+}> | Readonly<{
+  mark: 'stealth' | 'ward';
+  op: 'strip-mark';
+  recipients: StaticRecipients;
+  sites?: true;
+}> | Readonly<{
+  how: 'silenced' | 'disabled';
+  op: 'suppress';
+  recipients: StaticRecipients;
+}> | Readonly<{
+  how: 'silenced' | 'disabled';
+  op: 'suppress-site';
+  sites: 'source' | 'ahead-of-source' | 'others-near-source';
+}> | Readonly<{
   op: 'flood';
   site: 'source';
 }>;
@@ -466,6 +487,7 @@ type EffectProgramEffect =
   /** Every damage dealt this turn to a unit nearby this site is raised; only a site's own Genesis. */
   | Readonly<{ amount: number; op: 'raise-damage-nearby' }>
   /** Until the turn ends, units move between these sites as if they were adjacent. */
+  | Readonly<{ op: 'break-wards-nearby' }>
   | Readonly<{
     controller?: 'any' | 'allied' | 'enemy';
     op: 'link-sites';
@@ -2587,6 +2609,7 @@ const EFFECT_FIELDS = {
   'destroy-cards': ['recipients'],
   'raise-damage-nearby': ['amount'],
   'link-sites': ['controller', 'sites'],
+  'break-wards-nearby': [],
   'teleport-source': ['to'],
   'reactivate-genesis': ['subtype'],
   'use-trap-again': ['discount'],
@@ -2772,6 +2795,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
     case 'disable': case 'no-power': case 'grant-ranged': case 'mod-movement': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'no-crossing': case 'free-steps': case 'joined-edges': case 'linked-to-void': case 'step':
+    case 'lose-power': case 'lose-keyword': case 'strip-mark': case 'suppress': case 'suppress-site': case 'break-wards-nearby':
     case 'suppress-sites': case 'raise-damage-nearby': case 'link-sites': case 'teleport-source': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
@@ -3641,6 +3665,10 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.sites target goes with site selection`);
       }
     }
+    if (value.op === 'break-wards-nearby'
+      && !['genesis', 'site-genesis', 'activated', 'turn-start', 'turn-end'].includes(entry as string)) {
+      throw new RangeError(`${effectPath} is unsupported`);
+    }
     if (value.op === 'link-sites' && (entry !== 'magic' || record(candidate.selection).kind !== 'site'
       || !['land', 'water', 'target-and-chosen'].includes(value.sites as string)
       || (value.controller !== undefined && !['any', 'allied', 'enemy'].includes(value.controller as string))
@@ -3993,13 +4021,16 @@ function validateStaticProgram(
       && value.op !== 'cannot' && value.op !== 'flood' && value.op !== 'no-power'
       && value.op !== 'grant-ranged' && value.op !== 'mod-movement'
       && value.op !== 'sites-cannot' && value.op !== 'no-crossing' && value.op !== 'free-steps'
-      && value.op !== 'joined-edges' && value.op !== 'linked-to-void') {
+      && value.op !== 'joined-edges' && value.op !== 'linked-to-void'
+      && !['lose-power', 'lose-keyword', 'strip-mark', 'suppress', 'suppress-site'].includes(value.op as string)) {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement', 'free-steps',
-      'joined-edges'].includes(value.op)
+      'joined-edges', 'lose-power', 'lose-keyword', 'strip-mark', 'suppress'].includes(value.op as string)
       || (value.op === 'cannot' && value.act !== 'strike-back');
-    if (value.op === 'no-crossing' || value.op === 'linked-to-void' ? host !== 'site'
+    if (value.op === 'no-crossing' || value.op === 'linked-to-void'
+      ? host !== 'site' && !(value.op === 'no-crossing' && value.border === 'into-source' && host === 'artifact')
+      : value.op === 'suppress-site' ? host !== 'site' && host !== 'artifact'
       : value.op === 'sites-cannot' ? host === 'aura' : !lasting && host !== 'minion') throw new RangeError(`${effectPath} needs a minion source`);
     if (lasting && ((value.recipients === 'self' && host !== 'minion'
       && !(host === 'avatar' && (value.op === 'mod-power' || value.op === 'mod-movement')))
@@ -4104,6 +4135,40 @@ function validateStaticProgram(
       }
       return;
     }
+    if (value.op === 'suppress-site') {
+      onlyKeys(value, ['op', 'sites', 'how'], effectPath);
+      if (!['source', 'ahead-of-source', 'others-near-source'].includes(value.sites as string)) {
+        throw new RangeError(`${effectPath}.sites is unsupported`);
+      }
+      if (value.how !== 'silenced' && value.how !== 'disabled') {
+        throw new RangeError(`${effectPath}.how is unsupported`);
+      }
+      return;
+    }
+    if (['lose-power', 'lose-keyword', 'strip-mark', 'suppress'].includes(value.op as string)) {
+      const own = { 'lose-power': ['amount'], 'lose-keyword': ['keyword'], 'strip-mark': ['mark', 'sites'],
+        suppress: ['how'] }[value.op as 'suppress'];
+      onlyKeys(value, ['op', 'recipients', ...own], effectPath);
+      if (value.recipients === 'self' || value.recipients === 'bearer') {
+        throw new RangeError(`${effectPath}.recipients must be a query`);
+      }
+      validateCohort(value.recipients, `${effectPath}.recipients`);
+      if ((value.recipients as Record<string, unknown>).kind !== 'minion') {
+        throw new RangeError(`${effectPath}.recipients must be kind minion`);
+      }
+      if (value.op === 'lose-power' ? !Number.isInteger(value.amount)
+        || (value.amount as number) < 1 || (value.amount as number) > 100
+        : value.op === 'lose-keyword' ? !['airborne', 'charge', 'stealth'].includes(value.keyword as string)
+          : value.op === 'suppress' ? value.how !== 'silenced' && value.how !== 'disabled'
+            : (value.mark !== 'stealth' && value.mark !== 'ward')
+              || (value.sites !== undefined && (value.sites !== true || value.mark !== 'ward'))) {
+        throw new RangeError(`${effectPath} is unsupported`);
+      }
+      if (value.op === 'suppress' && candidate.condition != null) {
+        throw new RangeError(`${effectPath} cannot depend on a condition`);
+      }
+      return;
+    }
     if (value.op === 'linked-to-void') {
       onlyKeys(value, ['op'], effectPath);
       return;
@@ -4129,7 +4194,7 @@ function validateStaticProgram(
       }
       if (value.act === 'strike-back') throw new RangeError(`${effectPath}.recipients must be self`);
       validateCohort(value.recipients, `${effectPath}.recipients`);
-      if (['defend-alone', 'untap', 'submerge-or-surface', 'leave'].includes(value.act as string)
+      if (['untap', 'submerge-or-surface', 'leave'].includes(value.act as string)
         && (value.recipients as Record<string, unknown>).kind !== 'minion') {
         throw new RangeError(`${effectPath}.recipients must be kind minion`);
       }
@@ -4328,7 +4393,7 @@ function validateSiteGenesisProgram(
     return;
   }
   if (program.selection == null && program.effects.length === 1
-    && ['raise-damage-nearby', 'cast-from-collection', 'cast-marked-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
+    && ['break-wards-nearby', 'raise-damage-nearby', 'cast-from-collection', 'cast-marked-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
     return;
   }
   const [choice, mark] = program.effects;

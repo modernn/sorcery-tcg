@@ -5,7 +5,7 @@
 
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
-use crate::ability::{EffectDuration, SiteSuppression, SuppressedSites};
+use crate::ability::{EffectDuration, MinionSuppression, SiteSuppression, SuppressedSites};
 use effect::{EffectFrame, RealmReference, SiteDestinationReference};
 
 /// When something an ability put in place ends.
@@ -70,21 +70,28 @@ impl Game {
         })
     }
 
+    /// Whether the site at `cell` is silenced or disabled by anything but a continuous effect.
+    pub(super) fn site_abilities_lost_otherwise(&self, cell: Cell) -> bool {
+        self.site_marks_at(cell).next().is_some() || self.site_loses_abilities_to_auras(cell)
+    }
+
     /// Whether an ability silenced or disabled the site that is at `cell` now.
     pub(super) fn site_is_suppressed(&self, cell: Cell) -> bool {
-        self.site_marks_at(cell).next().is_some()
+        self.site_marks_at(cell).next().is_some() || self.static_site_suppression(cell).is_some()
     }
 
     /// Whether an ability stops the site at `cell` from providing affinity.
     pub(super) fn site_mark_stops_affinity(&self, cell: Cell) -> bool {
         self.site_marks_at(cell)
             .any(|mark| mark.how != SiteSuppression::Silenced)
+            || self.static_site_suppression(cell) == Some(MinionSuppression::Disabled)
     }
 
     /// Whether an ability disabled the site at `cell`, which then provides no mana either.
     pub(super) fn site_is_disabled(&self, cell: Cell) -> bool {
         self.site_marks_at(cell)
             .any(|mark| mark.how == SiteSuppression::Disabled)
+            || self.static_site_suppression(cell) == Some(MinionSuppression::Disabled)
     }
 
     /// Whether some site could gain its affinity, and so its water, back when a minion leaves.

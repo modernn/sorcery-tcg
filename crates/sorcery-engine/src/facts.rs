@@ -1812,6 +1812,7 @@ fn parse_site_genesis_program(
             | Effect::CastMarkedFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
+            | Effect::BreakWardsNearby {}
             | Effect::ShieldNearby {}]
     ) && program.selection.is_none()
     {
