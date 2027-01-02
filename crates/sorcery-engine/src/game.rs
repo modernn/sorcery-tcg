@@ -2035,6 +2035,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         outerbound: _,
         at_leaves_site_damage_each_unit_there: _,
         untaps_at_first_damage_each_turn: _,
+        is_bear: _,
         also_artifact: _,
         cannot_be_disabled: _,
         cannot_be_forcibly_moved: _,

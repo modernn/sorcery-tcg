@@ -677,7 +677,15 @@ impl AbilityProgram {
                         return Err(format!("{path}.recipients must be chosen"));
                     }
                 }
-                Effect::SwapSites { .. } => {}
+                Effect::SwapSites { .. } | Effect::RearrangeArea {} => {}
+                Effect::BurrowArea {} => {
+                    if !self.effects[..index]
+                        .iter()
+                        .any(|earlier| matches!(earlier, Effect::RearrangeArea {}))
+                    {
+                        return Err(format!("{path} requires a preceding rearrange-area"));
+                    }
+                }
                 // No card data can name it: an Aura's fact stands for its whole program.
                 Effect::DestroySource { .. } => return Err(format!("{path} is not authorable")),
                 Effect::StrikeOwnSite {
@@ -1306,6 +1314,8 @@ impl AbilityProgram {
             | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::RearrangeArea {}
+            | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
             | Effect::Slide { .. }
@@ -1375,6 +1385,8 @@ impl AbilityProgram {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::RearrangeArea {}
+            | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
             | Effect::Slide { .. }
@@ -1731,7 +1743,10 @@ impl AbilityProgram {
                     .any(|effect| matches!(effect, Effect::Push { .. })),
                 Need::ForMagic => {
                     self.effects.iter().any(|effect| match effect {
-                        Effect::StrikeOwnSite { .. } | Effect::Slide { .. } => true,
+                        Effect::StrikeOwnSite { .. }
+                        | Effect::Slide { .. }
+                        | Effect::RearrangeArea {}
+                        | Effect::BurrowArea {} => true,
                         Effect::ChooseUnit(spec) => spec.or_disabled_enemy,
                         _ => false,
                     }) || self
@@ -2379,6 +2394,8 @@ impl Effect {
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
             | Self::DestroySource { .. }
+            | Self::RearrangeArea {}
+            | Self::BurrowArea {}
             | Self::StrikeOwnSite { .. }
             | Self::Push { .. }
             | Self::Slide { .. }
@@ -2469,6 +2486,8 @@ impl Effect {
             ),
             Self::FloodSite { .. }
             | Self::DestroySource { .. }
+            | Self::RearrangeArea {}
+            | Self::BurrowArea {}
             | Self::StrikeOwnSite { .. }
             | Self::Push { .. }
             | Self::Slide { .. }
@@ -2916,6 +2935,8 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::RearrangeArea {}
+            | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
             | Effect::Slide { .. }
@@ -3727,7 +3748,7 @@ const ADMISSION: &[Admission] = {
         Admission {
             need: Need::ForMagic,
             allowed: &[Magic],
-            refusal: "strike-own-site, slide, orDisabledEnemy or others-near-chosen is unsupported \
+            refusal: "strike-own-site, slide, rearrange-area, orDisabledEnemy or others-near-chosen is unsupported \
                       for {entry} programs",
         },
         Admission {
@@ -3754,6 +3775,8 @@ pub enum StaticCondition {
     SourceHasStealth,
     /// The source is attacking: from declaring the attack until its fight or strike is over.
     SourceAttacking,
+    /// The cemetery of the source's controller holds a site or a minion with `isBear`.
+    CemeteryHasSiteOrBear,
 }
 
 /// A keyword a continuous effect can give.
@@ -4862,6 +4885,11 @@ pub enum Effect {
         /// Where it lands.
         site: ChosenSite,
     },
+    /// Lets the controller pick a two-by-two area and put the sites there in any order. Squares
+    /// without a site stay empty. One-square cards at a site go along and enter nothing.
+    RearrangeArea {},
+    /// Burrows every minion and artifact atop the sites of the area picked by `rearrange-area`.
+    BurrowArea {},
     /// Destroys the Aura this program belongs to, and with `here` also the site it is on and every
     /// minion, artifact and Aura there, at every level. Only an Aura's own fixed ability uses it.
     DestroySource {

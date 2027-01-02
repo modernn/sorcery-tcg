@@ -153,3 +153,83 @@ fn joined_rivers_push_a_minion_at_any_of_them() {
         );
     }
 }
+
+#[test]
+fn an_area_is_put_in_order_and_its_surface_buried() {
+    let quake = spell(
+        "magic",
+        &json!({"effectProgram":{"effects":[{"op":"rearrange-area"},{"op":"burrow-area"}]}}),
+    );
+    for swap in [true, false] {
+        scenario(
+            &json!({"quake":quake,"rock":{"cardType":"site","elements":["fire"]},
+                "mole":minion(&json!({"burrowing":true}))}),
+            &["land", "rock", "land", "rock", "land", "rock"],
+            &["quake", "mole", "plain", "quake", "mole", "plain"],
+            |session| {
+                beside(session, "land", "rock")?;
+                let mole = summon(session, "mole", "C4", None)?;
+                let weak = summon(session, "plain", "B4", None)?;
+                act(session, |d| d["cardId"] == "quake")?;
+                // B3, B4, C3, C4: two squares hold no site.
+                act(session, |d| {
+                    d["kind"] == "choose-ability-location" && d["location"]["cell"] == "B3"
+                })?;
+                checkpoint(session);
+                let first = if swap { "C4" } else { "B4" };
+                assert_eq!(common::offered(session), ["B4", "C4"]);
+                common::choose(session, first)?;
+                let now = state(session);
+                let (at, other) = if swap { ("B4", "C4") } else { ("C4", "B4") };
+                assert_eq!(now["realm"]["sites"][at]["cardId"], "land");
+                assert_eq!(now["realm"]["sites"][other]["cardId"], "rock");
+                assert_eq!(now["players"]["north"]["avatar"]["location"], at);
+                assert_eq!(place(session, &mole), (json!(at), json!("underground")));
+                assert!(unit(session, &weak).is_none(), "it can't live below");
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn a_dead_bear_or_site_gives_charge() {
+    let hunter = minion(
+        &json!({"staticProgram":{"condition":"cemetery-has-site-or-bear",
+        "effects":[{"op":"grant-keyword","recipients":"self","keyword":"charge"}]}}),
+    );
+    let bolt = spell(
+        "magic",
+        &json!({"effectProgram":{"selection":{"kind":"unit","relation":"anywhere"},
+            "effects":[{"op":"damage","recipients":"target","amount":9}]}}),
+    );
+    for bear in [true, false] {
+        let mut dead = minion(&json!({}));
+        if bear {
+            dead["isBear"] = json!(true);
+        }
+        scenario(
+            &json!({"hunter":hunter,"bolt":bolt,"dead":dead}),
+            &LAND,
+            &["hunter", "bolt", "dead", "hunter", "bolt", "plain"],
+            |session| {
+                play_site(session, "land", "C4")?;
+                let hunter = summon(session, "hunter", "C4", None)?;
+                let dead = summon(session, "dead", "C4", None)?;
+                let moves = |session: &Session| {
+                    session.legal_actions().unwrap().iter().any(|action| {
+                        action.descriptor["kind"] == "move-and-attack"
+                            && action.descriptor["unitInstanceId"] == hunter
+                    })
+                };
+                assert!(!moves(session));
+                act(session, |d| {
+                    d["cardId"] == "bolt" && d["target"]["instanceId"] == dead
+                })?;
+                assert_eq!(moves(session), bear);
+                Some(())
+            },
+        );
+    }
+}

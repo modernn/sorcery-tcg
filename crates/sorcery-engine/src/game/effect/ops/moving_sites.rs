@@ -28,7 +28,19 @@ impl Game {
         if own == other || self.site_stays_put(own) || self.site_stays_put(other) {
             return Ok(());
         }
-        let moved = [(own, other), (other, own)];
+        self.move_sites(&[(own, other), (other, own)]);
+        let source = &frame.source.instance_id;
+        outcomes.push(
+            "sites-swapped",
+            || json!({"cells": [own, other], "sourceInstanceId": source}),
+        );
+        frame.pending_settlement = Some(EffectSettlement::Consequences);
+        Ok(())
+    }
+
+    /// Moves the sites of these squares, each pair from one to another, so that every square left
+    /// is also entered. Large units and Auras over several squares stay; the rest goes along.
+    pub(in crate::game) fn move_sites(&mut self, moved: &[(Cell, Cell)]) {
         let swapped = |cell: Cell| {
             moved
                 .iter()
@@ -66,26 +78,22 @@ impl Game {
                 }
             }
         }
-        self.position.sites.swap(own.index(), other.index());
-        self.position.rubble.swap(own.index(), other.index());
+        let (sites, rubble) = (self.position.sites.clone(), self.position.rubble.clone());
+        for (from, to) in moved {
+            self.position.sites[to.index()].clone_from(&sites[from.index()]);
+            self.position.rubble[to.index()].clone_from(&rubble[from.index()]);
+        }
         for flood in &mut self.position.site_floods {
-            flood.follow(&moved);
+            flood.follow(moved);
         }
         for mark in &mut self.position.site_marks {
-            mark.follow(&moved);
+            mark.follow(moved);
         }
-        let source = &frame.source.instance_id;
-        outcomes.push(
-            "sites-swapped",
-            || json!({"cells": [own, other], "sourceInstanceId": source}),
-        );
-        // A large Aura may flood or drain one of the two squares and not the other.
-        self.settle_overlay_layers(&[own, other]);
-        frame.pending_settlement = Some(EffectSettlement::Consequences);
-        Ok(())
+        // A large Aura may flood or drain some of the squares and not the others.
+        self.settle_overlay_layers(&moved.iter().map(|(_, to)| *to).collect::<Vec<_>>());
     }
 
-    fn site_stays_put(&self, cell: Cell) -> bool {
+    pub(in crate::game) fn site_stays_put(&self, cell: Cell) -> bool {
         self.position.sites[cell.index()]
             .as_ref()
             .is_some_and(|site| {

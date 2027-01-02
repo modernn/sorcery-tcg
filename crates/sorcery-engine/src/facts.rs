@@ -604,6 +604,8 @@ pub struct MinionFacts {
     pub untaps_at_first_damage_each_turn: bool,
     /// It is an artifact as well as a minion.
     pub also_artifact: bool,
+    /// Its name has the word that cards about Bears look for.
+    pub is_bear: bool,
     /// Nothing disables it while it has its abilities.
     pub cannot_be_disabled: bool,
     /// Nothing but its own steps moves it while it has its abilities.
@@ -1338,6 +1340,7 @@ const MINION_FIELDS: &[&str] = &[
     "atLeavesSiteDamageEachUnitThere",
     "untapsAtFirstDamageEachTurn",
     "alsoArtifact",
+    "isBear",
     "cannotBeDisabled",
     "cannotBeForciblyMoved",
     "lethal",
@@ -3629,6 +3632,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let landbound = optional_bool(object, "landbound", path)?;
     let outerbound = optional_bool(object, "outerbound", path)?;
     let untaps_at_first_damage_each_turn = true_only(object, "untapsAtFirstDamageEachTurn", path)?;
+    let is_bear = true_only(object, "isBear", path)?;
     let also_artifact = true_only(object, "alsoArtifact", path)?;
     let cannot_be_disabled = true_only(object, "cannotBeDisabled", path)?;
     let cannot_be_forcibly_moved = true_only(object, "cannotBeForciblyMoved", path)?;
@@ -3838,6 +3842,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         .map(compact_u8),
         untaps_at_first_damage_each_turn,
         also_artifact,
+        is_bear,
         cannot_be_disabled,
         cannot_be_forcibly_moved,
         lethal: optional_bool(object, "lethal", path)?,

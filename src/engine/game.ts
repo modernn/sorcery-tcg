@@ -186,7 +186,9 @@ type StaticEffect = Readonly<{
   site: 'source';
 }>;
 type StaticProgram = Readonly<{
-  condition?: 'source-has-ward' | 'source-has-stealth' | 'source-attacking';
+  condition?: 'source-has-ward' | 'source-has-stealth' | 'source-attacking'
+    /** Read all the time: its controller's cemetery holds a site or a minion with `isBear`. */
+    | 'cemetery-has-site-or-bear';
   effects: readonly StaticEffect[];
 }>;
 type SummonTokenEffect = Readonly<{
@@ -250,6 +252,10 @@ type EffectProgramEffect =
   | Readonly<{ op: 'damage-wave'; amounts: readonly number[] }>
   /** Only for a site's own ability. */
   | Readonly<{ op: 'throw'; recipients: 'chosen'; site: 'chosen' }>
+  /** Only for Magic: pick a two-by-two area and put its sites in any order. */
+  | Readonly<{ op: 'rearrange-area' }>
+  /** Only after `rearrange-area`: burrows the minions and artifacts atop that area. */
+  | Readonly<{ op: 'burrow-area' }>
   /** Only for Magic: the site's controller loses life equal to the strike. */
   | Readonly<{ op: 'strike-own-site'; striker: 'chosen' }>
   /** Only for Magic: forced along the chosen direction, in its own layer, as far as it can go. */
@@ -1167,6 +1173,7 @@ export type GameCardDefinition =
     untapsAtFirstDamageEachTurn?: true;
     /** An artifact as well as a minion; only for one that cannot be forcibly moved. */
     alsoArtifact?: true;
+    isBear?: true;
     cannotBeDisabled?: true;
     /** Nothing but its own steps moves it. */
     cannotBeForciblyMoved?: true;
@@ -2256,7 +2263,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn alsoArtifact cannotBeDisabled cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact cannotBeDisabled cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2330,6 +2337,8 @@ const EFFECT_FIELDS = {
   'push': ['recipients'],
   'slide': ['recipients'],
   'strike-own-site': ['striker'],
+  'rearrange-area': [],
+  'burrow-area': [],
   'step': ['layer', 'recipients', 'within'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
@@ -2511,7 +2520,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
-    case 'strike-own-site': case 'slide': case 'push': return;
+    case 'strike-own-site': case 'slide': case 'push': case 'rearrange-area': case 'burrow-area': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -2664,6 +2673,7 @@ function validateEffectProgram(
   let mayHaveKilledSource = false;
   let hasLocationChoice = false;
   let hasDirectionChoice = false;
+  let hasArea = false;
   let hasImpact = false;
   let hasSiteChoice = false;
   let guardedUntil = 0;
@@ -3010,6 +3020,11 @@ function validateEffectProgram(
           typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255)) {
         throw new RangeError(`${effectPath}.amounts must be 1-5 amounts of 1-255`);
       }
+    }
+    if (value.op === 'rearrange-area' || value.op === 'burrow-area') {
+      if (entry !== 'magic') throw new RangeError(`${effectPath} ${value.op} is supported only for Magic programs`);
+      if (value.op === 'rearrange-area') hasArea = true;
+      else if (!hasArea) throw new RangeError(`${effectPath} requires a preceding rearrange-area`);
     }
     if (value.op === 'strike-own-site' || value.op === 'slide' || value.op === 'push') {
       if (entry !== (value.op === 'push' ? 'site-activated' : 'magic')) {
@@ -3530,7 +3545,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     .find((key) => key !== 'effects' && key !== 'condition');
   if (unknownField !== undefined) throw new RangeError(`${path}.${unknownField} is unsupported`);
   if (candidate.condition != null && candidate.condition !== 'source-has-ward'
-    && candidate.condition !== 'source-has-stealth' && candidate.condition !== 'source-attacking') {
+    && candidate.condition !== 'source-has-stealth' && candidate.condition !== 'source-attacking'
+    && candidate.condition !== 'cemetery-has-site-or-bear') {
     throw new RangeError(`${path}.condition is unsupported`);
   }
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
@@ -5055,7 +5071,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   if (card.connectsSides === true && 'occupiesSquareArea' in card) {
     throw new RangeError(`${path}.connectsSides is not supported for a minion that occupies several squares`);
   }
-  for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'alsoArtifact',
+  for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'isBear', 'alsoArtifact',
     'cannotBeDisabled', 'cannotBeForciblyMoved'] as const) {
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
   }
@@ -6357,6 +6373,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.connectsSides === true ? { connectsSides: true } : {}),
             ...(card.projectilesConnectTopBottom === true ? { projectilesConnectTopBottom: true as const } : {}),
             ...(card.untapsAtFirstDamageEachTurn === true ? { untapsAtFirstDamageEachTurn: true as const } : {}),
+            ...(card.isBear === true ? { isBear: true as const } : {}),
             ...(card.alsoArtifact === true ? { alsoArtifact: true as const } : {}),
             ...(card.cannotBeDisabled === true ? { cannotBeDisabled: true as const } : {}),
             ...(card.cannotBeForciblyMoved === true ? { cannotBeForciblyMoved: true as const } : {}),

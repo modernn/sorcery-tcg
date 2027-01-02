@@ -10,6 +10,7 @@ mod may;
 mod moving_sites;
 mod projectile;
 mod pull;
+pub(super) mod quake;
 mod replace_sites;
 mod return_to_hand;
 mod sacrifice_site;

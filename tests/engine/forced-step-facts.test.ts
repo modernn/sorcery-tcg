@@ -25,6 +25,23 @@ test('a Magic may slide a unit or have it strike its own site', () => {
   }
 });
 
+test('a Magic may put the sites of an area in order and bury what stands there', () => {
+  const order = { op: 'rearrange-area' };
+  const bury = { op: 'burrow-area' };
+  assert.doesNotThrow(magic(order, bury));
+  for (const card of [magic(bury), magic(bury, order), site(order), magic({ ...order, size: 2 })]) {
+    assert.throws(card, RangeError);
+  }
+});
+
+test('a minion may have Charge while a site or a Bear is in its cemetery', () => {
+  const bear = { cardType: 'minion', manaCost: 0, thresholds, attack: 1, defense: 1, isBear: true };
+  const staticProgram = { condition: 'cemetery-has-site-or-bear',
+    effects: [{ op: 'grant-keyword', recipients: 'self', keyword: 'charge' }] };
+  assert.doesNotThrow(check({ ...bear, staticProgram }));
+  assert.throws(check({ ...bear, isBear: false }), RangeError);
+});
+
 test('a River pushes a minion at the Rivers joined to it', () => {
   assert.doesNotThrow(site(drift, push));
   assert.throws(site(push), RangeError);

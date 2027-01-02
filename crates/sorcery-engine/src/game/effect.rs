@@ -254,6 +254,8 @@ pub(super) struct EffectFrame {
     shot: Option<ShotDirection>,
     /// Directions an earlier `choose-direction` took, which another one may not.
     used_directions: Vec<crate::action::ProjectileDirection>,
+    /// The two-by-two area whose sites are being put in order, kept for `burrow-area`.
+    rearrangement: Option<ops::quake::Rearrangement>,
     flight: Option<ProjectileFlight>,
     /// Where the last projectile hit, for a grid that spreads from there.
     impact: Option<Location>,
@@ -520,6 +522,7 @@ impl Game {
             location: location.map(|location| self.location_binding(location)),
             shot: None,
             used_directions: Vec::new(),
+            rearrangement: None,
             site_sacrificed: false,
             flight: None,
             impact: None,
@@ -1626,6 +1629,22 @@ impl Game {
                     }
                 }
                 Effect::Throw { .. } => self.op_throw(&mut frame, outcomes)?,
+                Effect::RearrangeArea {} => {
+                    if self.op_rearrange_area(&mut frame, outcomes)? {
+                        frame.cursor -= 1;
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::Rearrange,
+                            outcomes,
+                        );
+                    }
+                }
+                Effect::BurrowArea {} => {
+                    if let Some(plan) = &frame.rearrangement {
+                        self.burrow_everything_at(&plan.area, &frame.source.instance_id, outcomes)?;
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
                 Effect::DestroySource { here } => {
                     let destroyed = self.op_destroy_source(&frame, here, outcomes)?;
                     frame.pending_settlement = Some(EffectSettlement::Consequences);
@@ -2585,6 +2604,9 @@ impl Game {
         }
         if let Some(shot) = frame.shot {
             value["shot"] = shot.value();
+        }
+        if let Some(plan) = &frame.rearrangement {
+            value["rearrangement"] = plan.value();
         }
         if !frame.used_directions.is_empty() {
             value["usedDirections"] = json!(frame.used_directions);

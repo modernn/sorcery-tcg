@@ -42,6 +42,8 @@ struct StaticSource<'a> {
     warded: bool,
     stealthed: bool,
     attacking: bool,
+    /// Whether its controller's cemetery holds a site or a Bear, when its program asks.
+    bear_or_site_dead: bool,
     abilities_lost: bool,
 }
 
@@ -57,6 +59,7 @@ impl<'a> StaticSource<'a> {
                 Some(StaticCondition::SourceHasWard) => self.warded,
                 Some(StaticCondition::SourceHasStealth) => self.stealthed,
                 Some(StaticCondition::SourceAttacking) => self.attacking,
+                Some(StaticCondition::CemeteryHasSiteOrBear) => self.bear_or_site_dead,
             })
             .map_or(&[][..], |program| &program.effects);
         authored
@@ -107,6 +110,22 @@ fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
 }
 
 impl Game {
+    /// Read only for a minion whose continuous effects depend on it.
+    fn bear_or_site_dead(&self, facts: &MinionFacts, seat: Seat) -> bool {
+        facts.static_program.as_deref().is_some_and(|program| {
+            program.condition == Some(StaticCondition::CemeteryHasSiteOrBear)
+        }) && self.position.players[super::seat_index(seat)]
+            .cemetery
+            .iter()
+            .any(
+                |card| match &self.rules.cards[usize::from(card.card_id.0)].facts {
+                    CardFacts::Site(_) => true,
+                    CardFacts::Minion(facts) => facts.is_bear,
+                    _ => false,
+                },
+            )
+    }
+
     /// Whether the minion has declared an attack that is not over. Deathrites between first and
     /// normal strikes are still inside it; an intercepted minion's own attack was declined.
     pub(super) fn minion_is_attacking(&self, instance_id: &IdentityHash) -> bool {
@@ -159,6 +178,7 @@ impl Game {
                 warded: unit.warded,
                 stealthed: unit.stealthed,
                 attacking: self.minion_is_attacking(&unit.card.instance_id),
+                bear_or_site_dead: self.bear_or_site_dead(facts, unit.controller),
                 abilities_lost: self.minion_abilities_lost(unit),
             });
         }
@@ -216,6 +236,7 @@ impl Game {
                 warded: Self::facts_start_warded(facts) && !silenced && !disabled,
                 stealthed: facts.stealth && !silenced && !disabled,
                 attacking: false,
+                bear_or_site_dead: self.bear_or_site_dead(facts, subject.controller),
                 abilities_lost: silenced || disabled,
             });
         }
@@ -355,6 +376,7 @@ impl Game {
             warded: source.warded,
             stealthed: source.stealthed,
             attacking: self.minion_is_attacking(&source.card.instance_id),
+            bear_or_site_dead: false,
             abilities_lost: false,
         };
         let subject = StaticSubject {

@@ -519,6 +519,25 @@ Three moves belong to a site's own ability:
   happens without a site or when the unit can't strike. The cohort area `others-near-chosen` is then
   every other unit at the sites near it, its own included, at every level.
 
+### An area put in a new order
+
+`{"op": "rearrange-area"}`, for a Magic, lets the controller pick a two-by-two area (by its first
+corner) and then, square by square, which of its sites goes there. Squares without a site and sites
+that can't be moved stay. One-square cards go along and enter nothing; large units and large Auras
+stay. `{"op": "burrow-area"}` then burrows every minion and artifact atop that area, where it can.
+
+### Auras that act as a turn starts
+
+- `shelterAffectedSitesUntilControllerTurn`: the sites it covers and the units atop them can't be
+  attacked or intercepted, whoever they belong to. It destroys itself when its controller's turn
+  starts. A large unit partly on such a site is covered too.
+- `atStartOfControllerTurnErupt: [5, 3, 1]`: on one site. It deals those amounts at once to every
+  unit at its own site, beside it and at the corners, at every level, and then destroys its site,
+  itself and every minion, artifact and Aura there.
+
+The static condition `cemetery-has-site-or-bear` reads the cemetery of the source's controller all the
+time. `isBear` on a minion and `isRiver` on a site come from the card's name.
+
 ### A wave, and giving up the source's own site
 
 `choose-direction` may say `sideways: true`: only left and right are offered. A Magic's
