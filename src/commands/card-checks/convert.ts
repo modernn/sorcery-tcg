@@ -773,7 +773,10 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   if (card.type === 'minion' && is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: [{ term: 'you' }] }] }, shell)
     && is([[{ term: 'enemy' }, { term: 'minion' }, { term: 'nearby' }]], target)
     && is([{ op: 'move', n: 1, toward: [{ term: 'here' }], recipients: [{ term: 'target' }] }], list)) {
-    return { atStartOfControllerTurnLureNearbyEnemyMinion: true };
+    return { atStartOfControllerTurnProgram: {
+      selection: { kind: 'unit', unitKind: 'minion', relation: 'nearby', controller: 'enemy' },
+      effects: [{ op: 'step', recipients: 'target', within: 'closer-to-source', layer: 'same' }],
+    } };
   }
   if (card.type === 'site' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell) && is([
     { op: 'look', n: 1 },

@@ -594,7 +594,12 @@ impl Game {
         if self.position.terminal.is_some() || !self.ally_remains(&continuation.target) {
             return Ok(());
         }
-        self.resolve_haul_entries(outcomes)?;
+        if !self.position.waiting_entries.is_empty() && self.begin_waiting_entries(outcomes)? {
+            return self.continue_resolution(
+                ResolutionContinuation::DragProjectile(continuation.clone()),
+                outcomes,
+            );
+        }
         if !self.ally_remains(&continuation.target) {
             return Ok(());
         }
@@ -661,20 +666,6 @@ impl Game {
             target_removed: false,
         });
         self.begin_fight(vec![continuation.target.clone()], outcomes)
-    }
-
-    /// Lets the entry triggers of the last hauled step go before the next step or the fight. One
-    /// that waits for a player or opens a Deathrite has no place to resume the haul from yet.
-    fn resolve_haul_entries(&mut self, outcomes: &mut OutcomeLog<'_>) -> Result<(), GameError> {
-        if self.position.waiting_entries.is_empty() {
-            return Ok(());
-        }
-        if self.begin_waiting_entries(outcomes)? {
-            return Err(GameError::UnsupportedMechanic(
-                "an entry trigger that waits in the middle of a drag is unresolved".to_owned(),
-            ));
-        }
-        Ok(())
     }
 
     /// Walks the hauled unit one location at a time, settling after each step so a mid-path death

@@ -3142,7 +3142,7 @@ function validateEffectProgram(
       }
       const beside = record(record(value.recipients).query);
       const settled = value.within === 'closer-to-source'
-        ? entry === 'activated' && value.recipients === 'target' && value.layer === 'same'
+        ? (entry === 'activated' || entry === 'turn-start') && value.recipients === 'target' && value.layer === 'same'
           && record(candidate.selection).kind === 'unit'
         : value.within === 'adjacent-water-site'
           ? entry === 'activated' && value.recipients === 'source' && value.layer === 'any'

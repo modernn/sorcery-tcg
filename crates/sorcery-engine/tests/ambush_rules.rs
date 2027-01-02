@@ -103,3 +103,42 @@ fn an_enemy_that_comes_up_on_the_same_site_enters_it() {
         },
     );
 }
+
+#[test]
+fn a_question_on_the_way_pauses_a_drag_which_then_goes_on() {
+    let lurker = minion(&json!({"burrowing":true,"atEntersPlaceProgram":{
+        "who":"enemy","place":"own-site-nearby","limit":"every-time",
+        "program":{"effects":[{"op":"may","then":1},{"op":"emerge"}]}}}));
+    let hook = minion(&json!({"shootsDragProjectile":true,"charge":true}));
+    scenario(
+        &json!({"lurker":lurker,"hook":hook}),
+        &LAND,
+        &["lurker", "hook", "plain", "hook", "plain", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "spellbook")?;
+            play_site(session, "land", "C1")?;
+            let prey = summon(session, "plain", "C1", None)?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C3")?;
+            summon(session, "lurker", "C3", Some("underground"))?;
+            pass(session, "spellbook")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C2")?;
+            let hook = summon(session, "hook", "C3", None)?;
+            act(session, |d| {
+                d["kind"] == "shoot-drag-projectile"
+                    && d["shooterInstanceId"] == hook
+                    && d["hit"]["instanceId"] == prey
+                    && d["fightOnArrival"] == false
+            })?;
+            assert_eq!(unit(session, &prey)?["location"], "C2");
+            checkpoint(session);
+            answer(session, false)?;
+            assert_eq!(unit(session, &prey)?["location"], "C3");
+            answer(session, false)?;
+            assert!(act(session, |d| d["kind"] == "end-turn").is_some());
+            Some(())
+        },
+    );
+}

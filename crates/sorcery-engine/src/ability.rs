@@ -3843,7 +3843,7 @@ const ADMISSION: &[Admission] = {
         // Each has been worked out only where a card needs it.
         Admission {
             need: Need::StepOfUnit,
-            allowed: &[Activated],
+            allowed: &[Activated, TurnStart],
             refusal: "a step of one unit is unsupported for {entry} programs",
         },
         Admission {

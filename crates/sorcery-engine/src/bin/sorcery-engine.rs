@@ -176,6 +176,8 @@ struct ManifestDecks {
 struct ManifestDeck {
     atlas: Vec<String>,
     avatar: String,
+    #[serde(default)]
+    collection: Option<Vec<String>>,
     spellbook: Vec<String>,
 }
 
@@ -791,6 +793,7 @@ fn manifest_catalog(cards: BTreeMap<String, ManifestCard>) -> Vec<CardCatalogEnt
 }
 
 fn manifest_deck_id(deck: ManifestDeck, catalog: &[CardCatalogEntry]) -> CliResult<IdentityHash> {
+    let collection = deck.collection.map(counted_cards).transpose()?;
     let validation = validate_deck(
         CandidateDeck {
             avatar: deck.avatar,
@@ -800,7 +803,16 @@ fn manifest_deck_id(deck: ManifestDeck, catalog: &[CardCatalogEntry]) -> CliResu
         catalog,
         FormatContext::constructed(),
     )?;
-    Ok(validation.deck_id().clone())
+    let Some(collection) = collection else {
+        return Ok(validation.deck_id().clone());
+    };
+    // A collection is part of what the deck is, though it is in neither library.
+    let mut deck = serde_json::to_value(validation.deck())?;
+    deck["collection"] = serde_json::to_value(collection)?;
+    Ok(identity_hash(&json!({
+        "deck": deck,
+        "formatId": FormatContext::constructed().stable_id(),
+    }))?)
 }
 
 fn counted_cards(card_ids: Vec<String>) -> CliResult<Vec<CardCount>> {

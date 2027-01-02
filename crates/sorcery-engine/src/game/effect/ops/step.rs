@@ -94,21 +94,23 @@ impl Game {
         if from.region != region {
             return Ok(Vec::new());
         }
-        let gap = |cells: &[Cell]| {
-            cells
+        let gap = |cell: Cell| {
+            source
                 .iter()
-                .flat_map(|cell| source.iter().map(|other| cell.manhattan_distance(*other)))
+                .map(|other| cell.manhattan_distance(*other))
                 .min()
         };
-        let here = gap(self.unit_target_occupied_cells(target)?);
+        // A large unit may be led by any square it covers.
+        let occupied = self.unit_target_occupied_cells(target)?;
         let connects = self.unit_target_joined_edges(target);
         let footprint = self.stepping_footprint(target);
         let mut steps = self.card_effect_step_destinations(target, from)?;
         steps.retain(|to| {
             to.region == region
-                && gap(&Self::translated_footprint(
-                    footprint, from.cell, to.cell, connects,
-                )) < here
+                && Self::translated_footprint(footprint, from.cell, to.cell, connects)
+                    .iter()
+                    .zip(occupied)
+                    .any(|(moved, cell)| gap(*moved) < gap(*cell))
         });
         Ok(steps)
     }

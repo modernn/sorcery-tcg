@@ -346,3 +346,39 @@ fn unsettled_shapes_are_refused() {
         ));
     }
 }
+
+#[test]
+fn a_start_of_turn_lure_is_ordered_with_another_program() {
+    let siren = minion(&json!({"atStartOfControllerTurnProgram":{
+        "selection":{"kind":"unit","unitKind":"minion","relation":"nearby","controller":"enemy"},
+        "effects":[{"op":"step","recipients":"target","within":"closer-to-source",
+            "layer":"same"}]}}));
+    let monk = minion(&json!({"atStartOfControllerTurnProgram":{
+        "effects":[{"op":"heal","who":"controller","amount":1}]}}));
+    scenario(
+        &json!({"siren":siren,"monk":monk}),
+        &["land"; 6],
+        &["siren", "monk", "plain", "siren", "monk", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            let prey = summon(session, "plain", "C4", None)?;
+            pass(session, "spellbook")?;
+            play_site(session, "land", "C3")?;
+            summon(session, "siren", "C3", None)?;
+            summon(session, "monk", "C4", None)?;
+            pass(session, "atlas")?;
+            act(session, |d| d["kind"] == "end-turn")?;
+            checkpoint(session);
+            while act(session, |d| {
+                d["kind"] != "draw" && d["kind"] != "end-turn" && d["kind"] != "draw-card"
+            })
+            .is_some()
+                && unit(session, &prey)?["location"] == "C4"
+            {}
+            assert_eq!(unit(session, &prey)?["location"], "C3");
+            Some(())
+        },
+    );
+}
