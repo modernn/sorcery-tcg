@@ -1974,6 +1974,19 @@ fn parse_site_genesis_program(
     {
         return Ok(Some(std::sync::Arc::new(program)));
     }
+    // Everybody in the column is moved at once.
+    if matches!(
+        program.effects[..],
+        [
+            Effect::ChooseDirection { sideways: true, .. },
+            Effect::Special {
+                what: crate::ability::Special::SlideColumn
+            }
+        ]
+    ) && program.selection.is_none()
+    {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
     // A card from elsewhere enters here.
     if matches!(
         program.effects[..],
@@ -3721,6 +3734,7 @@ fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
             | Effect::FloodSite { .. }
             | Effect::Push { .. }
             | Effect::Step { .. }
+            | Effect::SwapSites { .. }
             | Effect::Throw { .. } => !ability.sacrifices_self,
             Effect::Damage {
                 recipients: UnitSet::Query(cohort),

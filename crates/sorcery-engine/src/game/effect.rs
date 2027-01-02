@@ -11,7 +11,7 @@ use crate::ability::{
     SiteDestinationArea, SiteDestinationQuery, SourceWord, TokenDestination,
 };
 
-mod ops;
+pub(super) mod ops;
 #[cfg(test)]
 mod other_than_caster_tests;
 #[cfg(test)]
@@ -270,6 +270,8 @@ pub(super) struct EffectFrame {
     surfaced: bool,
     /// Whether the last `sacrifice-site` of the source's own site did so.
     site_sacrificed: bool,
+    /// Kept by `hold-site` for a later exchange.
+    held_site: Option<SiteDestinationReference>,
     /// The squares an enemy entered while the source watched them.
     pub(super) entered_cells: Vec<Cell>,
     /// The pull whose landing squares are being chosen.
@@ -542,6 +544,7 @@ impl Game {
             snow: None,
             rift: None,
             site_sacrificed: false,
+            held_site: None,
             flight: None,
             impact: None,
             surfaced: false,
@@ -933,6 +936,16 @@ impl Game {
                 }
                 if cohort.disabled {
                     units.retain(|(id, _, _)| self.is_disabled_minion(id));
+                }
+                if cohort.untapped {
+                    units.retain(|(id, kind, seat)| match kind {
+                        UnitKind::Avatar => !self.position.players[seat_index(*seat)].avatar.tapped,
+                        UnitKind::Minion => self
+                            .position
+                            .units
+                            .iter()
+                            .any(|unit| unit.card.instance_id == *id && !unit.tapped),
+                    });
                 }
                 let Some(subtype) = cohort.subtype else {
                     return Ok(units);
@@ -1589,6 +1602,7 @@ impl Game {
                         return Ok(());
                     }
                 }
+                Effect::Special { what } => self.op_special(&mut frame, what, outcomes)?,
                 Effect::BreakWardsNearby {} => self.op_break_wards_nearby(&frame, outcomes)?,
                 Effect::SuppressSites {
                     sites,
@@ -2939,6 +2953,9 @@ impl Game {
         }
         if let Some(site) = &frame.chosen_site {
             value["chosenSite"] = site.value();
+        }
+        if let Some(site) = &frame.held_site {
+            value["heldSite"] = site.value();
         }
         if let Some(plan) = &frame.site_tokens {
             value["siteTokens"] = json!({"sites": plan.sites.iter().map(SiteDestinationReference::value).collect::<Vec<_>>(),

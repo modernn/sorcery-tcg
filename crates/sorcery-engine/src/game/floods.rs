@@ -205,6 +205,29 @@ impl Game {
         ages
     }
 
+    /// Whether a square has no unit, artifact or Aura at any level (Codex, "Empty Site").
+    fn nothing_at(&self, cell: Cell) -> bool {
+        !self
+            .position
+            .units
+            .iter()
+            .any(|unit| Self::unit_occupied_cells(unit).contains(&cell))
+            && self
+                .position
+                .players
+                .iter()
+                .all(|player| player.avatar.location != cell)
+            && !self
+                .position
+                .auras
+                .iter()
+                .any(|aura| aura.cells.contains(&cell))
+            && !self.position.artifacts.iter().any(|artifact| {
+                self.artifact_location(artifact)
+                    .is_ok_and(|place| place.cell == cell)
+            })
+    }
+
     /// The sites an ability may choose as it resolves, Rubble included.
     pub(super) fn choice_sites(
         &self,
@@ -221,7 +244,18 @@ impl Game {
                     .is_some_and(|site| site.controller == source.controller)
             })),
             ChoiceSiteArea::OtherThanTarget => cells.extend(Cell::ALL),
-            ChoiceSiteArea::NearSource => cells.extend(self.sites_near(&anchor)),
+            ChoiceSiteArea::EmptyInOwnBackRow => {
+                cells.extend(Cell::ALL.into_iter().filter(|cell| {
+                    cell.rank_index()
+                        == match source.controller {
+                            super::Seat::North => 3,
+                            super::Seat::South => 0,
+                        }
+                }))
+            }
+            ChoiceSiteArea::NearSource | ChoiceSiteArea::EmptyNearSource => {
+                cells.extend(self.sites_near(&anchor))
+            }
             ChoiceSiteArea::BorderingSource => cells.extend(
                 anchor
                     .iter()
@@ -247,6 +281,14 @@ impl Game {
             }
         }
         cells.retain(|cell| self.surface_location_exists(*cell));
+        if matches!(
+            area,
+            ChoiceSiteArea::EmptyInOwnBackRow | ChoiceSiteArea::EmptyNearSource
+        ) {
+            cells.retain(|cell| {
+                self.position.sites[cell.index()].is_some() && self.nothing_at(*cell)
+            });
+        }
         if area == ChoiceSiteArea::AdjacentRubble {
             cells.retain(|cell| self.position.rubble[cell.index()].is_some());
         }

@@ -25,8 +25,19 @@ impl Game {
         let (&[own], Some(other)) = (&cells[..], other) else {
             return Ok(());
         };
+        self.exchange_sites(frame, own, other, outcomes);
+        Ok(())
+    }
+
+    pub(super) fn exchange_sites(
+        &mut self,
+        frame: &mut EffectFrame,
+        own: Cell,
+        other: Cell,
+        outcomes: &mut OutcomeLog<'_>,
+    ) {
         if own == other || self.site_stays_put(own) || self.site_stays_put(other) {
-            return Ok(());
+            return;
         }
         self.move_sites(frame, &[(own, other), (other, own)]);
         let source = &frame.source.instance_id;
@@ -35,13 +46,15 @@ impl Game {
             || json!({"cells": [own, other], "sourceInstanceId": source}),
         );
         frame.pending_settlement = Some(EffectSettlement::Consequences);
-        Ok(())
     }
 
     /// Moves the sites of these squares, each pair from one to another, so that every square left
     /// is also entered. Large units and Auras over several squares stay; the rest goes along.
     pub(in crate::game) fn move_sites(&mut self, frame: &mut EffectFrame, moved: &[(Cell, Cell)]) {
         if let Some(site) = &mut frame.chosen_site {
+            site.follow(moved);
+        }
+        if let Some(site) = &mut frame.held_site {
             site.follow(moved);
         }
         let swapped = |cell: Cell| {

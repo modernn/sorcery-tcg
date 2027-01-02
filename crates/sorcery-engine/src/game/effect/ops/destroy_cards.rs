@@ -21,6 +21,7 @@ impl Game {
                 let minions = self.effect_recipients(
                     frame,
                     UnitSet::Query(UnitCohort {
+                        untapped: false,
                         area: UnitArea::Source,
                         kind: Some(UnitKind::Minion),
                         relation: Some(SpatialRelation::Nearby),

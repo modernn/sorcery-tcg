@@ -130,6 +130,7 @@ fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
     let allies = |area, relation, kind, subtype: Option<&str>| StaticEffect::ModPower {
         per: None,
         recipients: StaticRecipients::Query(UnitCohort {
+            untapped: false,
             area,
             relation,
             kind,
@@ -1291,6 +1292,7 @@ impl Game {
         let allied = subject.controller == source.controller;
         match cohort.controller {
             ControllerRelation::Any => {}
+            _ if self.is_loose_artifact(source) => return Ok(false),
             ControllerRelation::Allied if allied => {}
             ControllerRelation::Enemy if !allied => {}
             ControllerRelation::Allied | ControllerRelation::Enemy => return Ok(false),

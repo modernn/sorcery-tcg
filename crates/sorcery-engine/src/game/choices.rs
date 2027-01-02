@@ -129,7 +129,11 @@ impl Game {
         spec: UnitChoiceSpec,
     ) -> Vec<UnitTarget> {
         if spec.from == crate::ability::ChoiceAnchor::Source {
-            return self.ability_unit_choices(&frame.source, spec);
+            let mut units = self.ability_unit_choices(&frame.source, spec);
+            if let Some(wanted) = spec.only {
+                units.retain(|unit| self.unit_has_trait(frame, unit, wanted));
+            }
+            return units;
         }
         let Some(Location { cell, region }) = self.live_target_location(frame) else {
             return Vec::new();
@@ -137,6 +141,42 @@ impl Game {
         let mut source = frame.source.clone();
         (source.region, source.cells) = (region, vec![cell]);
         self.ability_unit_choices(&source, spec)
+    }
+
+    fn unit_has_trait(
+        &self,
+        frame: &EffectFrame,
+        unit: &UnitTarget,
+        wanted: crate::ability::UnitTrait,
+    ) -> bool {
+        use crate::ability::{UnitSet, UnitTrait};
+        let power = |unit: &UnitTarget| match unit {
+            UnitTarget::Avatar { seat, .. } => Some(u16::from(self.avatar_entry_power(*seat))),
+            UnitTarget::Minion { instance_id, .. } => self.minion_power_now(instance_id).ok(),
+        };
+        let other = |set| {
+            let (id, kind, seat) = self.effect_recipients(frame, set).ok()?.pop()?;
+            power(&super::effect::ops::unit_target(id, kind, seat))
+        };
+        match wanted {
+            UnitTrait::WeakerThanSource => power(unit)
+                .zip(other(UnitSet::Source))
+                .is_some_and(|(own, source)| own < source),
+            UnitTrait::StrongerThanTarget => power(unit)
+                .zip(other(UnitSet::Target))
+                .is_some_and(|(own, target)| own > target),
+            UnitTrait::Wounded => {
+                self.position.units.iter().any(|minion| {
+                    minion.card.instance_id == *unit.instance_id() && minion.damage > 0
+                })
+            }
+            UnitTrait::Elsewhere => self.unit_target_location(unit).is_ok_and(|place| {
+                place.region != frame.source.region
+                    || !self.unit_target_occupied_cells(unit).is_ok_and(|cells| {
+                        cells.iter().any(|cell| frame.source.cells.contains(cell))
+                    })
+            }),
+        }
     }
 
     pub(super) fn begin_ability_unit_choice(

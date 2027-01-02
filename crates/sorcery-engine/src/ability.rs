@@ -106,7 +106,15 @@ impl AbilityProgram {
         }
         if let Some(selection) = self.selection {
             // Only a declared unit target may reach through a body of water.
-            if !selection.reaches_through_water() {
+            if !selection.reaches_through_water()
+                && !matches!(
+                    selection,
+                    SelectionSpec::Site {
+                        relation: SpatialRelation::SourceBodyOfWater,
+                        ..
+                    }
+                )
+            {
                 validate_relation(selection.relation())?;
             }
             if let SelectionSpec::Unit {
@@ -612,7 +620,8 @@ impl AbilityProgram {
                     within: StepWithin::FlyToTarget,
                     layer: StepLayer::Any,
                 } if matches!(recipients, UnitSet::Source | UnitSet::Chosen)
-                    && matches!(self.selection, Some(SelectionSpec::Unit { .. })) =>
+                    && (matches!(self.selection, Some(SelectionSpec::Unit { .. }))
+                        || (*recipients == UnitSet::Source && previous_choice.is_some())) =>
                 {
                     if *recipients == UnitSet::Chosen {
                         self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
@@ -750,6 +759,11 @@ impl AbilityProgram {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     if !matches!(recipients, UnitSet::Chosen | UnitSet::Target) {
                         return Err(format!("{path}.recipients must be chosen or target"));
+                    }
+                }
+                Effect::Special { what } => {
+                    if !what.prepared(&self.effects[..index], self.selection) {
+                        return Err(format!("{path} lacks what has to come before it"));
                     }
                 }
                 Effect::SwapSites { .. }
@@ -1026,6 +1040,11 @@ impl AbilityProgram {
                     if spec.ordinary && spec.kind != Some(UnitKind::Minion) {
                         return Err(format!("{path}.ordinary requires kind minion"));
                     }
+                    if spec.only == Some(UnitTrait::StrongerThanTarget)
+                        && !matches!(self.selection, Some(SelectionSpec::Unit { .. }))
+                    {
+                        return Err(format!("{path}.only needs a declared unit"));
+                    }
                     if spec.or_disabled_enemy && !spec.allied_only {
                         return Err(format!("{path}.orDisabledEnemy requires alliedOnly"));
                     }
@@ -1174,7 +1193,12 @@ impl AbilityProgram {
             .get(index + 1..index + 1 + usize::from(then))
             .filter(|guarded| !guarded.is_empty())
             .ok_or_else(|| format!("{path}.then must cover 1 or more following operations"))?;
-        if guarded.iter().any(|effect| {
+        let is_if = matches!(self.effects[index], Effect::If { .. });
+        if guarded.iter().enumerate().any(|(offset, effect)| {
+            // A condition may skip a whole `may`, with all that the `may` covers.
+            if let Effect::May { then: inner } = effect {
+                return !is_if || offset + 1 + usize::from(*inner) > guarded.len();
+            }
             matches!(
                 effect,
                 Effect::ChooseUnit(_)
@@ -1184,7 +1208,6 @@ impl AbilityProgram {
                     | Effect::Projectile { .. }
                     | Effect::BindUnitSet { .. }
                     | Effect::If { .. }
-                    | Effect::May { .. }
             ) || matches!(effect, Effect::DamageGrid { anchor, .. } if *anchor != GridAnchor::Source)
         }) {
             return Err(format!(
@@ -1243,19 +1266,22 @@ impl AbilityProgram {
         &self,
         destroys: impl Fn(&Effect) -> bool,
     ) -> Result<(), String> {
-        let Some(first) = self.effects.iter().position(destroys) else {
-            return Ok(());
-        };
-        match self.effects[first + 1..]
-            .iter()
-            .position(Effect::needs_source_location)
-        {
-            Some(offset) => Err(format!(
-                "effects[{}] needs the source's location after a destroy or strike",
-                first + 1 + offset
-            )),
-            None => Ok(()),
+        let mut may_be_gone = false;
+        for (index, effect) in self.effects.iter().enumerate() {
+            if let Effect::Special {
+                what: Special::Advance,
+            } = effect
+            {
+                // The program ends here if the source is gone.
+                may_be_gone = false;
+            } else if may_be_gone && effect.needs_source_location() {
+                return Err(format!(
+                    "effects[{index}] needs the source's location after a destroy or strike"
+                ));
+            }
+            may_be_gone |= destroys(effect);
         }
+        Ok(())
     }
 
     fn validate_recipients(
@@ -1588,6 +1614,7 @@ impl AbilityProgram {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::Special { .. }
             | Effect::ChooseCard { .. }
             | Effect::BringInCard { .. }
             | Effect::MoveCard { .. }
@@ -1688,6 +1715,7 @@ impl AbilityProgram {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::Special { .. }
             | Effect::ChooseCard { .. }
             | Effect::BringInCard { .. }
             | Effect::MoveCard { .. }
@@ -1948,7 +1976,9 @@ impl AbilityProgram {
                 ),
                 Need::WaterSelection => self
                     .selection
-                    .is_some_and(SelectionSpec::reaches_through_water),
+                    .is_some_and(|selection| {
+                        selection.relation() == SpatialRelation::SourceBodyOfWater
+                    }),
                 Need::Step => self
                     .effects
                     .iter()
@@ -2209,6 +2239,16 @@ impl AbilityProgram {
                 .expect("every need has a row");
             if !row.allowed.contains(&entry) {
                 return Err(row.refusal.replace("{entry}", entry.name()));
+            }
+        }
+        for effect in &self.effects {
+            if let Effect::Special { what } = effect
+                && !what.allowed().contains(&entry)
+            {
+                return Err(format!(
+                    "special {what:?} is unsupported for {} programs",
+                    entry.name()
+                ));
             }
         }
         Ok(())
@@ -2576,12 +2616,29 @@ pub struct UnitChoiceSpec {
     /// Excludes the original realm object owning the ability.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exclude_source: bool,
+    /// Restricts the choice further, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<UnitTrait>,
     /// Allows declining the choice.
     #[serde(default)]
     pub optional: bool,
     /// Restricts the choice to minions with this printed subtype, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtype: Option<SubtypeName>,
+}
+
+/// Something a choosable unit has to be, read as the choice is made.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnitTrait {
+    /// With less power than the source.
+    WeakerThanSource,
+    /// With more power than the declared target.
+    StrongerThanTarget,
+    /// Damaged.
+    Wounded,
+    /// Not where the source is.
+    Elsewhere,
 }
 
 impl UnitChoiceSpec {
@@ -2791,6 +2848,13 @@ pub struct UnitCohort {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub disabled: bool,
+    /// Restricts the query to units that are untapped now, when set.
+    #[serde(
+        default,
+        deserialize_with = "only_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub untapped: bool,
     /// Set only by the lowering of a legacy fact, never by card data: a minion without a
     /// subtype list then answers Demon, Mortal and Undead from its legacy flags, where an
     /// absent flag means no. An authored query always requires the subtype list.
@@ -2871,6 +2935,7 @@ impl Effect {
             | Self::RaiseDamageNearby { .. }
             | Self::TeleportSource { .. }
             | Self::BreakWardsNearby {}
+            | Self::Special { .. }
             | Self::ChooseCard { .. }
             | Self::BringInCard { .. }
             | Self::MoveCard { .. }
@@ -2959,6 +3024,7 @@ impl Effect {
             Self::RaiseDamageNearby { .. }
             | Self::TeleportSource { .. }
             | Self::BreakWardsNearby {}
+            | Self::Special { .. }
             | Self::ChooseCard { .. }
             | Self::BringInCard { .. }
             | Self::MoveCard { .. }
@@ -3109,6 +3175,96 @@ impl<'de> Deserialize<'de> for SubtypeName {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
         Self::new(&name).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Operations that only a card or two ask for.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Special {
+    /// Pushes everything atop sites one square in the chosen direction, all at once.
+    PushAll,
+    /// Slides every unit at a land site of the source's column one square in the chosen
+    /// direction, all at once.
+    SlideColumn,
+    /// Teleports the chosen unit to the source, and then asks for the next one.
+    RecallChosen,
+    /// Moves the declared target to the source's place, as a forced move.
+    HaulTarget,
+    /// Sets the chosen direction to the one that leads away from the controller's own edge.
+    FaceForward,
+    /// The source takes one step of its own in the chosen direction. If it cannot, the program
+    /// ends.
+    Advance,
+    /// The source goes underground where it is.
+    BurrowSource,
+    /// Keeps the chosen site in mind for `swap-held-site`.
+    HoldSite,
+    /// Exchanges the held site with the one chosen since.
+    SwapHeldSite,
+}
+
+impl Special {
+    /// Where it has been worked out.
+    const fn allowed(self) -> &'static [EntryContext] {
+        use EntryContext::{Activated, Genesis, Magic, SiteGenesis, TurnEnd};
+        match self {
+            Self::PushAll | Self::RecallChosen => &[Magic],
+            Self::SlideColumn => &[SiteGenesis],
+            Self::HaulTarget => &[Genesis],
+            Self::FaceForward | Self::Advance => &[Genesis, Activated],
+            Self::BurrowSource => &[TurnEnd],
+            Self::HoldSite | Self::SwapHeldSite => &[Activated],
+        }
+    }
+
+    /// What has to come before it.
+    fn prepared(self, earlier: &[Effect], selection: Option<SelectionSpec>) -> bool {
+        let directed = || {
+            earlier.iter().any(|effect| {
+                matches!(
+                    effect,
+                    Effect::ChooseDirection { .. }
+                        | Effect::Special {
+                            what: Self::FaceForward
+                        }
+                )
+            })
+        };
+        match self {
+            Self::PushAll | Self::SlideColumn | Self::Advance => directed(),
+            Self::RecallChosen => matches!(
+                earlier,
+                [
+                    ..,
+                    Effect::ChooseUnit(UnitChoiceSpec {
+                        optional: true,
+                        only: Some(UnitTrait::Elsewhere),
+                        ..
+                    })
+                ]
+            ),
+            Self::HaulTarget => matches!(
+                selection,
+                Some(SelectionSpec::Unit {
+                    kind: Some(UnitKind::Minion),
+                    ..
+                })
+            ),
+            Self::FaceForward | Self::BurrowSource => true,
+            Self::HoldSite => matches!(earlier.last(), Some(Effect::ChooseSite { .. })),
+            Self::SwapHeldSite => {
+                matches!(earlier.last(), Some(Effect::ChooseSite { .. }))
+                    && earlier.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            Effect::Special {
+                                what: Self::HoldSite
+                            }
+                        )
+                    })
+            }
+        }
     }
 }
 
@@ -3491,6 +3647,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::Special { .. }
             | Effect::ChooseCard { .. }
             | Effect::BringInCard { .. }
             | Effect::MoveCard { .. }
@@ -3587,6 +3744,10 @@ pub enum ChoiceSiteArea {
     Allied,
     /// Any site but the declared one.
     OtherThanTarget,
+    /// A site in the back row of the source's controller with nothing at it.
+    EmptyInOwnBackRow,
+    /// A site near the source, or its own, with nothing at it.
+    EmptyNearSource,
 }
 
 /// Sites that count as adjacent for movement.
@@ -3721,6 +3882,7 @@ const MINIONS_BESIDE_TARGET: UnitSet = UnitSet::Query(UnitCohort {
     or_subtype: None,
     without_keyword: None,
     disabled: false,
+    untapped: false,
     legacy_subtype_flags: false,
 });
 
@@ -3793,6 +3955,8 @@ strict_words!(ChoiceSiteArea {
     BorderingSource = "bordering-source",
     NearSource = "near-source",
     NearSourceBodyOfWater = "near-source-body-of-water",
+    EmptyInOwnBackRow = "empty-in-own-back-row",
+    EmptyNearSource = "empty-near-source",
     AdjacentRubble = "adjacent-rubble",
     Allied = "allied",
     OtherThanTarget = "other-than-target",
@@ -3987,6 +4151,7 @@ impl MomentAbility {
                 allied_only: true,
                 or_disabled_enemy: false,
                 ordinary: false,
+                only: None,
                 exclude_source: false,
                 optional: false,
                 subtype: None,
@@ -4530,7 +4695,7 @@ const ADMISSION: &[Admission] = {
         // How minions that drown order against waiting Deathrites is not settled.
         Admission {
             need: Need::SubmergeHere,
-            allowed: &[SiteTurnEnd],
+            allowed: &[SiteTurnEnd, TurnEnd],
             refusal: "submerging at the source's site is unsupported for {entry} programs",
         },
         Admission {
@@ -5879,14 +6044,6 @@ impl StaticProgram {
                         effect,
                         StaticEffect::ModPower { .. } | StaticEffect::ModMovement { .. }
                     ) => {}
-                // Nobody controls an artifact that lies loose.
-                (StaticRecipients::Query(cohort), StaticHost::Artifact)
-                    if cohort.controller != ControllerRelation::Any =>
-                {
-                    return Err(format!(
-                        "{path}.recipients controller needs a controlled source"
-                    ));
-                }
                 (StaticRecipients::Query(_), _) => {}
                 _ => return Err(format!("{path}.recipients is unsupported for this card")),
             }
@@ -7005,6 +7162,11 @@ pub enum Effect {
         )]
         then_banished: bool,
     },
+    /// One of the operations that only a card or two ask for.
+    Special {
+        /// Which one.
+        what: Special,
+    },
     /// Captures the current identities matching a query for later operations.
     BindUnitSet {
         /// Small program-local identifier referenced by `UnitSet::Bound`.
@@ -7590,6 +7752,7 @@ mod tests {
             optional_selection: false,
             effects: vec![Effect::Grant {
                 recipients: UnitSet::Query(UnitCohort {
+                    untapped: false,
                     area: UnitArea::Realm { region: None },
                     kind: Some(UnitKind::Minion),
                     controller: ControllerRelation::Any,
@@ -7643,6 +7806,7 @@ mod tests {
     #[test]
     fn bound_cohorts_require_a_single_prior_valid_binding() {
         let query = UnitCohort {
+            untapped: false,
             area: UnitArea::Source,
             relation: None,
             kind: Some(UnitKind::Minion),
@@ -7720,6 +7884,7 @@ mod tests {
     #[test]
     fn location_cohorts_require_location_selection() {
         let location = UnitSet::Query(UnitCohort {
+            untapped: false,
             area: UnitArea::Location,
             kind: None,
             controller: ControllerRelation::Any,
@@ -7748,6 +7913,7 @@ mod tests {
         );
 
         let realm = UnitSet::Query(UnitCohort {
+            untapped: false,
             area: UnitArea::Realm { region: None },
             kind: None,
             controller: ControllerRelation::Any,
@@ -7776,6 +7942,7 @@ mod tests {
             let mut invalid = valid.clone();
             invalid.effects[0] = Effect::Untap {
                 recipients: UnitSet::Query(UnitCohort {
+                    untapped: false,
                     area,
                     relation: Some(relation),
                     kind: None,
@@ -7819,6 +7986,7 @@ mod tests {
             optional_selection: false,
             effects: vec![Effect::GiveStealth {
                 recipients: UnitSet::Query(UnitCohort {
+                    untapped: false,
                     area: UnitArea::Realm { region: None },
                     kind: Some(UnitKind::Minion),
                     controller: ControllerRelation::Allied,

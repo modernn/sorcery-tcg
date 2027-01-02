@@ -47,7 +47,7 @@ test('a site throws, shoots in other directions, swaps and sweeps', () => {
   }
   const often = (effects: object[]) => ({ activatedProgram: { limit: 'once-per-turn', program: { effects } } });
   assert.doesNotThrow(() => site(often(thrown)));
-  assert.throws(() => site(often(swap)), RangeError);
+  assert.doesNotThrow(() => site(often(swap)));
   for (const effects of [thrown.slice(1), [thrown[0]!, thrown[2]!], swap.slice(1), [{ ...aim, another: true }, shot],
     [{ op: 'carry-forward', disables: 'this-turn' }]]) {
     assert.throws(() => site(trap({ effects })), RangeError, JSON.stringify(effects));

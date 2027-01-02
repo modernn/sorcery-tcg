@@ -252,6 +252,7 @@ fn ally_grant(
 ) -> Arc<AbilityProgram> {
     let mut effects = vec![
         Effect::ChooseUnit(UnitChoiceSpec {
+            only: None,
             kind,
             relation: SpatialRelation::Anywhere,
             from: crate::ability::ChoiceAnchor::Source,
@@ -298,6 +299,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 }),
                 [Effect::Banish {
                     recipients: UnitSet::Query(UnitCohort {
+                        untapped: false,
                         area: UnitArea::Location,
                         kind: Some(super::UnitKind::Minion),
                         controller: ControllerRelation::Any,
@@ -321,6 +323,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 }),
                 [Effect::Destroy {
                     recipients: UnitSet::Query(UnitCohort {
+                        untapped: false,
                         area: UnitArea::Location,
                         kind: Some(super::UnitKind::Minion),
                         controller: ControllerRelation::Any,
@@ -364,6 +367,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     allied_only: true,
                     or_disabled_enemy: false,
                     ordinary: false,
+                    only: None,
                     exclude_source: false,
                     optional: false,
                     subtype: None,
@@ -465,6 +469,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
             return Some(ability([
                 Effect::GiveStealth {
                     recipients: UnitSet::Query(UnitCohort {
+                        untapped: false,
                         area: UnitArea::Realm { region: None },
                         kind: Some(super::UnitKind::Minion),
                         controller: ControllerRelation::Allied,
@@ -566,6 +571,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         },
         MagicEffect::DamageEachAbovegroundMinionOne => Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Realm {
                     region: Some(super::Region::Surface),
                 },
@@ -585,6 +591,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         },
         MagicEffect::DamageEachUnitAtLocationWithinTwoSteps(amount) => Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Location,
                 kind: None,
                 controller: ControllerRelation::Any,
@@ -637,6 +644,7 @@ fn compile_end_of_turn(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 or_subtype: None,
                 without_keyword: None,
                 disabled: false,
+                untapped: false,
                 legacy_subtype_flags: false,
             }),
             amount: Quantity::Fixed(u16::from(
@@ -664,6 +672,7 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
             }),
             [Effect::Damage {
                 recipients: UnitSet::Query(UnitCohort {
+                    untapped: false,
                     area: UnitArea::Location,
                     kind: None,
                     controller: ControllerRelation::Any,
@@ -722,6 +731,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
     if facts.genesis_damage_each_other_unit_here {
         return Some(ability([Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Source,
                 kind: None,
                 controller: ControllerRelation::Any,
@@ -761,6 +771,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
     if facts.genesis_untap_adjacent_allies {
         return Some(ability([
             Effect::ChooseUnit(UnitChoiceSpec {
+                only: None,
                 kind: None,
                 relation: SpatialRelation::Adjacent,
                 from: crate::ability::ChoiceAnchor::Source,
@@ -789,6 +800,7 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
         .deathrite_damage_each_unit_here
         .map(|amount| Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Source,
                 kind: None,
                 controller: ControllerRelation::Any,
@@ -1114,6 +1126,7 @@ mod tests {
             genesis.effects.as_ref(),
             &[
                 Effect::ChooseUnit(UnitChoiceSpec {
+                    only: None,
                     kind: None,
                     relation: SpatialRelation::Adjacent,
                     from: crate::ability::ChoiceAnchor::Source,

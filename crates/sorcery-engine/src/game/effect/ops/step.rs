@@ -169,8 +169,12 @@ impl Game {
         frame: &EffectFrame,
         unit: &UnitTarget,
     ) -> Result<Vec<Location>, GameError> {
-        let Some((instance_id, kind, seat)) = self.effect_recipients(frame, UnitSet::Target)?.pop()
-        else {
+        let goal = if frame.target.is_some() {
+            UnitSet::Target
+        } else {
+            UnitSet::Chosen
+        };
+        let Some((instance_id, kind, seat)) = self.effect_recipients(frame, goal)?.pop() else {
             return Ok(Vec::new());
         };
         let goal = super::pull::unit_target(instance_id, kind, seat);

@@ -18,6 +18,7 @@ mod return_to_hand;
 pub(super) mod rift;
 mod sacrifice_site;
 pub(super) mod snow;
+mod special;
 mod step;
 mod strike;
 mod submerge;
@@ -27,7 +28,7 @@ mod throw;
 mod transform_site;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};
-pub(in crate::game) use pull::PullPlan;
+pub(in crate::game) use pull::{PullPlan, unit_target};
 pub(in crate::game) use step::StepRule;
 
 use super::{

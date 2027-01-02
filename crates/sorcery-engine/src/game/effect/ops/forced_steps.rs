@@ -107,7 +107,7 @@ impl Game {
     }
 }
 
-fn square_toward(cell: Cell, direction: ProjectileDirection) -> Option<Cell> {
+pub(super) fn square_toward(cell: Cell, direction: ProjectileDirection) -> Option<Cell> {
     let (file, rank) = match direction {
         ProjectileDirection::East => (1, 0),
         ProjectileDirection::West => (-1, 0),

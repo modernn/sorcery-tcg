@@ -18,6 +18,7 @@ use crate::canonical::identity_hash;
 use crate::synthetic::selfplay_manifest_with;
 
 const OTHER_UNITS_HERE: UnitSet = UnitSet::Query(UnitCohort {
+    untapped: false,
     area: UnitArea::Source,
     kind: None,
     controller: ControllerRelation::Any,
@@ -31,6 +32,7 @@ const OTHER_UNITS_HERE: UnitSet = UnitSet::Query(UnitCohort {
     disabled: false,
 });
 const AT_LOCATION: UnitSet = UnitSet::Query(UnitCohort {
+    untapped: false,
     area: UnitArea::Location,
     kind: None,
     controller: ControllerRelation::Any,
@@ -254,6 +256,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::RaiseDamageNearby { .. }
         | Effect::TeleportSource { .. }
         | Effect::BreakWardsNearby {}
+        | Effect::Special { .. }
         | Effect::ChooseCard { .. }
         | Effect::BringInCard { .. }
         | Effect::MoveCard { .. }
@@ -1269,6 +1272,7 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
             Effect::BindUnitSet {
                 id: 7,
                 query: UnitCohort {
+                    untapped: false,
                     area: UnitArea::Source,
                     kind: Some(super::super::UnitKind::Minion),
                     controller: ControllerRelation::Any,
@@ -1505,6 +1509,7 @@ fn departed_source_cannot_anchor_a_query_but_its_new_incarnation_can_join_realm_
         .effect_recipients(
             &frame,
             UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Realm {
                     region: Some(Region::Surface),
                 },
@@ -1584,6 +1589,7 @@ fn damage_uses_current_source_power_while_its_realm_incarnation_exists() {
 #[test]
 fn counted_damage_uses_the_number_of_matching_units_at_execution_and_skips_zero() {
     let allied = UnitCohort {
+        untapped: false,
         area: UnitArea::Realm { region: None },
         kind: Some(super::super::UnitKind::Minion),
         controller: ControllerRelation::Allied,
@@ -2163,6 +2169,7 @@ fn ordinary_unit_choice_resumes_one_effect_and_survives_checkpoint_cloning() {
         &mut game,
         vec![
             Effect::ChooseUnit(UnitChoiceSpec {
+                only: None,
                 exclude_source: false,
                 kind: None,
                 relation: SpatialRelation::Adjacent,
@@ -2245,6 +2252,7 @@ fn emptied_choice_after_source_departure_resumes_independent_effects() {
         &mut game,
         vec![
             Effect::ChooseUnit(UnitChoiceSpec {
+                only: None,
                 exclude_source: false,
                 kind: Some(super::super::UnitKind::Minion),
                 relation: SpatialRelation::Adjacent,
@@ -2302,6 +2310,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
     game.position.units.push(hidden);
     let source = source("surface-source", Seat::North, 0, None);
     let spec = UnitChoiceSpec {
+        only: None,
         exclude_source: false,
         kind: Some(UnitKind::Minion),
         relation: SpatialRelation::Anywhere,
@@ -2443,6 +2452,7 @@ fn bearer_set_follows_the_source_artifact_and_is_empty_when_it_is_not_carried() 
 #[test]
 fn condition_skips_only_its_guarded_operations_when_too_few_units_match() {
     let enemies = UnitCohort {
+        untapped: false,
         area: UnitArea::Realm { region: None },
         kind: Some(super::super::UnitKind::Minion),
         controller: ControllerRelation::Enemy,
@@ -2526,6 +2536,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
     use super::super::ability::UnitChoiceSpec;
 
     let cohort = |controller| UnitCohort {
+        untapped: false,
         area: UnitArea::Realm { region: None },
         kind: Some(super::super::UnitKind::Minion),
         controller,
@@ -2555,6 +2566,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
         &mut game,
         vec![
             Effect::ChooseUnit(UnitChoiceSpec {
+                only: None,
                 exclude_source: false,
                 kind: None,
                 relation: SpatialRelation::Adjacent,
@@ -2744,6 +2756,7 @@ fn empty_second_choice_does_not_reuse_first_chosen_unit() {
     let source = source("successive-choice", Seat::North, 0, None);
     let source_id = source.instance_id.clone();
     let spec = UnitChoiceSpec {
+        only: None,
         exclude_source: false,
         kind: Some(UnitKind::Avatar),
         relation: SpatialRelation::Anywhere,
@@ -2822,6 +2835,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
     effect_source.cells.push(Cell::parse("C4").unwrap());
     game.position.units = vec![enemy, lower, remote, ally, void];
     let all_allies = UnitSet::Query(UnitCohort {
+        untapped: false,
         area: UnitArea::Realm { region: None },
         kind: Some(super::super::UnitKind::Minion),
         controller: ControllerRelation::Allied,
@@ -2847,6 +2861,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
         (all_allies, ids[..4].to_vec()),
         (
             UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Source,
                 kind: None,
                 controller: ControllerRelation::Any,
@@ -2863,6 +2878,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
         ),
         (
             UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Source,
                 kind: Some(super::super::UnitKind::Minion),
                 controller: ControllerRelation::Enemy,
@@ -2879,6 +2895,7 @@ fn authored_cohorts_share_controller_region_footprint_and_source_filters() {
         ),
         (
             UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Realm {
                     region: Some(Region::Surface),
                 },
@@ -2956,6 +2973,7 @@ fn cohort_subtype_filter_matches_printed_subtypes_and_fails_closed_without_metad
     game.position.units = vec![beast, enemy_beast];
     let cohort = |subtype: &str| {
         UnitSet::Query(UnitCohort {
+            untapped: false,
             area: UnitArea::Realm { region: None },
             kind: Some(super::super::UnitKind::Minion),
             controller: ControllerRelation::Any,
@@ -3045,6 +3063,7 @@ fn either_subtype_banish_removes_the_union_as_one_group_in_instance_order() {
         &mut game,
         vec![Effect::Banish {
             recipients: UnitSet::Query(UnitCohort {
+                untapped: false,
                 area: UnitArea::Realm { region: None },
                 kind: Some(super::super::UnitKind::Minion),
                 controller: ControllerRelation::Any,
@@ -3181,6 +3200,7 @@ fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
         vec![
             Effect::Banish {
                 recipients: UnitSet::Query(UnitCohort {
+                    untapped: false,
                     area: UnitArea::Realm { region: None },
                     kind: Some(super::super::UnitKind::Minion),
                     controller: ControllerRelation::Any,
@@ -3196,6 +3216,7 @@ fn banish_removes_matching_minions_without_death_cemetery_or_deathrite() {
             },
             Effect::Banish {
                 recipients: UnitSet::Query(UnitCohort {
+                    untapped: false,
                     area: UnitArea::Realm { region: None },
                     kind: Some(super::super::UnitKind::Minion),
                     controller: ControllerRelation::Any,
@@ -3262,6 +3283,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
     );
     let enemy_id = game.position.units[1].card.instance_id.clone();
     let query = UnitSet::Query(UnitCohort {
+        untapped: false,
         area: UnitArea::Realm { region: None },
         kind: Some(super::super::UnitKind::Minion),
         controller: ControllerRelation::Enemy,
@@ -3308,6 +3330,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
         &mut game,
         vec![
             Effect::ChooseUnit(crate::ability::UnitChoiceSpec {
+                only: None,
                 kind: Some(super::super::UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 from: crate::ability::ChoiceAnchor::Source,
@@ -3391,6 +3414,7 @@ fn disable_settles_before_an_ordered_draw_tail() {
         vec![
             Effect::Disable {
                 recipients: UnitSet::Query(UnitCohort {
+                    untapped: false,
                     area: UnitArea::Realm { region: None },
                     kind: Some(super::super::UnitKind::Minion),
                     controller: ControllerRelation::Enemy,
@@ -3717,6 +3741,7 @@ fn ordinary_choice_excludes_only_the_sources_original_realm_incarnation() {
         allied_only: true,
         or_disabled_enemy: false,
         ordinary: false,
+        only: None,
         exclude_source: true,
         optional: false,
         subtype: None,
@@ -4186,6 +4211,7 @@ fn breaking_a_ward_that_held_up_power_settles_before_the_first_operation() {
     game.position.units[0].damage = with_ward - 3;
     assert_eq!(game.static_power_death_ids().unwrap().len(), 0);
     let enemies = UnitCohort {
+        untapped: false,
         area: UnitArea::Realm { region: None },
         kind: Some(super::super::UnitKind::Minion),
         controller: ControllerRelation::Enemy,
@@ -6467,6 +6493,7 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
             provider,
         ];
         let recipients = UnitSet::Query(UnitCohort {
+            untapped: false,
             area: UnitArea::Source,
             kind: Some(super::super::UnitKind::Minion),
             controller: ControllerRelation::Any,

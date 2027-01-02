@@ -4,7 +4,6 @@ use super::super::{
     EffectFrame, EffectSettlement, Game, GameError, OutcomeLog, UnitSet, UnitTarget,
 };
 use super::pull::unit_target;
-use crate::board::Cell;
 use crate::game::{Location, Region, SquareArea, UnitKind, json};
 
 impl Game {
@@ -32,7 +31,11 @@ impl Game {
         if self.minion_holds_fast(&instance_id) {
             return Ok(());
         }
-        let Some(area) = self.thrown_arrival(&target, cell)? else {
+        let landing = Location {
+            cell,
+            region: Region::Surface,
+        };
+        let Some(area) = self.lone_arrival(&target, landing)? else {
             return Ok(());
         };
         let to = Location {
@@ -63,20 +66,17 @@ impl Game {
         clippy::option_option,
         reason = "the outer option says whether it moves, the inner one is its footprint"
     )]
-    fn thrown_arrival(
+    pub(super) fn lone_arrival(
         &self,
         target: &UnitTarget,
-        cell: Cell,
+        landing: Location,
     ) -> Result<Option<Option<SquareArea>>, GameError> {
+        let cell = landing.cell;
         let occupied = self.unit_target_occupied_cells(target)?.to_vec();
-        if occupied.contains(&cell) {
+        if occupied.contains(&cell) && self.unit_target_location(target)?.region == landing.region {
             return Ok(None);
         }
         let power = self.unit_target_entry_power(target)?;
-        let landing = Location {
-            cell,
-            region: Region::Surface,
-        };
         let mut arrivals: Vec<_> = self
             .teleport_destination_areas(&occupied, landing, self.unit_target_joined_edges(target))
             .into_iter()
@@ -84,12 +84,12 @@ impl Game {
                 let cells = area
                     .as_ref()
                     .map_or(std::slice::from_ref(&cell), |area| area.as_slice());
-                self.teleport_cells_allowed(&occupied, cells, Region::Surface, power)
+                self.teleport_cells_allowed(&occupied, cells, landing.region, power)
             })
             .collect();
         if arrivals.len() > 1 {
             return Err(GameError::UnsupportedMechanic(
-                "a large unit thrown where it could land in several ways is unresolved".to_owned(),
+                "a large unit moved where it could land in several ways is unresolved".to_owned(),
             ));
         }
         Ok(arrivals.pop())
