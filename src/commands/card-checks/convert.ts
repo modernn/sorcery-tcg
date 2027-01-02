@@ -1,4 +1,5 @@
 import { type JsonValue } from '../../authority/canonical-json.ts';
+import { askedNameWords } from '../../ingestion/converted-cards.ts';
 import { matches, type VerifiedCard } from './generate.ts';
 import { squaresAhead, squaresAround, squaresTurned } from './grid.ts';
 
@@ -51,6 +52,7 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
   if (elements.some((element) => !ELEMENTS.includes(element))) fail('elements are unreadable');
   const inOrder = ELEMENTS.filter((element) => elements.includes(element));
   const subtypes = [...new Set(words('subtypes'))].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  const asked = askedNameWords(card.name);
   const rarity = String(stats.rarity).toLowerCase();
   const ordinary = rarity === 'ordinary' ? { ordinary: true } : {};
   // What a spell costs can depend on it. A token may have none.
@@ -65,6 +67,7 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
         ...(stats.marked === true ? { collectionMark: true } : {}),
         // No card has this subtype, so cards about it can only mean the name.
         ...(/\bBears?\b/u.test(card.name) ? { isBear: true } : {}),
+        ...(asked.length > 0 ? { nameWords: asked } : {}),
       };
     case 'site': {
       // A site gives one of each of its elements unless its threshold says more.
@@ -1047,13 +1050,150 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
       op: 'disable', recipients: [THINGS, { term: 'atop', of: [{ term: 'affected' }, { term: 'site' }] }],
     }, effect)) facts.disableMinionsAndArtifactsAtopAffectedSites = true;
     else {
-      const rule = card.type === 'aura' ? undefined : forbidden(card, effect) ?? taken(card, effect) ?? ways(card, effect) ?? economy(card, effect);
+      const leave = permitted(card, effect);
+      if (leave?.facts && !Object.keys(leave.facts).some((key) => key in facts)) { Object.assign(facts, leave.facts); continue; }
+      const rule = leave?.rule ?? (card.type === 'aura' ? undefined : forbidden(card, effect) ?? taken(card, effect) ?? ways(card, effect) ?? economy(card, effect));
       if (!rule) return no(`"${label(effect)}" all the time`);
       program.push(rule);
     }
   }
   if (Object.keys(facts).length + program.length !== effects.length) no('the same thing twice');
   return { ...facts, ...(program.length > 0 ? { staticProgram: { effects: program } } : {}) };
+}
+
+const KNIGHTLY = { anyOf: [{ term: 'word', word: 'knight' }, { term: 'word', word: 'sir' }, { term: 'word', word: 'dame' }] };
+const KNIGHTS = ['Dame', 'Knight', 'Knights', 'Sir'];
+const COVERED = [{ term: 'affected' }, { term: 'site' }];
+const HERE = [{ term: 'here' }, { term: 'site' }];
+
+/** Who a minion may carry, where cards may be cast, and by or from where. */
+function permitted(card: VerifiedCard, effect: JsonValue): Readonly<{ facts?: Json; rule?: Json }> | undefined {
+  const found: Record<string, JsonValue> = {};
+  const held = (term: JsonValue): boolean => is({ term: 'occupied', by: [{ term: 'enemy' }, { term: 'unit' }], not: true }, term);
+  if (card.type === 'minion') {
+    if (matches({ op: 'allow', act: 'carry', what: '$who', n: '$n' }, effect, found)) {
+      const listed = terms(found.who!, 'who it carries');
+      const weaker = { term: 'power', op: 'lt', n: { quantity: 'power' } };
+      const rest = listed.filter((term) => !is(weaker, term));
+      const who = is([{ term: 'ally' }, { term: 'unit' }], rest) ? 'ally'
+        : is([{ term: 'ally' }, { term: 'minion' }], rest) ? 'allied-minion' : is([{ term: 'minion' }], rest) ? 'minion' : no('who it carries');
+      // The notation writes 99 for any number.
+      if (found.n !== 1 && found.n !== 99) no('how many it carries');
+      return { facts: { mayCarry: { who, ...(found.n === 99 ? { any: true } : {}), ...(rest.length < listed.length ? { weaker: true } : {}) } } };
+    }
+    if (matches({ op: 'allow', act: 'pickUp', what: [
+      { term: 'manaCost', op: 'le', n: '$n' }, { term: 'artifact' }, { term: 'carriedBy', who: [{ term: 'unit' }] },
+    ] }, effect, found)) return { facts: { picksUpCarriedArtifactsCosting: amount(found.n, 'what it takes') } };
+    if (matches({ op: 'allow', act: 'cast', at: ['$free', { term: 'site' }] }, effect, found) && held(found.free!)) return { facts: { castPlace: 'site-without-enemies' } };
+    const lower = [{ term: 'region', r: 'underground' }, { term: 'region', r: 'underwater' }];
+    if (is({ op: 'allow', act: 'cast', at: [{ anyOf: lower }, { term: 'location' }] }, effect)) return { facts: { castPlace: 'under-any-site' } };
+    if (is({ op: 'restrictCast', to: [{ term: 'occupied', by: [{ term: 'enemy' }, { term: 'unit' }] }, { term: 'ally' }, { term: 'site' }] }, effect)) {
+      return { facts: { castPlace: 'own-site-with-enemy' } };
+    }
+    if (is({ op: 'restrictCast', to: [{ term: 'region', r: 'underground' }, { term: 'location' }] }, effect)) return { facts: { castPlace: 'burrowed' } };
+    if (is({ op: 'allow', act: 'cast', from: 'cemetery' }, effect)) return { facts: { castFromCemetery: true } };
+    if (is({ op: 'allow', act: 'cast', at: HERE, recipients: [{ term: 'minion' }] }, effect)) return { rule: { op: 'open-sites', sites: 'source' } };
+  }
+  const self = [{ term: 'self' }];
+  if (card.type === 'magic') {
+    if (is({ op: 'allow', act: 'cast', what: self, from: 'cemetery', thenBanish: true }, effect)) return { facts: { castFromCemeteryThenBanished: true } };
+    // Its caster's own Avatar may cast anything, so only the minions are added.
+    if (is({ op: 'allow', act: 'cast', what: self, recipients: [{ term: 'ally' }, { term: 'unit' }] }, effect)) return { facts: { alsoCastBy: ['*'] } };
+  }
+  if (card.type === 'aura' && is({ op: 'allow', act: 'summon', at: COVERED, recipients: [{ term: 'ally' }, { term: 'minion' }] }, effect)) {
+    return { rule: { op: 'open-sites', sites: 'source' } };
+  }
+  if (card.type === 'site' && is({
+    op: 'allow', act: 'cast', at: HERE, recipients: [KNIGHTLY, { term: 'minion' }], by: [{ term: 'player' }], ignoreThreshold: true,
+  }, effect)) return { rule: { op: 'open-sites', sites: 'source', anyone: true, cards: { subtype: 'Knight', orNameWords: KNIGHTS }, noThreshold: true } };
+  return undefined;
+}
+
+/** A card from outside the realm that an ability looks for. Without an owner it may be from either cemetery. */
+function sought(value: JsonValue | undefined, ids: CardIds): Readonly<{ cards: Json; from: string }> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const rest = [...value];
+  const take = (pattern: JsonValue): Json | undefined => {
+    const caught: Record<string, JsonValue> = {};
+    const index = rest.findIndex((term) => matches(pattern, term, caught));
+    if (index < 0) return undefined;
+    rest.splice(index, 1);
+    return caught;
+  };
+  const one = take({ term: 'n', n: 1 });
+  const zone = take({ term: 'zone', z: '$z' })?.z;
+  const mine = take({ term: 'mine' }) !== undefined;
+  if (!one || !['cemetery', 'collection', 'hand'].includes(String(zone)) || (zone !== 'cemetery' && !mine)) return undefined;
+  const from = zone === 'cemetery' ? (mine ? 'own-cemetery' : 'any-cemetery') : String(zone);
+  const kind = ['artifact', 'magic', 'minion'].find((term) => take({ term }) !== undefined);
+  const rarity = take({ term: 'rarity', r: '$r' })?.r;
+  const name = take({ term: 'name', name: '$name' })?.name;
+  const word = take({ term: 'word', word: 'townsfolk' });
+  const knightly = take(KNIGHTLY);
+  const type = take({ term: 'sub', type: '$type' })?.type;
+  const either = take({ anyOf: [{ term: 'sub', type: '$one' }, { term: 'sub', type: '$two' }] });
+  if (rest.length > 0) return undefined;
+  const kinds: Readonly<Record<string, string>> = kind === 'artifact' ? { armor: 'Armor', weapon: 'Weapon' } : SUBTYPES;
+  const subtypes = [type, either?.one, either?.two].filter((each) => each !== undefined)
+    .map((each) => kinds[String(each)] ?? no(`a card of kind ${String(each)}`)).sort();
+  // An Automaton is a minion to the engine, which would pass it over here.
+  if (kind === 'artifact' && subtypes.length === 0) no('any artifact outside the realm, Automatons too');
+  const words = [...(word ? ['Townsfolk'] : []), ...(knightly ? KNIGHTS : [])];
+  return { from, cards: {
+    // Only minions have the other kinds and names.
+    kind: kind ?? 'minion', ...(name === undefined ? {} : { card: cardId(name, ids) }), ...(rarity === undefined ? {} : { rarity }),
+    ...(subtypes.length > 0 ? { subtypes } : {}), ...(words.length > 0 ? { orNameWords: words } : {}),
+  } };
+}
+
+/** Cards that an ability brings in, or lets its player cast, from outside the realm. */
+function fetched(card: VerifiedCard, place: string | undefined, effects: readonly JsonValue[], ids: CardIds): readonly Json[] | undefined {
+  if (effects.length !== 1) return undefined;
+  const found: Record<string, JsonValue> = {};
+  const [only] = effects as [JsonValue];
+  const optional = matches([{ control: 'may', effects: ['$then'] }], effects as JsonValue[], found);
+  const effect = optional ? found.then! : only;
+  const arrival = (at: string, recipients: JsonValue, asked: boolean): readonly Json[] | undefined => {
+    const which = sought(recipients, ids);
+    return which && ['artifact', 'minion'].includes(String(which.cards.kind))
+      ? [{ op: 'choose-card', ...which, ...(asked ? { optional: true } : {}) }, { op: 'bring-in-card', at }] : undefined;
+  };
+  if (place === 'genesisProgram' && optional) {
+    const at = { op: 'cast', free: false, to: [{ term: 'here' }], recipients: '$which' };
+    const by = { op: 'cast', free: false, by: [{ term: 'self' }], recipients: '$which', thenBanish: true };
+    const here = matches(at, effect, found);
+    if (here || (card.type === 'minion' && matches(by, effect, found))) {
+      const which = sought(found.which, ids);
+      // A single named card has an older step of its own.
+      if (!which || which.cards.card !== undefined || which.from === 'hand') return undefined;
+      return [{ op: 'cast-card', ...which, ...(here ? { atSource: true } : { bySource: true, thenBanished: true }) }];
+    }
+  }
+  if (card.type !== 'magic' && matches({ op: 'deploy', to: [{ term: 'here' }], recipients: '$which' }, effect, found)) {
+    return arrival('source', found.which!, optional);
+  }
+  if (card.type !== 'magic') return undefined;
+  if (matches({ op: 'deploy', to: [{ term: 'nearby', of: [{ term: 'caster' }] }], recipients: '$which' }, effect, found)) {
+    return arrival('near-source', found.which!, optional);
+  }
+  // One of each name, to the same site.
+  if (!optional && matches({ op: 'deploy', to: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'site' }], recipients: [
+    { anyOf: [{ term: 'name', name: '$one' }, { term: 'name', name: '$two' }] }, { term: 'oneOfEachName' }, { term: 'mine' }, { term: 'zone', z: 'collection' },
+  ] }, effect, found) && found.one !== found.two) {
+    return [{ op: 'choose-site', area: 'allied' }, ...[found.one!, found.two!].flatMap((name) => [
+      { op: 'choose-card', from: 'collection', cards: { kind: 'minion', card: cardId(name, ids) } }, { op: 'bring-in-card', at: 'chosen-site' },
+    ])];
+  }
+  const host = [{ term: 'ally' }, { term: 'rarity', r: 'ordinary' }, { term: 'sub', type: '$type' }, { term: 'minion' }];
+  if (!optional && matches({
+    control: 'if', condition: { cond: 'exists', of: host },
+    effects: [{ control: 'may', effects: [{ op: 'deploy', to: [{ term: 'at', of: [{ term: 'n', n: 1 }, { term: 'thoseInCondition' }] }], recipients: '$which' }] }],
+  }, effect, found)) {
+    const subtype = SUBTYPES[String(found.type)] ?? no(`an allied ${String(found.type)}`);
+    const steps = arrival('chosen', found.which!, true);
+    return steps && [{ op: 'choose-unit', relation: 'anywhere', kind: 'minion', alliedOnly: true, ordinary: true, subtype }, ...steps];
+  }
+  return undefined;
 }
 
 /** Free, so a limit is what stops it. Every activated ability waits for its controller's own turn. */
@@ -2098,7 +2238,7 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   if (strikes && place !== undefined && place !== 'activatedProgram') return { [place]: strikes };
   const selected = target === undefined ? undefined : attempt(() => selection(target, card.type === 'magic'));
   const before: Before = { ids, ...(card.type === 'minion' && selected?.relation === 'adjacent' ? { beside: true } : {}) };
-  const together = attempt(() => series(card, list, selected));
+  const together = attempt(() => (target === undefined ? fetched(card, place, list, ids) : undefined) ?? series(card, list, selected));
   const ops = together ?? attempt(() => pattern(list, selected, atOnce)) ?? list.flatMap((effect) => attempt(() => operations(effect, selected && String(selected.kind), before, place === 'effectProgram')) ?? []);
   // A target that nothing uses, or an area with no target, would quietly change what the card does.
   const uses = (word: string): boolean => JSON.stringify(ops).includes(`"${word}"`)
