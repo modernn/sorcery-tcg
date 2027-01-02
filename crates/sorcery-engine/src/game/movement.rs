@@ -1167,8 +1167,10 @@ impl Game {
 
     // Prospective site entry uses the incoming definition, before its placement exists.
     pub(super) fn site_facts_abilities_lost(&self, cell: Cell, facts: &SiteFacts) -> bool {
-        // A Trap enters face down.
+        // A Trap enters face down. Everything already there arrived earlier, so it works first.
         self.abilities_lost_at(cell, facts, facts.ordinary || facts.trap)
+            || (!facts.cannot_be_moved_destroyed_or_modified
+                && self.static_site_suppression(cell).is_some())
     }
 
     /// Whether the site lies face down and passes for an Ordinary one.

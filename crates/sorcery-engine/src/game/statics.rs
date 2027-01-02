@@ -36,10 +36,10 @@ pub(super) struct StaticSubject<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct StaticSource<'a> {
     instance_id: Option<&'a IdentityHash>,
-    controller: Seat,
+    pub(super) controller: Seat,
     pub(super) region: Region,
     pub(super) cells: &'a [Cell],
-    program: Option<&'a StaticProgram>,
+    pub(super) program: Option<&'a StaticProgram>,
     /// Printed minion facts of a minion source, for the lowered legacy effects.
     facts: Option<&'a MinionFacts>,
     /// The source's card, unless it is a minion: some minions no such card can affect.
@@ -178,6 +178,17 @@ impl Game {
                 combat.origin == FightOrigin::Attack
                     && combat.original_target.is_some()
                     && combat.attacker_instance_id == *instance_id
+            })
+    }
+
+    /// Nobody controls an artifact that lies loose.
+    pub(super) fn is_loose_artifact(&self, source: StaticSource<'_>) -> bool {
+        source.bearer.is_none()
+            && source.card.is_some_and(|card| {
+                matches!(
+                    self.rules.cards[usize::from(card.0)].facts,
+                    CardFacts::Artifact(_)
+                )
             })
     }
 
@@ -927,7 +938,7 @@ impl Game {
 
     /// What a counted continuous amount counts right now, relative to its source. A minion
     /// about to enter (`entering`) is counted where it will stand.
-    fn static_count(
+    pub(super) fn static_count(
         &self,
         source: StaticSource<'_>,
         per: &StaticCount,

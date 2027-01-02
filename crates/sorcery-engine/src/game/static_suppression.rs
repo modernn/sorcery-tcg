@@ -18,6 +18,8 @@ pub(super) struct Suppressors {
     pub sites: bool,
     pub strips: bool,
     pub keywords: bool,
+    /// Something changes what a card costs.
+    pub costs: bool,
 }
 
 fn program(facts: &CardFacts) -> Option<&StaticProgram> {
@@ -61,6 +63,7 @@ impl Suppressors {
                     StaticEffect::SuppressSite { .. } => found.sites = true,
                     StaticEffect::StripMark { .. } => found.strips = true,
                     StaticEffect::LoseKeyword { .. } => found.keywords = true,
+                    StaticEffect::ChangeCosts { .. } => found.costs = true,
                     _ => {}
                 }
             }

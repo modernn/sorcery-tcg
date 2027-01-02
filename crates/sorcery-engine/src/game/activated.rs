@@ -1616,7 +1616,8 @@ impl Game {
         let extra_targets = u64::try_from(pending.targets.len().saturating_sub(1))
             .map_err(|_| GameError::IllegalAction)?;
         let mana_paid =
-            facts.mana_cost + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(extra_targets);
+            self.changed_cost(pending.seat, (false, facts.rarity), facts.mana_cost, None)
+                + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(extra_targets);
         let mana_paid = u16::try_from(mana_paid).map_err(|_| GameError::IllegalAction)?;
         let life_paid = facts.pay_life_as_additional_cost;
         if life_paid.is_some_and(|amount| {

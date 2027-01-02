@@ -219,6 +219,8 @@ pub struct Position {
     damage_raises: Vec<DamageRaise>,
     /// Sites units move between this turn as if they were adjacent.
     site_links: Vec<SiteLink>,
+    affinity_grants: Vec<AffinityGrant>,
+    dearer_turns: Vec<DearerTurn>,
     /// Sites an ability silenced or disabled.
     site_marks: Vec<suppression::SiteMark>,
     /// Who is at rest and who is disabled by a gaze, in games that have one.
@@ -592,6 +594,8 @@ struct PlayerPosition {
     /// Mana already spent this turn beyond what the player still has available, after a
     /// site that supplied it left their control. New mana pays this off first.
     mana_deficit: u16,
+    /// Mana this turn that units and artifacts provide, already part of what is available.
+    provided_mana: u16,
     mulligan_complete: bool,
     spellbook: Vec<CardInstance>,
 }
@@ -811,6 +815,21 @@ struct SiteLink {
     /// Whose units, or everyone's.
     seat: Option<Seat>,
     source_instance_id: IdentityHash,
+}
+
+/// On this turn this player's spells cost more.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DearerTurn {
+    seat: Seat,
+    turn: u64,
+    amount: u8,
+}
+
+/// Thresholds a site also provides until the turn ends.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AffinityGrant {
+    site_instance_id: IdentityHash,
+    elements: Box<[crate::facts::Element]>,
 }
 
 /// Each damage dealt this turn to a unit nearby this square is raised.
@@ -2080,6 +2099,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
 
 fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
     let MinionFacts {
+        rarity: _,
         disabled_unless_adjacent_allied_spellcaster: _,
         airborne: _,
         alternative_summon_payment: _,
@@ -2399,6 +2419,8 @@ impl Game {
                 site_floods: Vec::new(),
                 damage_raises: Vec::new(),
                 site_links: Vec::new(),
+                affinity_grants: Vec::new(),
+                dearer_turns: Vec::new(),
                 site_marks: Vec::new(),
                 unit_shields: Vec::new(),
                 gazes,
@@ -2899,6 +2921,9 @@ impl Game {
         }
         if player.mana_deficit > 0 {
             value["manaDeficit"] = json!(player.mana_deficit);
+        }
+        if player.provided_mana > 0 {
+            value["providedMana"] = json!(player.provided_mana);
         }
         if let Some(count) = player.air_thresholds_cast_this_turn {
             value["airThresholdsCastThisTurn"] = json!(count);
@@ -3703,6 +3728,7 @@ fn create_player(
         hand_spellbook: spellbook,
         mana: 0,
         mana_deficit: 0,
+        provided_mana: 0,
         mulligan_complete: false,
         spellbook: remaining_spellbook,
     })

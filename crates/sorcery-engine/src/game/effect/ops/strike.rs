@@ -74,6 +74,61 @@ impl Game {
         Ok(result)
     }
 
+    /// A dying minion strikes before it is gone. Those it kills die after the others of its wave,
+    /// like the ones its own damage kills.
+    pub(in crate::game) fn op_dying_strike(
+        &mut self,
+        frame: &EffectFrame,
+        recipients: UnitSet,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let Some(((instance_id, kind, seat), targets)) =
+            self.program_strike(frame, Striker::Source, recipients)?
+        else {
+            return Ok(());
+        };
+        let strike = self.combatant_strike_stats_with(kind, seat, &instance_id, None)?;
+        let mut amounts = targets
+            .iter()
+            .map(|(target, kind, seat)| {
+                self.nearby_unit_strike_amount(
+                    strike.amount,
+                    strike.additive_bonus,
+                    *kind,
+                    *seat,
+                    target,
+                )
+            })
+            .collect::<Result<Vec<_>, GameError>>()?;
+        amounts.dedup();
+        let (&[amount], true) = (
+            &amounts[..],
+            strike.consumed_artifacts.is_empty() && !strike.heals_controller_for_strike_damage,
+        ) else {
+            return Err(GameError::UnsupportedMechanic(
+                "a dying minion's changed strike is unresolved".to_owned(),
+            ));
+        };
+        if amount == 0 {
+            return Ok(());
+        }
+        let casualties = self.apply_area_damage(
+            targets,
+            amount,
+            crate::game::UnitDamageSource {
+                card: strike.card,
+                origin: crate::game::DamageOrigin::Other,
+                current_power: strike.current_power,
+                lethal: strike.lethal,
+            },
+            ("strike-damage-allocated", &instance_id),
+            outcomes,
+        )?;
+        let casualties =
+            self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)?;
+        self.record_deathrite_casualties(frame, &casualties, outcomes)
+    }
+
     /// Strikes every recipient at once and says whether a strike happened. The caller then
     /// resumes the program behind whatever the strike left open.
     pub(in crate::game) fn op_strike(

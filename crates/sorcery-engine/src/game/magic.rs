@@ -433,7 +433,8 @@ impl Game {
             .into_iter()
             .find_map(|(kind, instance_id)| (instance_id == *caster_instance_id).then_some(kind));
         if caster_kind.is_none()
-            || facts.mana_cost > u64::from(player.mana)
+            || self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None)
+                > u64::from(player.mana)
             || !self.thresholds_met(seat, facts.thresholds)
             || facts
                 .pay_life_as_additional_cost
@@ -477,7 +478,8 @@ impl Game {
         );
         let thresholds = facts.thresholds;
         let magic_origin = DamageOrigin::magic(thresholds);
-        let mana_paid = u16::try_from(facts.mana_cost).map_err(|_| GameError::IllegalAction)?;
+        let cost = self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None);
+        let mana_paid = u16::try_from(cost).map_err(|_| GameError::IllegalAction)?;
         let life_paid = facts.pay_life_as_additional_cost;
         let next_air_thresholds_cast_this_turn = player
             .air_thresholds_cast_this_turn

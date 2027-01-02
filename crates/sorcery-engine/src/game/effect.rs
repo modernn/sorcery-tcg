@@ -1521,6 +1521,47 @@ impl Game {
                         });
                     }
                 }
+                Effect::RaiseCostsNextTurn { amount } => {
+                    let seat = super::other_seat(frame.source.controller);
+                    let turn = self.position.turn_number
+                        + if self.position.active_seat == seat {
+                            2
+                        } else {
+                            1
+                        };
+                    outcomes.push("costs-raised", || {
+                        json!({
+                            "amount": amount,
+                            "seat": seat,
+                            "sourceInstanceId": frame.source.instance_id,
+                            "turnNumber": turn,
+                        })
+                    });
+                    self.position
+                        .dearer_turns
+                        .push(super::DearerTurn { seat, turn, amount });
+                }
+                Effect::DamageSourceSite { amount } => {
+                    let (_, cells) = self.effect_anchor(&frame.source)?;
+                    let &[cell] = &cells[..] else {
+                        return Err(GameError::UnsupportedMechanic(
+                            "damage to the site of a large unit is unresolved".to_owned(),
+                        ));
+                    };
+                    self.damage_site(&frame.source.instance_id, amount.into(), cell, outcomes)?;
+                }
+                Effect::ProvideAffinity { ref elements } => {
+                    outcomes.push("affinity-provided", || {
+                        json!({
+                            "elements": elements,
+                            "siteInstanceId": frame.source.instance_id,
+                        })
+                    });
+                    self.position.affinity_grants.push(super::AffinityGrant {
+                        site_instance_id: frame.source.instance_id.clone(),
+                        elements: elements.clone(),
+                    });
+                }
                 Effect::LinkSites { sites, controller } => {
                     self.op_link_sites(&frame, sites, controller, outcomes);
                 }
@@ -1875,6 +1916,9 @@ impl Game {
                     }
                     ProjectileStep::Landed(_) => {}
                 },
+                Effect::Strike { recipients, .. } if frame.entry == AbilityEntry::Deathrite => {
+                    self.op_dying_strike(&frame, recipients, outcomes)?;
+                }
                 Effect::Strike {
                     striker,
                     recipients,

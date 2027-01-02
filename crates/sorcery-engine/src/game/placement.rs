@@ -51,6 +51,26 @@ impl Game {
         for element in provider_elements {
             affinities[element_index(element)] += 1;
         }
+        for (_, elements, times) in self.provided_by(seat) {
+            for element in elements {
+                affinities[element_index(*element)] += u64::from(times);
+            }
+        }
+        for grant in &self.position.affinity_grants {
+            let provides = Cell::ALL.into_iter().any(|cell| {
+                self.position.sites[cell.index()]
+                    .as_ref()
+                    .is_some_and(|site| {
+                        site.controller == seat && site.card.instance_id == grant.site_instance_id
+                    })
+                    && !self.site_affinity_switched_off(cell, None)
+            });
+            if provides {
+                for element in &grant.elements {
+                    affinities[element_index(*element)] += 1;
+                }
+            }
+        }
         // Last, so a site that evens out two elements sees everything else the player has.
         for cell in Cell::ALL {
             let Some(site) = self.position.sites[cell.index()].as_ref() else {
@@ -72,6 +92,65 @@ impl Game {
         affinities
     }
 
+    /// What each working card with a `provide` effect gives this player now: how much mana, which
+    /// thresholds, and how many times.
+    fn provided_by(&self, seat: Seat) -> Vec<(u16, &[Element], u16)> {
+        let units = self
+            .position
+            .units
+            .iter()
+            .filter(|unit| {
+                self.minion_facts_of(unit).static_program.is_some()
+                    && !self.minion_abilities_lost(unit)
+            })
+            .map(|unit| self.suppressing_source(unit));
+        let mut provided = Vec::new();
+        for source in self.standing_sources().into_iter().chain(units) {
+            let Some(program) = source.program else {
+                continue;
+            };
+            for effect in &program.effects {
+                let crate::ability::StaticEffect::Provide {
+                    mana,
+                    elements,
+                    opponent,
+                    per,
+                } = effect
+                else {
+                    continue;
+                };
+                // Nobody controls an artifact that lies loose.
+                if self.is_loose_artifact(source) || (source.controller == seat) == *opponent {
+                    continue;
+                }
+                let times = per.as_ref().map_or(Ok(1), |per| {
+                    self.static_count(source, per, self.avatar_subject(seat))
+                });
+                provided.push((u16::from(*mana), &**elements, times.unwrap_or(0)));
+            }
+        }
+        provided
+    }
+
+    /// Mana from cards other than sites follows who controls them during a turn: a source gained
+    /// adds its mana, a source lost takes it away, spent or not.
+    pub(super) fn settle_provided_mana(&mut self) -> Result<(), GameError> {
+        let seat = self.position.active_seat;
+        let now: u16 = self
+            .provided_by(seat)
+            .into_iter()
+            .map(|(mana, _, times)| mana * times)
+            .sum();
+        let player = &mut self.position.players[seat_index(seat)];
+        let before = std::mem::replace(&mut player.provided_mana, now);
+        if now > before {
+            player.gain_mana(now - before)?;
+        } else if now < before {
+            player.lose_mana(before - now)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn effective_site_affinity(&self, cell: Cell, printed: [u8; 4]) -> [u8; 4] {
         self.site_water_overlays(cell)
             .fold(printed, |mut current, overlay| match overlay {
@@ -87,6 +166,70 @@ impl Game {
                 SiteWaterOverlay::Printed => current,
                 SiteWaterOverlay::None => [0; 4],
             })
+    }
+
+    /// What a spell costs this player now: what makes it dearer first, then what makes it cheaper.
+    pub(super) fn changed_cost(
+        &self,
+        seat: Seat,
+        (is_minion, rarity): (bool, Option<crate::deck::Rarity>),
+        printed: u64,
+        to: Option<Cell>,
+    ) -> u64 {
+        use crate::ability::{CostedKind, CostedSites, StaticEffect};
+
+        let mut more: u64 = self
+            .position
+            .dearer_turns
+            .iter()
+            .filter(|dearer| {
+                dearer.seat == seat
+                    && dearer.turn == self.position.turn_number
+                    && self.position.active_seat == seat
+            })
+            .map(|dearer| u64::from(dearer.amount))
+            .sum();
+        let mut less = 0;
+        if self.rules.suppressors.costs {
+            let units = self
+                .position
+                .units
+                .iter()
+                .filter(|unit| {
+                    self.minion_facts_of(unit).static_program.is_some()
+                        && !self.minion_abilities_lost(unit)
+                })
+                .map(|unit| self.suppressing_source(unit));
+            for source in self.standing_sources().into_iter().chain(units) {
+                for effect in source.program.iter().flat_map(|program| &program.effects) {
+                    let StaticEffect::ChangeCosts {
+                        cards,
+                        more: dearer,
+                        less: cheaper,
+                        to: sites,
+                    } = effect
+                    else {
+                        continue;
+                    };
+                    let there = match (sites, to) {
+                        (None, _) => true,
+                        (Some(_), None) => false,
+                        (Some(CostedSites::Source), Some(cell)) => source.cells.contains(&cell),
+                        (Some(CostedSites::NearSource), Some(cell)) => {
+                            Self::footprints_nearby(source.cells, &[cell])
+                        }
+                    };
+                    if there
+                        && (is_minion || cards.kind == CostedKind::Spell)
+                        && cards.rarity.is_none_or(|wanted| rarity == Some(wanted))
+                    {
+                        more += u64::from(*dearer);
+                        less += u64::from(*cheaper);
+                    }
+                }
+            }
+        }
+        (printed + more).saturating_sub(less)
     }
 
     pub(super) fn thresholds_met(&self, seat: Seat, thresholds: Thresholds) -> bool {
@@ -106,7 +249,8 @@ impl Game {
             let CardFacts::Aura(facts) = &definition.facts else {
                 continue;
             };
-            if u64::from(player.mana) < facts.mana_cost
+            if u64::from(player.mana)
+                < self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None)
                 || !self.thresholds_met(seat, facts.thresholds)
             {
                 continue;
@@ -349,7 +493,12 @@ impl Game {
                     && site_facts.ordinary_minion_mana_discount
                     && !self.site_abilities_lost(cell),
             );
-            Some(printed_cost.saturating_sub(discount))
+            Some(self.changed_cost(
+                seat,
+                (true, minion.rarity),
+                printed_cost.saturating_sub(discount),
+                Some(cell),
+            ))
         };
         if minion.occupies_outer_squares {
             self.outer_squares_destination(seat, minion, |cell| summon_cell(cell, false))

@@ -252,6 +252,7 @@ impl Game {
         }
         self.position.players[seat_index(seat)].mana = 0;
         self.position.players[seat_index(seat)].mana_deficit = 0;
+        self.position.players[seat_index(seat)].provided_mana = 0;
         let lost_abilities: Vec<_> = self
             .position
             .units
@@ -439,7 +440,11 @@ impl Game {
         self.position.site_activations.clear();
         self.position.damage_raises.clear();
         self.position.site_links.clear();
+        self.position.affinity_grants.clear();
         let turn_number = self.position.turn_number;
+        self.position
+            .dearer_turns
+            .retain(|dearer| dearer.turn >= turn_number);
         for player in &mut self.position.players {
             if player
                 .cast_minions_up_to_power_two_to_any_site_turn
@@ -515,6 +520,13 @@ impl Game {
         next_player.avatar.tapped = false;
         next_player.mana = next_mana;
         next_player.mana_deficit = 0;
+        next_player.provided_mana = 0;
+        // What an answer at the end of the turn let back in.
+        let last_player = &mut self.position.players[seat_index(super::other_seat(next_seat))];
+        last_player.mana = 0;
+        last_player.mana_deficit = 0;
+        last_player.provided_mana = 0;
+        self.settle_provided_mana()?;
         self.settle_nearby_enemy_stealth(outcomes)?;
         let turn_number = self.position.turn_number;
         outcomes.push("turn-started", || {

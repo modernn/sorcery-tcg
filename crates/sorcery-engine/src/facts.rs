@@ -370,6 +370,7 @@ pub struct AuraFacts {
     pub elements: Option<ElementSet>,
     pub mana_cost: u64,
     pub ordinary: bool,
+    pub rarity: Option<Rarity>,
     pub thresholds: Thresholds,
 }
 
@@ -476,6 +477,7 @@ pub struct MagicFacts {
     pub elements: Option<ElementSet>,
     pub mana_cost: u64,
     pub ordinary: bool,
+    pub rarity: Option<Rarity>,
     pub pay_life_as_additional_cost: Option<u8>,
     pub thresholds: Thresholds,
 }
@@ -670,6 +672,7 @@ pub struct MinionFacts {
     pub occupies_outer_squares: bool,
     pub occupies_square_area_two: bool,
     pub ordinary: bool,
+    pub rarity: Option<Rarity>,
     pub other_controlled_mortals_power_bonus: bool,
     pub other_nearby_allies_power_bonus: bool,
     /// Continuous effects authored as card data.
@@ -973,6 +976,22 @@ fn parse_element_set(
     Ok(set)
 }
 
+/// The card's rarity: its own field, or the older `ordinary` mark alone.
+fn parse_listed_rarity(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<Rarity>, FactError> {
+    let rarity = parse_optional_rarity(object, path)?;
+    let ordinary = object.contains_key("ordinary");
+    if rarity.is_some_and(|rarity| ordinary != (rarity == Rarity::Ordinary)) {
+        return Err(FactError::new(
+            format!("{path}.rarity"),
+            "must agree with ordinary",
+        ));
+    }
+    Ok(rarity.or(ordinary.then_some(Rarity::Ordinary)))
+}
+
 fn parse_optional_rarity(
     object: &Map<String, Value>,
     path: &str,
@@ -1237,6 +1256,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
 ];
 
 const AURA_FIELDS: &[&str] = &[
+    "rarity",
     "ordinary",
     "staticProgram",
     "atEntersPlaceProgram",
@@ -1260,6 +1280,7 @@ const AURA_FIELDS: &[&str] = &[
 ];
 
 const MAGIC_FIELDS: &[&str] = &[
+    "rarity",
     "ordinary",
     "effectProgram",
     "allyStrikesEachEnemyAtItsLocation",
@@ -1370,6 +1391,7 @@ const FORM_FIELDS: &[&str] = &[
 ];
 
 const MINION_FIELDS: &[&str] = &[
+    "rarity",
     "form",
     "disabledUnlessAdjacentAlliedSpellcaster",
     "afterSurvivingDamageProgram",
@@ -1813,8 +1835,36 @@ fn parse_site_genesis_program(
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::ProvideAffinity { .. }
             | Effect::ShieldNearby {}]
     ) && program.selection.is_none()
+    {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
+    // Nothing is picked, and nothing that happens to these waits on an answer.
+    if program.selection.is_none()
+        && program.effects.iter().all(|effect| {
+            matches!(
+                effect,
+                Effect::LoseLife { .. }
+                    | Effect::Heal { .. }
+                    | Effect::Tap {
+                        recipients: UnitSet::Query(_)
+                    }
+                    | Effect::Untap {
+                        recipients: UnitSet::Query(_)
+                    }
+                    | Effect::SkipNextUntap {
+                        recipients: UnitSet::Query(_)
+                    }
+                    | Effect::GiveStealth {
+                        recipients: UnitSet::Query(_)
+                    }
+                    | Effect::GiveWard {
+                        recipients: UnitSet::Query(_)
+                    }
+            )
+        })
     {
         return Ok(Some(std::sync::Arc::new(program)));
     }
@@ -2366,6 +2416,7 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
         path,
     )?;
     Ok(AuraFacts {
+        rarity: parse_listed_rarity(object, path)?,
         static_program,
         ordinary: true_only(object, "ordinary", path)?,
         elements: object
@@ -2507,6 +2558,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 "thresholds",
                 "elements",
                 "effectProgram",
+                "rarity",
                 "ordinary",
                 "alsoCastBy",
                 "discardCardAsAdditionalCost",
@@ -2787,6 +2839,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
         path,
     )?;
     Ok(MagicFacts {
+        rarity: parse_listed_rarity(object, path)?,
         ordinary: true_only(object, "ordinary", path)?,
         also_cast_by: parse_also_cast_by(object, path)?,
         elements: object
@@ -3510,6 +3563,7 @@ fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
             | Effect::ChooseUnit(_)
             | Effect::FloodSite { .. }
             | Effect::Push { .. }
+            | Effect::Step { .. }
             | Effect::Throw { .. } => !ability.sacrifices_self,
             Effect::Damage {
                 recipients: UnitSet::Query(cohort),
@@ -3568,6 +3622,12 @@ fn parse_deathrite_program(
 fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(), String> {
     use crate::ability::{Effect, Quantity, TokenDestination};
 
+    if matches!(
+        program.effects[..],
+        [Effect::May { then: 1 }, Effect::WardSourceSite {}]
+    ) {
+        return Ok(());
+    }
     let mut damaged = false;
     let mut drawn_after_damage = 0_u8;
     for (index, effect) in program.effects.iter().enumerate() {
@@ -3618,6 +3678,13 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
                     ..
                 }
                 | Effect::Untap { .. }
+                | Effect::GiveWard { .. }
+                | Effect::WardSourceSite {}
+                | Effect::Strike {
+                    striker: crate::ability::Striker::Source,
+                    die: None,
+                    ..
+                }
         ) {
             return Err(format!(
                 "effects[{index}] is unsupported for Deathrite programs"
@@ -3644,6 +3711,14 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
             Effect::Damage { .. } | Effect::Draw { .. } | Effect::DrawCard { .. }
         )
     };
+    if program.effects.len() > 1
+        && program
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Strike { .. }))
+    {
+        return Err("a Deathrite that strikes does nothing else".to_owned());
+    }
     if program.effects.iter().any(can_end_game)
         && let Some(index) = program.effects.iter().position(|effect| {
             matches!(
@@ -4135,6 +4210,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     )?
     .map(compact_u8);
     Ok(MinionFacts {
+        rarity: parse_listed_rarity(object, path)?,
         form,
         disabled_unless_adjacent_allied_spellcaster: true_only(
             object,

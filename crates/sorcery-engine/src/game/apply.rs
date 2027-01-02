@@ -153,6 +153,7 @@ impl Game {
         self.bury_abandoned_spells(outcomes);
         self.settle_trap_reuse()?;
         self.settle_collection_cast()?;
+        self.settle_provided_mana()?;
         self.rest_minions(outcomes)
     }
 

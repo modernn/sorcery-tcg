@@ -154,6 +154,35 @@ impl Game {
                         .collect(),
                 );
             }
+            if !self.position.dearer_turns.is_empty() {
+                let turns = self.position.dearer_turns.iter();
+                object.insert(
+                    "dearerTurns".to_owned(),
+                    turns
+                        .map(|dearer| {
+                            json!({
+                                "amount": dearer.amount,
+                                "seat": dearer.seat,
+                                "turnNumber": dearer.turn,
+                            })
+                        })
+                        .collect(),
+                );
+            }
+            if !self.position.affinity_grants.is_empty() {
+                let grants = self.position.affinity_grants.iter();
+                object.insert(
+                    "affinityGrants".to_owned(),
+                    grants
+                        .map(|grant| {
+                            json!({
+                                "elements": grant.elements,
+                                "siteInstanceId": grant.site_instance_id,
+                            })
+                        })
+                        .collect(),
+                );
+            }
             if !self.position.site_links.is_empty() {
                 let links = self.position.site_links.iter();
                 object.insert(
@@ -809,6 +838,9 @@ impl Game {
         }
         if let (true, Value::Object(object)) = (player.mana_deficit > 0, &mut value) {
             object.insert("manaDeficit".to_owned(), json!(player.mana_deficit));
+        }
+        if let (true, Value::Object(object)) = (player.provided_mana > 0, &mut value) {
+            object.insert("providedMana".to_owned(), json!(player.provided_mana));
         }
         if let (Some(count), Value::Object(object)) =
             (player.air_thresholds_cast_this_turn, &mut value)

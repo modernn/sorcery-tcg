@@ -229,6 +229,18 @@ type StaticEffect = Readonly<{
   op: 'joined-edges';
   recipients: StaticRecipients;
 }> | Readonly<{ op: 'linked-to-void' }> | Readonly<{
+  elements?: readonly GameElement[];
+  mana?: number;
+  op: 'provide';
+  opponent?: true;
+  per?: Readonly<{ count: EffectProgramUnitCohort }>;
+}> | Readonly<{
+  cards: Readonly<{ kind: 'minion' | 'spell'; rarity?: CardRarity }>;
+  less?: number;
+  more?: number;
+  op: 'change-costs';
+  to?: 'source' | 'near-source';
+}> | Readonly<{
   amount: number;
   op: 'lose-power';
   recipients: StaticRecipients;
@@ -253,6 +265,7 @@ type StaticEffect = Readonly<{
   op: 'flood';
   site: 'source';
 }>;
+type CardRarity = 'ordinary' | 'exceptional' | 'elite' | 'unique';
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward' | 'source-has-stealth' | 'source-attacking'
     /** Read all the time: its controller's cemetery holds a site or a minion with `isBear`. */
@@ -488,6 +501,9 @@ type EffectProgramEffect =
   | Readonly<{ amount: number; op: 'raise-damage-nearby' }>
   /** Until the turn ends, units move between these sites as if they were adjacent. */
   | Readonly<{ op: 'break-wards-nearby' }>
+  | Readonly<{ amount: number; op: 'damage-source-site' }>
+  | Readonly<{ amount: number; op: 'raise-costs-next-turn' }>
+  | Readonly<{ elements: readonly GameElement[]; op: 'provide-affinity' }>
   | Readonly<{
     controller?: 'any' | 'allied' | 'enemy';
     op: 'link-sites';
@@ -540,7 +556,7 @@ type ArtifactCharacteristics = Readonly<{
   bearerPowerBonus?: number;
   staticProgram?: StaticProgram;
   elements?: readonly GameElement[];
-  rarity?: 'ordinary' | 'exceptional' | 'elite' | 'unique';
+  rarity?: CardRarity;
   subtypes?: readonly string[];
 }>;
 
@@ -1093,6 +1109,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1112,6 +1129,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1131,6 +1149,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1150,6 +1169,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1167,6 +1187,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1184,6 +1205,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns: true;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1201,6 +1223,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1218,6 +1241,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1235,6 +1259,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1252,6 +1277,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1269,6 +1295,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1286,6 +1313,7 @@ export type GameCardDefinition =
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1336,6 +1364,7 @@ export type GameCardDefinition =
     lureEnemyMinionOneStepCloser?: true;
     manaCost: number;
     ordinary?: true;
+    rarity?: CardRarity;
     millSites?: number;
     millSpells?: number;
     payLifeAsAdditionalCost?: number;
@@ -1497,6 +1526,7 @@ export type GameCardDefinition =
     nearbyEnemiesPermanentlyLoseStealth?: true;
     nearbyDamagePrevention?: NearbyDamagePrevention;
     ordinary?: true;
+    rarity?: CardRarity;
     occupiesSquareArea?: 2;
     otherControlledMortalsPowerBonus?: 1;
     otherNearbyAlliesPowerBonus?: 1;
@@ -2470,7 +2500,7 @@ const SUPPORTED_CARD_FIELDS = {
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity staticProgram subtypes
   `.trim().split(/\s+/)),
   aura: new Set(`
-    ordinary
+    ordinary rarity
     affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
     affectedSitesAreFlooded
     affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
@@ -2489,7 +2519,7 @@ const SUPPORTED_CARD_FIELDS = {
     takesLessDamage
   `.trim().split(/\s+/)),
   magic: new Set(`
-    ordinary
+    ordinary rarity
     burrowAllMinionsAndArtifactsAtTargetLandSite burrowTargetAdjacentMinion burrowTargetMinionOrArtifact cardType elements
     damageChainNearbyUnits damageEachAbovegroundMinion damageEachUnitAtLocationWithinTwoSteps
     damageRandomUnitAtLocation damageTargetUnit disableTargetMinionWithinTwoStepsUntilDamaged
@@ -2527,7 +2557,7 @@ const SUPPORTED_CARD_FIELDS = {
     manaCost mayRangedStrikeOnceDuringBasicMovement mayStepAfterRangedStrike demon mortal undead movementBonus rangedSteps
     movesOnlyForward movesOnlySideways mustAttackAUnitIfAble
     cannotBeTargetedByMagic mustBeCastAwayFromAllies mustBeCastBurrowed mustBeCastSubmerged mustBeCastToOuterColumn mustBeCastToWaterSite
-    nearbyAvatarsMayDiscardCardToGainControlOfThis nearbyDamagePrevention nearbyEnemiesPermanentlyLoseStealth occupiesSquareArea ordinary otherControlledMortalsPowerBonus
+    nearbyAvatarsMayDiscardCardToGainControlOfThis nearbyDamagePrevention nearbyEnemiesPermanentlyLoseStealth occupiesSquareArea ordinary rarity otherControlledMortalsPowerBonus
     otherNearbyAlliesPowerBonus staticProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
     sacrificeMinionAtSummoningLocationForManaDiscount shootsDragProjectile siteProvidesNoThreshold
     spellcaster spellcasterElements stealth strikesFirstWhileAttacking strikesFirstWhileDefending submerge summonToAnySite
@@ -2610,6 +2640,9 @@ const EFFECT_FIELDS = {
   'raise-damage-nearby': ['amount'],
   'link-sites': ['controller', 'sites'],
   'break-wards-nearby': [],
+  'damage-source-site': ['amount'],
+  'raise-costs-next-turn': ['amount'],
+  'provide-affinity': ['elements'],
   'teleport-source': ['to'],
   'reactivate-genesis': ['subtype'],
   'use-trap-again': ['discount'],
@@ -2737,6 +2770,14 @@ function validateUnitQuery(value: unknown, path: string): void {
   }
 }
 
+const RARITIES: readonly CardRarity[] = ['ordinary', 'exceptional', 'elite', 'unique'];
+
+/** 1-8 elements, each once per threshold. */
+function elementList(list: unknown): boolean {
+  return Array.isArray(list) && list.length >= 1 && list.length <= 8
+    && list.every((element) => ['air', 'earth', 'fire', 'water'].includes(element as string));
+}
+
 /** Whether executing the operation asks where the source is at that moment, as the Rust engine reads it. */
 function needsSourceLocation(effect: Record<string, unknown>): boolean {
   const inner = (part: unknown, key: string): unknown =>
@@ -2747,7 +2788,7 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
     || area === 'sites-near-source' || area === 'near-source')) return true;
   switch (effect.op) {
     case 'choose-direction': case 'choose-site': case 'projectile': case 'teleport':
-    case 'swap-sites': case 'carry-forward': case 'transform-self': case 'place-rubble': return true;
+    case 'damage-source-site': case 'swap-sites': case 'carry-forward': case 'transform-self': case 'place-rubble': return true;
     case 'choose-location': return effect.relation !== 'anywhere';
     case 'choose-unit': return effect.relation !== 'anywhere' && effect.from !== 'target';
     case 'damage-grid': return effect.anchor === 'shot-origin' || effect.anchor === 'source';
@@ -2795,7 +2836,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
     case 'disable': case 'no-power': case 'grant-ranged': case 'mod-movement': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'no-crossing': case 'free-steps': case 'joined-edges': case 'linked-to-void': case 'step':
-    case 'lose-power': case 'lose-keyword': case 'strip-mark': case 'suppress': case 'suppress-site': case 'break-wards-nearby':
+    case 'lose-power': case 'lose-keyword': case 'strip-mark': case 'suppress': case 'suppress-site': case 'break-wards-nearby': case 'damage-source-site': case 'provide-affinity': case 'provide': case 'change-costs': case 'raise-costs-next-turn':
     case 'suppress-sites': case 'raise-damage-nearby': case 'link-sites': case 'teleport-source': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
@@ -3052,7 +3093,8 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath} withoutKeyword must be submerge on a minion query`);
       }
     }
-    if (value.op === 'skip-next-untap') {
+    if (value.op === 'skip-next-untap'
+      && !(value.recipients === 'target' && record(candidate.selection).unitKind === 'minion')) {
       const { bound } = record(value.recipients);
       const group = bound === undefined ? record(value.recipients).query : boundQueries.get(bound);
       if (group === undefined || group === null) {
@@ -3665,6 +3707,20 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.sites target goes with site selection`);
       }
     }
+    if (value.op === 'damage-source-site'
+      && (!['genesis', 'activated', 'turn-start', 'turn-end'].includes(entry as string)
+        || !Number.isInteger(value.amount) || Number(value.amount) < 1 || Number(value.amount) > 100)) {
+      throw new RangeError(`${effectPath} is unsupported`);
+    }
+    if (value.op === 'raise-costs-next-turn' && (!Number.isInteger(value.amount)
+      || Number(value.amount) < 1 || Number(value.amount) > 20
+      || !['magic', 'genesis', 'site-genesis', 'activated', 'turn-start', 'turn-end', 'deathrite']
+        .includes(entry as string))) {
+      throw new RangeError(`${effectPath} is unsupported`);
+    }
+    if (value.op === 'provide-affinity' && (entry !== 'site-genesis' || !elementList(value.elements))) {
+      throw new RangeError(`${effectPath} is unsupported`);
+    }
     if (value.op === 'break-wards-nearby'
       && !['genesis', 'site-genesis', 'activated', 'turn-start', 'turn-end'].includes(entry as string)) {
       throw new RangeError(`${effectPath} is unsupported`);
@@ -4022,7 +4078,7 @@ function validateStaticProgram(
       && value.op !== 'grant-ranged' && value.op !== 'mod-movement'
       && value.op !== 'sites-cannot' && value.op !== 'no-crossing' && value.op !== 'free-steps'
       && value.op !== 'joined-edges' && value.op !== 'linked-to-void'
-      && !['lose-power', 'lose-keyword', 'strip-mark', 'suppress', 'suppress-site'].includes(value.op as string)) {
+      && !['provide', 'change-costs', 'lose-power', 'lose-keyword', 'strip-mark', 'suppress', 'suppress-site'].includes(value.op as string)) {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement', 'free-steps',
@@ -4030,6 +4086,8 @@ function validateStaticProgram(
       || (value.op === 'cannot' && value.act !== 'strike-back');
     if (value.op === 'no-crossing' || value.op === 'linked-to-void'
       ? host !== 'site' && !(value.op === 'no-crossing' && value.border === 'into-source' && host === 'artifact')
+      : value.op === 'provide' ? host !== 'minion' && host !== 'artifact' && host !== 'site'
+      : value.op === 'change-costs' ? value.to !== undefined && host !== 'site'
       : value.op === 'suppress-site' ? host !== 'site' && host !== 'artifact'
       : value.op === 'sites-cannot' ? host === 'aura' : !lasting && host !== 'minion') throw new RangeError(`${effectPath} needs a minion source`);
     if (lasting && ((value.recipients === 'self' && host !== 'minion'
@@ -4133,6 +4191,48 @@ function validateStaticProgram(
       if (value.sites !== 'source' && value.sites !== 'near-source') {
         throw new RangeError(`${effectPath}.sites is unsupported`);
       }
+      return;
+    }
+    if (value.op === 'provide') {
+      onlyKeys(value, ['op', 'mana', 'elements', 'opponent', 'per'], effectPath);
+      if (value.opponent !== undefined && value.opponent !== true) {
+        throw new RangeError(`${effectPath}.opponent must be true when defined`);
+      }
+      if (value.per !== undefined) {
+        if (!isRecord(value.per) || Object.keys(value.per).join() !== 'count') {
+          throw new RangeError(`${effectPath}.per must count units of any type`);
+        }
+        validateCohort(value.per.count, `${effectPath}.per.count`);
+        if ((value.per.count as Record<string, unknown>).subtype != null) {
+          throw new RangeError(`${effectPath}.per must count units of any type`);
+        }
+      }
+      if ((value.mana === undefined && value.elements === undefined)
+        || (value.mana !== undefined && (!Number.isInteger(value.mana)
+          || (value.mana as number) < 1 || (value.mana as number) > 20))
+        || (value.elements !== undefined && !elementList(value.elements))) {
+        throw new RangeError(`${effectPath} must provide 1-20 mana or 1-8 thresholds`);
+      }
+      if (candidate.condition != null) throw new RangeError(`${effectPath} cannot depend on a condition`);
+      return;
+    }
+    if (value.op === 'change-costs') {
+      onlyKeys(value, ['op', 'cards', 'more', 'less', 'to'], effectPath);
+      const { cards, less, more, to } = value;
+      const amount = more ?? less;
+      if (!isRecord(cards) || (cards.kind !== 'minion' && cards.kind !== 'spell')
+        || (cards.rarity !== undefined && !RARITIES.includes(cards.rarity as CardRarity))) {
+        throw new RangeError(`${effectPath}.cards is unsupported`);
+      }
+      onlyKeys(cards, ['kind', 'rarity'], `${effectPath}.cards`);
+      if ((more === undefined) === (less === undefined) || !Number.isInteger(amount)
+        || (amount as number) < 1 || (amount as number) > 20) {
+        throw new RangeError(`${effectPath} must be 1-20 more or less`);
+      }
+      if (to !== undefined && ((to !== 'source' && to !== 'near-source') || cards.kind !== 'minion')) {
+        throw new RangeError(`${effectPath}.to is unsupported`);
+      }
+      if (candidate.condition != null) throw new RangeError(`${effectPath} cannot depend on a condition`);
       return;
     }
     if (value.op === 'suppress-site') {
@@ -4363,7 +4463,7 @@ function validateSiteActivatedProgram(value: unknown, path: string): void {
     throw new RangeError(`${path}.cost is unsupported for site activated programs`);
   }
   value.program.effects.forEach((effect, index) => {
-    let settled = !sacrifices && ['choose-site', 'choose-unit', 'flood-site', 'push', 'throw'].includes(effect.op);
+    let settled = !sacrifices && ['choose-site', 'choose-unit', 'flood-site', 'push', 'step', 'throw'].includes(effect.op);
     if (effect.op === 'damage' && typeof effect.amount === 'number'
       && typeof effect.recipients === 'object' && 'query' in effect.recipients) {
       const { query } = effect.recipients;
@@ -4393,7 +4493,13 @@ function validateSiteGenesisProgram(
     return;
   }
   if (program.selection == null && program.effects.length === 1
-    && ['break-wards-nearby', 'raise-damage-nearby', 'cast-from-collection', 'cast-marked-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
+    && ['break-wards-nearby', 'provide-affinity', 'raise-damage-nearby', 'cast-from-collection', 'cast-marked-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
+    return;
+  }
+  if (program.selection == null && program.effects.length >= 1 && program.effects.every((effect) =>
+    effect.op === 'raise-costs-next-turn' || effect.op === 'lose-life' || effect.op === 'heal'
+    || (['tap', 'untap', 'skip-next-untap', 'give-stealth', 'give-ward'].includes(effect.op)
+      && typeof (effect as { recipients: unknown }).recipients === 'object'))) {
     return;
   }
   const [choice, mark] = program.effects;
@@ -4634,9 +4740,7 @@ function validateArtifactMetadata(
   elements: readonly GameElement[],
 ): void {
   validateCardCharacteristics(card, path, elements);
-  if (card.rarity !== undefined
-    && card.rarity !== 'ordinary' && card.rarity !== 'exceptional'
-    && card.rarity !== 'elite' && card.rarity !== 'unique') {
+  if (card.rarity !== undefined && !RARITIES.includes(card.rarity)) {
     throw new RangeError(`${path}.rarity is unsupported`);
   }
 }
@@ -5070,6 +5174,14 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       }
     }
     return;
+  }
+  if (card.cardType === 'aura' || card.cardType === 'magic' || card.cardType === 'minion') {
+    if (card.rarity !== undefined && !RARITIES.includes(card.rarity)) {
+      throw new RangeError(`${path}.rarity is unsupported`);
+    }
+    if (card.rarity !== undefined && (card.rarity === 'ordinary') !== (card.ordinary === true)) {
+      throw new RangeError(`${path}.rarity must agree with ordinary`);
+    }
   }
   if ((card.cardType === 'aura' || card.cardType === 'magic')
     && card.ordinary !== undefined && card.ordinary !== true) {
@@ -5880,10 +5992,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     // The Rust engine owns which operations a Deathrite admits.
     validateEffectProgram(card.deathriteProgram, `${path}.deathriteProgram`, undefined, 'deathrite');
     if (card.deathriteProgram.effects.some((effect) => effect.op === 'heal-units'
-      || (effect.op === 'strike' && (effect.striker === 'source' || effect.recipients === 'source')))) {
+      || (effect.op === 'strike' && (effect.recipients === 'source'
+        || (effect.striker === 'source' && card.deathriteProgram!.effects.length > 1))))) {
       throw new RangeError(`${path}.deathriteProgram healing units or striking with the source is unsupported`);
     }
-    if (card.deathriteProgram.effects.some((effect) => effect.op === 'may' || effect.op === 'teleport')) {
+    const [first, second] = card.deathriteProgram.effects;
+    const mayWard = first?.op === 'may' && second?.op === 'ward-source-site' && card.deathriteProgram.effects.length === 2;
+    if (!mayWard && card.deathriteProgram.effects.some((effect) => effect.op === 'may' || effect.op === 'teleport')) {
       throw new RangeError(`${path}.deathriteProgram may and teleport are unsupported for Deathrite programs`);
     }
     if (card.deathriteProgram.selection) {
@@ -6785,6 +6900,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                     }),
               cardType: 'aura' as const,
               ...(card.ordinary === true ? { ordinary: true as const } : {}),
+              ...(card.rarity !== undefined ? { rarity: card.rarity } : {}),
               ...(card.elements !== undefined ? { elements: [...card.elements] } : {}),
               manaCost: card.manaCost,
               thresholds: { ...card.thresholds },
@@ -6793,6 +6909,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ? {
               cardType: 'magic' as const,
               ...(card.ordinary === true ? { ordinary: true as const } : {}),
+              ...(card.rarity !== undefined ? { rarity: card.rarity } : {}),
               ...(card.elements !== undefined ? { elements: [...card.elements] } : {}),
               ...(card.effectProgram !== undefined
                 ? { effectProgram: cloneEffectProgram(card.effectProgram) }
@@ -7202,6 +7319,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               ? { nearbyDamagePrevention: { ...card.nearbyDamagePrevention } }
               : {}),
             ...(card.ordinary === true ? { ordinary: true as const } : {}),
+            ...(card.rarity !== undefined ? { rarity: card.rarity } : {}),
             ...(card.occupiesSquareArea === 2 ? { occupiesSquareArea: 2 as const } : {}),
             ...(card.otherControlledMortalsPowerBonus === 1
               ? { otherControlledMortalsPowerBonus: 1 as const }

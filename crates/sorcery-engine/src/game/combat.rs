@@ -1988,6 +1988,25 @@ impl Game {
         Ok(())
     }
 
+    /// An ability deals damage to the site on `cell`; nothing if there is none.
+    pub(super) fn damage_site(
+        &mut self,
+        source: &IdentityHash,
+        amount: u16,
+        cell: Cell,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let Some(site) = &self.position.sites[cell.index()] else {
+            return Ok(());
+        };
+        let (site_id, seat) = (site.card.instance_id.clone(), site.controller);
+        outcomes.push("site-damage-allocated", || {
+            json!({"amount": amount, "cell": cell, "siteInstanceId": site_id,
+                "sourceInstanceId": source})
+        });
+        self.hit_site(source, amount, (cell, &site_id, seat), outcomes)
+    }
+
     /// A strike lands on a site: its Ward takes it, or its controller loses that much life.
     fn hit_site(
         &mut self,

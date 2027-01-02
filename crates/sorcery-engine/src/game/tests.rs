@@ -665,6 +665,7 @@ fn mixed_unravel_terminal_rollback_fixture() -> Game {
         .expect("unique fixture rules")
         .cards[usize::from(magic_id.0)]
     .facts = CardFacts::Magic(MagicFacts {
+        rarity: None,
         ordinary: false,
         also_cast_by: Vec::new(),
         elements: None,
@@ -1833,6 +1834,7 @@ fn mixed_unravel_terminal_deathrite_failure_rolls_back_every_execution_mode() {
             matches!(
                 game.rules.cards[usize::from(card.card_id.0)].facts,
                 CardFacts::Magic(MagicFacts {
+                    rarity: None,
                     ordinary: false,
                     elements: None,
                     effect: MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps,
@@ -3064,6 +3066,7 @@ fn start_turn_aura_destruction_keeps_custody_and_source_control_until_actual_exi
         .expect("unshared fixture rules")
         .cards[aura_definition]
         .facts = CardFacts::Aura(AuraFacts {
+        rarity: None,
         static_program: None,
         ordinary: false,
         elements: None,
@@ -4323,6 +4326,7 @@ fn site_aura_failed_draw_stops_remaining_deathrite_and_parent_work() {
         .expect("unshared fixture rules")
         .cards[aura_definition]
         .facts = CardFacts::Aura(AuraFacts {
+        rarity: None,
         static_program: None,
         ordinary: false,
         elements: None,
@@ -4483,6 +4487,7 @@ fn crater_terminal_draw_failure_keeps_the_held_magic_and_remaining_source_inert(
         .expect("unshared fixture rules")
         .cards[magic_definition]
         .facts = CardFacts::Magic(MagicFacts {
+        rarity: None,
         ordinary: false,
         also_cast_by: Vec::new(),
         elements: None,
@@ -4664,6 +4669,7 @@ fn crater_terminal_mixed_deathrite_rolls_back_all_execution_modes() {
             .unwrap();
         Arc::get_mut(&mut game.rules).unwrap().cards[crater_index].facts =
             CardFacts::Magic(MagicFacts {
+                rarity: None,
                 ordinary: false,
                 also_cast_by: Vec::new(),
                 elements: None,
@@ -5283,6 +5289,7 @@ fn disable_control_power_loss_propagates_nested_unsupported() {
         .unwrap();
     Arc::get_mut(&mut game.rules).expect("unshared rules").cards[disable_definition].facts =
         CardFacts::Magic(MagicFacts {
+            rarity: None,
             ordinary: false,
             also_cast_by: Vec::new(),
             elements: None,
@@ -6220,6 +6227,7 @@ fn crater_site_power_loss_reversion_precedes_combined_deathrite_capture() {
         .unwrap();
     Arc::get_mut(&mut game.rules).expect("unshared rules").cards[crater_definition].facts =
         CardFacts::Magic(MagicFacts {
+            rarity: None,
             ordinary: false,
             also_cast_by: Vec::new(),
             elements: None,

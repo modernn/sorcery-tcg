@@ -219,6 +219,18 @@ impl AbilityProgram {
             }
             match effect {
                 Effect::WardSourceSite {} => {}
+                Effect::DamageSourceSite { amount: 0 | 101.. } => {
+                    return Err(format!("{path}.amount must be 1-100"));
+                }
+                Effect::RaiseCostsNextTurn { amount: 0 | 21.. } => {
+                    return Err(format!("{path}.amount must be 1-20"));
+                }
+                Effect::DamageSourceSite { .. } | Effect::RaiseCostsNextTurn { .. } => {}
+                Effect::ProvideAffinity { elements } => {
+                    if !(1..=8).contains(&elements.len()) {
+                        return Err(format!("{path}.elements must list 1-8 elements"));
+                    }
+                }
                 Effect::Damage {
                     recipients,
                     amount,
@@ -250,9 +262,12 @@ impl AbilityProgram {
                             "{path}.recipients requires a minion-only recipient"
                         ));
                     }
-                    // How a chosen or targeted minion's Ward answers this is not settled.
+                    // A target's Ward answers the targeting; how a chosen minion's answers is not settled.
                     if matches!(effect, Effect::SkipNextUntap { .. })
-                        && !matches!(recipients, UnitSet::Query(_) | UnitSet::Bound(_))
+                        && !matches!(
+                            recipients,
+                            UnitSet::Query(_) | UnitSet::Bound(_) | UnitSet::Target
+                        )
                     {
                         return Err(format!(
                             "{path}.recipients must be a group for a skipped untap"
@@ -1506,6 +1521,9 @@ impl AbilityProgram {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::DamageSourceSite { .. }
+            | Effect::RaiseCostsNextTurn { .. }
+            | Effect::ProvideAffinity { .. }
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -1599,6 +1617,9 @@ impl AbilityProgram {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::DamageSourceSite { .. }
+            | Effect::RaiseCostsNextTurn { .. }
+            | Effect::ProvideAffinity { .. }
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -1938,7 +1959,6 @@ impl AbilityProgram {
                                 ..
                             } | Effect::Teleport { .. }
                                 | Effect::TeleportSource { .. }
-                                | Effect::WardSourceSite {}
                         )
                     }) || matches!(
                         self.selection,
@@ -1963,6 +1983,22 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::FloodSites { .. })),
+                Need::WardSourceSite => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::WardSourceSite {})),
+                Need::RaiseCosts => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::RaiseCostsNextTurn { .. })),
+                Need::DamageSourceSite => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::DamageSourceSite { .. })),
+                Need::ProvideAffinity => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ProvideAffinity { .. })),
                 Need::BreakWards => self
                     .effects
                     .iter()
@@ -2142,6 +2178,14 @@ impl AbilityProgram {
             _ => None,
         })
     }
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+const fn is_zero(amount: &u8) -> bool {
+    *amount == 0
 }
 
 fn validate_grant(
@@ -2736,6 +2780,9 @@ impl Effect {
             | Self::RaiseDamageNearby { .. }
             | Self::TeleportSource { .. }
             | Self::BreakWardsNearby {}
+            | Self::DamageSourceSite { .. }
+            | Self::RaiseCostsNextTurn { .. }
+            | Self::ProvideAffinity { .. }
             | Self::LinkSites { .. }
             | Self::DrawOrPlaySite {}
             | Self::DrawHeldSpell {}
@@ -2814,6 +2861,9 @@ impl Effect {
             Self::RaiseDamageNearby { .. }
             | Self::TeleportSource { .. }
             | Self::BreakWardsNearby {}
+            | Self::DamageSourceSite { .. }
+            | Self::RaiseCostsNextTurn { .. }
+            | Self::ProvideAffinity { .. }
             | Self::LinkSites { .. }
             | Self::ReplaceSites { .. } => true,
             Self::Teleport { .. } | Self::SwapSites { .. } | Self::CarryForward { .. } => true,
@@ -3333,6 +3383,9 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::DamageSourceSite { .. }
+            | Effect::RaiseCostsNextTurn { .. }
+            | Effect::ProvideAffinity { .. }
             | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
@@ -3392,6 +3445,8 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | StaticEffect::StripMark { .. }
             | StaticEffect::Suppress { .. }
             | StaticEffect::SuppressSite { .. }
+            | StaticEffect::Provide { .. }
+            | StaticEffect::ChangeCosts { .. }
             | StaticEffect::NoCrossing { .. } => None,
         },
     };
@@ -3862,6 +3917,10 @@ enum Need {
     OpenStep,
     /// Sites joined for movement.
     LinkSites,
+    WardSourceSite,
+    RaiseCosts,
+    DamageSourceSite,
+    ProvideAffinity,
     /// Breaking Wards near the source.
     BreakWards,
     ExcludeSource,
@@ -3976,13 +4035,21 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::SourceUnit,
-            allowed: &[Genesis, TurnStart, TurnEnd, Activated, SurvivedDamage],
+            allowed: &[
+                Genesis,
+                TurnStart,
+                TurnEnd,
+                Activated,
+                SurvivedDamage,
+                Deathrite,
+            ],
             refusal: "a step that uses the source itself requires a unit source",
         },
         // Among the dead of one wave a pause has its own order, and a site's program is a fixed list.
         Admission {
             need: Need::May,
             allowed: &[
+                Deathrite,
                 SiteTurnStart,
                 Genesis,
                 TurnStart,
@@ -4007,7 +4074,14 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::SitesNearSource,
-            allowed: &[Genesis, TurnStart, TurnEnd, Activated, Deathrite],
+            allowed: &[
+                Genesis,
+                TurnStart,
+                TurnEnd,
+                Activated,
+                Deathrite,
+                SiteGenesis,
+            ],
             refusal: "near-source sites require a realm source",
         },
         Admission {
@@ -4070,6 +4144,41 @@ const ADMISSION: &[Admission] = {
             need: Need::OpenStep,
             allowed: &[Magic, Genesis, Activated, SiteActivated, TurnStart, TurnEnd],
             refusal: "a step anywhere is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::WardSourceSite,
+            allowed: &[
+                Genesis,
+                TurnStart,
+                TurnEnd,
+                Activated,
+                SurvivedDamage,
+                Deathrite,
+            ],
+            refusal: "ward-source-site requires a unit source",
+        },
+        Admission {
+            need: Need::RaiseCosts,
+            allowed: &[
+                Magic,
+                Genesis,
+                SiteGenesis,
+                Activated,
+                TurnStart,
+                TurnEnd,
+                Deathrite,
+            ],
+            refusal: "raise-costs-next-turn is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::DamageSourceSite,
+            allowed: &[Genesis, Activated, TurnStart, TurnEnd],
+            refusal: "damage-source-site is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::ProvideAffinity,
+            allowed: &[SiteGenesis],
+            refusal: "provide-affinity is unsupported for {entry} programs",
         },
         Admission {
             need: Need::BreakWards,
@@ -4562,6 +4671,40 @@ pub enum StaticEffect {
     },
     /// Units move between the source, a site, and any void as if they were adjacent.
     LinkedToVoid {},
+    /// The player who controls the source has this much more while they do: a bearer's controller
+    /// for a carried artifact, nobody for a loose one.
+    Provide {
+        /// Mana on their own turn.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        mana: u8,
+        /// Each element once per threshold.
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        elements: Box<[crate::facts::Element]>,
+        /// Goes to the other player instead.
+        #[serde(
+            default,
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        opponent: bool,
+        /// This much for each.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per: Option<StaticCount>,
+    },
+    /// What it costs to cast these cards, whoever casts them. Costs never go below 0.
+    ChangeCosts {
+        /// Which cards.
+        cards: CostedCards,
+        /// This much more, 1-20; exactly one of this and `less`.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        more: u8,
+        /// This much less, 1-20.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        less: u8,
+        /// Only for minions cast to these sites.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<CostedSites>,
+    },
     /// Each matching minion has this much less power, never below 0.
     LosePower {
         /// The minions affected, relative to the source.
@@ -4613,6 +4756,37 @@ pub enum StaticEffect {
         #[serde(default)]
         controller: ControllerRelation,
     },
+}
+
+/// The cards whose cost a continuous effect changes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CostedCards {
+    /// Minions alone, or every spell.
+    pub kind: CostedKind,
+    /// Only of this rarity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rarity: Option<crate::deck::Rarity>,
+}
+
+/// The kinds of card a cost change can name.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CostedKind {
+    /// Minions.
+    Minion,
+    /// Artifacts, Auras, Magic and minions.
+    Spell,
+}
+
+/// The sites a cheaper or dearer minion is cast to.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CostedSites {
+    /// The source site.
+    Source,
+    /// The source site and those near it.
+    NearSource,
 }
 
 /// A keyword a continuous effect takes away.
@@ -4918,6 +5092,12 @@ impl StaticProgram {
                         _ => Err("each effect must be an object".to_owned()),
                     })
                 }
+                serde_json::Value::Array(items)
+                    if key == Some("elements")
+                        && items.iter().all(serde_json::Value::is_string) =>
+                {
+                    Ok(())
+                }
                 serde_json::Value::Array(_) => {
                     Err("arrays are only admitted for effects".to_owned())
                 }
@@ -4928,6 +5108,7 @@ impl StaticProgram {
                             key,
                             "area"
                                 | "cemetery"
+                                | "cards"
                                 | "count"
                                 | "from"
                                 | "per"
@@ -5018,6 +5199,8 @@ impl StaticProgram {
             | StaticEffect::SitesCannot { .. }
             | StaticEffect::LinkedToVoid {}
             | StaticEffect::SuppressSite { .. }
+            | StaticEffect::Provide { .. }
+            | StaticEffect::ChangeCosts { .. }
             | StaticEffect::NoCrossing { .. } => false,
             StaticEffect::PreventDamage { .. } | StaticEffect::ReplaceDamage { .. } => false,
         })
@@ -5130,6 +5313,25 @@ impl StaticProgram {
                         return Err(format!("{path} needs a minion source"));
                     }
                     recipients
+                }
+                StaticEffect::Provide { .. } => {
+                    if !matches!(
+                        host,
+                        StaticHost::Minion | StaticHost::Artifact | StaticHost::Site
+                    ) || self.condition.is_some()
+                    {
+                        return Err(format!("{path} needs a minion, site or artifact source"));
+                    }
+                    continue;
+                }
+                StaticEffect::ChangeCosts { to, .. } => {
+                    if to.is_some() && host != StaticHost::Site {
+                        return Err(format!("{path}.to needs a site source"));
+                    }
+                    if self.condition.is_some() {
+                        return Err(format!("{path} cannot depend on a condition"));
+                    }
+                    continue;
                 }
                 StaticEffect::SuppressSite { .. } => {
                     if !matches!(host, StaticHost::Site | StaticHost::Artifact) {
@@ -5385,6 +5587,39 @@ impl StaticProgram {
                     }
                     if matches!(effect, StaticEffect::Suppress { .. }) && self.condition.is_some() {
                         return Err(format!("{path} cannot depend on a condition"));
+                    }
+                }
+                StaticEffect::ChangeCosts {
+                    cards,
+                    more,
+                    less,
+                    to,
+                } => {
+                    if (*more == 0) == (*less == 0) || *more > 20 || *less > 20 {
+                        return Err(format!("{path} must be 1-20 more or less"));
+                    }
+                    if to.is_some() && cards.kind != CostedKind::Minion {
+                        return Err(format!("{path}.to goes with minions"));
+                    }
+                }
+                StaticEffect::Provide {
+                    mana,
+                    elements,
+                    per,
+                    ..
+                } => {
+                    match per {
+                        None => {}
+                        Some(StaticCount::Count { count }) if count.subtype.is_none() => {
+                            validate_static_cohort(count)
+                                .map_err(|error| format!("{path}.per {error}"))?;
+                        }
+                        Some(_) => {
+                            return Err(format!("{path}.per must count units of any type"));
+                        }
+                    }
+                    if *mana > 20 || elements.len() > 8 || (*mana == 0 && elements.is_empty()) {
+                        return Err(format!("{path} must provide 1-20 mana or 1-8 thresholds"));
                     }
                 }
                 StaticEffect::SitesCannot { .. }
@@ -6177,6 +6412,22 @@ pub enum Effect {
     TeleportSource {
         /// Which places may be picked.
         to: SourceSitesRelation,
+    },
+    /// The opponent's spells cost this much more on their next turn.
+    RaiseCostsNextTurn {
+        /// How much more, 1-20.
+        amount: u8,
+    },
+    /// Damage to the site the source is at, above or below it too. Its Ward takes it, or its
+    /// controller loses that much life.
+    DamageSourceSite {
+        /// How much, 1-100.
+        amount: u8,
+    },
+    /// The source site also provides these thresholds until the turn ends, while it is there.
+    ProvideAffinity {
+        /// Each element once per threshold.
+        elements: Box<[crate::facts::Element]>,
     },
     /// Breaks the Ward of everything near the source, units and sites, whoever controls them.
     BreakWardsNearby {},

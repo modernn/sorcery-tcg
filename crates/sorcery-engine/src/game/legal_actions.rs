@@ -184,8 +184,9 @@ impl Game {
         };
         let chosen_count =
             u64::try_from(pending.targets.len()).map_err(|_| GameError::IllegalAction)?;
-        let mana_paid = facts.mana_cost
-            + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(chosen_count.saturating_sub(1));
+        let cost = self.changed_cost(pending.seat, (false, facts.rarity), facts.mana_cost, None);
+        let mana_paid =
+            cost + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(chosen_count.saturating_sub(1));
         let can_resolve = u64::from(player.mana) >= mana_paid
             && facts
                 .pay_life_as_additional_cost
@@ -214,8 +215,7 @@ impl Game {
                 ),
             );
         }
-        let next_mana =
-            facts.mana_cost + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(chosen_count);
+        let next_mana = cost + CHAIN_MAGIC_EXTRA_TARGET_MANA.saturating_mul(chosen_count);
         if u64::from(player.mana) >= next_mana {
             let previous = pending.targets.last().ok_or(GameError::IllegalAction)?;
             for target in
@@ -1283,7 +1283,8 @@ impl Game {
             let CardFacts::Magic(facts) = &definition.facts else {
                 continue;
             };
-            if u64::from(player.mana) < facts.mana_cost
+            if u64::from(player.mana)
+                < self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None)
                 || !self.thresholds_met(seat, facts.thresholds)
                 || facts
                     .pay_life_as_additional_cost
@@ -2906,9 +2907,10 @@ impl Game {
             let CardFacts::Artifact(facts) = &definition.facts else {
                 continue;
             };
-            let Some(mana_cost) = facts.mana_cost.filter(|_| !facts.token) else {
+            let Some(printed) = facts.mana_cost.filter(|_| !facts.token) else {
                 continue;
             };
+            let mana_cost = self.changed_cost(seat, (false, facts.rarity), printed, None);
             if !artifact_effect_supported(facts.effect)
                 || u64::from(player.mana) < mana_cost
                 || !self.thresholds_met(seat, facts.thresholds)

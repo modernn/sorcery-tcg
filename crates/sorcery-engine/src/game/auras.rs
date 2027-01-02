@@ -58,7 +58,8 @@ impl Game {
         );
         let air = u16::try_from(facts.thresholds.get(Element::Air))
             .map_err(|_| GameError::IllegalAction)?;
-        let paid_mana = u16::try_from(facts.mana_cost).map_err(|_| GameError::IllegalAction)?;
+        let cost = self.changed_cost(seat, (false, facts.rarity), facts.mana_cost, None);
+        let paid_mana = u16::try_from(cost).map_err(|_| GameError::IllegalAction)?;
         let player = &mut self.position.players[player_index];
         let card = player.hand_spellbook.remove(hand_index);
         player.mana = player
