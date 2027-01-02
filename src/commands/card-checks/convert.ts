@@ -1,4 +1,4 @@
-import { type JsonValue } from '../../authority/canonical-json.ts';
+import { canonicalJson, type JsonValue } from '../../authority/canonical-json.ts';
 import { askedNameWords } from '../../ingestion/converted-cards.ts';
 import { matches, type VerifiedCard } from './generate.ts';
 import { squaresAhead, squaresAround, squaresTurned } from './grid.ts';
@@ -917,6 +917,32 @@ function forbidden(card: VerifiedCard, effect: JsonValue): Json | undefined {
   return undefined;
 }
 
+const DIED_THEN = { cond: 'history', what: 'dies', period: 'opponentsLastTurn', of: [{ term: 'ally' }, { term: 'unit' }] };
+const BACK_ROW = { cond: 'exists', of: [{ term: 'backRow' }, { term: 'self' }] };
+// Royalty is a list that the publisher keeps, not something a card prints, so a row lists its cards.
+const NONE_OF_THEM = { cond: 'exists', of: [{ term: 'nearby' }, { anyOf: '$names' }], not: true };
+
+/** A condition that the engine checks for a minion, or for an artifact where the two differ. */
+function onlyWhile(card: VerifiedCard, condition: JsonValue, ids: CardIds): JsonValue | undefined {
+  const found: Record<string, JsonValue> = {};
+  const exists = (of: JsonValue, not = false): Json => ({ cond: 'exists', of, ...(not ? { not: true } : {}) });
+  if (card.type === 'artifact' && is(exists([{ term: 'bearer' }, { term: 'minion' }]), condition)) return 'bearer-is-minion';
+  if (card.type !== 'minion' && card.type !== 'artifact') return undefined;
+  if (is(exists([{ term: 'enemy' }, { term: 'here' }, { term: 'unit' }], true), condition)) return 'no-enemy-here';
+  if (card.type !== 'minion') return undefined;
+  if (is({ cond: 'turnOf', who: [{ term: 'opponent' }] }, condition)) return 'enemy-turn';
+  if (is({ cond: 'history', what: 'losesLife', period: 'thisTurn', of: [{ term: 'you' }] }, condition)) return 'lost-life-this-turn';
+  if (is(DIED_THEN, condition)) return 'ally-died-last-enemy-turn';
+  if (is(exists([{ term: 'furthestForward', of: [{ term: 'ally' }, { term: 'unit' }], alone: true }, { term: 'self' }]), condition)) return 'alone-furthest-forward';
+  if (is(exists([{ term: 'adjacent' }, { term: 'ally' }, { term: 'kw', kw: 'ward' }], true), condition)) return 'no-allied-ward-adjacent';
+  if (matches(exists([{ term: 'name', name: '$name' }, { term: 'zone', z: 'cemetery' }]), condition, found)) return { 'any-cemetery-has': cardId(found.name, ids) };
+  if ([[NONE_OF_THEM, BACK_ROW], [BACK_ROW, NONE_OF_THEM]].some((all) => matches({ all }, condition, found))) {
+    const names = terms(found.names!, 'who must be away').map((term) => (is({ term: 'cardId', id: term.id ?? null }, term) && typeof term.id === 'string' ? term.id : no('who must be away')));
+    return { 'own-back-row-away-from': names.sort() };
+  }
+  return undefined;
+}
+
 /** What goes on without anyone doing anything. */
 function continuous(card: VerifiedCard, condition: JsonValue | undefined, effects: readonly JsonValue[], ids: CardIds): Json {
   const self = [{ term: 'self' }];
@@ -947,6 +973,23 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
     if (card.type === 'minion' && [[site, bear], [bear, site]].some((any) => is({ any }, condition))
       && is([{ op: 'grantKw', kw: 'charge' }], effects as JsonValue[])) {
       return { staticProgram: { condition: 'cemetery-has-site-or-bear', effects: [{ op: 'grant-keyword', keyword: 'charge', recipients: 'self' }] } };
+    }
+    // It reaches whoever stands right above, and only from below a site is there anyone.
+    if (card.type === 'minion' && is({ cond: 'exists', of: [{ term: 'region', r: 'underground' }, ...self] }, condition)
+      && is([{ op: 'disable', recipients: [{ term: 'atop' }, { term: 'minion' }] }], effects as JsonValue[])) {
+      return { staticProgram: { effects: [{ op: 'suppress', how: 'disabled', recipients: { area: 'above-source', kind: 'minion' } }] } };
+    }
+    if (card.type === 'minion' && is({ cond: 'exists', of: [{ term: 'adjacent' }, { term: 'ally' }, { term: 'kw', kw: 'spellcaster' }], not: true }, condition)
+      && is([{ op: 'disable' }], effects as JsonValue[])) return { disabledUnlessAdjacentAlliedSpellcaster: true };
+    const only = onlyWhile(card, condition, ids);
+    if (only !== undefined) {
+      // With nobody named, it is the minion itself.
+      const whole = effects.map((effect) => (card.type === 'minion' && isObject(effect) && ['modPower', 'grantKw'].includes(String(effect.op))
+        && effect.recipients === undefined ? { ...effect, recipients: self } : effect));
+      const { staticProgram: program, ...others } = continuous(card, undefined, whole, ids);
+      // A fact of its own would hold all the time.
+      if (!isObject(program) || Object.keys(others).length > 0) return no('a rule that only holds at times');
+      return { staticProgram: { condition: only, ...program } };
     }
     return no('its condition');
   }
@@ -1136,8 +1179,6 @@ function sought(value: JsonValue | undefined, ids: CardIds): Readonly<{ cards: J
   const kinds: Readonly<Record<string, string>> = kind === 'artifact' ? { armor: 'Armor', weapon: 'Weapon' } : SUBTYPES;
   const subtypes = [type, either?.one, either?.two].filter((each) => each !== undefined)
     .map((each) => kinds[String(each)] ?? no(`a card of kind ${String(each)}`)).sort();
-  // An Automaton is a minion to the engine, which would pass it over here.
-  if (kind === 'artifact' && subtypes.length === 0) no('any artifact outside the realm, Automatons too');
   const words = [...(word ? ['Townsfolk'] : []), ...(knightly ? KNIGHTS : [])];
   return { from, cards: {
     // Only minions have the other kinds and names.
@@ -1371,6 +1412,59 @@ function ownMinion(shell: Json, target: JsonValue | undefined, effects: readonly
     const subtype = SUBTYPES[String(found.type)] ?? no(`a ${String(found.type)} that it is turned from`);
     return { turnsFromHand: { subtypes: [subtype, 'Bear'].sort(), thresholds: { ...NONE, [String(found.e)]: amount(found.n, 'affinity') } } };
   }
+  return undefined;
+}
+
+/** What sets an ability off elsewhere, as the engine watches for it. */
+function moment(card: VerifiedCard, shell: Json): Readonly<{ when: Json; drowned?: true }> | undefined {
+  const { condition, ...rest } = shell;
+  if (condition !== undefined && !is(MORE_CARDS, condition)) return undefined;
+  const on = (trigger: Json): boolean => is({ kind: 'triggered', trigger: [trigger] }, rest);
+  const hosts = ['minion', 'artifact', 'site', 'avatar'];
+  if (hosts.includes(card.type) && on({ event: 'dies', who: [{ term: 'minion' }, { term: 'nearby' }] })) return { when: { 'minion-dies-nearby': {} } };
+  if (hosts.includes(card.type) && on({ event: 'drowns', who: [{ term: 'enemy' }, { term: 'nearby' }] })) {
+    return { drowned: true, when: { 'minion-dies-nearby': { drowned: true, enemy: true } } };
+  }
+  if (card.type === 'minion' && on({ event: 'damaged', who: [{ term: 'self' }] })) return { when: { 'source-damaged': {} } };
+  if (hosts.includes(card.type) && on({ event: 'draws', who: [{ term: 'opponent' }] })) return { when: { 'player-draws': { opponent: true } } };
+  if (card.type === 'artifact' && on({ event: 'casts', who: [{ term: 'bearer' }], what: [{ term: 'magic' }, { term: 'choosesOnly', of: [{ term: 'ally' }, { term: 'minion' }] }] })) {
+    return { when: { 'bearer-casts-magic-on-ally': {} } };
+  }
+  return undefined;
+}
+
+/** Conditions that an ability asks about once, as it starts. */
+const hand = (who: JsonValue): Json => ({ quantity: 'count', of: [who, { term: 'zone', z: 'hand' }] });
+const held = (who: string): Json => ({ quantity: 'count', of: [{ term: who }, { term: 'site' }] });
+const MORE_CARDS = { cond: 'compare', op: 'gt', a: hand({ term: 'ownedBy', who: [{ term: 'opponent' }] }), b: hand({ term: 'mine' }) };
+const FEWER_SITES = { cond: 'compare', op: 'lt', a: held('ally'), b: held('enemy') };
+const CARRIES = { cond: 'exists', of: [{ term: 'carrying', what: [{ term: 'artifact' }] }, { term: 'self' }] };
+
+/** Programs that start at a moment elsewhere, or only when something is so as they start. */
+function momentary(card: VerifiedCard, shell: Json, target: JsonValue | undefined, effects: readonly JsonValue[], ids: CardIds): Json | undefined {
+  if (target !== undefined) return undefined;
+  const steps = (drowned = false): Json[] => effects.flatMap((effect) => {
+    const found: Record<string, JsonValue> = {};
+    if (drowned && matches({ op: 'token', name: '$name', at: [{ term: 'atop', of: [{ term: 'evSite' }] }] }, effect, found)) {
+      return [{ op: 'summon-token', token: cardId(found.name, ids), count: 1, destination: 'chosen-location' }];
+    }
+    if (is({ op: 'grantKw', kw: 'ward', recipients: [{ term: 'evTarget' }] }, effect)) return [{ op: 'give-ward', recipients: 'chosen' }];
+    return operations(effect, undefined, { ids }, false);
+  });
+  const guarded = (asks: string, ops: readonly Json[]): Json => ({ effects: [{ op: 'if', condition: { [asks]: true }, then: ops.length }, ...ops] });
+  const moved = moment(card, shell);
+  if (moved) {
+    if (JSON.stringify(effects).includes('evTarget') !== ('bearer-casts-magic-on-ally' in moved.when)) no('whom the event picked');
+    const ops = steps(moved.drowned);
+    return { whenProgram: { when: moved.when, program: shell.condition === undefined ? { effects: ops } : guarded('opponent-holds-more-cards', ops) } };
+  }
+  const { condition, ...rest } = shell;
+  if (card.type === 'minion' && condition !== undefined && is(CARRIES, condition)
+    && is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: [{ term: 'you' }] }] }, rest)) {
+    return { atStartOfControllerTurnProgram: guarded('source-carries-artifact', steps()) };
+  }
+  if (['minion', 'site'].includes(card.type) && condition !== undefined && is(FEWER_SITES, condition)
+    && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, rest)) return { genesisProgram: guarded('fewer-sites-than-opponent', steps()) };
   return undefined;
 }
 
@@ -2225,6 +2319,8 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
   }
   const sites = target === undefined ? joined(card, shell, list) : undefined;
   if (sites) return sites;
+  const starts = momentary(card, shell, target, list, ids);
+  if (starts) return starts;
   const problems: string[] = [];
   const attempt = <T>(work: () => T): T | undefined => {
     try { return work(); } catch (error) {
@@ -2274,7 +2370,7 @@ export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, 
       for (const [key, value] of Object.entries(work())) {
         // What goes on all the time goes on together, whichever ability says it.
         const held = facts[key];
-        const same = isObject(held) && isObject(value) && (held.condition ?? null) === (value.condition ?? null);
+        const same = isObject(held) && isObject(value) && canonicalJson(held.condition ?? null) === canonicalJson(value.condition ?? null);
         if (key === 'staticProgram' && same && isObject(held) && isObject(value)) {
           facts[key] = { ...held, effects: [...held.effects as JsonValue[], ...value.effects as JsonValue[]] };
           continue;

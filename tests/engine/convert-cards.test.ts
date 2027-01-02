@@ -1479,6 +1479,8 @@ const marks: readonly (readonly [string, Row, Json])[] = [
   ['an old weapon it may take up', row('x', 'minion', [{ ...when('deathrite'), effects: [{ control: 'may', effects: [{ op: 'deploy', to: t('here'),
     recipients: [one, { term: 'sub', type: 'weapon' }, ...t('mine', 'artifact'), zone('cemetery')] }] }] }]),
   { deathriteProgram: { effects: [{ op: 'choose-card', from: 'own-cemetery', cards: { kind: 'artifact', subtypes: ['Weapon'] }, optional: true }, { op: 'bring-in-card', at: 'source' }] } }],
+  ['anything broken', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'deploy', to: t('here'), recipients: [one, ...t('artifact'), zone('cemetery')] }] }]),
+    { genesisProgram: { effects: [{ op: 'choose-card', from: 'any-cemetery', cards: { kind: 'artifact' } }, { op: 'bring-in-card', at: 'source' }] } }],
   ['townsfolk on call', row('x', 'site', [{ ...when('genesis'), effects: [{ control: 'may', effects: [{ op: 'cast', free: false, to: t('here'),
     recipients: [one, { term: 'word', word: 'townsfolk' }, ...t('mine'), zone('collection')] }] }] }]),
   { genesisProgram: { effects: [{ op: 'cast-card', from: 'collection', cards: { kind: 'minion', orNameWords: ['Townsfolk'] }, atSource: true }] } }],
@@ -1492,6 +1494,43 @@ const marks: readonly (readonly [string, Row, Json])[] = [
   { effectProgram: { effects: [{ op: 'choose-unit', relation: 'anywhere', kind: 'minion', alliedOnly: true, ordinary: true, subtype: 'Beast' },
     { op: 'choose-card', from: 'hand', cards: { kind: 'minion', orNameWords: ['Dame', 'Knight', 'Knights', 'Sir'] }, optional: true }, { op: 'bring-in-card', at: 'chosen' }] } }],
   ['Sir x of the Townsfolk', row('Sir x of the Townsfolk', 'minion', []), { nameWords: ['Sir', 'Townsfolk'] }],
+  ...([
+    ['enemy-turn', { cond: 'turnOf', who: t('opponent') }],
+    ['lost-life-this-turn', { cond: 'history', what: 'losesLife', period: 'thisTurn', of: you }],
+    ['ally-died-last-enemy-turn', { cond: 'history', what: 'dies', period: 'opponentsLastTurn', of: t('ally', 'unit') }],
+    ['alone-furthest-forward', { cond: 'exists', of: [{ term: 'furthestForward', of: t('ally', 'unit'), alone: true }, ...t('self')] }],
+    ['no-enemy-here', { cond: 'exists', of: t('enemy', 'here', 'unit'), not: true }],
+    ['no-allied-ward-adjacent', { cond: 'exists', of: [...t('adjacent', 'ally'), { term: 'kw', kw: 'ward' }], not: true }],
+    [{ 'own-back-row-away-from': ['a', 'b'] }, { all: [
+      { cond: 'exists', of: [{ term: 'nearby' }, { anyOf: [{ term: 'cardId', id: 'b' }, { term: 'cardId', id: 'a' }] }], not: true },
+      { cond: 'exists', of: t('backRow', 'self') },
+    ] }],
+  ] as const).map(([condition, asked], index): [string, Row, Json] => [`strength at times ${index + 1}`, row('x', 'minion', [
+    { kind: 'static', condition: asked, effects: [{ op: 'modPower', n: 2 }] }, { kind: 'static', condition: asked, effects: [{ op: 'grantKw', kw: 'charge' }] }]),
+  { staticProgram: { condition: condition as JsonValue, effects: [{ op: 'mod-power', amount: 2, recipients: 'self' }, { op: 'grant-keyword', keyword: 'charge', recipients: 'self' }] } }]),
+  ['a minion that bears it', row('x', 'artifact', [{ kind: 'static', condition: { cond: 'exists', of: t('bearer', 'minion') },
+    effects: [{ op: 'grantKw', kw: 'movement', n: 2, recipients: t('bearer') }] }]),
+  { staticProgram: { condition: 'bearer-is-minion', effects: [{ op: 'mod-movement', amount: 2, recipients: 'bearer' }] } }],
+  ['a hold from below', row('x', 'minion', [{ kind: 'static', condition: { cond: 'exists', of: [{ term: 'region', r: 'underground' }, ...t('self')] },
+    effects: [{ op: 'disable', recipients: t('atop', 'minion') }] }]),
+  { staticProgram: { effects: [{ op: 'suppress', how: 'disabled', recipients: { area: 'above-source', kind: 'minion' } }] } }],
+  ['help from a caster', row('x', 'minion', [{ kind: 'static', condition: { cond: 'exists', of: [...t('adjacent', 'ally'), { term: 'kw', kw: 'spellcaster' }], not: true }, effects: [{ op: 'disable' }] }]),
+    { disabledUnlessAdjacentAlliedSpellcaster: true }],
+  ['deaths nearby', row('x', 'artifact', [{ ...when('dies', t('minion', 'nearby')), effects: [{ op: 'heal', n: 2 }, { op: 'loseLife', n: 1, recipients: t('opponent') }] }]),
+    { whenProgram: { when: { 'minion-dies-nearby': {} }, program: { effects: [{ op: 'heal', who: 'controller', amount: 2 }, { op: 'lose-life', who: 'opponent', amount: 1 }] } } }],
+  ['a sore minion', row('x', 'minion', [{ ...when('damaged', t('self')), effects: [{ op: 'draw', deck: 'atlas' }] }]),
+    { whenProgram: { when: { 'source-damaged': {} }, program: { effects: [{ op: 'draw', count: 1, zone: 'atlas' }] } } }],
+  ['a jealous minion', row('x', 'minion', [{ ...when('draws', t('opponent')), condition: { cond: 'compare', op: 'gt',
+    a: { quantity: 'count', of: [{ term: 'ownedBy', who: t('opponent') }, zone('hand')] }, b: { quantity: 'count', of: [...t('mine'), zone('hand')] } }, effects: [{ op: 'heal', n: 1 }] }]),
+  { whenProgram: { when: { 'player-draws': { opponent: true } }, program: { effects: [{ op: 'if', condition: { 'opponent-holds-more-cards': true }, then: 1 }, { op: 'heal', who: 'controller', amount: 1 }] } } }],
+  ['a kind book', row('x', 'artifact', [{ kind: 'triggered', trigger: [{ event: 'casts', who: t('bearer'), what: [{ term: 'magic' }, { term: 'choosesOnly', of: t('ally', 'minion') }] }],
+    effects: [{ op: 'grantKw', kw: 'ward', recipients: t('evTarget') }] }]),
+  { whenProgram: { when: { 'bearer-casts-magic-on-ally': {} }, program: { effects: [{ op: 'give-ward', recipients: 'chosen' }] } } }],
+  ['a laden start', row('x', 'minion', [{ ...when('startTurn', you), condition: { cond: 'exists', of: [{ term: 'carrying', what: t('artifact') }, ...t('self')] }, effects: [{ op: 'draw' }] }]),
+    { atStartOfControllerTurnProgram: { effects: [{ op: 'if', condition: { 'source-carries-artifact': true }, then: 1 }, { op: 'draw-card' }] } }],
+  ['a spring for the poor', row('x', 'site', [{ ...when('genesis'), condition: { cond: 'compare', op: 'lt', a: { quantity: 'count', of: t('ally', 'site') }, b: { quantity: 'count', of: t('enemy', 'site') } },
+    effects: [{ op: 'draw', n: 2, deck: 'atlas' }] }]),
+  { genesisProgram: { effects: [{ op: 'if', condition: { 'fewer-sites-than-opponent': true }, then: 1 }, { op: 'draw', count: 2, zone: 'atlas' }] } }],
 ];
 
 /** Every copy of a value with one unknown field added to one of its objects. */
@@ -1574,6 +1613,11 @@ void describe('converting checked translations to engine data', () => {
     assert.match((await convertCards(client, [maker], {})).refused[0]!.reasons[0]!, /bones/u);
     const notToken = await convertCards(client, [maker, plain], {});
     assert.match(notToken.refused[0]!.reasons[0]!, /must reference a token/u);
+    const grave = convertCard(row('grave', 'site', [{ ...when('drowns', t('enemy', 'nearby')), effects: [
+      { op: 'token', name: 'bones', at: [{ term: 'atop', of: t('evSite') }] }] }]), {}, undefined, { bones: 'card:bones' });
+    assert.ok(grave.status === 'converted');
+    assert.deepEqual(grave.facts.whenProgram, { when: { 'minion-dies-nearby': { drowned: true, enemy: true } },
+      program: { effects: [{ op: 'summon-token', token: 'card:bones', count: 1, destination: 'chosen-location' }] } });
     for (const next of spoiled(maker.abilities)) {
       assert.equal(convertCard({ ...maker, abilities: next as readonly JsonValue[] }, {}, undefined, { bones: 'card:bones' }).status, 'refused', JSON.stringify(next));
     }
@@ -1703,7 +1747,7 @@ void describe('converting checked translations to engine data', () => {
     ] }] });
   });
 
-  void it('brings in one of each named card, and refuses cards that it would pass over', () => {
+  void it('brings in one of each named card', () => {
     const feast = (...names: string[]) => row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'deploy', to: [one, ...t('ally', 'site')], recipients: [
       { anyOf: names.map((name) => ({ term: 'name', name })) }, ...t('oneOfEachName', 'mine'), zone('collection'),
     ] }] }]);
@@ -1712,9 +1756,6 @@ void describe('converting checked translations to engine data', () => {
     const bring = (card: string): Json[] => [{ op: 'choose-card', from: 'collection', cards: { kind: 'minion', card } }, { op: 'bring-in-card', at: 'chosen-site' }];
     assert.deepEqual(result.facts.effectProgram, { effects: [{ op: 'choose-site', area: 'allied' }, ...bring('a'), ...bring('b')] });
     assert.equal(convertCard(feast('first', 'first'), {}, undefined, { first: 'a' }).status, 'refused');
-    const any = convertCard(row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'deploy', to: t('here'), recipients: [one, ...t('artifact'), zone('cemetery')] }] }]));
-    assert.ok(any.status === 'refused');
-    assert.match(any.reasons.join(), /Automatons/u);
   });
 
   void it('takes a note as read only while it says the same', async () => {
