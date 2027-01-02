@@ -413,6 +413,8 @@ pub enum MagicEffect {
 /// Magic facts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MagicFacts {
+    /// Minions with one of these subtypes may cast it too, whatever else they can do.
+    pub also_cast_by: Vec<String>,
     pub discard_card_as_additional_cost: bool,
     pub effect: MagicEffect,
     /// The card's own elements, when listed; a threshold of an element also gives it.
@@ -584,6 +586,9 @@ pub struct MinionFacts {
     pub movement_restriction: Option<BasicMovementRestriction>,
     pub must_attack_a_unit_if_able: bool,
     pub must_be_cast_to_outer_column: bool,
+    /// Cast only where no ally, the avatar included, is nearby.
+    pub must_be_cast_away_from_allies: bool,
+    pub cannot_be_targeted_by_magic: bool,
     pub must_be_cast_to_water_site: bool,
     pub nearby_avatars_may_discard_card_to_gain_control_of_this: bool,
     pub nearby_enemies_permanently_lose_stealth: bool,
@@ -1151,6 +1156,7 @@ const MAGIC_FIELDS: &[&str] = &[
     "destroyTargetSite",
     "disableTargetMinionWithinTwoStepsUntilDamaged",
     "disableTargetNearbyMinionUntilNextTurn",
+    "alsoCastBy",
     "discardCardAsAdditionalCost",
     "drawSites",
     "drawSiteThenMayPlayLandSite",
@@ -1299,6 +1305,8 @@ const MINION_FIELDS: &[&str] = &[
     "mustBeCastBurrowed",
     "mustBeCastSubmerged",
     "mustBeCastToOuterColumn",
+    "mustBeCastAwayFromAllies",
+    "cannotBeTargetedByMagic",
     "mustBeCastToWaterSite",
     "nearbyAvatarsMayDiscardCardToGainControlOfThis",
     "nearbyEnemiesPermanentlyLoseStealth",
@@ -2072,6 +2080,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 "thresholds",
                 "elements",
                 "effectProgram",
+                "alsoCastBy",
                 "discardCardAsAdditionalCost",
                 "payLifeAsAdditionalCost",
             ],
@@ -2350,6 +2359,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
         path,
     )?;
     Ok(MagicFacts {
+        also_cast_by: parse_also_cast_by(object, path)?,
         elements: object
             .contains_key("elements")
             .then(|| parse_elements(object, path))
@@ -2360,6 +2370,30 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
         pay_life_as_additional_cost,
         thresholds: parse_thresholds(object, path)?,
     })
+}
+
+fn parse_also_cast_by(object: &Map<String, Value>, path: &str) -> Result<Vec<String>, FactError> {
+    let Some(value) = object.get("alsoCastBy") else {
+        return Ok(Vec::new());
+    };
+    let names: Option<Vec<String>> = value.as_array().and_then(|names| {
+        names
+            .iter()
+            .map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    });
+    names
+        .filter(|names| {
+            (1..=4).contains(&names.len())
+                && names.windows(2).all(|pair| pair[0] < pair[1])
+                && names.iter().all(|name| (1..=32).contains(&name.len()))
+        })
+        .ok_or_else(|| {
+            FactError::new(
+                format!("{path}.alsoCastBy"),
+                "must list 1-4 subtypes once each, in order",
+            )
+        })
 }
 
 fn at_most_one<T>(
@@ -2678,6 +2712,8 @@ pub struct ActivatedAbility {
     pub breaks_stealth: bool,
     /// Banishes every dead minion of this element from its controller's own cemetery.
     pub banishes_dead: Option<Element>,
+    /// Banishes one dead minion, which its controller names, from either cemetery.
+    pub banishes_one_dead: bool,
     /// Sacrifices the source itself, which stays in the realm until the ability has resolved.
     pub sacrifices_self: bool,
     /// Affinity its controller must have, all of it at once, to use it, without spending any.
@@ -2705,6 +2741,9 @@ enum RawActivationCost {
     SacrificeSelf {},
     Mana {
         amount: u8,
+    },
+    BanishOneDead {
+        kind: RawBanishedKind,
     },
     BanishDead {
         kind: RawBanishedKind,
@@ -2784,6 +2823,7 @@ fn parse_activated_program(
         once_per_game: matches!(raw.limit, Some(RawActivationLimit::OncePerGame)),
         breaks_stealth: false,
         banishes_dead: None,
+        banishes_one_dead: false,
         sacrifices_self: false,
         requires_affinity: raw
             .requires
@@ -2805,6 +2845,9 @@ fn parse_activated_program(
             {
                 ability.mana = amount;
             }
+            RawActivationCost::BanishOneDead {
+                kind: RawBanishedKind::Minion,
+            } if !ability.banishes_one_dead => ability.banishes_one_dead = true,
             RawActivationCost::BanishDead {
                 kind: RawBanishedKind::Minion,
                 element,
@@ -2819,6 +2862,7 @@ fn parse_activated_program(
     if !ability.taps
         && ability.mana == 0
         && ability.banishes_dead.is_none()
+        && !ability.banishes_one_dead
         && !ability.sacrifices_self
         && !ability.breaks_stealth
         && !ability.once_per_turn
@@ -2826,9 +2870,12 @@ fn parse_activated_program(
     {
         return Err(error("needs a cost or a once-per-turn limit".to_owned()));
     }
-    if card_type != Some("minion") && (ability.breaks_stealth || ability.once_per_game) {
+    if card_type != Some("minion")
+        && (ability.breaks_stealth || ability.once_per_game || ability.banishes_one_dead)
+    {
         return Err(error(
-            "break-stealth and once-per-game are supported only on minions".to_owned(),
+            "break-stealth, banish-one-dead and once-per-game are supported only on minions"
+                .to_owned(),
         ));
     }
     if !on_site && ability.sacrifices_self {
@@ -3305,6 +3352,18 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let required_cast_region = parse_required_cast_region(object, path, burrowing, submerge)?;
     let summon_to_any_site = optional_bool(object, "summonToAnySite", path)?;
     let must_attack_a_unit_if_able = true_only(object, "mustAttackAUnitIfAble", path)?;
+    let cannot_be_targeted_by_magic = optional_bool(object, "cannotBeTargetedByMagic", path)?;
+    let must_be_cast_away_from_allies = optional_bool(object, "mustBeCastAwayFromAllies", path)?;
+    if must_be_cast_away_from_allies
+        && ["burrowing", "submerge", "voidwalk", "occupiesSquareArea"]
+            .iter()
+            .any(|field| object.contains_key(*field))
+    {
+        return Err(FactError::new(
+            format!("{path}.mustBeCastAwayFromAllies"),
+            "is supported only for a one-square minion of the surface",
+        ));
+    }
     let must_be_cast_to_outer_column = optional_bool(object, "mustBeCastToOuterColumn", path)?;
     let must_be_cast_to_water_site = optional_bool(object, "mustBeCastToWaterSite", path)?;
     let tap_to_shoot_projectile_damage = optional_bounded_integer(
@@ -3533,6 +3592,8 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         movement_restriction,
         must_attack_a_unit_if_able,
         must_be_cast_to_outer_column,
+        must_be_cast_away_from_allies,
+        cannot_be_targeted_by_magic,
         must_be_cast_to_water_site,
         nearby_avatars_may_discard_card_to_gain_control_of_this: true_only(
             object,

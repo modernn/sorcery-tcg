@@ -219,7 +219,10 @@ impl AbilityProgram {
                 }
                 Effect::Tap { recipients } | Effect::SkipNextUntap { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
-                    if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
+                    // A declared Avatar can be tapped like any unit.
+                    if !(matches!(effect, Effect::Tap { .. }) && *recipients == UnitSet::Target)
+                        && !minion_only(*recipients, self.selection, previous_choice, &bound_sets)
+                    {
                         return Err(format!(
                             "{path}.recipients requires a minion-only recipient"
                         ));
@@ -497,6 +500,28 @@ impl AbilityProgram {
                         ));
                     }
                 }
+                Effect::Step {
+                    recipients,
+                    within: StepWithin::CloserToSource,
+                    layer: StepLayer::Same,
+                } if *recipients == UnitSet::Target => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                }
+                // The source's place is not known to a later step.
+                Effect::Step {
+                    recipients: UnitSet::Source,
+                    within: StepWithin::AdjacentWaterSite,
+                    layer: StepLayer::Any,
+                } if index + 1 == self.effects.len() => {}
+                Effect::Step {
+                    recipients,
+                    within: StepWithin::OntoTarget,
+                    layer: StepLayer::Same,
+                } if *recipients == MINIONS_BESIDE_TARGET
+                    && matches!(self.selection, Some(SelectionSpec::Site { .. })) => {}
+                Effect::Step { .. } => {
+                    return Err(format!("{path} is an unsupported step"));
+                }
                 Effect::BindUnitSet { id, query } => {
                     if bound_sets.insert(*id, *query).is_some() {
                         return Err(format!("{path}.id duplicates an earlier binding"));
@@ -621,7 +646,7 @@ impl AbilityProgram {
                 Effect::Submerge { recipients } => {
                     if let CardSet::Query { query } = recipients
                         && (query.area == CardArea::NearSource
-                            || query.kind != CardKind::MinionOrArtifact)
+                            || query.kind == CardKind::ArtifactOrDisabledMinion)
                     {
                         return Err(format!("{path}.recipients is unsupported for submerge"));
                     }
@@ -1406,7 +1431,14 @@ impl AbilityProgram {
                 Need::Step => self
                     .effects
                     .iter()
-                    .any(|effect| matches!(effect, Effect::Step { .. })),
+                    .any(|effect| matches!(effect, Effect::Step { within: StepWithin::BodyOfWater, .. })),
+                Need::StepOfUnit => self.effects.iter().any(|effect| {
+                    matches!(effect, Effect::Step { within: StepWithin::CloserToSource | StepWithin::AdjacentWaterSite, .. })
+                }),
+                Need::StepOntoTarget => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Step { within: StepWithin::OntoTarget, .. })),
                 Need::ExcludeSource => self.excludes_source(),
                 Need::ExcludeCaster => {
                     self.cohorts().any(|cohort| cohort.exclude_caster)
@@ -1659,6 +1691,13 @@ pub enum SelectionSpec {
             skip_serializing_if = "Option::is_none"
         )]
         power: Option<TargetPower>,
+        /// Restricts the target to the other player's units, when present.
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        controller: Option<TargetController>,
         /// Leaves the source itself out, for "another" unit.
         #[serde(
             default,
@@ -1725,6 +1764,14 @@ pub enum SiteTerrain {
 pub enum TargetPower {
     /// Strictly less than the source's.
     LessThanSource,
+}
+
+/// Whose unit a declared target must be.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum TargetController {
+    /// A unit the source's controller does not control.
+    Enemy,
 }
 
 /// Predicates that describe which units match a filter.
@@ -2629,6 +2676,8 @@ pub enum CardArea {
 pub enum CardKind {
     /// Artifacts, and minions that are disabled now, whoever controls them.
     ArtifactOrDisabledMinion,
+    /// Minions alone, whoever controls them.
+    Minion,
     /// Minions and artifacts, whoever controls them.
     MinionOrArtifact,
 }
@@ -2661,12 +2710,34 @@ pub enum PullRoute {
     Region,
 }
 
+/// The only group that steps onto a declared site.
+const MINIONS_BESIDE_TARGET: UnitSet = UnitSet::Query(UnitCohort {
+    area: UnitArea::Location,
+    relation: Some(SpatialRelation::Adjacent),
+    kind: Some(UnitKind::Minion),
+    controller: ControllerRelation::Any,
+    exclude_source: false,
+    exclude_caster: false,
+    subtype: None,
+    or_subtype: None,
+    without_keyword: None,
+    disabled: false,
+    legacy_subtype_flags: false,
+});
+
 /// Where a step has to stay.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String", into = "&'static str")]
 pub enum StepWithin {
     /// The body of water the source is in.
     BodyOfWater,
+    /// A declared target steps closer to the source, within its own layer.
+    CloserToSource,
+    /// The source steps onto the surface of an adjacent water site.
+    AdjacentWaterSite,
+    /// Every minion on the surface or under water beside the declared site that can take a step
+    /// onto it in its own layer does so, all at once.
+    OntoTarget,
 }
 
 /// Which layer a step may lead to. Which one a printed card means is not settled for every card,
@@ -2729,12 +2800,16 @@ strict_words!(EntryLimit {
 });
 strict_words!(StepWithin {
     BodyOfWater = "body-of-water",
+    CloserToSource = "closer-to-source",
+    AdjacentWaterSite = "adjacent-water-site",
+    OntoTarget = "onto-target",
 });
 strict_words!(StepLayer {
     Same = "same",
     Any = "any",
 });
 strict_words!(SiteTerrain { Water = "water" });
+strict_words!(TargetController { Enemy = "enemy" });
 strict_words!(TargetPower {
     LessThanSource = "less-than-source",
 });
@@ -2755,6 +2830,7 @@ strict_words!(CardArea {
     NearSource = "near-source",
 });
 strict_words!(CardKind {
+    Minion = "minion",
     ArtifactOrDisabledMinion = "artifact-or-disabled-minion",
     MinionOrArtifact = "minion-or-artifact",
 });
@@ -2904,6 +2980,8 @@ enum Need {
     PullToSource,
     WaterSelection,
     Step,
+    StepOfUnit,
+    StepOntoTarget,
     ExcludeSource,
     ExcludeCaster,
     Bearer,
@@ -3057,6 +3135,17 @@ const ADMISSION: &[Admission] = {
             need: Need::Step,
             allowed: &[SiteGenesis],
             refusal: "a step is unsupported for {entry} programs",
+        },
+        // Each has been worked out only where a card needs it.
+        Admission {
+            need: Need::StepOfUnit,
+            allowed: &[Activated],
+            refusal: "a step of one unit is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::StepOntoTarget,
+            allowed: &[Magic],
+            refusal: "a step onto the target is unsupported for {entry} programs",
         },
         Admission {
             need: Need::SiteChoice,
@@ -4456,7 +4545,7 @@ mod tests {
             r#"{"selection":{"kind":"unit","unitKind":"avatar","relation":"anywhere"},"effects":[{"op":"tap","recipients":"target"}]}"#,
         )
         .expect("parse");
-        assert!(avatar.validate().is_err());
+        avatar.validate().expect("a declared Avatar may be tapped");
     }
 
     #[test]
@@ -4737,6 +4826,7 @@ mod tests {
 
         let avatar_grant = AbilityProgram {
             selection: Some(SelectionSpec::Unit {
+                controller: None,
                 kind: None,
                 relation: SpatialRelation::Anywhere,
                 power: None,
@@ -4772,6 +4862,7 @@ mod tests {
 
         let boolean_amount = AbilityProgram {
             selection: Some(SelectionSpec::Unit {
+                controller: None,
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
@@ -4791,6 +4882,7 @@ mod tests {
 
         let power_overflow = AbilityProgram {
             selection: Some(SelectionSpec::Unit {
+                controller: None,
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
@@ -5019,6 +5111,7 @@ mod tests {
     fn stealth_requires_minion_only_recipients() {
         let avatar = AbilityProgram {
             selection: Some(SelectionSpec::Unit {
+                controller: None,
                 kind: Some(UnitKind::Avatar),
                 relation: SpatialRelation::Anywhere,
                 power: None,
@@ -5062,6 +5155,7 @@ mod tests {
     fn disable_requires_until_next_turn_and_more_than_avatars() {
         let mut program = AbilityProgram {
             selection: Some(SelectionSpec::Unit {
+                controller: None,
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Nearby,
                 power: None,
@@ -5089,6 +5183,7 @@ mod tests {
         );
 
         program.selection = Some(SelectionSpec::Unit {
+            controller: None,
             kind: Some(UnitKind::Avatar),
             relation: SpatialRelation::Nearby,
             power: None,

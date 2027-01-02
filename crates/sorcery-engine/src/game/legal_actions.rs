@@ -1227,7 +1227,6 @@ impl Game {
                 .ok_or_else(|| invalid("cast-aura action requires a label"))?;
             self.push_action(actions, descriptor, label);
         }
-        let spellcasters = self.spellcasters(seat);
         for card in &player.hand_spellbook {
             let definition = &self.rules.cards[usize::from(card.card_id.0)];
             let CardFacts::Magic(facts) = &definition.facts else {
@@ -1241,10 +1240,7 @@ impl Game {
             {
                 continue;
             }
-            for (caster_kind, caster_instance_id, element) in &spellcasters {
-                if !Self::caster_element_accepts(*element, facts.thresholds) {
-                    continue;
-                }
+            for (caster_kind, caster_instance_id) in &self.magic_casters(seat, facts)? {
                 if facts.effect == MagicEffect::DamageChainNearbyUnits {
                     let discard_ids = if facts.discard_card_as_additional_cost {
                         let options = self.chain_magic_discard_options(seat, &card.instance_id);
@@ -1450,6 +1446,7 @@ impl Game {
                 }
             }
         }
+        let spellcasters = self.spellcasters(seat);
         for card in &player.hand_spellbook {
             let definition = &self.rules.cards[usize::from(card.card_id.0)];
             let CardFacts::Minion(facts) = &definition.facts else {
@@ -2603,6 +2600,40 @@ impl Game {
                 .map(|elements| (UnitKind::Minion, unit.card.instance_id.clone(), elements))
         }))
         .collect()
+    }
+
+    /// Who can cast this Magic: the seat's Spellcasters, and minions it names itself.
+    pub(super) fn magic_casters(
+        &self,
+        seat: Seat,
+        facts: &crate::facts::MagicFacts,
+    ) -> Result<Vec<(UnitKind, IdentityHash)>, GameError> {
+        let mut casters: Vec<_> = self
+            .spellcasters(seat)
+            .into_iter()
+            .filter(|(_, _, elements)| Self::caster_element_accepts(*elements, facts.thresholds))
+            .map(|(kind, instance_id, _)| (kind, instance_id))
+            .collect();
+        if facts.also_cast_by.is_empty() {
+            return Ok(casters);
+        }
+        for unit in &self.position.units {
+            if unit.controller != seat
+                || self.minion_abilities_lost(unit)
+                || casters
+                    .iter()
+                    .any(|(_, instance_id)| *instance_id == unit.card.instance_id)
+            {
+                continue;
+            }
+            for subtype in &facts.also_cast_by {
+                if self.minion_has_subtype(unit, subtype)? {
+                    casters.push((UnitKind::Minion, unit.card.instance_id.clone()));
+                    break;
+                }
+            }
+        }
+        Ok(casters)
     }
 
     /// Elemental Spellcaster uses the spell's threshold, not the caster's identity.

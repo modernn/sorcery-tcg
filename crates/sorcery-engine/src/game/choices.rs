@@ -8,7 +8,6 @@ use super::{
     json,
 };
 use super::{Location, Region};
-use crate::ability::StepLayer;
 use crate::action::DeckZone;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -32,7 +31,7 @@ pub(super) enum AbilityChoiceSpec {
     /// Where the next pulled unit ends up, when more than one place is possible.
     PullLanding,
     /// Where the target's own step leads, when there is more than one way.
-    StepLanding(StepLayer),
+    StepLanding(super::effect::StepRule),
     DrawCard,
     /// How many of several cards come from each deck.
     DrawSplit(u8),
@@ -143,7 +142,7 @@ impl Game {
             AbilityChoiceSpec::SiteTokenLocation => self.site_token_location_choices(frame)?,
             AbilityChoiceSpec::TeleportPlace => self.teleport_choices(frame)?,
             AbilityChoiceSpec::PullLanding => self.pull_landing_choices(frame)?,
-            AbilityChoiceSpec::StepLanding(layer) => self.step_destinations(frame, *layer)?,
+            AbilityChoiceSpec::StepLanding(rule) => self.step_destinations(frame, *rule)?,
             AbilityChoiceSpec::Site(area) => self
                 .choice_sites(&frame.source, *area)?
                 .into_iter()
@@ -254,8 +253,8 @@ impl Game {
                 self.answer_teleport_choice(&mut pending.frame, location, outcomes)?;
             }
             AbilityChoiceSpec::PullLanding => Self::decide_pull(&mut pending.frame, location.cell)?,
-            AbilityChoiceSpec::StepLanding(layer) => {
-                self.answer_step(&mut pending.frame, layer, location, outcomes)?;
+            AbilityChoiceSpec::StepLanding(rule) => {
+                self.answer_step(&mut pending.frame, rule, location, outcomes)?;
             }
             AbilityChoiceSpec::TokenLocation(_) => {
                 pending.frame.token_location = Some(ResolvedTokenLocation {

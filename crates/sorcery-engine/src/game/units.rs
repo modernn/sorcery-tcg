@@ -813,6 +813,7 @@ impl Game {
                     .any(|chosen| chosen.instance_id() == &unit.card.instance_id)
                 || (selected.is_empty() && unit.card.instance_id == *caster.instance_id())
                 || (unit.controller != seat && self.minion_has_active_stealth(unit))
+                || self.magic_cannot_target(&unit.card.instance_id)
                 || !Self::footprints_nearby(previous_cells, Self::unit_occupied_cells(unit))
             {
                 return None;

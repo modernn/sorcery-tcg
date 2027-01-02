@@ -213,6 +213,7 @@ impl Game {
                 kind,
                 relation,
                 power,
+                controller,
                 exclude_source,
                 disabled,
             }) => self
@@ -221,7 +222,7 @@ impl Game {
                         region: Some(region),
                         cells: Some(anchor),
                         kind,
-                        controller: None,
+                        controller: controller.map(|_| crate::game::other_seat(seat)),
                         exclude: source.filter(|_| exclude_source),
                     },
                     relation,
@@ -243,6 +244,7 @@ impl Game {
                     source,
                     (region, anchor),
                     Some(SelectionSpec::Unit {
+                        controller: None,
                         kind: Some(UnitKind::Minion),
                         relation,
                         power: None,

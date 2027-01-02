@@ -17,6 +17,7 @@ impl Game {
             None,
             (origin.region, cells),
             Some(SelectionSpec::Unit {
+                controller: None,
                 kind: minion_only.then_some(UnitKind::Minion),
                 relation: if target_nearby {
                     SpatialRelation::Nearby
@@ -672,7 +673,33 @@ impl Game {
         clippy::too_many_lines,
         reason = "one closed match keeps every supported Magic choice shape explicit"
     )]
+    /// Whether a printed ability keeps Magic from targeting this minion.
+    pub(super) fn magic_cannot_target(&self, instance_id: &IdentityHash) -> bool {
+        self.position.units.iter().any(|unit| {
+            unit.card.instance_id == *instance_id
+                && matches!(&self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                    CardFacts::Minion(facts) if facts.cannot_be_targeted_by_magic)
+                && !self.minion_abilities_lost(unit)
+        })
+    }
+
     pub(super) fn magic_choices(
+        &self,
+        seat: Seat,
+        caster_instance_id: &IdentityHash,
+        card_id: CardId,
+    ) -> Result<Vec<MagicChoice>, GameError> {
+        let mut choices = self.unfiltered_magic_choices(seat, caster_instance_id, card_id)?;
+        choices.retain(|choice| {
+            [&choice.target, &choice.tempted_enemy]
+                .into_iter()
+                .flatten()
+                .all(|target| !self.magic_cannot_target(target.instance_id()))
+        });
+        Ok(choices)
+    }
+
+    fn unfiltered_magic_choices(
         &self,
         seat: Seat,
         caster_instance_id: &IdentityHash,

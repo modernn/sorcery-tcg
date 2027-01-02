@@ -2010,6 +2010,8 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         movement_restriction: _,
         must_attack_a_unit_if_able: _,
         must_be_cast_to_outer_column: _,
+        must_be_cast_away_from_allies: _,
+        cannot_be_targeted_by_magic: _,
         must_be_cast_to_water_site: _,
         nearby_avatars_may_discard_card_to_gain_control_of_this: _,
         nearby_enemies_permanently_lose_stealth: _,

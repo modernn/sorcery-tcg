@@ -188,6 +188,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Strike { recipients, .. }
         | Effect::Disable { recipients, .. } => match recipients {
             UnitSet::Target => Some(SelectionSpec::Unit {
+                controller: None,
                 kind: None,
                 relation: SpatialRelation::Anywhere,
                 power: None,
@@ -482,6 +483,7 @@ fn selection_is_revalidated_before_protection_but_not_after_an_effect_starts() {
             .unwrap(),
     )
     .selection = Some(SelectionSpec::Unit {
+        controller: None,
         kind: Some(super::super::UnitKind::Minion),
         relation: SpatialRelation::Nearby,
         power: None,
@@ -551,6 +553,7 @@ fn a_target_must_still_be_disabled_when_the_ability_starts() {
             .unwrap(),
     )
     .selection = Some(SelectionSpec::Unit {
+        controller: None,
         kind: Some(super::super::UnitKind::Minion),
         relation: SpatialRelation::Anywhere,
         power: None,
@@ -785,6 +788,7 @@ fn magic_moved_caster_with_spatial_selection_returns_explicit_unsupported_error(
             .unwrap(),
     )
     .selection = Some(SelectionSpec::Unit {
+        controller: None,
         kind: Some(super::super::UnitKind::Minion),
         relation: SpatialRelation::Nearby,
         power: None,
@@ -2263,6 +2267,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
             None,
             (Region::Surface, &source.cells),
             Some(SelectionSpec::Unit {
+                controller: None,
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,

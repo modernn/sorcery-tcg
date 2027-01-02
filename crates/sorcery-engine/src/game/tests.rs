@@ -665,6 +665,7 @@ fn mixed_unravel_terminal_rollback_fixture() -> Game {
         .expect("unique fixture rules")
         .cards[usize::from(magic_id.0)]
     .facts = CardFacts::Magic(MagicFacts {
+        also_cast_by: Vec::new(),
         elements: None,
         discard_card_as_additional_cost: false,
         effect: MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps,
@@ -4472,6 +4473,7 @@ fn crater_terminal_draw_failure_keeps_the_held_magic_and_remaining_source_inert(
         .expect("unshared fixture rules")
         .cards[magic_definition]
         .facts = CardFacts::Magic(MagicFacts {
+        also_cast_by: Vec::new(),
         elements: None,
         discard_card_as_additional_cost: true,
         effect: MagicEffect::DestroyTargetSiteWithDamageGrid([0; 5]),
@@ -4651,6 +4653,7 @@ fn crater_terminal_mixed_deathrite_rolls_back_all_execution_modes() {
             .unwrap();
         Arc::get_mut(&mut game.rules).unwrap().cards[crater_index].facts =
             CardFacts::Magic(MagicFacts {
+                also_cast_by: Vec::new(),
                 elements: None,
                 discard_card_as_additional_cost: true,
                 effect: MagicEffect::DestroyTargetSiteWithDamageGrid([0; 5]),
@@ -5268,6 +5271,7 @@ fn disable_control_power_loss_propagates_nested_unsupported() {
         .unwrap();
     Arc::get_mut(&mut game.rules).expect("unshared rules").cards[disable_definition].facts =
         CardFacts::Magic(MagicFacts {
+            also_cast_by: Vec::new(),
             elements: None,
             discard_card_as_additional_cost: false,
             effect: MagicEffect::DisableTargetMinionWithinTwoStepsUntilDamaged,
@@ -6203,6 +6207,7 @@ fn crater_site_power_loss_reversion_precedes_combined_deathrite_capture() {
         .unwrap();
     Arc::get_mut(&mut game.rules).expect("unshared rules").cards[crater_definition].facts =
         CardFacts::Magic(MagicFacts {
+            also_cast_by: Vec::new(),
             elements: None,
             discard_card_as_additional_cost: false,
             effect: MagicEffect::DestroyTargetSiteWithDamageGrid([1; 5]),

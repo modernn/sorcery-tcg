@@ -66,6 +66,48 @@ impl Game {
             })
     }
 
+    /// Every dead minion, whoever's cemetery it is in.
+    fn dead_minions(&self) -> impl Iterator<Item = &CardInstance> {
+        self.position
+            .players
+            .iter()
+            .flat_map(|player| &player.cemetery)
+            .filter(|card| {
+                matches!(
+                    self.rules.cards[usize::from(card.card_id.0)].facts,
+                    CardFacts::Minion(_)
+                )
+            })
+    }
+
+    /// Banishes one dead minion as a cost.
+    fn banish_one_dead_minion(
+        &mut self,
+        instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let card = self
+            .dead_minions()
+            .find(|card| card.instance_id == *instance_id)
+            .cloned()
+            .ok_or(GameError::IllegalAction)?;
+        for player in &mut self.position.players {
+            player
+                .cemetery
+                .retain(|other| other.instance_id != *instance_id);
+        }
+        let card_id = &self.rules.cards[usize::from(card.card_id.0)].id;
+        outcomes.push("minion-banished", || {
+            json!({
+                "cardId": card_id,
+                "from": "cemetery",
+                "instanceId": card.instance_id,
+                "owner": card.owner,
+            })
+        });
+        Ok(())
+    }
+
     /// Banishes every dead minion of `element` as a cost, returning their total thresholds.
     fn banish_dead_minions(
         &mut self,
@@ -160,6 +202,13 @@ impl Game {
         let Some(ability) = self.usable_activated_ability(source) else {
             return Vec::new();
         };
+        let payments: Vec<_> = if ability.banishes_one_dead {
+            self.dead_minions()
+                .map(|card| Some(card.instance_id.clone()))
+                .collect()
+        } else {
+            vec![None]
+        };
         self.selection_choices(
             source.controller,
             Some(&source.card.instance_id),
@@ -167,10 +216,15 @@ impl Game {
             ability.program.selection,
         )
         .into_iter()
-        .map(|choice| ActionDescriptor::ActivateProgram {
-            source_instance_id: source.card.instance_id.clone(),
-            target: choice.target,
-            target_location: choice.target_location,
+        .flat_map(|choice| {
+            payments
+                .iter()
+                .map(move |banished| ActionDescriptor::ActivateProgram {
+                    source_instance_id: source.card.instance_id.clone(),
+                    target: choice.target.clone(),
+                    target_location: choice.target_location,
+                    banished_instance_id: banished.clone(),
+                })
         })
         .collect()
     }
@@ -260,6 +314,7 @@ impl Game {
             source_instance_id,
             target,
             target_location,
+            banished_instance_id,
         } = &action.descriptor
         else {
             return Err(GameError::IllegalAction);
@@ -336,6 +391,9 @@ impl Game {
                     "sourceInstanceId": source_instance_id,
                 })
             });
+        }
+        if let Some(banished) = banished_instance_id {
+            self.banish_one_dead_minion(banished, outcomes)?;
         }
         let banished = banishes.map(|element| self.banish_dead_minions(seat, element, outcomes));
         let mut frame = self.effect_frame(

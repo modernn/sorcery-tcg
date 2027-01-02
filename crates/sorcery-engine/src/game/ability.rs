@@ -82,6 +82,7 @@ impl CompiledAbilities {
                     ArtifactEffect::TapBearerAndAnotherAllyHereToDamageTargetWithinTwoStepsThree => {
                         Some(ability_with_selection(
                             Some(SelectionSpec::Unit {
+controller: None,
                                 kind: None,
                                 relation: SpatialRelation::Measured(2),
                                 power: None,
@@ -268,6 +269,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::KillTargetMinion => {
             return Some(ability_with_selection(
                 Some(SelectionSpec::Unit {
+                    controller: None,
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
@@ -338,6 +340,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 disables: None,
             };
             let selection = Some(SelectionSpec::Unit {
+                controller: None,
                 kind: (*untap_target_minion_after_damage).then_some(super::UnitKind::Minion),
                 relation: if *target_nearby {
                     SpatialRelation::Nearby
@@ -365,6 +368,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::GrantStealthToTargetMinion => {
             return Some(ability_with_selection(
                 Some(SelectionSpec::Unit {
+                    controller: None,
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
@@ -403,6 +407,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::TapTargetMinion => {
             return Some(ability_with_selection(
                 Some(SelectionSpec::Unit {
+                    controller: None,
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
@@ -429,6 +434,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::UntapTargetMinion => {
             return Some(ability_with_selection(
                 Some(SelectionSpec::Unit {
+                    controller: None,
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Anywhere,
                     power: None,
@@ -443,6 +449,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
         MagicEffect::DisableTargetNearbyMinionUntilNextTurn => {
             return Some(ability_with_selection(
                 Some(SelectionSpec::Unit {
+                    controller: None,
                     kind: Some(super::UnitKind::Minion),
                     relation: SpatialRelation::Nearby,
                     power: None,
@@ -646,6 +653,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
     if facts.genesis_may_damage_target_adjacent_unit {
         return Some(ability_with_options(
             Some(SelectionSpec::Unit {
+                controller: None,
                 kind: None,
                 relation: SpatialRelation::Adjacent,
                 power: None,
@@ -851,6 +859,7 @@ mod tests {
         assert_eq!(
             magic.selection,
             Some(SelectionSpec::Unit {
+                controller: None,
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Anywhere,
                 power: None,
@@ -872,6 +881,7 @@ mod tests {
         assert_eq!(
             nearby_target.selection,
             Some(SelectionSpec::Unit {
+                controller: None,
                 kind: Some(UnitKind::Minion),
                 relation: SpatialRelation::Nearby,
                 power: None,
@@ -911,6 +921,7 @@ mod tests {
         assert_eq!(
             artifact.selection,
             Some(SelectionSpec::Unit {
+                controller: None,
                 kind: None,
                 relation: SpatialRelation::Measured(2),
                 power: None,
@@ -971,6 +982,7 @@ mod tests {
         assert_eq!(
             genesis.selection,
             Some(SelectionSpec::Unit {
+                controller: None,
                 kind: None,
                 relation: SpatialRelation::Adjacent,
                 power: None,

@@ -369,7 +369,7 @@ fn admission_refuses_unknown_words_and_unsettled_places() {
     for recipients in [
         json!({"target":null}),
         json!("chosen"),
-        json!({"query":{"area":"realm","kind":"minion"}}),
+        json!({"query":{"area":"realm","kind":"avatar"}}),
         json!({"query":{"area":"realm"}}),
         json!({"query":{"area":"source","kind":"minion-or-artifact"}}),
         json!({"query":{"area":"realm","kind":"minion-or-artifact","extra":1}}),

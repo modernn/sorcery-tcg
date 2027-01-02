@@ -266,6 +266,16 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - Minion facts: `outerbound` disables it while none of it is on an edge square; `rangedSteps` (2-5)
   is the printed reach of Ranged.
 
+- `step` with `"within": "closer-to-source"` (activated, on a target) is the target's own step that
+  leaves it closer to the source; `"adjacent-water-site"` (activated, on the source, last) goes to the
+  surface of water beside it; `"onto-target"` (Magic aimed at a site) lets every minion beside that
+  site step onto it together. Immobile and disabled units stay.
+- A declared unit may be limited to `"controller": "enemy"`. `submerge` takes `"kind": "minion"`.
+- The cost `{"cost": "banish-one-dead", "kind": "minion"}` banishes a named dead minion from either
+  cemetery.
+- Card facts: `mustBeCastAwayFromAllies`, `cannotBeTargetedByMagic`, and on Magic `alsoCastBy`, the
+  subtypes whose minions may cast it as well.
+
 ## Pulling units
 
 `{"op": "pull", "recipients": …, "toward": "source" | "target", "through": "region"}` moves every

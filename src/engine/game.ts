@@ -68,6 +68,8 @@ export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell]
 type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | 'here' | Readonly<{ measured: number }>;
 type EffectProgramUnitSelection = Readonly<{
   kind: 'unit';
+  /** Only the other player's units. */
+  controller?: 'enemy';
   /** Only a minion that is disabled now. */
   disabled?: true;
   /** Leaves the source itself out, for "another" unit; needs a source in the realm. */
@@ -104,7 +106,7 @@ type EffectProgramSelection =
   | EffectProgramCardSelection;
 /** Minions and artifacts together; artifacts are not units. */
 type EffectProgramCards = 'target' | Readonly<{
-  query: Readonly<{ area: 'realm' | 'location'; kind: 'minion-or-artifact' }>;
+  query: Readonly<{ area: 'realm' | 'location'; kind: 'minion-or-artifact' | 'minion' }>;
 }>;
 type EffectProgramDestroyedCards = 'target' | Readonly<{
   query: Readonly<{ area: 'near-source'; kind: 'artifact-or-disabled-minion' }>;
@@ -272,6 +274,17 @@ type EffectProgramEffect =
     recipients: 'target';
     within: 'body-of-water';
   }>
+  /** The target's own step that brings it closer to the source. */
+  | Readonly<{ layer: 'same'; op: 'step'; recipients: 'target'; within: 'closer-to-source' }>
+  /** The source's own step to the surface of water beside it; always the last operation. */
+  | Readonly<{ layer: 'any'; op: 'step'; recipients: 'source'; within: 'adjacent-water-site' }>
+  /** Every minion beside the target site steps onto it if it can, all together. */
+  | Readonly<{
+    layer: 'same';
+    op: 'step';
+    recipients: Readonly<{ query: Readonly<{ area: 'location'; kind: 'minion'; relation: 'adjacent' }> }>;
+    within: 'onto-target';
+  }>
   | SummonTokenEffect
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
@@ -329,6 +342,7 @@ type ActivatedProgram = Readonly<{
     | Readonly<{ amount: number; cost: 'mana' }>
     | Readonly<{ cost: 'break-stealth' }>
     | Readonly<{ cost: 'sacrifice-self' }>
+    | Readonly<{ cost: 'banish-one-dead'; kind: 'minion' }>
     | Readonly<{ cost: 'banish-dead'; element: GameElement; kind: 'minion' }>
   )[];
   limit?: 'once-per-turn' | 'once-per-game' | null;
@@ -995,6 +1009,8 @@ export type GameCardDefinition =
     millSites?: number;
     millSpells?: number;
     payLifeAsAdditionalCost?: number;
+    /** Minions with one of these subtypes may cast it too; listed once each, in order. */
+    alsoCastBy?: readonly string[];
     targetPlayerDiscardsCards?: number;
     targetPlayerDrawsSites?: number;
     targetPlayerDrawsSpells?: number;
@@ -1149,6 +1165,9 @@ export type GameCardDefinition =
     strikesFirstWhileDefending?: boolean;
     submerge?: boolean;
     summonToAnySite?: boolean;
+    /** Cast only where no ally, the avatar included, is nearby. */
+    mustBeCastAwayFromAllies?: boolean;
+    cannotBeTargetedByMagic?: boolean;
     mustBeCastToOuterColumn?: boolean;
     tapToDamageEachUnitAtAdjacentLocation?: 2;
     tapForMana?: number;
@@ -1952,6 +1971,7 @@ type GameActionDescriptor =
   | Readonly<{ amount: number; kind: 'allocate-strike'; targetInstanceId: StateHash }>
   | Readonly<{ kind: 'choose-damage-modifier'; modifierIndex: number }>
   | Readonly<{
+    banishedInstanceId?: StateHash;
     kind: 'activate-program';
     sourceInstanceId: StateHash;
     target?: GameUnitRef;
@@ -2115,7 +2135,7 @@ const SUPPORTED_CARD_FIELDS = {
     grantAirborneToAllyThisTurnThenDrawSpell grantChargeToAllyThisTurn grantDoubleDamageToAllyNextStrikeThisTurn grantFirstStrikeToAllyThisTurn grantLethalToAllyThisTurn
     grantLethalToAllyThisTurnThenDrawSpell grantMovementOneToAllyThisTurnThenDrawSpell grantRangedToAllyThisTurn
     grantPowerToAllyThisTurn grantPowerTwoToAllyThisTurnThenDrawSpell grantStealthToAlliedMinionsThenDrawSpell grantStealthToAlliedMinionOccupyingEnemySiteThenDrawSpell grantStealthToTargetMinion grantWardToTargetMinion wardEachAlliedMinionAtTargetWaterSite wardNearbyMinionOrSite healController healTargetMinion banishDemonAndUndeadMinionsAtLocationWithinTwoSteps killMortalMinionsAtLocationWithinTwoSteps killTargetMinion killTargetWoundedMinion leapAttackAlly drawSites drawSiteThenMayPlayLandSite drawSiteThenMayPlayWaterSite drawSpells
-    lureEnemyMinionOneStepCloser manaCost millSites millSpells payLifeAsAdditionalCost returnMinionFromOwnCemetery returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
+    alsoCastBy lureEnemyMinionOneStepCloser manaCost millSites millSpells payLifeAsAdditionalCost returnMinionFromOwnCemetery returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
     returnTargetArtifactFromOwnCemetery returnTargetAuraFromOwnCemetery returnTargetMagicFromOwnCemetery
     returnTargetArtifactToOwnerHand
     returnTargetAuraToOwnerHand
@@ -2137,7 +2157,7 @@ const SUPPORTED_CARD_FIELDS = {
     entersCarrying gainsStealthAtEndOfTurnIfNoEnemiesNearby immobile lanceCount landbound outerbound lethal healsControllerForStrikeDamage elements subtypes
     manaCost mayRangedStrikeOnceDuringBasicMovement mayStepAfterRangedStrike demon mortal undead movementBonus rangedSteps
     movesOnlyForward movesOnlySideways mustAttackAUnitIfAble
-    mustBeCastBurrowed mustBeCastSubmerged mustBeCastToOuterColumn mustBeCastToWaterSite
+    cannotBeTargetedByMagic mustBeCastAwayFromAllies mustBeCastBurrowed mustBeCastSubmerged mustBeCastToOuterColumn mustBeCastToWaterSite
     nearbyAvatarsMayDiscardCardToGainControlOfThis nearbyDamagePrevention nearbyEnemiesPermanentlyLoseStealth occupiesSquareArea ordinary otherControlledMortalsPowerBonus
     otherNearbyAlliesPowerBonus staticProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
     sacrificeMinionAtSummoningLocationForManaDiscount shootsDragProjectile siteProvidesNoThreshold
@@ -2437,7 +2457,7 @@ function validateEffectProgram(
     }
     const unknownSelectionField = Object.keys(value).find((key) =>
       key !== 'kind' && key !== 'relation'
-      && !((key === 'unitKind' || key === 'power' || key === 'excludeSource') && value.kind === 'unit')
+      && !((key === 'unitKind' || key === 'controller' || key === 'power' || key === 'excludeSource') && value.kind === 'unit')
       && !(key === 'disabled' && (value.kind === 'unit' || value.kind === 'minion-or-artifact'))
       && !(key === 'terrain' && value.kind === 'site')
       && !(key === 'orNear' && value.kind === 'location'));
@@ -2457,6 +2477,9 @@ function validateEffectProgram(
       if (value.kind === 'unit' && value.unitKind !== 'minion') {
         throw new RangeError(`${path}.selection.disabled requires unitKind minion`);
       }
+    }
+    if (value.controller !== undefined && value.controller !== 'enemy') {
+      throw new RangeError(`${path}.selection.controller must be enemy when defined`);
     }
     if (value.power !== undefined) {
       if (value.power !== 'less-than-source') {
@@ -2759,7 +2782,8 @@ function validateEffectProgram(
         && !effects.slice(0, index).some((earlier) => record(earlier).op === 'choose-unit')) {
         throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
       }
-    } else if (value.recipients === 'source' && value.op !== 'heal-units' && value.op !== 'surface') {
+    } else if (value.recipients === 'source' && value.op !== 'heal-units' && value.op !== 'surface'
+      && value.op !== 'step') {
       throw new RangeError(`${effectPath}.recipients source is only for a strike, a heal or a surfacing`);
     }
     if (value.op === 'pull') {
@@ -2782,11 +2806,20 @@ function validateEffectProgram(
       if (value.layer !== 'same' && value.layer !== 'any') {
         throw new RangeError(`${effectPath}.layer must be same or any`);
       }
-      if (value.within !== 'body-of-water') {
-        throw new RangeError(`${effectPath}.within must be body-of-water`);
-      }
-      if (value.recipients !== 'target'
-        || record(candidate.selection).relation !== 'source-body-of-water') {
+      const beside = record(record(value.recipients).query);
+      const settled = value.within === 'closer-to-source'
+        ? entry === 'activated' && value.recipients === 'target' && value.layer === 'same'
+        : value.within === 'adjacent-water-site'
+          ? entry === 'activated' && value.recipients === 'source' && value.layer === 'any'
+            && index + 1 === effects.length
+          : value.within === 'onto-target'
+            ? entry === 'magic' && value.layer === 'same' && Object.keys(beside).length === 3
+              && beside.area === 'location' && beside.kind === 'minion' && beside.relation === 'adjacent'
+              && record(candidate.selection).kind === 'site'
+            : value.within === 'body-of-water';
+      if (!settled) throw new RangeError(`${effectPath} is an unsupported step`);
+      if (value.within === 'body-of-water' && (value.recipients !== 'target'
+        || record(candidate.selection).relation !== 'source-body-of-water')) {
         throw new RangeError(`${effectPath} step requires a target in the source's body of water`);
       }
     }
@@ -2934,7 +2967,7 @@ function validateEffectProgram(
         const { query, ...unknown } = record(value.recipients);
         const { area, kind, ...unknownQuery } = record(query);
         if (Object.keys(unknown).length > 0 || Object.keys(unknownQuery).length > 0
-          || kind !== 'minion-or-artifact' || (area !== 'realm' && area !== 'location')) {
+          || (kind !== 'minion-or-artifact' && kind !== 'minion') || (area !== 'realm' && area !== 'location')) {
           throw new RangeError(`${effectPath}.recipients is unsupported`);
         }
         if (area === 'location' && selected !== 'location' && selected !== 'site') {
@@ -3101,12 +3134,13 @@ function validateActivatedProgram(
     }
     const { cost, ...rest } = entry as Record<string, unknown>;
     const allowed = cost === 'tap' || cost === 'sacrifice-self' || cost === 'break-stealth' ? [] : cost === 'mana' ? ['amount']
-      : cost === 'banish-dead' ? ['element', 'kind'] : undefined;
-    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana, break-stealth, sacrifice-self or banish-dead`);
+      : cost === 'banish-dead' ? ['element', 'kind'] : cost === 'banish-one-dead' ? ['kind'] : undefined;
+    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana, break-stealth, sacrifice-self, banish-one-dead or banish-dead`);
     if (Object.keys(rest).some((field) => !allowed.includes(field))) {
       throw new RangeError(`${at} contains an unknown field`);
     }
     const { amount, element, kind } = rest;
+    if (cost === 'banish-one-dead' && kind !== 'minion') throw new RangeError(`${at}.kind must be minion`);
     if (cost === 'banish-dead') {
       if (kind !== 'minion') throw new RangeError(`${at}.kind must be minion`);
       if (element !== 'earth' && element !== 'fire' && element !== 'water' && element !== 'air') {
@@ -3147,8 +3181,8 @@ function validateActivatedProgram(
       named.add(affinity);
     }
   }
-  if (!onMinion && (paid.has('break-stealth') || ability.limit === 'once-per-game')) {
-    throw new RangeError(`${path} break-stealth and once-per-game are supported only on minions`);
+  if (!onMinion && (paid.has('break-stealth') || paid.has('banish-one-dead') || ability.limit === 'once-per-game')) {
+    throw new RangeError(`${path} break-stealth, banish-one-dead and once-per-game are supported only on minions`);
   }
   if (!onSite && paid.has('sacrifice-self')) {
     throw new RangeError(`${path} sacrifice-self is supported only on sites`);
@@ -4409,6 +4443,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.discardCardAsAdditionalCost === true && card.discardSiteAsAdditionalCost === true) {
       throw new RangeError(`${path} competing additional discard costs are unsupported`);
     }
+    if (card.alsoCastBy !== undefined && (!Array.isArray(card.alsoCastBy)
+      || card.alsoCastBy.length < 1 || card.alsoCastBy.length > 4
+      || (card.alsoCastBy as readonly unknown[]).some((name, index, names) => typeof name !== 'string'
+        || name.length < 1 || new TextEncoder().encode(name).length > 32
+        || (index > 0 && !(names[index - 1] as string < name))))) {
+      throw new RangeError(`${path}.alsoCastBy must list 1-4 subtypes once each, in order`);
+    }
     if (card.payLifeAsAdditionalCost !== undefined && (!Number.isSafeInteger(card.payLifeAsAdditionalCost)
       || card.payLifeAsAdditionalCost < 1
       || card.payLifeAsAdditionalCost > MAX_COMBAT_STAT)) {
@@ -5278,6 +5319,16 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   if (card.summonToAnySite !== undefined && typeof card.summonToAnySite !== 'boolean') {
     throw new RangeError(`${path}.summonToAnySite must be boolean`);
   }
+  for (const field of ['mustBeCastAwayFromAllies', 'cannotBeTargetedByMagic'] as const) {
+    if (card[field] !== undefined && typeof card[field] !== 'boolean') {
+      throw new RangeError(`${path}.${field} must be boolean`);
+    }
+  }
+  if (card.mustBeCastAwayFromAllies === true
+    && (['burrowing', 'submerge', 'voidwalk', 'occupiesSquareArea'] as const)
+      .some((field) => card[field] !== undefined)) {
+    throw new RangeError(`${path}.mustBeCastAwayFromAllies is supported only for a one-square minion of the surface`);
+  }
   if (card.mustBeCastToOuterColumn !== undefined
     && typeof card.mustBeCastToOuterColumn !== 'boolean') {
     throw new RangeError(`${path}.mustBeCastToOuterColumn must be boolean`);
@@ -5841,6 +5892,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               ...(card.discardCardAsAdditionalCost === true
                 ? { discardCardAsAdditionalCost: true as const }
                 : {}),
+              ...(card.alsoCastBy !== undefined ? { alsoCastBy: [...card.alsoCastBy] } : {}),
               ...(card.payLifeAsAdditionalCost !== undefined
                 ? { payLifeAsAdditionalCost: card.payLifeAsAdditionalCost }
                 : {}),
@@ -6081,6 +6133,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.strikesFirstWhileAttacking === true ? { strikesFirstWhileAttacking: true } : {}),
             ...(card.strikesFirstWhileDefending === true ? { strikesFirstWhileDefending: true } : {}),
             ...(card.submerge === true ? { submerge: true } : {}),
+            ...(card.mustBeCastAwayFromAllies === true ? { mustBeCastAwayFromAllies: true } : {}),
+            ...(card.cannotBeTargetedByMagic === true ? { cannotBeTargetedByMagic: true } : {}),
             ...(card.summonToAnySite === true ? { summonToAnySite: true } : {}),
             ...(card.mustBeCastToOuterColumn === true ? { mustBeCastToOuterColumn: true } : {}),
             ...(card.tapToDamageEachUnitAtAdjacentLocation === 2

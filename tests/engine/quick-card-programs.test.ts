@@ -66,3 +66,49 @@ test('breaking Stealth and once per game belong to minions', () => {
     activatedProgram: { cost: [], limit: 'once-per-game', program: { effects: [aim, shot] } },
   }));
 });
+
+const ability = (program: object, extra = {}) => minion({
+  activatedProgram: { limit: 'once-per-turn', program, ...extra },
+});
+const closer = { op: 'step', recipients: 'target', within: 'closer-to-source', layer: 'same' };
+const ashore = { op: 'step', recipients: 'source', within: 'adjacent-water-site', layer: 'any' };
+const gather = {
+  op: 'step', within: 'onto-target', layer: 'same',
+  recipients: { query: { area: 'location', relation: 'adjacent', kind: 'minion' } },
+};
+const draw = { op: 'draw-card' };
+const enemy = { kind: 'unit', unitKind: null, relation: 'nearby', controller: 'enemy' };
+const atWater = (effect: object) => validateCardDefinition({
+  cardType: 'magic', ...costs,
+  effectProgram: { selection: { kind: 'site', relation: 'anywhere', terrain: 'water' }, effects: [effect] },
+} as unknown as GameCardDefinition, 'fixture');
+
+test('each step belongs to its own kind of ability', () => {
+  assert.doesNotThrow(() => ability({ selection: enemy, effects: [closer, { op: 'tap', recipients: 'target' }] }));
+  assert.doesNotThrow(() => ability({ effects: [ashore] }));
+  assert.doesNotThrow(() => atWater(gather));
+  for (const effects of [[closer], [{ ...ashore, layer: 'same' }], [ashore, draw], [gather]]) {
+    assert.throws(() => ability({ effects }), RangeError, JSON.stringify(effects));
+  }
+  assert.throws(() => ability({
+    selection: { ...enemy, controller: 'allied' }, effects: [closer],
+  }), RangeError);
+  assert.throws(() => atWater({ ...gather, layer: 'any' }), RangeError);
+  assert.throws(() => minion({ genesisProgram: { effects: [ashore] } }), RangeError);
+});
+
+test('limits on casting, targeting and paying are checked', () => {
+  assert.doesNotThrow(() => minion({ mustBeCastAwayFromAllies: true, cannotBeTargetedByMagic: true }));
+  assert.throws(() => minion({ mustBeCastAwayFromAllies: true, submerge: true }), RangeError);
+  assert.throws(() => minion({ cannotBeTargetedByMagic: 1 }), RangeError);
+  const cost = [{ cost: 'banish-one-dead', kind: 'minion' }];
+  assert.doesNotThrow(() => ability({ effects: [draw] }, { cost }));
+  assert.throws(() => ability({ effects: [draw] }, { cost: [{ cost: 'banish-one-dead' }] }), RangeError);
+  const named = (alsoCastBy: unknown) => validateCardDefinition({
+    cardType: 'magic', ...costs, alsoCastBy, effectProgram: { effects: [draw] },
+  } as GameCardDefinition, 'fixture');
+  assert.doesNotThrow(() => named(['Beast', 'Spirit']));
+  for (const names of [[], ['Spirit', 'Beast'], 'Beast', [''], null]) {
+    assert.throws(() => named(names), RangeError, JSON.stringify(names));
+  }
+});

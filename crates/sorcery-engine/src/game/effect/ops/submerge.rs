@@ -1,7 +1,7 @@
 //! Sending minions and artifacts under water.
 
 use super::super::{BindingState, EffectFrame, Game, GameError, OutcomeLog};
-use crate::ability::{CardArea, CardSet, TargetWord, UnitSet};
+use crate::ability::{CardArea, CardKind, CardSet, TargetWord, UnitSet};
 use crate::game::{ArtifactPlacement, Cell, IdentityHash, Region, UnitTarget};
 use std::collections::BTreeSet;
 
@@ -82,7 +82,7 @@ impl Game {
         frame: &EffectFrame,
         recipients: CardSet,
     ) -> Result<(BTreeSet<IdentityHash>, BTreeSet<IdentityHash>), GameError> {
-        let area = match recipients {
+        let (area, kind) = match recipients {
             CardSet::Target(TargetWord::Entered) => {
                 let entered = self
                     .effect_recipients(frame, UnitSet::Chosen)?
@@ -91,7 +91,7 @@ impl Game {
                 return Ok((entered.collect(), BTreeSet::new()));
             }
             CardSet::Target(TargetWord::Target) => return self.target_cards(frame),
-            CardSet::Query { query } => query.area,
+            CardSet::Query { query } => (query.area, query.kind),
         };
         let cells: Vec<Cell> = match area {
             CardArea::Realm => Cell::ALL.to_vec(),
@@ -123,9 +123,10 @@ impl Game {
             .artifacts
             .iter()
             .filter(|artifact| {
-                self.artifact_location(artifact).is_ok_and(|location| {
-                    location.region == Region::Surface && cells.contains(&location.cell)
-                })
+                kind != CardKind::Minion
+                    && self.artifact_location(artifact).is_ok_and(|location| {
+                        location.region == Region::Surface && cells.contains(&location.cell)
+                    })
             })
             .map(|artifact| artifact.card.instance_id.clone())
             .collect();

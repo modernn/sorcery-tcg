@@ -21,8 +21,8 @@ mod step_tests;
 #[cfg(test)]
 mod tests;
 
-pub(super) use ops::ShotDirection;
 use ops::{ProjectileFlight, ProjectileStep, PullPlan};
+pub(super) use ops::{ShotDirection, StepRule};
 
 /// The operation's own name in card data.
 fn effect_name(effect: &Effect) -> String {
@@ -528,6 +528,7 @@ impl Game {
                     kind,
                     relation,
                     power,
+                    controller,
                     exclude_source,
                     disabled,
                 }) => self
@@ -536,7 +537,8 @@ impl Game {
                             region: Some(frame.source.region),
                             cells: Some(&frame.source.cells),
                             kind,
-                            controller: None,
+                            controller: controller
+                                .map(|_| crate::game::other_seat(frame.source.controller)),
                             exclude: exclude_source.then_some(&frame.source.instance_id),
                         },
                         relation,
@@ -1592,11 +1594,16 @@ impl Game {
                         );
                     }
                 }
-                Effect::Step { layer, .. } => {
-                    if self.op_step(&mut frame, layer, outcomes)? {
+                Effect::Step {
+                    within: crate::ability::StepWithin::OntoTarget,
+                    ..
+                } => self.op_step_onto_target(&mut frame, outcomes)?,
+                Effect::Step { within, layer, .. } => {
+                    let rule = StepRule { within, layer };
+                    if self.op_step(&mut frame, rule, outcomes)? {
                         return self.begin_ability_location_choice(
                             frame,
-                            super::choices::AbilityChoiceSpec::StepLanding(layer),
+                            super::choices::AbilityChoiceSpec::StepLanding(rule),
                             outcomes,
                         );
                     }
@@ -1636,8 +1643,16 @@ impl Game {
                 }
                 Effect::Tap { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
-                        if kind != UnitKind::Minion {
-                            return Err(GameError::IllegalAction);
+                        if kind == UnitKind::Avatar {
+                            let avatar = &mut self.position.players[seat_index(seat)].avatar;
+                            if !avatar.tapped {
+                                avatar.tapped = true;
+                                outcomes.push("avatar-tapped", || {
+                                    json!({"instanceId": id, "seat": seat,
+                                        "sourceInstanceId": frame.source.instance_id})
+                                });
+                            }
+                            continue;
                         }
                         self.apply_tap_minion(
                             &id,

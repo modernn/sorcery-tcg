@@ -17,6 +17,7 @@ mod teleport;
 
 pub(in crate::game) use projectile::{ProjectileFlight, ProjectileStep, ShotDirection};
 pub(in crate::game) use pull::PullPlan;
+pub(in crate::game) use step::StepRule;
 
 use super::{
     EffectFrame, Game, GameError, IdentityHash, OutcomeLog, ResolutionContinuation, Seat, UnitKind,

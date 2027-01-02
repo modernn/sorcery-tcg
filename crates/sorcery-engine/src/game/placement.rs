@@ -244,6 +244,18 @@ impl Game {
         Ok(())
     }
 
+    /// Whether the seat's avatar or one of its minions on the surface is near this square.
+    fn has_surface_ally_nearby(&self, seat: Seat, cell: Cell) -> bool {
+        let near = |cells: &[Cell]| Self::footprints_nearby(cells, std::slice::from_ref(&cell));
+        near(std::slice::from_ref(
+            &self.position.players[seat_index(seat)].avatar.location,
+        )) || self.position.units.iter().any(|unit| {
+            unit.controller == seat
+                && unit.region == Region::Surface
+                && near(Self::unit_occupied_cells(unit))
+        })
+    }
+
     pub(super) fn summon_destinations(
         &self,
         seat: Seat,
@@ -272,6 +284,9 @@ impl Game {
             else {
                 return None;
             };
+            if minion.must_be_cast_away_from_allies && self.has_surface_ally_nearby(seat, cell) {
+                return None;
+            }
             if minion.must_be_cast_to_water_site && !self.is_water_site(cell) {
                 return None;
             }

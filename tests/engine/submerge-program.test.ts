@@ -71,7 +71,7 @@ test('submerge is refused as strictly as in Rust', () => {
     [magic(either, { ...target, recipients: 'chosen' }), /recipients is unsupported/],
     [magic(either, { ...target, extra: 1 }), /extra/],
     [magic(null, group('source')), /recipients is unsupported/],
-    [magic(null, group('realm', { kind: 'minion' })), /recipients is unsupported/],
+    [magic(null, group('realm', { kind: 'avatar' })), /recipients is unsupported/],
     [magic(null, group('realm', { extra: 1 })), /recipients is unsupported/],
     [magic({ ...either, unitKind: 'minion' }, target), /unitKind/],
   ];

@@ -312,9 +312,7 @@ impl Game {
         let seat = action.seat;
         let player_index = seat_index(seat);
         let player = &self.position.players[player_index];
-        let caster_kind = self.spellcaster_kind(seat, caster_instance_id);
-        if self.position.phase != Phase::Main || !player.domain_established || caster_kind.is_none()
-        {
+        if self.position.phase != Phase::Main || !player.domain_established {
             return Err(GameError::IllegalAction);
         }
         let hand_index = player
@@ -331,7 +329,11 @@ impl Game {
             return Err(GameError::IllegalAction);
         };
         let compiled_magic = definition.abilities.magic.is_some();
-        if !self.spellcaster_can_cast(seat, caster_instance_id, facts.thresholds)
+        let caster_kind = self
+            .magic_casters(seat, facts)?
+            .into_iter()
+            .find_map(|(kind, instance_id)| (instance_id == *caster_instance_id).then_some(kind));
+        if caster_kind.is_none()
             || facts.mana_cost > u64::from(player.mana)
             || !self.thresholds_met(seat, facts.thresholds)
             || facts

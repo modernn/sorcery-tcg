@@ -221,6 +221,9 @@ pub enum ActionDescriptor {
         /// Location targeted, when the ability targets one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_location: Option<Location>,
+        /// Dead minion banished to pay for it, when the ability costs one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        banished_instance_id: Option<IdentityHash>,
     },
     /// Tap one ready minion to damage every unit at one adjacent location.
     ActivateAreaDamage {
@@ -1080,6 +1083,26 @@ impl ActionDescriptor {
                 source_instance_id,
                 target,
                 target_location,
+                banished_instance_id: Some(banished),
+            } => Some(format!(
+                "Activate {}…{} banishing {}…",
+                short_identity(source_instance_id),
+                match (target, target_location) {
+                    (Some(target), _) => format!(
+                        " on {} {}…",
+                        target.kind(),
+                        short_identity(target.instance_id())
+                    ),
+                    (None, Some(location)) => format!(" at {}", location_label(*location)),
+                    (None, None) => String::new(),
+                },
+                short_identity(banished)
+            )),
+            Self::ActivateProgram {
+                source_instance_id,
+                target,
+                target_location,
+                banished_instance_id: None,
             } => Some(match (target, target_location) {
                 (Some(target), _) => format!(
                     "Activate {}… on {} {}…",
@@ -1917,11 +1940,13 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                             source_instance_id: left,
                             target: left_target,
                             target_location: left_location,
+                            banished_instance_id: left_banished,
                         },
                         ActionDescriptor::ActivateProgram {
                             source_instance_id: right,
                             target: right_target,
                             target_location: right_location,
+                            banished_instance_id: right_banished,
                         },
                     ) => left
                         .cmp(right)
@@ -1931,7 +1956,8 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                                 right_target.as_ref(),
                             )
                         })
-                        .then_with(|| left_location.cmp(right_location)),
+                        .then_with(|| left_location.cmp(right_location))
+                        .then_with(|| left_banished.cmp(right_banished)),
                     (
                         ActionDescriptor::ChooseAbility {
                             source_instance_id: left,
