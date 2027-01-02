@@ -704,6 +704,17 @@ const skew = (dir: string): Json => {
     effects: [{ op: 'teleport', recipients: aimed, to: [{ term: 'at', of: [...corner, anySquare] }, out] }], else: [{ op: 'teleport', recipients: aimed, to: corner }],
   }] };
 };
+const RING = { attack: 4, cost: 2, defense: 4, elements: ['Water'], rarity: 'Unique', subtypes: ['Monster'], threshold: { air: 0, earth: 0, fire: 0, water: 0 } };
+const edges = [{ term: 'location' }, { anyOf: [{ term: 'edgeRow' }, { term: 'edgeColumn' }] }];
+const ring = (act: string): Json[] => [
+  { op: 'restrictPlacement', to: edges }, { op: 'ignore', s: 'regionSurvival' }, { op: 'extendFootprint', recipients: edges }, { op: 'cantBe', act },
+].map((effect) => ({ kind: 'static', effects: [effect] }));
+const lurk = (r: string): Json => ({
+  kind: 'triggered', trigger: [{ event: 'enters', who: [{ term: 'unit' }, { term: 'enemy' }], at: [
+    { term: 'location' }, { term: 'atop', of: [{ term: 'site' }, { term: 'nearby' }, { term: 'ally' }] }] }],
+  condition: { cond: 'exists', of: [{ term: 'self' }, { term: 'region', r }] },
+  effects: [{ control: 'may', effects: [{ op: 'move', to: [{ term: 'evObject' }] }] }],
+});
 const hitThere = damage(3, [{ term: 'unit' }, { term: 'at', of: [{ term: 'target' }] }]);
 
 /** Shapes the engine got for one card at a time. */
@@ -925,6 +936,10 @@ const single: readonly (readonly [Row, Json])[] = [
     { op: 'grant', amount: 1, modifier: 'cannot-be-intercepted', recipients: 'chosen', duration: 'this-turn' },
     { op: 'fire-trail', recipients: 'chosen', amount: 4 }] } }],
   [row('side slip', 'magic', [skew('diagonal')]), { ...MAGIC, teleportTargetMinionArtifactOrAuraOneDiagonal: true }],
+  [row('long ring', 'minion', ring('modified'), { stats: RING }), { attack: 4, cardType: 'minion', defense: 4, manaCost: 2,
+    occupiesOuterSquares: true, subtypes: ['Monster'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 } }],
+  [row('deep lurker', 'minion', [lurk('underground')], { keywords: [{ keyword: 'burrowing' }] }), { ...MINION, burrowing: true, atEntersPlaceProgram: {
+    who: 'enemy', place: 'own-site-nearby', limit: 'every-time', program: { effects: [{ op: 'may', then: 1 }, { op: 'emerge' }] } } }],
   [row('gusty hill', 'site', [{ ...everyTurn, effects: [toss('minion')] }]), {
     cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
       { op: 'choose-unit', relation: 'here', kind: 'minion' }, { op: 'choose-site', area: 'near-source' },
@@ -978,6 +993,8 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a gift from the hand', row('x', 'minion', [bequest('hand')]), /starts/u],
   ['heels that do the burning themselves', row('x', 'magic', [scorch('b')]), /"select"/u],
   ['a slip straight ahead', row('x', 'magic', [skew('cardinal')]), /"if"/u],
+  ['a ring that can be changed', row('x', 'minion', ring('disabled')), /"extendFootprint"/u],
+  ['a lurker in the water', row('x', 'minion', [lurk('underwater')], { keywords: [{ keyword: 'burrowing' }] }), /starts/u],
   ['a Trap that walks a unit away', snare([toss('unit', 'forced')]), /another effect/u],
   ['a Trap with one shot unlike the others', snare([burst(2, 5)]), /another effect/u],
   ['a Trap with more shots than directions', snare([burst(5)]), /more directions/u],

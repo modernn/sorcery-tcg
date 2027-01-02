@@ -765,7 +765,16 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
 const AWAY = [{ term: 'nearby', of: [{ term: 'ally' }, { term: 'unit' }], not: true }, { term: 'location' }];
 
 /** Cards whose abilities the engine has together as one fact, any limit on where they are cast included. */
+const EDGE = [{ anyOf: [{ term: 'edgeColumn' }, { term: 'edgeRow' }] }, { term: 'location' }];
+
 const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; facts: Json }>[] = [
+  {
+    // It lies around the whole realm, and nothing moves or changes it.
+    type: 'minion', facts: { occupiesOuterSquares: true }, abilities: [
+      { kind: 'static', effects: [{ op: 'cantBe', act: 'modified' }] }, { kind: 'static', effects: [{ op: 'extendFootprint', recipients: EDGE }] },
+      { kind: 'static', effects: [{ op: 'ignore', s: 'regionSurvival' }] }, { kind: 'static', effects: [{ op: 'restrictPlacement', to: EDGE }] },
+    ],
+  },
   {
     // Nobody fights its sites or what is on them until its controller's next turn.
     type: 'aura', facts: { shelterAffectedSitesUntilControllerTurn: true }, abilities: [
@@ -1325,6 +1334,15 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
     const program = { effects: list.flatMap((effect) => operations(effect, undefined, before, false)) };
     return { atEntersPlaceProgram: { who: 'self', place: 'corner', limit: 'first-per-place', program } };
   }
+  // From below it comes up where an enemy steps onto one of its controller's sites.
+  const below = { cond: 'exists', of: [{ term: 'region', r: 'underground' }, { term: 'self' }] };
+  const watched = [{ term: 'atop', of: [{ term: 'ally' }, { term: 'nearby' }, { term: 'site' }] }, { term: 'location' }];
+  const steps = [{ event: 'enters', who: [{ term: 'enemy' }, { term: 'unit' }], at: watched }];
+  if (card.type === 'minion' && target === undefined && is({ kind: 'triggered', trigger: steps, condition: below }, shell)
+    && is([{ control: 'may', effects: [{ op: 'move', to: [{ term: 'evObject' }] }] }], list)) {
+    const program = { effects: [{ op: 'may', then: 1 }, { op: 'emerge' }] };
+    return { atEntersPlaceProgram: { who: 'enemy', place: 'own-site-nearby', limit: 'every-time', program } };
+  }
   const problems: string[] = [];
   const attempt = <T>(work: () => T): T | undefined => {
     try { return work(); } catch (error) {
@@ -1402,6 +1420,8 @@ export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, 
     add('its abilities', () => trap(card));
   } else if (together) add('its abilities', () => together);
   else card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
+  // The engine takes no elements beside this fact. Leaving them out says they are unknown, and it refuses a game that asks for them.
+  if (facts.occupiesOuterSquares === true) delete facts.elements;
   if (note === 'squares-at-once' && !JSON.stringify(facts).includes('"damage-grid"')) fail('its note is about damage squares it does not have');
   return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : { card: card.name, facts, status: 'converted' };
 }
