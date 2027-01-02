@@ -8,6 +8,8 @@ type Seat = 'north' | 'south';
 export type Observation = Readonly<Record<string, JsonValue>>;
 
 const FREE = { air: 0, earth: 0, fire: 0, water: 0 };
+/** Some cards ask every site for its rarity. This one is not about being Ordinary, Elite or Unique. */
+const BLANK_SITE = { cardType: 'site', rarity: 'exceptional', subtypes: [] };
 const PLAIN_AVATAR = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
 const PADDING = { attack: 1, cardType: 'minion', defense: 1, elements: [], manaCost: 0, rarity: 'exceptional', subtypes: [], thresholds: FREE };
 /** Rubble is made as a game makes it: a site is played there and destroyed. */
@@ -113,7 +115,7 @@ export function scenarioManifest(
     for (let index = 0; index < blanks; index += 1) {
       const name = `${seat}-land-${index}`;
       atlas.push(name);
-      cards[name] = { cardType: 'site', elements: [], subtypes: [] };
+      cards[name] = { ...BLANK_SITE, elements: [] };
     }
     // A side with a small atlas would run out of cards before the other one is ready.
     while (spells.length < 8 || spells.length + atlas.length < size) spells.push('padding');
@@ -130,7 +132,7 @@ export function scenarioManifest(
     // With fewer blank sites than elements asked for, some of them give more than one of the same.
     const given = ordered.map(([name, count]) => [name, Math.floor((count + rich - 1 - index) / rich)] as const).filter(([, count]) => index < rich && count > 0);
     cards[`north-land-${index}`] = {
-      cardType: 'site', elements: given.map(([name]) => name), subtypes: [],
+      ...BLANK_SITE, elements: given.map(([name]) => name),
       ...(given.some(([, count]) => count > 1) ? { siteAffinity: { ...FREE, ...Object.fromEntries(given) } } : {}),
     };
   }
@@ -138,7 +140,7 @@ export function scenarioManifest(
   const foes = scenario.realm.filter(({ name, seat }) => seat === 'south' && !isSite(name)).map(({ name }) => record(record(cards[name]).thresholds));
   const needed = order.filter((element) => foes.some((threshold) => Number(threshold[element] ?? 0) > 0));
   if (needed.length > 0) {
-    for (const name of Object.keys(cards)) if (/^south-land-/u.test(name)) cards[name] = { cardType: 'site', elements: needed, subtypes: [] };
+    for (const name of Object.keys(cards)) if (/^south-land-/u.test(name)) cards[name] = { ...BLANK_SITE, elements: needed };
   }
   const body = {
     authority: { contentHash: identityHash({ fixture: 'card-check-v1' }), mode: 'synthetic', revisionId: 'card-check-v1' },

@@ -713,7 +713,7 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   if (card.cardType === 'site' && card.genesisPayOneManaToSummonToken !== undefined) {
     requirements.push({ cardId: card.genesisPayOneManaToSummonToken, kind: 'minion' });
   }
-  if (card.cardType === 'minion' && card.genesisProgram !== undefined) {
+  if ((card.cardType === 'minion' || card.cardType === 'site') && card.genesisProgram !== undefined) {
     addProgramRequirements(card.genesisProgram.effects);
   }
   if (card.cardType === 'minion' && card.deathriteProgram !== undefined) {

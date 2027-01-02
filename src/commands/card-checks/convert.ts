@@ -1,6 +1,7 @@
 import { canonicalJson, type JsonValue } from '../../authority/canonical-json.ts';
 import { askedNameWords } from '../../ingestion/converted-cards.ts';
 import { matches, type VerifiedCard } from './generate.ts';
+import { RARE_SHAPES } from './rare-shapes.ts';
 import { squaresAhead, squaresAround, squaresTurned } from './grid.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
@@ -78,7 +79,7 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
         fail('its elements and its threshold do not agree');
       }
       return {
-        cardType: type, elements: inOrder, ...ordinary, subtypes,
+        cardType: type, elements: inOrder, ...ordinary, ...listed, subtypes,
         // The rules ask for this word in a site's name.
         ...(/\bRiver\b/u.test(card.name) ? { isRiver: true } : {}),
         // The engine only asks this of a site when something may lie on ordinary and exceptional ones alone.
@@ -1934,27 +1935,35 @@ function erupting(card: VerifiedCard): Json | undefined {
   return { atStartOfControllerTurnErupt: ['here', 'beside', 'corner'].map((place) => amount(found[place], 'damage')) };
 }
 
-function whole(card: VerifiedCard): Json | undefined {
-  return evened(card) ?? erupting(card) ?? WHOLE.find(({ abilities, type }) => card.type === type && card.abilities.length === abilities.length
+function whole(card: VerifiedCard, ids: CardIds): Json | undefined {
+  return rare(card, card.abilities, ids) ?? evened(card) ?? erupting(card) ?? WHOLE.find(({ abilities, type }) => card.type === type && card.abilities.length === abilities.length
     && abilities.every((ability) => card.abilities.some((own) => is(ability, own))))?.facts;
+}
+
+/** The engine's one form of these abilities, in whatever order they are written. */
+function rare(card: VerifiedCard, abilities: readonly JsonValue[], ids: CardIds): Json | undefined {
+  const shape = RARE_SHAPES.find((known) => known.type === card.type && known.abilities.length === abilities.length
+    && known.abilities.every((ability) => abilities.some((own) => is(ability, own))));
+  return typeof shape?.facts === 'function' ? shape.facts((name) => cardId(name, ids)) : shape?.facts;
 }
 
 type Awakened = Readonly<{ facts: Json; form: readonly [id: string, facts: Json] }>;
 
-/** A site that may become a minion over flooded Rubble. The minion is the same card, so it gives the same element. */
+/** A site that may become a minion over Rubble, flooded or not. The minion is the same card, so it gives the same element. */
 function awakened(card: VerifiedCard, ids: CardIds): Awakened | undefined {
   const found: Record<string, JsonValue> = {};
   const [ability] = card.abilities;
+  const flooded = JSON.stringify(ability ?? null).includes('"flooded"');
+  const flood = flooded ? [{ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'it' }] }] : [];
   if (card.type !== 'site' || card.abilities.length !== 1 || card.keywords.length > 0 || !matches({
     kind: 'activated', condition: { cond: 'threshold', e: '$e', n: '$least' }, effects: [
-      { op: 'becomeMinion', power: '$power', type: '$type' }, { op: 'token', name: 'rubble', at: [{ term: 'here' }] },
-      { op: 'setTerrain', t: 'flooded', recipients: [{ term: 'it' }] },
+      { op: 'becomeMinion', power: '$power', type: '$type' }, { op: 'token', name: 'rubble', at: [{ term: 'here' }] }, ...flood,
     ],
   }, ability, found) || !ELEMENTS.includes(String(found.e))) return undefined;
   const { attack, defense, elements, threshold } = card.stats;
   const power = amount(found.power, 'power');
   if (attack !== power || defense !== power) no('a power that is not the printed one');
-  if (found.type !== 'monster') no('a minion form of another kind');
+  const subtype = { demon: 'Demon', monster: 'Monster' }[String(found.type)] ?? no('a minion form of another kind');
   const given = Object.entries(isObject(threshold) ? threshold : {}).filter(([, count]) => count !== 0);
   const element = given[0]?.[0];
   if (given.length !== 1 || given[0]![1] !== 1 || !Array.isArray(elements) || elements.length !== 1) return no('a minion form without exactly one element');
@@ -1962,11 +1971,11 @@ function awakened(card: VerifiedCard, ids: CardIds): Awakened | undefined {
   return {
     facts: { activatedProgram: {
       cost: [], requires: { affinity: found.e!, atLeast: amount(found.least, 'affinity') },
-      program: { effects: [{ op: 'transform-self', form: id }, { op: 'place-rubble', at: 'source', flooded: true }] },
+      program: { effects: [{ op: 'transform-self', form: id }, { op: 'place-rubble', at: 'source', ...(flooded ? { flooded } : {}) }] },
     } },
     form: [id, {
       attack: power, cardType: 'minion', defense: power, elements: [element!], form: true, manaCost: null, provides: element!,
-      subtypes: ['Monster'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
+      subtypes: [subtype], thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
     }],
   };
 }
@@ -2359,7 +2368,7 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
     only(ability, 'extension', 'kind', 'shape', 'file');
     return aimed(extensions[String(ability.shape)] ?? no(`extension ${String(ability.shape)}`));
   }
-  const fact = named(card, ability);
+  const fact = named(card, ability) ?? rare(card, [ability], ids);
   if (fact) return fact;
   const { effects, target: declared, ...shell } = ability;
   const given = Array.isArray(effects) && effects.length > 0 ? effects : no('an ability with no effects');
@@ -2472,7 +2481,7 @@ export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, 
   if (!extended && isObject(card.provenance)
     && ['newShapes', 'openPoints', 'unsettledClauses'].some((key) => said((card.provenance as Json)[key]))) fail('its translation has open points');
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
-  const together = whole(card);
+  const together = whole(card, ids);
   let form: Awakened['form'] | undefined;
   add('its minion form', () => {
     const awake = awakened(card, ids);

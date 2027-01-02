@@ -88,7 +88,7 @@ test('a newer snapshot takes only the cards that are the same in it, with their 
   // A carried card also says its rarity, which other cards now ask for.
   const rarities = new Map(authority.cards.map(({ rarity, stableId }) => [stableId, rarity]));
   for (const [id, { definition }] of carried({ printingSlugs: ['synthetic'] })) {
-    const rarity = ['minion', 'magic', 'aura', 'artifact'].includes(definition.cardType) ? rarities.get(id) : undefined;
+    const rarity = ['minion', 'magic', 'aura', 'artifact', 'site'].includes(definition.cardType) ? rarities.get(id) : undefined;
     const before = pool.get(id)!.definition;
     assert.deepEqual(definition, { ...before, ...(rarity ? { rarity, ...(rarity === 'ordinary' ? { ordinary: true } : {}) } : {}) });
   }
