@@ -83,6 +83,14 @@ impl Game {
             .genesis_answer_waits()
             .filter(|_| self.position.terminal.is_none())
         else {
+            // The site may have been the opponent's; whoever's turn it is goes on.
+            if self.position.pending_deathrites.is_none()
+                && self.position.pending_trigger_order.is_none()
+                && self.position.pending_ability_choice.is_none()
+                && self.position.pending_damage_order.is_none()
+            {
+                self.position.decision_seat = self.position.active_seat;
+            }
             return self.continue_resolution(next, outcomes);
         };
         if self.position.pending_deathrites.is_some()

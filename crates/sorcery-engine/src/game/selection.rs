@@ -299,8 +299,28 @@ impl Game {
             })
     }
 
-    /// Every way to declare the selection for an ability whose source stands on `anchor`.
+    /// Every choice a selection offers, without the units its source card can't affect.
     pub(super) fn selection_choices(
+        &self,
+        seat: Seat,
+        source: Option<&IdentityHash>,
+        anchor: (Region, &[Cell]),
+        selection: Option<SelectionSpec>,
+    ) -> Vec<MagicChoice> {
+        let mut choices = self.unshielded_selection_choices(seat, source, anchor, selection);
+        let sites = self.position.sites.iter().flatten().map(|site| &site.card);
+        let artifacts = self.position.artifacts.iter().map(|item| &item.card);
+        if let Some(card) = sites
+            .chain(artifacts)
+            .find(|card| source == Some(&card.instance_id))
+        {
+            self.retain_targetable(card.card_id, &mut choices);
+        }
+        choices
+    }
+
+    /// Every way to declare the selection for an ability whose source stands on `anchor`.
+    fn unshielded_selection_choices(
         &self,
         seat: Seat,
         source: Option<&IdentityHash>,

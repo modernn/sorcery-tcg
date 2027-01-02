@@ -125,13 +125,19 @@ impl Game {
         Ok(())
     }
 
-    /// Own sites snow could still start from: it has to move, and one start for a column is enough.
+    /// Own sites snow could still start from: it has to move, and one start is enough for sites in an unbroken column.
     pub(in crate::game) fn snow_choices(&self, frame: &EffectFrame) -> Vec<Location> {
         let seat = frame.source.controller;
         let snow = frame.snow.as_ref();
         if snow.is_some_and(|snow| snow.decided) {
             return Vec::new();
         }
+        let stop = |mut cell: Cell| {
+            while let Some(next) = self.site_ahead(cell, seat) {
+                cell = next;
+            }
+            cell
+        };
         Cell::ALL
             .into_iter()
             .filter(|cell| {
@@ -140,9 +146,7 @@ impl Game {
                     .is_some_and(|site| site.controller == seat)
                     && self.site_ahead(*cell, seat).is_some()
                     && !snow.is_some_and(|snow| {
-                        snow.from
-                            .iter()
-                            .any(|other| other.file_index() == cell.file_index())
+                        snow.from.iter().any(|other| stop(*other) == stop(*cell))
                     })
             })
             .map(|cell| Location {

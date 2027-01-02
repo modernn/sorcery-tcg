@@ -6,6 +6,7 @@ mod common;
 
 use common::{act, checkpoint, minion, pass, play_site, scenario, spell, state, summon, unit};
 use serde_json::json;
+use sorcery_engine::contract::Seat;
 
 const LAND: [&str; 6] = ["land"; 6];
 
@@ -73,6 +74,8 @@ fn a_column_is_replaced_from_the_casters_back_row_forward() {
                         .count();
                     assert_eq!(sites, 0, "a banished site is in no cemetery");
                 }
+                let act_next = session.legal_actions().unwrap();
+                assert!(act_next.iter().all(|action| action.seat == Seat::North));
                 checkpoint(session);
                 Some(())
             },

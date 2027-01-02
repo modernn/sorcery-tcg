@@ -2,7 +2,7 @@
 //! a site that lets nothing but units reach them for a while.
 //!
 //! What can't affect a unit deals it no damage, doesn't move, tap, disable or destroy it and gives
-//! it nothing. It may still be picked. A unit that stands on a site that moves goes along, and a
+//! it nothing. It can't be a target, though it may be chosen without targeting. A unit that stands on a site that moves goes along, and a
 //! carried artifact keeps working.
 
 #[allow(clippy::wildcard_imports)] // One module, split by area.
@@ -89,6 +89,16 @@ impl Game {
             .iter()
             .find(|unit| unit.card.instance_id == *instance_id)
             .is_some_and(|unit| self.shielded_from(card, Self::minion_standing(unit)))
+    }
+
+    /// Leaves out the choices that target a unit the card can't affect.
+    pub(super) fn retain_targetable(&self, card: CardId, choices: &mut Vec<MagicChoice>) {
+        choices.retain(|choice| {
+            choice.target.as_ref().is_none_or(|target| {
+                let kind = unit_target_kind(target);
+                !self.unit_shielded_from(card, kind, target.seat(), target.instance_id())
+            })
+        });
     }
 
     /// Leaves out the minions the card can't affect.

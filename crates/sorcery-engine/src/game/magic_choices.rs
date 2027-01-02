@@ -691,6 +691,7 @@ impl Game {
         card_id: CardId,
     ) -> Result<Vec<MagicChoice>, GameError> {
         let mut choices = self.unfiltered_magic_choices(seat, caster_instance_id, card_id)?;
+        self.retain_targetable(card_id, &mut choices);
         choices.retain(|choice| {
             [&choice.target, &choice.tempted_enemy]
                 .into_iter()

@@ -50,15 +50,28 @@ fn life(session: &Session, seat: &str) -> i64 {
 
 #[test]
 fn only_units_affect_those_near_the_site_until_its_players_next_turn() {
-    let cards = json!({"wave":wave(),"shelter":shelter()});
+    let bolt = spell(
+        "magic",
+        &json!({"effectProgram":{
+        "selection":{"kind":"unit","unitKind":"minion","relation":"anywhere"},
+        "effects":[{"op":"damage","recipients":"target","amount":1}]}}),
+    );
+    let cards = json!({"wave":wave(),"shelter":shelter(),"bolt":bolt});
     let sites = ["shelter", "land", "shelter", "land", "shelter", "land"];
     scenario(
         &cards,
         &sites,
-        &["wave", "wave", "plain", "wave", "plain", "wave"],
+        &["wave", "wave", "plain", "bolt", "plain", "wave"],
         |session| {
             play_site(session, "shelter", "C4")?;
             let near = summon(session, "plain", "C4", None)?;
+            let aimed = session.legal_actions().unwrap();
+            assert!(
+                aimed
+                    .iter()
+                    .all(|action| action.descriptor["target"].is_null()),
+                "what can't affect it can't target it"
+            );
             act(session, |d| d["cardId"] == "wave")?;
             act(session, |d| d["shotDirection"] == "east")?;
             assert_eq!(damage(session, &near), 0);

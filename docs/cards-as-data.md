@@ -317,7 +317,7 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - `{"op":"shield-nearby"}` is a whole site Genesis program: until its controller's next turn their
   units near the site, whoever they are at the time, are affected only by units. Magic, Auras, loose
   artifacts and sites deal them no damage, don't move, disable, tap or destroy them and give them
-  nothing. They can still be picked, they go along with a site that moves, and a carried artifact
+  nothing. They can't be targets, though a choice that isn't a target may fall on them. They go along with a site that moves, and a carried artifact
   keeps working. The minion fact `nearbyAlliesUnaffectedBySites` does the same against sites alone for
   the minion, its nearby allies and its Avatar, as long as it has its abilities. Loading refuses an
   older fact that would reach past a shield (`src/game/shield.rs` lists those that fit).
@@ -561,7 +561,7 @@ Three moves belong to a Magic:
   cards go along; large units and Auras over several squares stay. What is in the void stays, and the
   game stops if a site would come over it or if a site can't be moved.
 - `{"op": "snowfall", "amount": 3, "disables": "until-your-next-turn"}`: the controller picks any
-  number of their sites, at most one in each column and only where a site lies ahead. Snow carries
+  number of their sites, at most one in each unbroken column and only where a site lies ahead. Snow carries
   surface units forward from each as `carry-forward` does. Once all of it has stopped, every surface
   unit where it stopped takes the damage and is disabled.
 - `{"op": "snowball"}` after `choose-direction`: a piercing projectile from the caster that takes

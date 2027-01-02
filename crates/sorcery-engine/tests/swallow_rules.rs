@@ -119,8 +119,7 @@ fn it_is_free_when_its_carrier_dies() {
 #[test]
 fn a_teleport_frees_it() {
     let caller = minion(&json!({"genesisProgram":{
-        "selection":{"kind":"unit","unitKind":"minion","controller":"allied",
-            "relation":"anywhere","excludeSource":true},
+        "selection":{"kind":"unit","unitKind":"minion","relation":"anywhere","excludeSource":true},
         "effects":[{"op":"teleport","recipients":"target","destination":"source"}]}}));
     scenario(
         &json!({"frog":frog(),"caller":caller}),
@@ -148,7 +147,8 @@ fn only_a_lasting_hold_on_one_target_can_swallow() {
     wrong["genesisProgram"]["effects"][0]["duration"] = json!("until-your-next-turn");
     for (card, loads) in [(frog(), true), (wrong, false)] {
         let cards = json!({"frog":card});
-        let game = Game::from_manifest_json(&manifest(1, &cards, &LAND, &["frog", "plain"]));
+        let game =
+            Game::from_manifest_json(&manifest(1, &cards, &LAND, &["frog", "plain", "plain"]));
         assert_eq!(game.is_ok(), loads, "{:?}", game.err());
     }
 }
