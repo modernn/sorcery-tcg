@@ -60,6 +60,7 @@ impl Game {
                     striker,
                     recipients,
                 } => self.program_strike(frame, *striker, *recipients)?.is_some(),
+                Effect::Emerge {} => !self.emerging_places(frame)?.is_empty(),
                 Effect::Teleport { .. } => match self.teleport_moves_target(frame) {
                     Err(GameError::UnsupportedMechanic(_)) => true,
                     moves => moves?,

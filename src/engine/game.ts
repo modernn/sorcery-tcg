@@ -62,6 +62,13 @@ const AURA_ENTERS_PLACE: AuraEntersPlaceAbility = {
   program: { effects: [{ op: 'submerge', recipients: 'entered' }, { op: 'return-source-to-hand' }] },
   who: 'minion',
 };
+/** While burrowed it may come up where an enemy enters a site of its controller near it. */
+const AMBUSH = {
+  limit: 'every-time',
+  place: 'own-site-nearby',
+  program: { effects: [{ op: 'may', then: 1 }, { op: 'emerge' }] },
+  who: 'enemy',
+} as const;
 export type GameRegion = 'surface' | 'underground' | 'underwater' | 'void';
 export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell];
 
@@ -252,6 +259,8 @@ type EffectProgramEffect =
   | Readonly<{ op: 'damage-wave'; amounts: readonly number[] }>
   /** Only for a site's own ability. */
   | Readonly<{ op: 'throw'; recipients: 'chosen'; site: 'chosen' }>
+  /** Only for `atEntersPlaceProgram`: the burrowed source comes up where the enemy entered. */
+  | Readonly<{ op: 'emerge' }>
   /** Only for Magic: this turn each finished move of the unit burns everyone where it was. */
   | Readonly<{ op: 'fire-trail'; recipients: 'chosen'; amount: number }>
   /** Only for Magic: pick a two-by-two area and put its sites in any order. */
@@ -1238,7 +1247,7 @@ export type GameCardDefinition =
       place: 'corner';
       program: EffectProgram;
       who: 'self';
-    }>;
+    }> | typeof AMBUSH;
     atStartOfControllerTurnProgram?: EffectProgram;
     atStartOfControllerTurnControllerGainsLife?: number;
     atStartOfControllerTurnControllerGainsMana?: number;
@@ -2344,6 +2353,7 @@ const EFFECT_FIELDS = {
   'push': ['recipients'],
   'slide': ['recipients'],
   'strike-own-site': ['striker'],
+  'emerge': [],
   'fire-trail': ['amount', 'recipients'],
   'rearrange-area': [],
   'burrow-area': [],
@@ -2528,7 +2538,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
-    case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'rearrange-area': case 'burrow-area': return;
+    case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -3034,6 +3044,7 @@ function validateEffectProgram(
       if (value.op === 'rearrange-area') hasArea = true;
       else if (!hasArea) throw new RangeError(`${effectPath} requires a preceding rearrange-area`);
     }
+    if (value.op === 'emerge' && entry !== 'enters-place') throw new RangeError(`${effectPath} emerge requires an enters-place program`);
     if (value.op === 'fire-trail' && (typeof value.amount !== 'number' || !Number.isInteger(value.amount)
       || value.amount < 1 || value.amount > 255)) {
       throw new RangeError(`${effectPath}.amount must be 1-255`);
@@ -5334,9 +5345,14 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     const value = ability as Record<string, unknown>;
     const unknownField = Object.keys(value).find((key) => !['limit', 'place', 'program', 'who'].includes(key));
     if (unknownField) throw new RangeError(`${entryPath}.${unknownField} is unsupported`);
-    if (value.who !== 'self') throw new RangeError(`${entryPath}.who must be self`);
-    if (value.place !== 'corner') throw new RangeError(`${entryPath}.place must be corner`);
-    if (value.limit !== 'first-per-place') throw new RangeError(`${entryPath}.limit must be first-per-place`);
+    const ambush = value.who === 'enemy';
+    if (ambush && (canonicalJson(ability as JsonValue) !== canonicalJson(AMBUSH) || card.burrowing !== true
+      || card.occupiesSquareArea !== undefined)) {
+      throw new RangeError(`${entryPath} may only let a one-square minion with Burrowing come up where an enemy enters`);
+    }
+    if (!ambush && value.who !== 'self') throw new RangeError(`${entryPath}.who must be self`);
+    if (!ambush && value.place !== 'corner') throw new RangeError(`${entryPath}.place must be corner`);
+    if (!ambush && value.limit !== 'first-per-place') throw new RangeError(`${entryPath}.limit must be first-per-place`);
     if (Object.keys(card).some((field) => field.startsWith('genesis'))) {
       throw new RangeError(`${entryPath} cannot be combined with Genesis effects`);
     }
@@ -5348,7 +5364,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       throw new RangeError(`${entryPath}.program is malformed`);
     }
     if (program.selection || program.optionalSelection || program.effects.length < 1
-      || program.effects.some((effect) => !['may', 'draw', 'draw-card'].includes(effect.op))) {
+      || !ambush && program.effects.some((effect) => !['may', 'draw', 'draw-card'].includes(effect.op))) {
       throw new RangeError(`${entryPath}.program only draws are supported`);
     }
   }
@@ -6371,7 +6387,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.afterSurvivingDamageProgram !== undefined
               ? { afterSurvivingDamageProgram: cloneEffectProgram(card.afterSurvivingDamageProgram) }
               : {}),
-            ...(card.atEntersPlaceProgram !== undefined
+            ...(card.atEntersPlaceProgram?.who === 'enemy' ? { atEntersPlaceProgram: AMBUSH } : {}),
+            ...(card.atEntersPlaceProgram?.who === 'self'
               ? {
                 atEntersPlaceProgram: {
                   limit: card.atEntersPlaceProgram.limit,

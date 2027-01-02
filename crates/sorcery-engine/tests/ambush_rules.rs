@@ -1,0 +1,72 @@
+//! A burrowed minion that comes up where an enemy enters. Every definition is synthetic.
+
+#[path = "common/site_scenarios.rs"]
+mod common;
+
+use common::{act, checkpoint, minion, pass, play_site, scenario, summon, unit};
+use serde_json::json;
+use sorcery_engine::session::Session;
+
+const LAND: [&str; 6] = ["land"; 6];
+
+fn answer(session: &mut Session, accept: bool) -> Option<()> {
+    act(session, |d| {
+        d["kind"] == "choose-ability-may" && d["accept"] == accept
+    })
+    .map(|_| ())
+}
+
+#[test]
+fn it_may_come_up_under_every_enemy_that_enters() {
+    let lurker = minion(&json!({"burrowing":true,"atEntersPlaceProgram":{
+        "who":"enemy","place":"own-site-nearby","limit":"every-time",
+        "program":{"effects":[{"op":"may","then":1},{"op":"emerge"}]}}}));
+    scenario(
+        &json!({"lurker":lurker}),
+        &LAND,
+        &["lurker", "plain", "plain", "plain", "plain", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "spellbook")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C3")?;
+            let lurker = summon(session, "lurker", "C3", Some("underground"))?;
+            pass(session, "atlas")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C2")?;
+            summon(session, "plain", "C2", None)?;
+            assert!(
+                act(session, |d| d["kind"] == "choose-ability-may").is_none(),
+                "an ally"
+            );
+            pass(session, "spellbook")?;
+            summon(session, "plain", "C1", None)?;
+            assert!(
+                act(session, |d| d["kind"] == "choose-ability-may").is_none(),
+                "an enemy site"
+            );
+            let guest = summon(session, "plain", "C2", None)?;
+            checkpoint(session);
+            answer(session, false)?;
+            assert_eq!(unit(session, &lurker)?["region"], "underground");
+            act(session, |d| {
+                d["kind"] == "move-and-attack"
+                    && d["from"]["cell"] == "C1"
+                    && d["to"]["cell"] == "C2"
+            })?;
+            answer(session, true)?;
+            let up = unit(session, &lurker)?;
+            assert_eq!(
+                (&up["region"], &up["location"]),
+                (&json!("surface"), &json!("C2"))
+            );
+            checkpoint(session);
+            act(session, |d| {
+                d["kind"] == "declare-attack" && d["target"]["instanceId"] == lurker
+            })?;
+            assert!(unit(session, &guest).is_some());
+            Some(())
+        },
+    );
+}

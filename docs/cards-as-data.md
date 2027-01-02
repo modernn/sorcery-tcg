@@ -337,6 +337,13 @@ can trigger at the start of a turn.
 …}` on a minion triggers when it enters a corner of the realm, once for each corner, declined or
 not. Only draws, optionally behind `may`, are accepted so far.
 
+A one-square minion with Burrowing may instead have `"atEntersPlaceProgram": {"who": "enemy",
+"place": "own-site-nearby", "limit": "every-time", "program": {"effects": [{"op": "may", "then": 1},
+{"op": "emerge"}]}}`. While it is underground and an enemy unit, an Avatar too, enters the surface of
+a site near it that its controller controls, by a move or a summon, it may come up there if that is
+a land site. A minion's walk waits for the answer at each step. An Avatar's whole move counts as one
+step, and the place is picked when it passed several.
+
 Being summoned, walking, a step, a pull and a teleport all enter the squares the unit did not cover
 before. Another layer of the same square is not a new place. The trigger resolves once the step has
 settled: before the next step, before an attack or defence opens, and before the next operation of

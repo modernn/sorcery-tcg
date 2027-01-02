@@ -1402,6 +1402,7 @@ impl Game {
                 avatar.location = final_anchor.cell;
                 avatar.tapped = true;
                 self.record_avatar_trail(seat, path);
+                self.record_avatar_entry(seat, path)?;
             }
             UnitKind::Minion => {
                 let reached =

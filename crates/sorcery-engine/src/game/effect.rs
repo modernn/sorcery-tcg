@@ -263,6 +263,8 @@ pub(super) struct EffectFrame {
     surfaced: bool,
     /// Whether the last `sacrifice-site` of the source's own site did so.
     site_sacrificed: bool,
+    /// The squares an enemy entered while the source watched them.
+    pub(super) entered_cells: Vec<Cell>,
     /// The pull whose landing squares are being chosen.
     pull: Option<PullPlan>,
     /// Sites and spells still to draw for the `draw-card` whose split was declared.
@@ -527,6 +529,7 @@ impl Game {
             flight: None,
             impact: None,
             surfaced: false,
+            entered_cells: Vec::new(),
             pull: None,
             draw_split: None,
             replacing: None,
@@ -1630,6 +1633,17 @@ impl Game {
                     }
                 }
                 Effect::Throw { .. } => self.op_throw(&mut frame, outcomes)?,
+                Effect::Emerge {} => match self.emerging_places(&frame)?[..] {
+                    [] => {}
+                    [place] => self.emerge_at(&mut frame, place, outcomes)?,
+                    _ => {
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::EmergePlace,
+                            outcomes,
+                        );
+                    }
+                },
                 Effect::FireTrail { amount, .. } => self.op_fire_trail(&frame, amount)?,
                 Effect::RearrangeArea {} => {
                     if self.op_rearrange_area(&mut frame, outcomes)? {
@@ -2625,6 +2639,9 @@ impl Game {
         }
         if frame.surfaced {
             value["surfaced"] = json!(true);
+        }
+        if !frame.entered_cells.is_empty() {
+            value["enteredCells"] = json!(frame.entered_cells);
         }
         if let Some(pull) = &frame.pull {
             value["pull"] = pull.value();

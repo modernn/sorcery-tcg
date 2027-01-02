@@ -2866,6 +2866,24 @@ fn parse_enters_place(
     if object.keys().any(|field| field.starts_with("genesis")) {
         return Err(error("cannot be combined with Genesis effects".to_owned()));
     }
+    if ability.who == EnteringWho::Enemy {
+        use crate::ability::Effect;
+        if ability.place != EnteredPlace::OwnSiteNearby
+            || ability.limit != EntryLimit::EveryTime
+            || ability.program.selection.is_some()
+            || !matches!(
+                ability.program.effects[..],
+                [Effect::May { then: 1 }, Effect::Emerge {}]
+            )
+            || object.get("burrowing") != Some(&Value::Bool(true))
+            || object.contains_key("occupiesSquareArea")
+        {
+            return Err(error(
+                "a one-square minion with Burrowing may only come up, each time, where an enemy enters a site of its controller near it".to_owned(),
+            ));
+        }
+        return Ok(Some(ability));
+    }
     if ability.who != EnteringWho::Itself
         || ability.place != EnteredPlace::Corner
         || ability.limit != EntryLimit::FirstPerPlace
