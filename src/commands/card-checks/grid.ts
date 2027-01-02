@@ -154,3 +154,43 @@ export function squaresAhead(effects: readonly JsonValue[]): readonly Square[] |
   const same = patterns.every((pattern) => JSON.stringify(pattern) === JSON.stringify(patterns[0]));
   return directions.size === 4 && patterns.length === 4 && same ? patterns[0] : undefined;
 }
+
+/** The one square a selection names by steps from the card itself. */
+function stepped(terms: JsonValue | undefined): Point | undefined {
+  const rest = list(terms).filter((term) => !is({ anyOf: [{ term: 'site' }, { term: 'void' }] }, term));
+  const found: Record<string, JsonValue> = {};
+  const own = matches([{ term: 'inDirection', dir: '$dir' }, { term: 'adjacent' }], rest, found);
+  if (!own && !matches([{ term: 'inDirection', dir: '$dir', of: '$of' }, { term: 'adjacent', of: '$of' }], rest, found)) return undefined;
+  const from = own ? [0, 0] as const : stepped(found.of);
+  const ahead = AHEAD[String(found.dir)];
+  return from && ahead && [from[0] + ahead[0], from[1] + ahead[1]];
+}
+
+/**
+ * Damage around a card that swings one way, with each of the four ways written out. The way it faces is the only
+ * one with nothing behind it.
+ */
+export function squaresTurned(effects: readonly JsonValue[]): readonly Square[] | undefined {
+  const found: Record<string, JsonValue> = {};
+  if (!matches([{ control: 'choose', n: 1, modes: '$modes' }], effects as JsonValue[], found)) return undefined;
+  const patterns: (readonly Square[])[] = [];
+  const headings = new Set<string>();
+  for (const mode of list(found.modes)) {
+    const hits: { amount: number; at: Point }[] = [];
+    for (const effect of list(mode)) {
+      const part: Record<string, JsonValue> = {};
+      if (!matches({ op: 'damage', n: '$n', recipients: [{ term: 'at', of: '$of' }, { term: 'same', prop: 'region' }, UNIT] }, effect, part)) return undefined;
+      const [amount, at] = [plain(part.n), stepped(part.of)];
+      if (amount === undefined || !at) return undefined;
+      hits.push({ amount, at });
+    }
+    const facing = Object.entries(AHEAD).map(([name, ahead]) => ({ name, squares: join([hits.map(({ amount, at: [x, y] }) =>
+      ({ amount, forward: x * ahead[0] + y * ahead[1] || 0, side: x * ahead[1] - y * ahead[0] || 0 }))]) }))
+      .filter(({ squares }) => squares?.every(({ forward }) => forward >= 0));
+    if (facing.length !== 1) return undefined;
+    headings.add(facing[0]!.name);
+    patterns.push(facing[0]!.squares!);
+  }
+  const same = patterns.every((pattern) => JSON.stringify(pattern) === JSON.stringify(patterns[0]));
+  return headings.size === 4 && patterns.length === 4 && same ? patterns[0] : undefined;
+}

@@ -1,6 +1,6 @@
 import { type JsonValue } from '../../authority/canonical-json.ts';
 import { matches, type VerifiedCard } from './generate.ts';
-import { squaresAhead, squaresAround } from './grid.ts';
+import { squaresAhead, squaresAround, squaresTurned } from './grid.ts';
 
 type Json = Readonly<Record<string, JsonValue>>;
 
@@ -536,6 +536,8 @@ function continuous(card: VerifiedCard, condition: JsonValue | undefined, effect
     }
     else if (card.type === 'minion' && is({ op: 'allow', act: 'summon', at: [{ term: 'site' }] }, effect)) facts.summonToAnySite = true;
     else if (card.type === 'minion' && is({ op: 'cantBe', act: 'damaged', by: [{ term: 'magic' }] }, effect)) facts.preventsDamageFrom = 'magic';
+    else if (card.type === 'minion' && is({ op: 'cantBe', act: 'disabled' }, effect)) facts.cannotBeDisabled = true;
+    else if (card.type === 'minion' && is({ op: 'cantBe', act: 'forciblyMoved' }, effect)) facts.cannotBeForciblyMoved = true;
     else if (card.type === 'minion' && is({ op: 'cantBe', act: 'targeted', by: [{ term: 'magic' }] }, effect)) facts.cannotBeTargetedByMagic = true;
     else if (card.type === 'magic' && matches({ op: 'allow', act: 'cast', what: self, recipients: [{ anyOf: '$kinds' }] }, effect, found)) {
       const kinds = terms(found.kinds!, 'who else casts it').map((term) => {
@@ -834,6 +836,23 @@ function pattern(effects: readonly JsonValue[], selected: Json | undefined, atOn
   return impact && [{ op: 'choose-direction' }, { op: 'projectile' }, impact];
 }
 
+/** The caster's column from its player's back row on: the site of each square makes way for its controller's next one. */
+const COLUMN: readonly JsonValue[] = (() => {
+  const square = { anyOf: [{ term: 'site' }, { term: 'void' }] };
+  const named = (index: number): Json[] => [{ term: 'ref', label: `$square${index}` }];
+  const rows = [0, 1, 2, 3];
+  return [
+    ...rows.map((index) => ({ op: 'select', as: `$square${index}`, recipients: index === 0
+      ? [square, { term: 'same', prop: 'column', as: [{ term: 'caster' }] }, { term: 'backRow' }]
+      : [square, { term: 'inDirection', dir: 'forward', of: named(index - 1) }, { term: 'adjacent', of: named(index - 1) }] })),
+    ...rows.map((index) => {
+      const site = [{ term: 'at', of: named(index) }, { term: 'site' }];
+      const who = [{ term: 'controller', of: site }];
+      return { op: 'playSite', by: who, replace: site, recipients: [{ term: 'top', deck: 'atlas' }, { term: 'ownedBy', who }] };
+    }),
+  ];
+})();
+
 /** Effects that only mean one thing together, as engine operations. Each list is matched from end to end. */
 function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Json | undefined): readonly Json[] | undefined {
   const found: Record<string, JsonValue> = {};
@@ -880,6 +899,18 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
       { op: 'suppress-sites', sites: 'source', how: 'disabled', duration: held },
     ];
   }
+  if (card.type === 'minion' && !selected && fits(
+    { op: 'draw', deck: 'spellbook', to: 'separateHand' }, { op: 'onlyCastBy', who: [{ term: 'self' }], recipients: [{ term: 'it' }] },
+  )) return [{ op: 'draw-held-spell' }];
+  // A grid is one event by the rules. This one is printed on one side, so it turns and is never mirrored.
+  const swung = card.type === 'minion' && !selected ? squaresTurned(effects) : undefined;
+  if (swung) {
+    const level = swung.every(({ amount: hit, forward, side }) =>
+      swung.some((other) => other.amount === hit && other.forward === forward && other.side === -side));
+    return [{ op: 'choose-direction' }, {
+      op: 'damage-grid', anchor: 'shot-origin', ...(level ? {} : { oneSided: true }), squares: swung.map((square) => ({ ...square })),
+    }];
+  }
   if (card.type === 'minion' && !selected && fits(DRAW_OR_PLAY)) return [{ op: 'draw-or-play-site' }];
   if (card.type === 'site' && !selected && fits({
     op: 'grantAbility', duration: { until: 'thisTurn' }, ability: {
@@ -897,6 +928,7 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
     ];
   }
   if (selected) return undefined;
+  if (fits(...COLUMN)) return [{ op: 'replace-sites', sites: 'column-forward' }];
   if (fits(
     { op: 'sacrifice', recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'site' }] },
     { control: 'if', condition: { cond: 'done' }, effects: [{ op: 'draw', n: '$n', deck: 'atlas' }] },
@@ -1018,10 +1050,13 @@ export type Extensions = Readonly<Record<string, Json>>;
  * Turns one checked translation into engine data. It works part by part and knows no card names.
  * A part with no engine form refuses the whole card: it is never loaded with that part missing.
  */
-export function convertCard(card: VerifiedCard, extensions: Extensions = {}, note?: NoteMeaning): Conversion {
+export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, note?: NoteMeaning): Conversion {
+  // An Automaton is an artifact that is a minion, and the rules of a minion come first.
+  const both = printed.type === 'artifact' && Array.isArray(printed.stats.subtypes) && printed.stats.subtypes.includes('Automaton');
+  const card: VerifiedCard = both ? { ...printed, type: 'minion' } : printed;
   const reasons: string[] = [];
   const fail = (reason: string): void => { reasons.push(reason); };
-  const facts: Record<string, JsonValue> = { ...characteristics(card, fail) };
+  const facts: Record<string, JsonValue> = { ...characteristics(card, fail), ...(both ? { alsoArtifact: true } : {}) };
   const add = (name: string, work: () => Json): void => {
     try {
       for (const [key, value] of Object.entries(work())) {

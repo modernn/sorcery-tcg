@@ -569,11 +569,35 @@ const scorched = (place: string): Json => ({
   kind: 'triggered', trigger: [{ event: 'leaves', who: [{ term: 'self' }], at: [{ term: place }] }],
   effects: [damage(4, [{ term: 'at', of: [{ term: 'evObject' }] }, { term: 'unit' }])],
 });
-/** A tail swung to one side: the same four squares for each way it can face, one of them stronger on the left. */
-const swing: Json = { kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: ['north', 'east', 'south', 'west'].map((dir, index, all) => [
-  damage(4, [{ term: 'at', of: [anySquare, { term: 'inDirection', dir: all[(index + 3) % 4]! }, { term: 'adjacent' }] }, { term: 'same', prop: 'region' }, { term: 'unit' }]),
-  damage(2, [{ term: 'at', of: [anySquare, { term: 'inDirection', dir }, { term: 'adjacent' }] }, { term: 'same', prop: 'region' }, { term: 'unit' }]),
-]) }] };
+/** A tail swung to one side, for each way it can face. The first way may be written down wrong. */
+const swing = (first = 3): Json => {
+  const ways = ['north', 'east', 'south', 'west'];
+  const beside = (dir: string, of?: JsonValue): JsonValue => [
+    anySquare, { term: 'inDirection', dir, ...(of ? { of } : {}) }, { term: 'adjacent', ...(of ? { of } : {}) }];
+  const hit = (n: number, of: JsonValue): Json => damage(n, [{ term: 'at', of }, { term: 'same', prop: 'region' }, { term: 'unit' }]);
+  return { kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: ways.map((dir, index) => {
+    const left = beside(ways[(index + (index === 0 ? first : 3)) % 4]!);
+    const right = beside(ways[(index + 1) % 4]!);
+    return [hit(6, left), hit(5, beside(dir, left)), hit(3, beside(dir)), hit(2, beside(dir, right))];
+  }) }] };
+};
+const refuses = (act: string): Json => ({ kind: 'static', effects: [{ op: 'cantBe', act }] });
+const automaton = { stats: { attack: 2, cost: 3, defense: 4, elements: ['None'], rarity: 'Elite', subtypes: ['Automaton'], threshold: {} } };
+const ownDraw = (who: string): Json => ({ ...when('genesis'), effects: [
+  { op: 'draw', deck: 'spellbook', to: 'separateHand' }, { op: 'onlyCastBy', who: [{ term: who }], recipients: it1 }] });
+const column = (dir: string): Json => {
+  const named = (index: number): Json[] => [{ term: 'ref', label: `q${index}` }];
+  return offered(
+    ...[0, 1, 2, 3].map((index) => ({ op: 'select', as: `q${index}`, recipients: index === 0
+      ? [{ term: 'backRow' }, anySquare, { term: 'same', prop: 'column', as: origin }]
+      : [anySquare, { term: 'adjacent', of: named(index - 1) }, { term: 'inDirection', dir, of: named(index - 1) }] })),
+    ...[0, 1, 2, 3].map((index) => {
+      const site = [{ term: 'site' }, { term: 'at', of: named(index) }];
+      const who = [{ term: 'controller', of: site }];
+      return { op: 'playSite', by: who, replace: site, recipients: [{ term: 'ownedBy', who }, { term: 'top', deck: 'atlas' }] };
+    }),
+  );
+};
 
 /** Shapes the engine got for one card at a time. */
 const single: readonly (readonly [Row, Json])[] = [
@@ -711,6 +735,17 @@ const single: readonly (readonly [Row, Json])[] = [
     cardType: 'site', elements: [], subtypes: [], genesisProgram: { effects: [{ op: 'raise-damage-nearby', amount: 3 }] },
   }],
   [row('hot trail', 'minion', [scorched('site')]), { ...MINION, atLeavesSiteDamageEachUnitThere: 4 }],
+  [row('tail sweep', 'minion', [swing()]), { ...MINION, activatedProgram: { cost: [{ cost: 'tap' }], program: { effects: [
+    { op: 'choose-direction' }, { op: 'damage-grid', anchor: 'shot-origin', oneSided: true, squares: [
+      { amount: 6, forward: 0, side: -1 }, { amount: 5, forward: 1, side: -1 }, { amount: 3, forward: 1, side: 0 }, { amount: 2, forward: 1, side: 1 }] }] } } }],
+  [row('own pages', 'minion', [ownDraw('self')], { keywords: [{ keyword: 'spellcaster' }] }), {
+    ...MINION, spellcaster: true, genesisProgram: { effects: [{ op: 'draw-held-spell' }] },
+  }],
+  [row('new ground', 'magic', [column('forward')]), { ...MAGIC, effectProgram: { effects: [{ op: 'replace-sites', sites: 'column-forward' }] } }],
+  [row('anchor engine', 'artifact', [refuses('disabled'), refuses('forciblyMoved')], automaton), {
+    alsoArtifact: true, attack: 2, cannotBeDisabled: true, cannotBeForciblyMoved: true, cardType: 'minion', defense: 4, elements: [], manaCost: 3,
+    subtypes: ['Automaton'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
+  }],
   [row('open tarn', 'site', [raised('lt', 'air', 'air', 'water'), raised('gt', 'water', 'air', 'water')], plain), {
     cardType: 'site', elements: [], subtypes: [], evensAffinity: ['water', 'air'],
   }],
@@ -724,7 +759,11 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a spell or a site from hand', row('x', 'minion', [drawOrPlay('spellbook')]), /"choose"/u],
   ['more damage only beside a site', row('x', 'site', [worse('adjacent')], plain), /"grantAbility"/u],
   ['a trail left in any place', row('x', 'minion', [scorched('location')]), /how a minion/u],
-  ['a swing that is stronger on one side', row('x', 'minion', [swing]), /"choose"/u],
+  ['a swing that is not the same each way', row('x', 'minion', [swing(1)]), /"choose"/u],
+  ['a spell of its own that others may cast', row('x', 'minion', [ownDraw('ally')]), /draw with to/u],
+  ['a column replaced from the far side', row('x', 'magic', [column('north')]), /"select"/u],
+  ['an Automaton with no power', row('x', 'artifact', [refuses('forciblyMoved')], { stats: { ...automaton.stats, attack: null } }), /attack is blank/u],
+  ['a relic that stays put', row('x', 'artifact', [refuses('forciblyMoved')], { stats: { ...automaton.stats, subtypes: ['Relic'] } }), /"cantBe"/u],
   ['shots of everyone over the edges', row('x', 'minion', [connects('topBottom', { term: 'projectile' })]), /"connectEdges"/u],
   ['its own shots over every edge', row('x', 'minion', [connects('all', ...ownShots)]), /"connectEdges"/u],
   ['an Aura that disables below ground too', row('x', 'aura', [stilled('at')]), /"disable"/u],
