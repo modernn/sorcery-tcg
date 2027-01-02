@@ -469,7 +469,8 @@ pub enum MagicEffect {
 /// Magic facts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MagicFacts {
-    /// Minions with one of these subtypes may cast it too, whatever else they can do.
+    /// Minions with one of these subtypes may cast it too, whatever else they can do; `*` is
+    /// every allied minion that isn't disabled.
     pub also_cast_by: Vec<String>,
     /// Its owner may cast it from their cemetery, and then it is banished.
     pub cast_from_cemetery_then_banished: bool,
@@ -647,6 +648,8 @@ pub struct MinionFacts {
     pub is_bear: bool,
     /// The units it may carry.
     pub may_carry: Option<UnitCarrying>,
+    /// It may also pick up artifacts others here carry, costing at most this much.
+    pub steals_artifacts_costing: Option<u8>,
     /// Where it may or must be cast, besides what the other fields say.
     pub cast_place: Option<CastPlace>,
     /// Its owner may also cast it from their cemetery.
@@ -1545,6 +1548,7 @@ const MINION_FIELDS: &[&str] = &[
     "castPlace",
     "castFromCemetery",
     "mayCarry",
+    "picksUpCarriedArtifactsCosting",
     "nameWords",
     "cannotBeDisabled",
     "disablesRestingMinionsHereAndAhead",
@@ -4451,6 +4455,14 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         cast_place,
         cast_from_cemetery: true_only(object, "castFromCemetery", path)?,
         may_carry,
+        steals_artifacts_costing: optional_bounded_integer(
+            object,
+            "picksUpCarriedArtifactsCosting",
+            1,
+            MAX_COMBAT_STAT,
+            path,
+        )?
+        .map(compact_u8),
         name_words,
         cannot_be_disabled,
         nearby_allies_unaffected_by_sites,

@@ -2799,8 +2799,10 @@ impl Game {
             return Ok(casters);
         }
         for unit in &self.position.units {
+            let any_ally = facts.also_cast_by.iter().any(|subtype| subtype == "*");
             if unit.controller != seat
-                || self.minion_abilities_lost(unit)
+                || self.minion_is_disabled(unit)
+                || !any_ally && self.minion_abilities_lost(unit)
                 || casters
                     .iter()
                     .any(|(_, instance_id)| *instance_id == unit.card.instance_id)
@@ -2808,7 +2810,7 @@ impl Game {
                 continue;
             }
             for subtype in &facts.also_cast_by {
-                if self.minion_has_subtype(unit, subtype)? {
+                if any_ally || self.minion_has_subtype(unit, subtype)? {
                     casters.push((UnitKind::Minion, unit.card.instance_id.clone()));
                     break;
                 }
@@ -2977,7 +2979,25 @@ impl Game {
             let cells = self.unit_target_occupied_cells(&unit)?.to_vec();
             for cell in &cells {
                 let mut instance_ids = Vec::new();
-                for instance_id in self.loose_artifact_instance_ids(*cell, region) {
+                let mut reachable = self.loose_artifact_instance_ids(*cell, region);
+                if let Some(cost) = self.steals_artifacts_costing(&unit) {
+                    for other in self.units_at(*cell, region) {
+                        if other.instance_id() == unit.instance_id() {
+                            continue;
+                        }
+                        for artifact in &self.position.artifacts {
+                            if artifact.bearer() == Some(&other)
+                                && self
+                                    .artifact_facts(artifact)?
+                                    .mana_cost
+                                    .is_none_or(|mana| mana <= u64::from(cost))
+                            {
+                                reachable.push(artifact.card.instance_id.clone());
+                            }
+                        }
+                    }
+                }
+                for instance_id in reachable {
                     let artifact = self
                         .position
                         .artifacts
@@ -3012,6 +3032,31 @@ impl Game {
             }
         }
         Ok(descriptors)
+    }
+
+    /// The dearest artifact this unit may take from another one, while it has its abilities.
+    fn steals_artifacts_costing(&self, unit: &UnitTarget) -> Option<u8> {
+        self.position
+            .units
+            .iter()
+            .find(|minion| minion.card.instance_id == *unit.instance_id())
+            .filter(|minion| !self.minion_abilities_lost(minion))
+            .and_then(|minion| self.minion_facts_of(minion).steals_artifacts_costing)
+    }
+
+    /// Every unit at one place, whoever controls it.
+    fn units_at(&self, cell: Cell, region: Region) -> Vec<UnitTarget> {
+        self.selected_units(
+            UnitQuery {
+                region: Some(region),
+                cells: Some(&[cell]),
+                kind: None,
+                controller: None,
+                exclude: None,
+            },
+            crate::ability::SpatialRelation::Here,
+            None,
+        )
     }
 
     pub(super) fn drop_artifact_descriptors(

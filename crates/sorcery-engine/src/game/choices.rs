@@ -111,7 +111,14 @@ impl Game {
                 .filter(|unit| self.is_disabled_minion(unit.instance_id())),
             );
         }
-        units.retain(|unit| self.target_subtype_matches(unit.instance_id(), spec.subtype));
+        units.retain(|unit| {
+            self.target_subtype_matches(unit.instance_id(), spec.subtype)
+                && (!spec.ordinary
+                    || self.position.units.iter().any(|minion| {
+                        minion.card.instance_id == *unit.instance_id()
+                            && self.minion_facts_of(minion).ordinary
+                    }))
+        });
         units
     }
 

@@ -9,7 +9,7 @@ export type Observation = Readonly<Record<string, JsonValue>>;
 
 const FREE = { air: 0, earth: 0, fire: 0, water: 0 };
 const PLAIN_AVATAR = { attack: 1, cardType: 'avatar', defense: 1, drawSpell: false, life: 20 };
-const PADDING = { attack: 1, cardType: 'minion', defense: 1, elements: [], manaCost: 0, subtypes: [], thresholds: FREE };
+const PADDING = { attack: 1, cardType: 'minion', defense: 1, elements: [], manaCost: 0, rarity: 'exceptional', subtypes: [], thresholds: FREE };
 /** Rubble is made as a game makes it: a site is played there and destroyed. */
 const BREAKER = { cardType: 'magic', destroyTargetSite: true, elements: [], manaCost: 0, thresholds: FREE };
 const MAX_SETUP_TURNS = 40;

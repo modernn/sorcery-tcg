@@ -485,6 +485,7 @@ type EffectProgramEffect =
     excludeSource?: boolean;
     /** Only for Magic, with `alliedOnly`: a disabled enemy minion may be chosen too. */
     orDisabledEnemy?: boolean;
+    ordinary?: boolean;
     /** `target` measures from the declared location or site instead of the source. */
     from?: 'source' | 'target';
     op: 'choose-unit';
@@ -1465,6 +1466,7 @@ export type GameCardDefinition =
     alsoArtifact?: true;
     isBear?: true;
     /** The units it may carry: one, or any number, and perhaps only weaker ones. */
+    picksUpCarriedArtifactsCosting?: number;
     mayCarry?: Readonly<{ any?: true; weaker?: true; who: 'ally' | 'allied-minion' | 'minion' }>;
     /** Where it may or must be cast, besides what the other fields say. */
     castPlace?: CastPlace;
@@ -2595,7 +2597,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear mayCarry castPlace castFromCemetery nameWords alsoArtifact occupiesOuterSquares cannotBeDisabled cannotBeImmobilized sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear mayCarry picksUpCarriedArtifactsCosting castPlace castFromCemetery nameWords alsoArtifact occupiesOuterSquares cannotBeDisabled cannotBeImmobilized sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2646,7 +2648,7 @@ const EFFECT_FIELDS = {
   'snowfall': ['amount', 'disables'],
   'choose-location': ['relation'],
   'choose-site': ['area'],
-  'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'orDisabledEnemy', 'relation', 'subtype'],
+  'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'orDisabledEnemy', 'ordinary', 'relation', 'subtype'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'disables', 'recipients'],
   'damage-grid': ['anchor', 'atSites', 'disables', 'excludeCaster', 'oneSided', 'squares'],
@@ -3697,9 +3699,10 @@ function validateEffectProgram(
         `${effectPath}.squares`);
     }
     if (value.op === 'choose-unit') {
-      const flag = ['alliedOnly', 'excludeSource', 'optional', 'orDisabledEnemy']
+      const flag = ['alliedOnly', 'excludeSource', 'optional', 'orDisabledEnemy', 'ordinary']
         .find((key) => value[key] !== undefined && typeof value[key] !== 'boolean');
       if (flag) throw new RangeError(`${effectPath}.${flag} must be a boolean`);
+      if (value.ordinary === true && value.kind !== 'minion') throw new RangeError(`${effectPath}.ordinary requires kind minion`);
       if (value.orDisabledEnemy === true && (entry !== 'magic' || value.alliedOnly !== true)) {
         throw new RangeError(`${effectPath}.orDisabledEnemy requires alliedOnly in a Magic program`);
       }
@@ -6009,6 +6012,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     || card.occupiesSquareArea !== undefined || card.occupiesOuterSquares !== undefined)) {
     throw new RangeError(`${path}.castPlace is unsupported`);
   }
+  if (card.picksUpCarriedArtifactsCosting !== undefined && (!Number.isInteger(card.picksUpCarriedArtifactsCosting)
+    || card.picksUpCarriedArtifactsCosting < 1 || card.picksUpCarriedArtifactsCosting > 255)) {
+    throw new RangeError(`${path}.picksUpCarriedArtifactsCosting must be 1-255`);
+  }
   if (card.mayCarry !== undefined) {
     const carry: unknown = card.mayCarry;
     if (carry === null || typeof carry !== 'object' || Array.isArray(carry)
@@ -7371,6 +7378,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.projectilesConnectTopBottom === true ? { projectilesConnectTopBottom: true as const } : {}),
             ...(card.untapsAtFirstDamageEachTurn === true ? { untapsAtFirstDamageEachTurn: true as const } : {}),
             ...(card.isBear === true ? { isBear: true as const } : {}),
+            ...(card.picksUpCarriedArtifactsCosting !== undefined
+              ? { picksUpCarriedArtifactsCosting: card.picksUpCarriedArtifactsCosting } : {}),
             ...(card.mayCarry !== undefined ? { mayCarry: { ...card.mayCarry } } : {}),
             ...(card.castFromCemetery === true ? { castFromCemetery: true as const } : {}),
             ...(card.castPlace !== undefined ? { castPlace: card.castPlace } : {}),

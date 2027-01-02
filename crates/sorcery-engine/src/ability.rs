@@ -1020,6 +1020,9 @@ impl AbilityProgram {
                     {
                         return Err(format!("{path}.subtype requires kind minion"));
                     }
+                    if spec.ordinary && spec.kind != Some(UnitKind::Minion) {
+                        return Err(format!("{path}.ordinary requires kind minion"));
+                    }
                     if spec.or_disabled_enemy && !spec.allied_only {
                         return Err(format!("{path}.orDisabledEnemy requires alliedOnly"));
                     }
@@ -1763,10 +1766,13 @@ impl AbilityProgram {
                 subtype: Some(_),
                 ..
             })
-        ) || self
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::ChooseUnit(spec) if spec.subtype.is_some()))
+        ) || self.effects.iter().any(|effect| match effect {
+            Effect::ChooseUnit(spec) => spec.subtype.is_some(),
+            Effect::ChooseCard { cards, .. } | Effect::CastCard { cards, .. } => {
+                cards.kind == Some(FilterKind::Minion) && !cards.subtypes.is_empty()
+            }
+            _ => false,
+        })
     }
 
     /// Every cohort position, shared by structural validation and entry admission.
@@ -2553,6 +2559,9 @@ pub struct UnitChoiceSpec {
     /// Lets a disabled enemy minion be chosen too; goes with `allied_only`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub or_disabled_enemy: bool,
+    /// Restricts the choice to Ordinary minions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ordinary: bool,
     /// Excludes the original realm object owning the ability.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exclude_source: bool,

@@ -2174,6 +2174,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         is_bear: _,
         cast_place: _,
         may_carry: _,
+        steals_artifacts_costing: _,
         name_words: _,
         cast_from_cemetery: _,
         also_artifact: _,

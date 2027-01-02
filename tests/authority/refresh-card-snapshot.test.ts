@@ -307,7 +307,8 @@ test('DATA-02 the current API shape keeps the card identities of the older shape
   assert.throws(() => baselineGameDefinition({ stableId, ...added, defense: 3 } as unknown as NormalizedCard), /second face/);
 
   // A back that plays exactly like the front hides nothing.
-  const { back: _back, ...face } = added.officialDetails!;
+  const face = { ...added.officialDetails! };
+  delete (face as { back?: unknown }).back;
   const { attack, cardType, elements, life, manaCost, rarity, rulesText, subtypes, thresholds } = added;
   const twin = { stableId, ...added, defense: 3, officialDetails: { ...face, keywords: [], back: { ...face, keywords: [],
     attack, cardType, defense: 3, elements, life, manaCost, rarity, rulesText, subtypes, thresholds } } } as unknown as NormalizedCard;

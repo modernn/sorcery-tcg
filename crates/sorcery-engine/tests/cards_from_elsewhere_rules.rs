@@ -76,6 +76,7 @@ fn a_dying_minion_lets_one_in_from_the_collection() {
 #[test]
 fn a_dead_minion_comes_back_nearby() {
     let cards = json!({
+        "plain":minion(&json!({"subtypes":["Beast"]})),
         "thrall":minion(&json!({"subtypes":["Undead"]})),
         "call":spell("magic", &json!({"effectProgram":{"effects":[
             {"op":"choose-card","from":"any-cemetery","cards":{"kind":"minion","subtypes":["Undead"]}},
@@ -250,6 +251,103 @@ fn a_haunt_rises_burrowed() {
             })?;
             checkpoint(session);
             assert_eq!(on_realm(session, "haunt")[0]["region"], "underground");
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_mortal_is_joined_by_a_knight_from_the_hand() {
+    let cards = json!({
+        "mortal":minion(&json!({"subtypes":["Mortal"],"ordinary":true})),
+        "plain":minion(&json!({"subtypes":["Beast"]})),
+        "sir":minion(&json!({"subtypes":["Mortal"],"nameWords":["Sir"]})),
+        "rite":spell("magic", &json!({"alsoCastBy":["*"],"effectProgram":{"effects":[
+            {"op":"choose-unit","relation":"anywhere","kind":"minion","alliedOnly":true,
+             "ordinary":true,"subtype":"Mortal"},
+            {"op":"choose-card","from":"hand","optional":true,
+             "cards":{"kind":"minion","subtypes":["Knight"],"orNameWords":["Dame","Sir"]}},
+            {"op":"bring-in-card","at":"chosen"}]}}))});
+    scenario(
+        &cards,
+        &LAND,
+        &["mortal", "sir", "rite", "sir", "plain", "rite"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            let mortal = summon(session, "mortal", "C4", None)?;
+            summon(session, "sir", "C4", None)?;
+            pass(session, "spellbook")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "spellbook")?;
+            if kinds(session, "summon-minion") == 0 {
+                return None;
+            }
+            let (_, _) = act(session, |d| {
+                d["kind"] == "cast-magic"
+                    && d["cardId"] == "rite"
+                    && d["casterInstanceId"] == mortal
+            })?;
+            act(session, |d| d["kind"] == "choose-ability")?;
+            act(session, |d| {
+                d["kind"] == "choose-ability-card" && d.get("cardInstanceId").is_some()
+            })?;
+            checkpoint(session);
+            let sirs = on_realm(session, "sir");
+            assert_eq!(sirs.len(), 2);
+            assert!(sirs.iter().all(|sir| sir["location"] == "C4"));
+            Some(())
+        },
+    );
+}
+
+#[test]
+fn a_thief_takes_what_another_carries() {
+    let cards = json!({
+        "thief":minion(&json!({"picksUpCarriedArtifactsCosting":1})),
+        "ring":spell("artifact", &json!({"manaCost":1,"bearerPowerBonus":1})),
+        "crown":spell("artifact", &json!({"manaCost":2,"bearerPowerBonus":1}))});
+    scenario(
+        &cards,
+        &LAND,
+        &["thief", "ring", "crown", "plain", "plain", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "spellbook")?;
+            play_site(session, "land", "C3")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C2")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "B4")?;
+            let plain = summon(session, "plain", "C4", None)?;
+            let carried = |card: &'static str| {
+                let plain = plain.clone();
+                move |d: &Value| {
+                    d["kind"] == "cast-artifact"
+                        && d["cardId"] == card
+                        && d["bearer"]["instanceId"] == plain
+                }
+            };
+            let (ring, _) = act(session, carried("ring"))?;
+            act(session, carried("crown"))?;
+            let thief = summon(session, "thief", "C4", None)?;
+            act(session, |d| {
+                d["kind"] == "pick-up-artifacts" && d["unit"]["instanceId"] == thief
+            })?;
+            checkpoint(session);
+            let artifacts = state(session)["realm"]["artifacts"].clone();
+            for artifact in artifacts.as_array()? {
+                let bearer = if artifact["instanceId"] == ring["cardInstanceId"] {
+                    &thief
+                } else {
+                    &plain
+                };
+                assert!(
+                    artifact.to_string().contains(bearer.as_str()?),
+                    "{artifact}"
+                );
+            }
             Some(())
         },
     );

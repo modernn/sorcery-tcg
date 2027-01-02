@@ -2169,6 +2169,7 @@ fn ordinary_unit_choice_resumes_one_effect_and_survives_checkpoint_cloning() {
                 from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
                 or_disabled_enemy: false,
+                ordinary: false,
                 optional: false,
                 subtype: None,
             }),
@@ -2250,6 +2251,7 @@ fn emptied_choice_after_source_departure_resumes_independent_effects() {
                 from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
                 or_disabled_enemy: false,
+                ordinary: false,
                 optional: false,
                 subtype: None,
             }),
@@ -2306,6 +2308,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
         from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
         or_disabled_enemy: false,
+        ordinary: false,
         optional: false,
         subtype: None,
     };
@@ -2558,6 +2561,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
                 from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
                 or_disabled_enemy: false,
+                ordinary: false,
                 optional: false,
                 subtype: None,
             }),
@@ -2746,6 +2750,7 @@ fn empty_second_choice_does_not_reuse_first_chosen_unit() {
         from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
         or_disabled_enemy: false,
+        ordinary: false,
         optional: false,
         subtype: None,
     };
@@ -3309,6 +3314,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
                 exclude_source: false,
                 allied_only: false,
                 or_disabled_enemy: false,
+                ordinary: false,
                 optional: false,
                 subtype: None,
             }),
@@ -3710,6 +3716,7 @@ fn ordinary_choice_excludes_only_the_sources_original_realm_incarnation() {
         from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
         or_disabled_enemy: false,
+        ordinary: false,
         exclude_source: true,
         optional: false,
         subtype: None,
@@ -5218,15 +5225,14 @@ mod site_token_proofs {
             );
             let mut f = frame(&game, seat, "north-spell-49");
             f.card_id = id;
-            let before = game.authoritative_state();
-            let mut events = Vec::new();
-            assert!(matches!(
-                game.run_effect_frame(f, &mut OutcomeLog::Record(&mut events)),
-                Err(GameError::UnsupportedMechanic(_))
-            ));
-            assert!(game.position.units.is_empty());
-            assert!(game.position.pending_ability_choice.is_none());
-            assert_eq!(before, game.authoritative_state());
+            // Several for one chosen site are placed by one choice, at one level.
+            let mut several = game.clone();
+            several
+                .run_effect_frame(f, &mut OutcomeLog::Ignore)
+                .unwrap();
+            assert!(several.position.units.is_empty());
+            assert!(several.position.pending_ability_choice.is_some());
+            drop(several);
             install(
                 &mut game,
                 vec![Effect::SummonToken {

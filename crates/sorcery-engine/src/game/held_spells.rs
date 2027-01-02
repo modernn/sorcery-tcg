@@ -145,8 +145,9 @@ impl Game {
         else {
             return Ok(None);
         };
-        if !self.castable_from_cemetery(card) {
-            return Err(GameError::IllegalAction);
+        // Other abilities bring cards in from there by themselves.
+        if self.position.phase != Phase::Main || !self.castable_from_cemetery(card) {
+            return Ok(None);
         }
         let magic = matches!(
             self.rules.cards[usize::from(card.card_id.0)].facts,
