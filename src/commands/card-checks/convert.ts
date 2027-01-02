@@ -416,6 +416,16 @@ function operations(effect: JsonValue, targeted: string | undefined, before: Bef
         },
       ];
     }
+    case 'modPower': {
+      only(effect, 'modPower', 'op', 'n', 'recipients', 'duration');
+      if (!magic || !is({ until: 'thisTurn' }, effect.duration)) no('"modPower": on what card, or how long');
+      const { controller, kind, other, pick, place } = units(effect.recipients, 'modPower');
+      if (pick !== 1 || controller !== 'allied' || other || place !== undefined) no('"modPower": who gets it');
+      return [
+        { op: 'choose-unit', relation: 'anywhere', alliedOnly: true, ...(kind ? { kind } : {}) },
+        { op: 'grant', recipients: 'chosen', modifier: 'power', duration: 'this-turn', amount: amount(effect.n, 'modPower') },
+      ];
+    }
     default: return no(`"${label(effect)}"`);
   }
 }
@@ -1559,6 +1569,11 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
     && is([{ control: 'may', effects: [{ op: 'move', to: [{ term: 'evObject' }] }] }], list)) {
     const program = { effects: [{ op: 'may', then: 1 }, { op: 'emerge' }] };
     return { atEntersPlaceProgram: { who: 'enemy', place: 'own-site-nearby', limit: 'every-time', program } };
+  }
+  // With nobody named, a spell heals its caster's controller. The engine has that only as all the spell does.
+  const healed: Record<string, JsonValue> = {};
+  if (card.type === 'magic' && target === undefined && is({ kind: 'spell' }, shell) && matches([{ op: 'heal', n: '$n' }], list, healed)) {
+    return { healController: amount(healed.n, 'heal') };
   }
   const problems: string[] = [];
   const attempt = <T>(work: () => T): T | undefined => {

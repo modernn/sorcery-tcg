@@ -52,6 +52,18 @@ const good: readonly (readonly [Row, Json])[] = [
       { op: 'draw', zone: 'atlas', count: 1, from: 'bottom' },
     ] },
   }],
+  [row('borrowed strength', 'magic', [{
+    kind: 'spell', effects: [{ op: 'modPower', n: 4, recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'unit' }], duration: { until: 'thisTurn' } }],
+  }]), {
+    cardType: 'magic', elements: ['fire'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+    effectProgram: { effects: [
+      { op: 'choose-unit', relation: 'anywhere', alliedOnly: true },
+      { op: 'grant', amount: 4, modifier: 'power', recipients: 'chosen', duration: 'this-turn' },
+    ] },
+  }],
+  [row('long rest', 'magic', [{ kind: 'spell', effects: [{ op: 'heal', n: 5 }] }]), {
+    cardType: 'magic', elements: ['fire'], healController: 5, manaCost: 2, thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
+  }],
   [row('fading ray', 'magic', [{
     kind: 'spell', effects: [{
       op: 'projectile', piercing: true, hit: [{
@@ -1197,6 +1209,11 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     kind: 'static', effects: [{ op: 'gainControl', recipients: [{ term: 'minion' }, { term: 'power', op: 'le', n: 2 }] }] }]), /of which subtype/u],
   ['power for a kind of artifact', row('x', 'minion', [{
     kind: 'static', effects: [{ op: 'modPower', n: 1, recipients: [{ term: 'sub', type: 'weapon' }] }] }]), /every weapon/u],
+  ['more power for an enemy', row('x', 'magic', [{ kind: 'spell', effects: [{
+    op: 'modPower', n: 2, recipients: [{ term: 'n', n: 1 }, { term: 'enemy' }, { term: 'unit' }], duration: { until: 'thisTurn' } }] }]), /who gets it/u],
+  ['more power that stays', row('x', 'magic', [{ kind: 'spell', effects: [{
+    op: 'modPower', n: 2, recipients: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'unit' }] }] }]), /how long/u],
+  ['healing beside another effect', row('x', 'magic', [{ kind: 'spell', effects: [{ op: 'heal', n: 2 }, { op: 'draw' }] }]), /how much/u],
   ['healing by a number', row('x', 'minion', [{ ...when('genesis'), effects: [{ op: 'heal', n: 2, recipients: [{ term: 'self' }] }] }]), /how much/u],
   ['a follow-up to something other than surfacing', row('x', 'magic', [
     { kind: 'spell', effects: [{ op: 'draw' }, { control: 'ifdo', effects: [{ op: 'draw' }] }] }]), /after anything but/u],
