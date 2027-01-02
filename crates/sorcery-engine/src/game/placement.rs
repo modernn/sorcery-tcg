@@ -256,7 +256,9 @@ impl Game {
                 continue;
             }
             for (_, caster_instance_id, element) in &spellcasters {
-                if !Self::caster_element_accepts(*element, facts.thresholds) {
+                if !Self::caster_element_accepts(*element, facts.thresholds)
+                    || self.caster_refuses(caster_instance_id, facts.thresholds, facts.rarity)
+                {
                     continue;
                 }
                 match facts.effect {

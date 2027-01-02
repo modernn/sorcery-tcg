@@ -227,7 +227,9 @@ impl Game {
         let reached: Vec<_> = sources
             .iter()
             .map(|(_, source)| {
-                !self.shielded_from(source.card, standing) && !(no_magic && is_magic(source))
+                !self.shielded_from(source.card, standing)
+                    && !(no_magic && is_magic(source))
+                    && !self.minion_shuns(source.card, instance_id)
             })
             .collect();
         let more: u16 = self

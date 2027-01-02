@@ -2297,7 +2297,10 @@ impl Game {
                 .iter()
                 .zip(arrival.iter())
                 .all(|(left, right)| left == right);
-        if stays || self.minion_resists_teleport(ally.instance_id()) {
+        if stays
+            || self.minion_resists_teleport(ally.instance_id())
+            || self.forced_move_barred(ally, destination.cell, source_instance_id)
+        {
             return Ok(false);
         }
         self.release_swallowed(ally.instance_id());

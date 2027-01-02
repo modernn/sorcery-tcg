@@ -9,7 +9,8 @@ const site = (extra: object): unknown => ({ cardType: 'site', elements: ['earth'
 const check = (card: unknown): void => validateCardDefinition(card as GameCardDefinition, 'card');
 const ban = (what: string) => ({ staticProgram: { effects: [{ op: 'special', what }] } });
 
-const ofMinions = ['fix-own-site', 'spare-near-sites', 'stop-enemy-projectiles', 'bar-allies', 'keep-near-allies-dry'];
+const ofMinions = ['fix-own-site', 'spare-near-sites', 'stop-enemy-projectiles', 'bar-allies', 'keep-near-allies-dry',
+  'hold-near-allies', 'unchangeable', 'shun-ordinary', 'cast-all-but-fire', 'cast-all-but-ordinary'];
 const ofSites = ['undefended-first-attack', 'stop-projectiles', 'bar-summons-ahead', 'bar-void-exit'];
 
 test('each ban belongs to one kind of card', () => {
@@ -21,4 +22,6 @@ test('each ban belongs to one kind of card', () => {
     check(site(ban(what)));
     assert.throws(() => check(minion(ban(what))), RangeError);
   }
+  check({ ...spell, cardType: 'aura', ...ban('trap-avatars') });
+  assert.throws(() => check(minion(ban('trap-avatars'))), RangeError);
 });

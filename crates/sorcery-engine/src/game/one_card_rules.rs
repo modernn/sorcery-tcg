@@ -1,8 +1,13 @@
 //! Continuous rules that only a card or two have: what a site is safe from, where projectiles
 //! stop, and who can't come in.
 
-use super::{CardFacts, Cell, Game, IdentityHash, Region, Seat, UnitPosition, seat_index};
+use super::statics::StaticSource;
+use super::{
+    CardFacts, CardId, Cell, Element, Game, IdentityHash, Region, Seat, Thresholds, UnitPosition,
+    UnitTarget, seat_index,
+};
 use crate::ability::StaticSpecial;
+use crate::deck::Rarity;
 
 impl Game {
     /// Whether nothing moves, destroys or modifies the site now.
@@ -197,5 +202,144 @@ impl Game {
             other => *other = Some((turn, vec![site])),
         }
         true
+    }
+}
+
+/// What was printed on cards, and whom forced moves leave alone.
+impl Game {
+    /// Whether nothing but a Ward changes the minion: no mark, keyword, power, silence or disable.
+    pub(super) fn minion_is_unchangeable(&self, unit: &UnitPosition) -> bool {
+        unit.rings_realm || self.prints_special(unit, StaticSpecial::Unchangeable)
+    }
+
+    fn prints_special(&self, unit: &UnitPosition, wanted: StaticSpecial) -> bool {
+        self.rules.suppressors.specials
+            && self
+                .minion_facts_of(unit)
+                .static_program
+                .as_deref()
+                .is_some_and(|program| program.has_special(wanted))
+    }
+
+    /// The card's printed rarity; an Avatar has none.
+    fn card_rarity(&self, card: CardId) -> Option<Rarity> {
+        match &self.rules.cards[usize::from(card.0)].facts {
+            CardFacts::Avatar(_) => None,
+            CardFacts::Minion(facts) => facts.rarity,
+            CardFacts::Magic(facts) => facts.rarity,
+            CardFacts::Aura(facts) => facts.rarity,
+            CardFacts::Artifact(facts) => facts.rarity,
+            CardFacts::Site(facts) => facts.rarity,
+        }
+    }
+
+    /// Whether this Ordinary card can't target or damage the minion.
+    pub(super) fn minion_shuns(&self, card: CardId, instance_id: &IdentityHash) -> bool {
+        self.rules.suppressors.specials
+            && self.card_rarity(card) == Some(Rarity::Ordinary)
+            && self.position.units.iter().any(|unit| {
+                unit.card.instance_id == *instance_id
+                    && self.prints_special(unit, StaticSpecial::ShunOrdinary)
+                    && !self.minion_abilities_lost(unit)
+            })
+    }
+
+    /// Whether the Spellcaster is one for other spells than this one only. On a tower, or beside
+    /// a card that makes it a Spellcaster, it is one for every spell.
+    pub(super) fn caster_refuses(
+        &self,
+        caster: &IdentityHash,
+        thresholds: Thresholds,
+        rarity: Option<Rarity>,
+    ) -> bool {
+        if !self.rules.suppressors.specials {
+            return false;
+        }
+        self.position.units.iter().any(|unit| {
+            unit.card.instance_id == *caster
+                && (self.prints_special(unit, StaticSpecial::CastAllButFire)
+                    && thresholds.get(Element::Fire) > 0
+                    || self.prints_special(unit, StaticSpecial::CastAllButOrdinary)
+                        && rarity == Some(Rarity::Ordinary))
+                && !self.standing_card_makes_spellcaster(unit)
+        })
+    }
+
+    /// Whether an effect of this player's card can't move the unit: an ally near it prevents that.
+    pub(super) fn steadied_against(&self, target: &UnitTarget, by: Seat) -> bool {
+        if target.seat() == by || !self.rules.suppressors.specials {
+            return false;
+        }
+        let (Ok(place), Ok(cells)) = (
+            self.unit_target_location(target),
+            self.unit_target_occupied_cells(target),
+        ) else {
+            return false;
+        };
+        self.static_special(StaticSpecial::HoldNearAllies)
+            .iter()
+            .any(|ally| {
+                ally.controller == target.seat()
+                    && ally.region == place.region
+                    && Self::footprints_nearby(ally.cells, &cells)
+            })
+    }
+
+    /// Whether something keeps the unit from being moved there by an effect of `source`.
+    pub(super) fn forced_move_barred(
+        &self,
+        target: &UnitTarget,
+        to: Cell,
+        source: &IdentityHash,
+    ) -> bool {
+        self.rules.suppressors.specials
+            && (self.avatar_is_kept(target, to)
+                || self.steadied_against(target, self.seat_behind(source)))
+    }
+
+    /// The same for sinking below its site.
+    pub(super) fn minion_level_steadied(&self, unit: &UnitPosition, source: &IdentityHash) -> bool {
+        self.rules.suppressors.specials
+            && self.steadied_against(
+                &UnitTarget::Minion {
+                    instance_id: unit.card.instance_id.clone(),
+                    seat: unit.controller,
+                },
+                self.seat_behind(source),
+            )
+    }
+
+    /// Whether an Aura keeps the Avatar from going to this square.
+    pub(super) fn avatar_is_kept(&self, target: &UnitTarget, to: Cell) -> bool {
+        matches!(target, UnitTarget::Avatar { .. })
+            && self
+                .spheres_over(target.seat())
+                .any(|sphere| !sphere.cells.contains(&to))
+    }
+
+    /// The same for a step of its own, which begins at `from`.
+    pub(super) fn avatar_step_barred(&self, seat: Seat, from: Cell, to: Cell) -> bool {
+        self.static_special(StaticSpecial::TrapAvatars)
+            .iter()
+            .any(|sphere| {
+                sphere.cells.contains(&from)
+                    && !sphere.cells.contains(&to)
+                    && !self.shielded_from_all_but_units((Region::Surface, &[from], seat))
+            })
+    }
+
+    /// Whether the Avatar is inside an Aura that lets it neither heal nor be defended.
+    pub(super) fn avatar_is_trapped(&self, seat: Seat) -> bool {
+        self.spheres_over(seat).next().is_some()
+    }
+
+    fn spheres_over(&self, seat: Seat) -> impl Iterator<Item = StaticSource<'_>> {
+        let at = self.position.players[seat_index(seat)].avatar.location;
+        self.static_special(StaticSpecial::TrapAvatars)
+            .into_iter()
+            .filter(move |sphere| {
+                sphere.cells.contains(&at)
+                    && !self.shielded_from_all_but_units((Region::Surface, &[at], seat))
+            })
     }
 }

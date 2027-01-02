@@ -46,7 +46,10 @@ fn program(facts: &CardFacts) -> Option<&StaticProgram> {
 fn ensure_rarities_known(cards: &[CardDefinition]) -> Result<(), GameError> {
     use crate::ability::{Effect, Special};
     let asks = cards.iter().find(|card| {
-        authored_programs(&card.facts).iter().any(|program| {
+        program(&card.facts).is_some_and(|program| {
+            program.has_special(crate::ability::StaticSpecial::ShunOrdinary)
+                || program.has_special(crate::ability::StaticSpecial::CastAllButOrdinary)
+        }) || authored_programs(&card.facts).iter().any(|program| {
             program.effects.iter().any(|effect| match effect {
                 Effect::Special {
                     what: Special::DestroyNoble,
@@ -186,7 +189,7 @@ impl Game {
         &self,
         unit: &UnitPosition,
     ) -> Option<MinionSuppression> {
-        if !self.rules.suppressors.minions || unit.rings_realm {
+        if !self.rules.suppressors.minions || self.minion_is_unchangeable(unit) {
             return None;
         }
         let reaches = |source: StaticSource<'_>, target: &UnitPosition| {

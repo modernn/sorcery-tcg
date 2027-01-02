@@ -28,7 +28,9 @@ impl Game {
         };
         let target = unit_target(instance_id.clone(), kind, seat);
         let from = self.unit_target_location(&target)?;
-        if self.minion_holds_fast(&instance_id) {
+        if self.minion_holds_fast(&instance_id)
+            || self.forced_move_barred(&target, cell, &frame.source.instance_id)
+        {
             return Ok(());
         }
         let landing = Location {

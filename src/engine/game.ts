@@ -174,6 +174,12 @@ type StaticAct = (typeof STATIC_ACTS)[number];
 type StaticRecipients = 'self' | 'bearer' | EffectProgramUnitCohort;
 /** Continuous rules that only a card or two have. */
 type StaticSpecial = 'kill-below-near'
+  | 'hold-near-allies'
+  | 'unchangeable'
+  | 'shun-ordinary'
+  | 'cast-all-but-fire'
+  | 'cast-all-but-ordinary'
+  | 'trap-avatars'
   | 'undefended-first-attack'
   | 'stop-projectiles'
   | 'bar-summons-ahead'
@@ -4413,6 +4419,12 @@ function validateStaticProgram(
       onlyKeys(value, ['op', 'what'], effectPath);
       const hosts: Readonly<Record<StaticSpecial, readonly string[]>> = {
         'kill-below-near': ['site'],
+        'hold-near-allies': ['minion'],
+        'unchangeable': ['minion'],
+        'shun-ordinary': ['minion'],
+        'cast-all-but-fire': ['minion'],
+        'cast-all-but-ordinary': ['minion'],
+        'trap-avatars': ['aura'],
         'undefended-first-attack': ['site'],
         'stop-projectiles': ['site'],
         'bar-summons-ahead': ['site'],

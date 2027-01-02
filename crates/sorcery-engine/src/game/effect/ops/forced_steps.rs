@@ -26,7 +26,9 @@ impl Game {
         let from = self.unit_target_location(&target)?;
         let mut landings = Vec::new();
         for cell in from.cell.bordering(JoinedEdges::default()) {
-            if from.region != Region::Void && self.forced_step_allowed(&target, from, cell)? {
+            if from.region != Region::Void
+                && self.forced_step_allowed(&target, from, cell, &frame.source.instance_id)?
+            {
                 landings.push(Location { cell, ..from });
             }
         }

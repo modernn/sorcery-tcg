@@ -100,7 +100,9 @@ impl Game {
         let CardFacts::Minion(facts) = &definition.facts else {
             return Err(GameError::IllegalAction);
         };
-        if !self.spellcaster_can_cast(seat, caster_instance_id, facts.thresholds) {
+        if !self.spellcaster_can_cast(seat, caster_instance_id, facts.thresholds)
+            || self.caster_refuses(caster_instance_id, facts.thresholds, facts.rarity)
+        {
             return Err(GameError::IllegalAction);
         }
         let lance_count = facts.lance_count;
@@ -851,6 +853,14 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if self
+            .position
+            .units
+            .iter()
+            .any(|unit| unit.card.instance_id == *instance_id && self.minion_is_unchangeable(unit))
+        {
+            return Ok(());
+        }
         let unit = self
             .position
             .units
@@ -1090,6 +1100,7 @@ impl Game {
         }
         let can_move = self.position.units[target_index].region == Region::Surface
             && !self.minion_holds_fast(instance_id)
+            && !self.minion_level_steadied(&self.position.units[target_index], source_instance_id)
             && Self::unit_occupied_cells(&self.position.units[target_index])
                 .iter()
                 .all(|cell| self.underground_location_exists(*cell));
@@ -1203,6 +1214,7 @@ impl Game {
         }
         let can_move = self.position.units[target_index].region == Region::Surface
             && !self.minion_holds_fast(instance_id)
+            && !self.minion_level_steadied(&self.position.units[target_index], source_instance_id)
             && !self.minion_stays_dry(&self.position.units[target_index])
             && Self::unit_occupied_cells(&self.position.units[target_index])
                 .iter()
@@ -1478,6 +1490,9 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if self.avatar_is_trapped(seat) {
+            return Ok(());
+        }
         let player = &mut self.position.players[seat_index(seat)];
         let CardFacts::Avatar(ref avatar_facts) =
             self.rules.cards[usize::from(player.avatar.card.card_id.0)].facts

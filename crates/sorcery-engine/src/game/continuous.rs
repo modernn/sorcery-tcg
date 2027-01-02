@@ -86,7 +86,7 @@ impl<'a> EffectiveView<'a> {
     }
 
     pub(super) fn silenced(&self, unit: &UnitPosition) -> bool {
-        if unit.rings_realm {
+        if self.game.minion_is_unchangeable(unit) {
             return false;
         }
         unit.temporary_modifiers.has(TemporaryModifierKind::Silence)
@@ -105,7 +105,7 @@ impl<'a> EffectiveView<'a> {
 
     /// Whether an ability, its own or given, keeps the minion from being disabled. Silence takes that away.
     pub(super) fn cannot_be_disabled(&self, unit: &UnitPosition) -> bool {
-        unit.rings_realm
+        self.game.minion_is_unchangeable(unit)
             || (self.game.minion_facts_of(unit).cannot_be_disabled
                 || unit
                     .temporary_modifiers

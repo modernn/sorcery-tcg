@@ -16,7 +16,7 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<bool, GameError> {
         let (minions, artifacts) = self.submerge_recipients(frame, recipients)?;
-        let mut submerged = self.submerge_fate_minions(minions);
+        let mut submerged = self.submerge_fate_minions(minions, &frame.source.instance_id);
         let moved: BTreeSet<_> = submerged.iter().map(|(id, _)| id.clone()).collect();
         let mut sinking = BTreeSet::new();
         for index in 0..self.position.artifacts.len() {

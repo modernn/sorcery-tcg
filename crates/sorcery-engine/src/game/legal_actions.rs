@@ -1560,7 +1560,13 @@ impl Game {
                     payments.into_iter().flatten().chain(sacrifice_payments)
                 {
                     for (caster_kind, caster_instance_id, element) in &spellcasters {
-                        if !Self::caster_element_accepts(*element, facts.thresholds) {
+                        if !Self::caster_element_accepts(*element, facts.thresholds)
+                            || self.caster_refuses(
+                                caster_instance_id,
+                                facts.thresholds,
+                                facts.rarity,
+                            )
+                        {
                             continue;
                         }
                         let caster_suffix = if *caster_kind == UnitKind::Minion {
@@ -2802,7 +2808,10 @@ impl Game {
         let mut casters: Vec<_> = self
             .spellcasters(seat)
             .into_iter()
-            .filter(|(_, _, elements)| Self::caster_element_accepts(*elements, facts.thresholds))
+            .filter(|(_, instance_id, elements)| {
+                Self::caster_element_accepts(*elements, facts.thresholds)
+                    && !self.caster_refuses(instance_id, facts.thresholds, facts.rarity)
+            })
             .map(|(kind, instance_id, _)| (kind, instance_id))
             .collect();
         if facts.also_cast_by.is_empty() {
@@ -2932,7 +2941,9 @@ impl Game {
                 continue;
             }
             for (_, caster_instance_id, element) in &spellcasters {
-                if !Self::caster_element_accepts(*element, facts.thresholds) {
+                if !Self::caster_element_accepts(*element, facts.thresholds)
+                    || self.caster_refuses(caster_instance_id, facts.thresholds, facts.rarity)
+                {
                     continue;
                 }
                 let conjure = |bearer, bearer_cell, cell| ActionDescriptor::CastArtifact {

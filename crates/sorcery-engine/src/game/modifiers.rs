@@ -124,7 +124,12 @@ impl Game {
         expires_at_seat: Option<Seat>,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        if self.minion_rings_realm(&instance_id) {
+        if self
+            .position
+            .units
+            .iter()
+            .any(|unit| unit.card.instance_id == instance_id && self.minion_is_unchangeable(unit))
+        {
             return Ok(());
         }
         self.temporary_modifiers_mut(kind, seat, &instance_id)?

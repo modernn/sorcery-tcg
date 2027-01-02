@@ -3233,6 +3233,18 @@ pub enum StaticSpecial {
     BarVoidExit,
     /// Allies near the source can't be submerged.
     KeepNearAlliesDry,
+    /// Nothing the opponent does moves allies near the source.
+    HoldNearAllies,
+    /// Nothing but a Ward changes the source: no mark, keyword, power, silence or disable.
+    Unchangeable,
+    /// Ordinary cards can't target or damage the source.
+    ShunOrdinary,
+    /// The source is a Spellcaster for spells that need no fire.
+    CastAllButFire,
+    /// The source is a Spellcaster for spells that are not Ordinary.
+    CastAllButOrdinary,
+    /// Avatars inside can't leave, heal or be defended.
+    TrapAvatars,
 }
 
 impl StaticSpecial {
@@ -3248,7 +3260,13 @@ impl StaticSpecial {
             | Self::SpareNearSites
             | Self::StopEnemyProjectiles
             | Self::BarAllies
-            | Self::KeepNearAlliesDry => &[StaticHost::Minion],
+            | Self::KeepNearAlliesDry
+            | Self::HoldNearAllies
+            | Self::Unchangeable
+            | Self::ShunOrdinary
+            | Self::CastAllButFire
+            | Self::CastAllButOrdinary => &[StaticHost::Minion],
+            Self::TrapAvatars => &[StaticHost::Aura],
         }
     }
 }

@@ -170,7 +170,7 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) {
         let (minion_ids, artifact_ids) = self.atlantean_fate_surface_occupants(cells);
-        let mut submerged = self.submerge_fate_minions(minion_ids);
+        let mut submerged = self.submerge_fate_minions(minion_ids, source_instance_id);
         submerged.extend(self.submerge_fate_artifacts(artifact_ids));
         Self::emit_fate_submerge_events(submerged, source_instance_id, outcomes);
     }
@@ -204,6 +204,7 @@ impl Game {
     pub(super) fn submerge_fate_minions(
         &mut self,
         minion_ids: BTreeSet<IdentityHash>,
+        source: &IdentityHash,
     ) -> Vec<(IdentityHash, FateSubmerge)> {
         let mut submerged = Vec::new();
         for instance_id in minion_ids {
@@ -219,6 +220,7 @@ impl Game {
             if self.position.units[index].region != Region::Surface
                 || self.minion_holds_fast(&instance_id)
                 || self.minion_stays_dry(&self.position.units[index])
+                || self.minion_level_steadied(&self.position.units[index], source)
                 || self.held_between_levels(index)
                 || !Self::unit_occupied_cells(&self.position.units[index])
                     .iter()

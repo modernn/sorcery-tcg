@@ -97,6 +97,7 @@ impl Game {
             choice.target.as_ref().is_none_or(|target| {
                 let kind = unit_target_kind(target);
                 !self.unit_shielded_from(card, kind, target.seat(), target.instance_id())
+                    && !self.minion_shuns(card, target.instance_id())
             })
         });
     }

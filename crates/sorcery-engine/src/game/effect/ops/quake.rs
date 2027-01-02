@@ -118,6 +118,7 @@ impl Game {
             .filter(|unit| {
                 unit.region == Region::Surface
                     && !self.minion_holds_fast(&unit.card.instance_id)
+                    && !self.minion_level_steadied(unit, source)
                     && !self.shielded_from(card, Self::minion_standing(unit))
                     && Self::unit_occupied_cells(unit)
                         .iter()

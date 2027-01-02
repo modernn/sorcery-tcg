@@ -8,7 +8,7 @@ use super::super::{
 };
 use crate::ability::{PullToward, UnitArea};
 use crate::board::Cell;
-use crate::game::{Location, Region};
+use crate::game::{IdentityHash, Location, Region};
 
 /// The units one pull moves, and where each ends up once that is decided.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -80,7 +80,7 @@ impl Game {
             if plan.undecided().is_none() {
                 break;
             }
-            match self.pull_landings(plan)?[..] {
+            match self.pull_landings(plan, &frame.source.instance_id)?[..] {
                 [only] => Self::decide_pull(frame, only)?,
                 _ => return Ok(true),
             }
@@ -117,7 +117,7 @@ impl Game {
         };
         let (region, _) = self.referenced_geometry(reference)?;
         Ok(self
-            .pull_landings(plan)?
+            .pull_landings(plan, &frame.source.instance_id)?
             .into_iter()
             .map(|cell| Location { cell, region })
             .collect())
@@ -161,7 +161,11 @@ impl Game {
     /// by one of its squares, which its puller picks; each pick that leads to the same place is
     /// one answer. A square that is already there, or that cannot get closer, leaves the unit
     /// where it is.
-    fn pull_landings(&self, plan: &PullPlan) -> Result<Vec<Cell>, GameError> {
+    fn pull_landings(
+        &self,
+        plan: &PullPlan,
+        source: &IdentityHash,
+    ) -> Result<Vec<Cell>, GameError> {
         let reference = plan.undecided().ok_or(GameError::IllegalAction)?;
         let (kind, seat) = self
             .referenced_unit(reference)
@@ -225,7 +229,7 @@ impl Game {
                 let Some(cell) = from.cell.translated(*square, next) else {
                     continue;
                 };
-                if self.forced_step_allowed(&target, from, cell)? {
+                if self.forced_step_allowed(&target, from, cell, source)? {
                     stays = false;
                     if !landings.contains(&cell) {
                         landings.push(cell);
@@ -250,8 +254,11 @@ impl Game {
         target: &UnitTarget,
         from: Location,
         cell: Cell,
+        source: &IdentityHash,
     ) -> Result<bool, GameError> {
-        if self.minion_holds_fast(target.instance_id()) {
+        if self.minion_holds_fast(target.instance_id())
+            || self.forced_move_barred(target, cell, source)
+        {
             return Ok(false);
         }
         let profile = self.haul_movement_profile(target)?;

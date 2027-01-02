@@ -599,7 +599,9 @@ impl Game {
         };
         let (region, cells) = self.effect_anchor(&frame.source)?;
         let target = unit_target(instance_id.clone(), kind, seat);
-        if self.minion_holds_fast(&instance_id) {
+        if self.minion_holds_fast(&instance_id)
+            || self.forced_move_barred(&target, cells[0], &frame.source.instance_id)
+        {
             return Ok(());
         }
         let place = Location {

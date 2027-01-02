@@ -604,7 +604,7 @@ impl Game {
         granted: bool,
     ) -> bool {
         (printed && !self.minion_abilities_lost(unit))
-            || (granted && !unit.rings_realm && !self.minion_is_disabled(unit))
+            || (granted && !self.minion_is_unchangeable(unit) && !self.minion_is_disabled(unit))
     }
 
     /// Whether the minion has a region keyword, printed or given by a continuous effect.
@@ -1448,7 +1448,7 @@ impl Game {
         else {
             return Err(GameError::IllegalAction);
         };
-        if unit.rings_realm {
+        if self.minion_is_unchangeable(unit) {
             return Ok((facts.attack.into(), facts.defense.into(), false));
         }
         let no_power = self.static_no_power(Self::minion_subject(unit, facts))?;

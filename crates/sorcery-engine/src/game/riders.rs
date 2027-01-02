@@ -276,6 +276,7 @@ impl Game {
                 continue;
             }
             if self.minion_resists_teleport(target.instance_id())
+                || self.avatar_is_kept(&target, to.cell)
                 || !self.teleport_entry_allowed(
                     to,
                     target.seat(),

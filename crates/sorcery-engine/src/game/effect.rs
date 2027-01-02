@@ -725,6 +725,7 @@ impl Game {
         if !matches!(set, UnitSet::Bearer | UnitSet::Source) {
             units.retain(|(id, kind, seat)| {
                 !self.unit_shielded_from(frame.card_id, *kind, *seat, id)
+                    && !(set == UnitSet::Target && self.minion_shuns(frame.card_id, id))
             });
         }
         Ok(units)

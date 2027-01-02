@@ -199,7 +199,7 @@ impl Game {
             let target = unit_target(instance_id.clone(), kind, seat);
             let from = self.unit_target_location(&target)?;
             if let Some(to) = from.cell.translated(cell, next)
-                && self.forced_step_allowed(&target, from, to)?
+                && self.forced_step_allowed(&target, from, to, &frame.source.instance_id)?
             {
                 going.push(((instance_id, kind, seat), target, from, to));
             }

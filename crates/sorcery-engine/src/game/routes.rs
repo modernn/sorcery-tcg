@@ -187,6 +187,8 @@ impl<'g> RouteMap<'g> {
                 let tunnel_hop =
                     current.region == Region::Underground && tunnel_hops.contains(candidate);
                 self.footprint_may_enter(current, *candidate, step)
+                    && (profile.moving_minion
+                        || !game.avatar_step_barred(profile.seat, current.cell, candidate.cell))
                     && self.mover.is_none_or(|mover| {
                         let entered = Game::translated_footprint(
                             profile.occupied_cells,

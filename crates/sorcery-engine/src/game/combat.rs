@@ -709,6 +709,11 @@ impl Game {
             let from = continuation.path[path_index];
             if self.unit_target_location(&continuation.target)? != from
                 || !self.haul_entry_allowed(&continuation.target, from, next)?
+                || self.forced_move_barred(
+                    &continuation.target,
+                    next.cell,
+                    continuation.shooter.instance_id(),
+                )
             {
                 break;
             }
@@ -1706,7 +1711,8 @@ impl Game {
                     } else {
                         UnitKind::Minion
                     };
-                    self.combatant_cannot(kind, *seat, instance_id, StaticAct::BeDefended)?
+                    kind == UnitKind::Avatar && self.avatar_is_trapped(*seat)
+                        || self.combatant_cannot(kind, *seat, instance_id, StaticAct::BeDefended)?
                         || self.combatant_cannot(
                             attacker_kind,
                             attacking_seat,
