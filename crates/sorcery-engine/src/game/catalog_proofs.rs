@@ -2144,6 +2144,7 @@ pub fn rule_catalog_0720_granary_rats_ignore_void_and_keep_suppressing_while_any
         .disable_effects
         .push(DisableEffect {
             expires_at_seat: Seat::North,
+            overstayed: false,
             source_instance_id: ally_id.clone(),
         });
     assert_eq!(one_disabled.elemental_affinities(Seat::North), [0, 0, 0, 0]);
@@ -2151,6 +2152,7 @@ pub fn rule_catalog_0720_granary_rats_ignore_void_and_keep_suppressing_while_any
         .disable_effects
         .push(DisableEffect {
             expires_at_seat: Seat::North,
+            overstayed: false,
             source_instance_id: enemy_id,
         });
     assert_eq!(one_disabled.elemental_affinities(Seat::North), [1, 1, 0, 0]);
@@ -4271,6 +4273,7 @@ pub fn rule_catalog_0727_pick_up_and_drop_should_ignore_non_local_artifacts_and_
         .disable_effects
         .push(DisableEffect {
             expires_at_seat: Seat::South,
+            overstayed: false,
             source_instance_id: bearer_id.clone(),
         });
     let disabled_pickups: Vec<_> = disabled
@@ -4295,6 +4298,7 @@ pub fn rule_catalog_0727_pick_up_and_drop_should_ignore_non_local_artifacts_and_
         .disable_effects
         .push(DisableEffect {
             expires_at_seat: Seat::South,
+            overstayed: false,
             source_instance_id: bearer_id.clone(),
         });
     assert!(

@@ -906,6 +906,7 @@ fn single_damage_wake_uses_current_own_power_and_preserves_other_suppression() {
             if suppression == 1 {
                 unit.disable_effects.push(DisableEffect {
                     expires_at_seat: Seat::South,
+                    overstayed: false,
                     source_instance_id: target.clone(),
                 });
             }

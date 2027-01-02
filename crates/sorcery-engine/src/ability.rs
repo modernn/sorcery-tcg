@@ -699,6 +699,11 @@ impl AbilityProgram {
                         return Err(format!("{path} must stand alone"));
                     }
                 }
+                Effect::ReactivateGenesis { subtype } => {
+                    if subtype.is_empty() || self.effects.len() != 1 || self.selection.is_some() {
+                        return Err(format!("{path} needs a subtype and must stand alone"));
+                    }
+                }
                 Effect::RollFromCollection { card } => {
                     if card.is_empty() || !direction_chosen {
                         return Err(format!(
@@ -1350,6 +1355,7 @@ impl AbilityProgram {
             | Effect::Emerge {}
             | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
+            | Effect::ReactivateGenesis { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -1428,6 +1434,7 @@ impl AbilityProgram {
             | Effect::Emerge {}
             | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
+            | Effect::ReactivateGenesis { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -1764,6 +1771,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::CastFromCollection { .. })),
+                Need::ReactivateGenesis => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ReactivateGenesis { .. })),
                 Need::RollFromCollection => self
                     .effects
                     .iter()
@@ -2470,6 +2481,7 @@ impl Effect {
             | Self::Emerge {}
             | Self::SacrificeSource {}
             | Self::CastFromCollection { .. }
+            | Self::ReactivateGenesis { .. }
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
@@ -2570,6 +2582,7 @@ impl Effect {
             | Self::Emerge {}
             | Self::SacrificeSource {}
             | Self::CastFromCollection { .. }
+            | Self::ReactivateGenesis { .. }
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
@@ -3032,6 +3045,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::Emerge {}
             | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
+            | Effect::ReactivateGenesis { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -3528,6 +3542,7 @@ enum Need {
     SuppressTarget,
     RaiseDamage,
     CastFromCollection,
+    ReactivateGenesis,
     RollFromCollection,
     DrawOrPlaySite,
     DrawHeldSpell,
@@ -3747,6 +3762,11 @@ const ADMISSION: &[Admission] = {
             need: Need::CastFromCollection,
             allowed: &[SiteGenesis],
             refusal: "cast-from-collection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::ReactivateGenesis,
+            allowed: &[SiteGenesis],
+            refusal: "reactivate-genesis is unsupported for {entry} programs",
         },
         Admission {
             need: Need::RollFromCollection,
@@ -5037,6 +5057,12 @@ pub enum Effect {
         /// The affinity the controller needs as this resolves.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         requires: Option<CollectionRequirement>,
+    },
+    /// The Genesis of each nearby site of this subtype that the controller has happens again. The
+    /// source is not one of them.
+    ReactivateGenesis {
+        /// The sites' subtype.
+        subtype: String,
     },
     /// Puts one named rolling artifact from the controller's collection on the source site and
     /// rolls it as far as it goes in the chosen direction. It damages every unit it passes.

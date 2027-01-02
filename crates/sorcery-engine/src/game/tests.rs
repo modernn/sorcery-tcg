@@ -7306,6 +7306,7 @@ fn landbound_rubble_footprint_and_region_classification_controls() {
     unit.disabled_until_damaged = false;
     unit.disable_effects.push(DisableEffect {
         expires_at_seat: Seat::North,
+        overstayed: false,
         source_instance_id: landbound_id.clone(),
     });
     assert!(game.minion_is_disabled(&unit));

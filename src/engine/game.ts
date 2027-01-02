@@ -268,6 +268,8 @@ type EffectProgramEffect =
   | Readonly<{ op: 'cast-from-collection'; card: string; requires?: Readonly<{ affinity: GameElement; atLeast: number }> }>
   /** Only for a Trap, last: rolls one named artifact from the collection out of it in the chosen direction. */
   | Readonly<{ op: 'roll-from-collection'; card: string }>
+  /** The Genesis of the controller's other nearby sites of this subtype happens again. */
+  | Readonly<{ op: 'reactivate-genesis'; subtype: string }>
   /** Only for Magic: this turn each finished move of the unit burns everyone where it was. */
   | Readonly<{ op: 'fire-trail'; recipients: 'chosen'; amount: number }>
   /** Only for Magic: pick a two-by-two area and put its sites in any order. */
@@ -954,6 +956,8 @@ export type GameCardDefinition =
     isRiver?: true;
     isTower?: true;
     minionsHereGainVoidwalkUntilLeavingVoid?: true;
+    /** Disabled minions here stay disabled until they leave, and no longer. */
+    disabledHereUntilLeaving?: true;
     ordinary?: true;
     ordinaryMinionManaDiscount?: 1;
     playProgram?: Readonly<{ allow: readonly [Readonly<{ at: 'realm-corner' }>] }>;
@@ -2406,7 +2410,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisProgram genesisReorderNextSpells
     isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
     siteEntryEffect siteEntryUsage
-    minionsHereGainVoidwalkUntilLeavingVoid
+    minionsHereGainVoidwalkUntilLeavingVoid disabledHereUntilLeaving
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
   `.trim().split(/\s+/)),
 } satisfies Readonly<Record<GameCardDefinition['cardType'], ReadonlySet<string>>>;
@@ -2464,6 +2468,7 @@ const EFFECT_FIELDS = {
   'suppress-sites': ['duration', 'how', 'sites'],
   'destroy-cards': ['recipients'],
   'raise-damage-nearby': ['amount'],
+  'reactivate-genesis': ['subtype'],
   'roll-from-collection': ['card'],
   'replace-sites': ['sites'],
   'return-to-hand': ['recipients'],
@@ -2642,7 +2647,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
     case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area':
-    case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
+    case 'reactivate-genesis': case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -3473,6 +3478,10 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath} needs a site Genesis of its own, a card and a positive affinity`);
       }
     }
+    if (value.op === 'reactivate-genesis' && (entry !== 'site-genesis' || steps.length !== 1
+      || candidate.selection != null || typeof value.subtype !== 'string' || !value.subtype)) {
+      throw new RangeError(`${effectPath} needs a site Genesis of its own and a subtype`);
+    }
     if (value.op === 'roll-from-collection' && (entry !== 'site-activated' || typeof value.card !== 'string'
       || !value.card || index + 1 !== steps.length
       || !steps.slice(0, index).some((effect) => record(effect).op === 'choose-direction'))) {
@@ -4020,7 +4029,7 @@ function validateSiteGenesisProgram(
     return;
   }
   if (program.selection == null && program.effects.length === 1
-    && ['raise-damage-nearby', 'cast-from-collection'].includes(program.effects[0]!.op)) {
+    && ['raise-damage-nearby', 'cast-from-collection', 'reactivate-genesis'].includes(program.effects[0]!.op)) {
     return;
   }
   if (program.selection?.kind !== 'site') {
@@ -4399,6 +4408,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
     if (card.isTower !== undefined && card.isTower !== true) {
       throw new RangeError(`${path}.isTower must be true when defined`);
+    }
+    if (card.disabledHereUntilLeaving !== undefined && card.disabledHereUntilLeaving !== true) {
+      throw new RangeError(`${path}.disabledHereUntilLeaving must be true when defined`);
     }
     if (card.minionsHereGainVoidwalkUntilLeavingVoid !== undefined
       && card.minionsHereGainVoidwalkUntilLeavingVoid !== true) {
@@ -6277,6 +6289,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.isRiver === true ? { isRiver: true as const } : {}),
             ...(card.isTower === true ? { isTower: true as const } : {}),
             ...(card.ordinary === true ? { ordinary: true as const } : {}),
+            ...(card.disabledHereUntilLeaving === true ? { disabledHereUntilLeaving: true as const } : {}),
             ...(card.minionsHereGainVoidwalkUntilLeavingVoid === true
               ? { minionsHereGainVoidwalkUntilLeavingVoid: true as const }
               : {}),

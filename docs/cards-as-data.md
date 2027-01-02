@@ -299,6 +299,14 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - `{"op":"roll-from-collection","card":"<id>"}` is the last step of a Trap and needs a
   `choose-direction` before it. It puts that rolling artifact from the collection on the site and
   rolls it as far as it goes, damaging every unit it passes. Without the card nothing happens.
+- `{"op":"reactivate-genesis","subtype":"Desert"}` is a whole site Genesis program: the Genesis of
+  each other nearby site of that subtype its controller has happens again, in the order they
+  choose. Every site in the game must list its subtypes, and such a Genesis must be a program.
+- The site fact `disabledHereUntilLeaving`: whatever disables a minion here lasts until the minion
+  leaves the site, neither longer nor shorter. If the site loses the ability first, what should
+  already have run out ends then.
+- The artifact fact `surfacedSacrificeToDraw` (a count): when its bearer comes up to the surface,
+  the bearer's controller sacrifices it at once and draws that many cards.
 - `{"op":"raise-damage-nearby","amount":1}` is a whole site Genesis program: for this turn, each
   damage dealt to a unit nearby that place is raised before anything prevents it.
 - `{"op":"draw-or-play-site"}` ends a minion's Genesis: the controller draws a site or plays one

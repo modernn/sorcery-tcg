@@ -91,10 +91,48 @@ impl Game {
 
     /// Whether the minion is disabled by something that is still in the realm.
     pub(super) fn minion_is_held(&self, unit: &UnitPosition) -> bool {
+        self.position.held_minions.iter().any(|held| {
+            held.unit.matches(&unit.card)
+                && (self.realm_reference_exists(&held.source)
+                    || self.disable_keeper(unit).is_some())
+        })
+    }
+
+    /// The site the minion is on, when that site keeps disabled minions as they are.
+    pub(super) fn disable_keeper(&self, unit: &UnitPosition) -> Option<&IdentityHash> {
+        Self::unit_occupied_cells(unit)
+            .iter()
+            .find_map(|cell| self.disable_keeper_at(*cell))
+    }
+
+    fn disable_keeper_at(&self, cell: Cell) -> Option<&IdentityHash> {
+        let site = self.position.sites[cell.index()].as_ref()?;
+        matches!(&self.rules.cards[usize::from(site.card.card_id.0)].facts,
+            CardFacts::Site(facts) if facts.disabled_here_until_leaving)
+        .then_some(&site.card.instance_id)
+        .filter(|_| !self.site_abilities_lost(cell))
+    }
+
+    /// A minion that left every site that kept it disabled is free of what disabled it there.
+    pub(super) fn end_kept_disables(&mut self, unit_index: usize, before: &[Cell]) {
+        let after = Self::unit_occupied_cells(&self.position.units[unit_index]).to_vec();
+        let keepers = |cells: &[Cell]| -> Vec<IdentityHash> {
+            cells
+                .iter()
+                .filter_map(|cell| self.disable_keeper_at(*cell).cloned())
+                .collect()
+        };
+        let (left, now) = (keepers(before), keepers(&after));
+        if left.is_empty() || left.iter().any(|site| now.contains(site)) {
+            return;
+        }
+        let unit = &mut self.position.units[unit_index];
+        unit.disable_effects.clear();
+        unit.disabled_until_damaged = false;
+        let card = &unit.card;
         self.position
             .held_minions
-            .iter()
-            .any(|held| held.unit.matches(&unit.card) && self.realm_reference_exists(&held.source))
+            .retain(|held| !held.unit.matches(card));
     }
 
     /// Silences or disables sites. They are fixed now; a site played later is not among them.
@@ -241,7 +279,11 @@ impl Game {
         }
         let mut held = std::mem::take(&mut self.position.held_minions);
         held.retain(|held| {
-            self.realm_reference_exists(&held.source) && self.realm_reference_exists(&held.unit)
+            self.realm_reference_exists(&held.unit)
+                && (self.realm_reference_exists(&held.source)
+                    || self.position.units.iter().any(|unit| {
+                        held.unit.matches(&unit.card) && self.disable_keeper(unit).is_some()
+                    }))
         });
         self.position.held_minions = held;
         self.settle_overlay_layers(&cells);

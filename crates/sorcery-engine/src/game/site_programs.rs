@@ -131,6 +131,62 @@ impl Game {
         self.begin_genesis_triggers(vec![trigger], outcomes)
     }
 
+    /// Lets the Genesis of the controller's nearby sites of this subtype happen again, as one
+    /// batch that the controller orders.
+    pub(in crate::game) fn op_reactivate_genesis(
+        &mut self,
+        source: &EffectSource,
+        subtype: &str,
+    ) -> Result<(), GameError> {
+        let edges = crate::board::JoinedEdges::default();
+        let (_, anchor) = self.effect_anchor(source)?;
+        let cells: std::collections::BTreeSet<_> = anchor
+            .into_iter()
+            .flat_map(|cell| cell.bordering(edges).chain(cell.diagonals(edges)))
+            .collect();
+        for cell in cells {
+            let Some(site) = self.position.sites[cell.index()].as_ref().filter(|site| {
+                site.controller == source.controller
+                    && site.card.instance_id != source.instance_id
+                    && !self.site_abilities_lost(cell)
+            }) else {
+                continue;
+            };
+            let CardFacts::Site(facts) = &self.rules.cards[usize::from(site.card.card_id.0)].facts
+            else {
+                return Err(GameError::IllegalAction);
+            };
+            if !facts
+                .subtypes
+                .as_deref()
+                .is_some_and(|names| names.iter().any(|name| name == subtype))
+            {
+                continue;
+            }
+            let Some(program) = &facts.genesis_program else {
+                continue;
+            };
+            if matches!(
+                program.effects[..],
+                [crate::ability::Effect::ReactivateGenesis { .. }]
+            ) {
+                return Err(GameError::UnsupportedMechanic(
+                    "two sites that set off each other's Genesis never end".to_owned(),
+                ));
+            }
+            let trigger = GenesisTrigger::Compiled(self.effect_frame(
+                site.card.card_id,
+                AbilityEntry::Genesis,
+                Self::site_effect_source(site, cell, source.controller),
+                None,
+                None,
+                None,
+            )?);
+            self.position.waiting_entries.push(trigger);
+        }
+        Ok(())
+    }
+
     /// The rules do not settle a waiting site Genesis whose site stays but loses its ability
     /// or changes controller. A site that left is dropped when the program starts.
     pub(super) fn check_waiting_site_genesis(&self, frame: &EffectFrame) -> Result<(), GameError> {

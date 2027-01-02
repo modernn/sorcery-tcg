@@ -297,6 +297,7 @@ impl Game {
                         "ordering Ward and other damage prevention".to_owned(),
                     ));
                 }
+                let keeper = self.disable_keeper(&self.position.units[index]).cloned();
                 let unit = &mut self.position.units[index];
                 let ward_broken = unwarded > 0 && unit.warded;
                 if ward_broken {
@@ -309,9 +310,17 @@ impl Game {
                 let prevented = dealt < amount;
                 unit.damage = unit.damage.saturating_add(dealt);
                 let accumulated = unit.damage;
-                let awakened = dealt > 0 && unit.disabled_until_damaged;
+                let mut awakened = dealt > 0 && unit.disabled_until_damaged;
                 if awakened {
                     unit.disabled_until_damaged = false;
+                    if let Some(source_instance_id) = keeper {
+                        awakened = false;
+                        unit.disable_effects.push(crate::game::DisableEffect {
+                            expires_at_seat: seat,
+                            overstayed: true,
+                            source_instance_id,
+                        });
+                    }
                 }
                 let untaps = matches!(
                     &self.rules.cards[usize::from(unit.card.card_id.0)].facts,

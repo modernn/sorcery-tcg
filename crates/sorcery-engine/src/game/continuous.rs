@@ -103,7 +103,10 @@ impl<'a> EffectiveView<'a> {
             return false;
         }
         if unit.disabled_until_damaged
-            || !unit.disable_effects.is_empty()
+            || unit
+                .disable_effects
+                .iter()
+                .any(|effect| !effect.overstayed || self.game.disable_keeper(unit).is_some())
             || self.game.minion_is_held(unit)
             || self.disabled_atop(unit.region, Game::unit_occupied_cells(unit), None)
         {

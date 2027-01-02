@@ -1013,6 +1013,7 @@ impl Game {
         unit.location = location.cell;
         unit.planar_gate_voidwalk = retains;
         unit.region = location.region;
+        self.end_kept_disables(unit_index, &before);
         self.translate_carried_artifact_cells(&instance_id, from, location.cell);
         self.record_minion_trail(&instance_id, (layer, &before));
         if damages_left_sites {

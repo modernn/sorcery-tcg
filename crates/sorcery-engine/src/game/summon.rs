@@ -934,6 +934,7 @@ impl Game {
             let ward_removed = unit.warded;
             unit.disable_effects.push(DisableEffect {
                 expires_at_seat: caster_seat,
+                overstayed: false,
                 source_instance_id: source_instance_id.clone(),
             });
             unit.stealthed = false;

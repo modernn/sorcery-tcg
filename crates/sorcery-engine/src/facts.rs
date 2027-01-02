@@ -240,6 +240,8 @@ pub struct SiteFacts {
     /// Its name has the word that cards about Rivers look for.
     pub is_river: bool,
     pub minions_here_gain_voidwalk_until_leaving_void: bool,
+    /// A disabled minion here stays disabled until it leaves, and no longer.
+    pub disabled_here_until_leaving: bool,
     pub ordinary: bool,
     pub ordinary_minion_mana_discount: bool,
     /// This card may also be played at an empty corner of the realm.
@@ -1127,6 +1129,7 @@ const SITE_FIELDS: &[&str] = &[
     "isRiver",
     "isTower",
     "minionsHereGainVoidwalkUntilLeavingVoid",
+    "disabledHereUntilLeaving",
     "ordinary",
     "ordinaryMinionManaDiscount",
     "playProgram",
@@ -1730,7 +1733,9 @@ fn parse_site_genesis_program(
     // It asks nothing here and touches no unit: the cast is offered once the site has settled.
     if matches!(
         program.effects[..],
-        [Effect::RaiseDamageNearby { .. } | Effect::CastFromCollection { .. }]
+        [Effect::RaiseDamageNearby { .. }
+            | Effect::CastFromCollection { .. }
+            | Effect::ReactivateGenesis { .. }]
     ) && program.selection.is_none()
     {
         return Ok(Some(std::sync::Arc::new(program)));
@@ -1877,6 +1882,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
         genesis_reorder_next_spells,
         is_river: true_only(object, "isRiver", path)?,
         is_tower: true_only(object, "isTower", path)?,
+        disabled_here_until_leaving: true_only(object, "disabledHereUntilLeaving", path)?,
         minions_here_gain_voidwalk_until_leaving_void: true_only(
             object,
             "minionsHereGainVoidwalkUntilLeavingVoid",

@@ -228,6 +228,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Slide { .. }
         | Effect::DamageWave { .. }
         | Effect::CastFromCollection { .. }
+        | Effect::ReactivateGenesis { .. }
         | Effect::SacrificeSource {}
         | Effect::RollFromCollection { .. }
         | Effect::SwapSites { .. }

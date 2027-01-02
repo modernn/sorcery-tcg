@@ -692,6 +692,8 @@ impl SummonPlacement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DisableEffect {
     expires_at_seat: Seat,
+    /// It has run out and lasts only because of the site the minion is on.
+    overstayed: bool,
     source_instance_id: IdentityHash,
 }
 
@@ -1801,6 +1803,44 @@ fn unsupported_selfplay_artifact(facts: &ArtifactFacts) -> Option<&'static str> 
     unsupported_artifact_effect(facts.effect)
 }
 
+/// A Genesis that can happen again must be a program, on a site whose subtypes are known.
+fn ensure_reactivated_genesis_supported(cards: &[CardDefinition]) -> Result<(), GameError> {
+    let sites = || {
+        cards.iter().filter_map(|card| match &card.facts {
+            CardFacts::Site(facts) => Some((card, facts)),
+            _ => None,
+        })
+    };
+    for (again, subtype) in
+        sites().filter_map(
+            |(card, facts)| match &facts.genesis_program.as_ref()?.effects[..] {
+                [crate::ability::Effect::ReactivateGenesis { subtype }] => Some((card, subtype)),
+                _ => None,
+            },
+        )
+    {
+        for (card, facts) in sites() {
+            let unknown = facts.subtypes.is_none();
+            let listed = facts
+                .subtypes
+                .as_deref()
+                .is_some_and(|names| names.iter().any(|name| name == subtype));
+            let fixed = card.value.as_object().is_some_and(|fields| {
+                fields
+                    .keys()
+                    .any(|name| name.starts_with("genesis") && name != "genesisProgram")
+            });
+            if unknown || (listed && fixed) {
+                return Err(GameError::UnsupportedMechanic(format!(
+                    "{} cannot tell whether or how the Genesis of {} happens again",
+                    again.id, card.id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The Artifact effects the realm cannot yet honor, named by their authoring field.
 const fn unsupported_artifact_effect(effect: ArtifactEffect) -> Option<&'static str> {
     match effect {
@@ -1987,6 +2027,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         is_river: _,
         is_tower: _,
         minions_here_gain_voidwalk_until_leaving_void: _,
+        disabled_here_until_leaving: _,
         ordinary: _,
         ordinary_minion_mana_discount: _,
         playable_at_realm_corner: _,
@@ -2214,6 +2255,7 @@ impl Game {
             card_ids.insert(id.clone(), CardId(id_number));
         }
         continuous::ensure_suppression_context_supported(&cards)?;
+        ensure_reactivated_genesis_supported(&cards)?;
         let canonical_cards_json = canonical_json(&Value::Object(
             cards
                 .iter()

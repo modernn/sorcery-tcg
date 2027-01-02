@@ -300,9 +300,12 @@ impl Game {
             .units
             .iter()
             .flat_map(|unit| {
+                let kept = self.disable_keeper(unit).is_some();
                 unit.disable_effects
                     .iter()
-                    .filter(|effect| effect.expires_at_seat == next_seat)
+                    .filter(move |effect| {
+                        !kept && (effect.overstayed || effect.expires_at_seat == next_seat)
+                    })
                     .map(|effect| {
                         (
                             unit.card.instance_id.clone(),
@@ -445,9 +448,16 @@ impl Game {
         self.position.decision_seat = next_seat;
         self.activate_pending_player_control(next_seat, outcomes);
         // Next-turn effects end before untapping or discovering Start Phase triggers.
-        for unit in &mut self.position.units {
-            unit.disable_effects
-                .retain(|effect| effect.expires_at_seat != next_seat);
+        for index in 0..self.position.units.len() {
+            let kept = self.disable_keeper(&self.position.units[index]).is_some();
+            let effects = &mut self.position.units[index].disable_effects;
+            if kept {
+                for effect in effects {
+                    effect.overstayed |= effect.expires_at_seat == next_seat;
+                }
+            } else {
+                effects.retain(|effect| !effect.overstayed && effect.expires_at_seat != next_seat);
+            }
         }
         self.position
             .immobile_areas

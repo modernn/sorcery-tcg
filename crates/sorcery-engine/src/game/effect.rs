@@ -1717,6 +1717,9 @@ impl Game {
                     }
                     frame.pending_settlement = Some(EffectSettlement::Consequences);
                 }
+                Effect::ReactivateGenesis { ref subtype } => {
+                    self.op_reactivate_genesis(&frame.source, subtype)?;
+                }
                 Effect::CastFromCollection { ref card, requires } => {
                     self.op_cast_from_collection(&frame, card, requires)?;
                 }

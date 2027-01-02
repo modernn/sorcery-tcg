@@ -935,10 +935,16 @@ impl Game {
                 json!(
                     unit.disable_effects
                         .iter()
-                        .map(|effect| json!({
-                            "expiresAtSeat": effect.expires_at_seat,
-                            "sourceInstanceId": effect.source_instance_id,
-                        }))
+                        .map(|effect| {
+                            let mut value = json!({
+                                "expiresAtSeat": effect.expires_at_seat,
+                                "sourceInstanceId": effect.source_instance_id,
+                            });
+                            if effect.overstayed {
+                                value["overstayed"] = json!(true);
+                            }
+                            value
+                        })
                         .collect::<Vec<_>>()
                 ),
             );
