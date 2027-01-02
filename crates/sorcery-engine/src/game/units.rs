@@ -1417,6 +1417,9 @@ impl Game {
             .amount(TemporaryModifierKind::Power)
             .map_err(|_| GameError::IllegalAction)?;
         bonus = bonus
+            .checked_add(player.avatar.lasting_power)
+            .ok_or(GameError::IllegalAction)?;
+        bonus = bonus
             .checked_add(self.carried_power_bonus(UnitKind::Avatar, seat, &instance_id)?)
             .ok_or(GameError::IllegalAction)?;
         bonus = bonus

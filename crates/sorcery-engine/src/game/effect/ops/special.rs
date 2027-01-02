@@ -123,6 +123,10 @@ impl Game {
                 }
                 self.raze_for(frame, (Vec::new(), arms, Vec::new(), Vec::new()), outcomes)
             }
+            Special::ThrowLender => self.throw_lender(frame, outcomes),
+            Special::RollForSpells => self.roll_for_spells(frame, outcomes),
+            Special::DestroyChosenCard => self.destroy_chosen_card(frame, outcomes),
+            Special::SacrificeAllForPower => self.sacrifice_all_for_power(frame, outcomes),
             Special::SacrificeCard => self.sacrifice_card(frame, outcomes),
             Special::SacrificeCardThenDone => {
                 if frame.chosen_card.is_some() {
@@ -152,7 +156,8 @@ impl Game {
             Special::PushAll => self.push_all(frame, outcomes),
             Special::SlideColumn => self.slide_column(frame, outcomes),
             Special::RecallChosen => self.recall_chosen(frame, outcomes),
-            Special::HaulTarget => self.haul_target(frame, outcomes),
+            Special::HaulTarget => self.haul_target(frame, UnitSet::Target, outcomes),
+            Special::HaulHit => self.haul_target(frame, UnitSet::Chosen, outcomes),
             Special::FaceForward => {
                 let (region, cells) = self.effect_anchor(&frame.source)?;
                 frame.shot = Some(ShotDirection {
@@ -188,6 +193,31 @@ impl Game {
                 Ok(())
             }
             Special::RaiseBoth => self.raise_both(frame, outcomes),
+            Special::ShotAhead => {
+                let shot = frame.shot.as_mut().ok_or(GameError::IllegalAction)?;
+                match square_toward(shot.origin, shot.direction) {
+                    Some(next) => shot.origin = next,
+                    None => self.end_program(frame)?,
+                }
+                Ok(())
+            }
+            Special::AskAgain => {
+                let moved = frame.chosen.as_ref().is_some_and(|chosen| {
+                    let Some((kind, seat)) = self.referenced_unit(chosen) else {
+                        return true;
+                    };
+                    let id = chosen.instance_id().clone();
+                    self.unit_has_trait(
+                        frame,
+                        &unit_target(id, kind, seat),
+                        crate::ability::UnitTrait::Elsewhere,
+                    )
+                });
+                if moved {
+                    frame.cursor -= 3;
+                }
+                Ok(())
+            }
             _ => self.op_counted(frame, what, outcomes),
         }
     }
@@ -231,21 +261,31 @@ impl Game {
             .pick_random(frame, hand, "discard")?
             .and_then(|picked| self.take_from_zones(&picked))
         {
-            let definition = &self.rules.cards[usize::from(card.card_id.0)];
-            let zone = if matches!(definition.facts, CardFacts::Site(_)) {
-                "atlas"
-            } else {
-                "spellbook"
-            };
-            outcomes.push("card-discarded", || {
-                json!({"cardId": definition.id, "instanceId": card.instance_id, "owner": card.owner,
-                    "seat": seat, "sourceInstanceId": frame.source.instance_id, "zone": zone})
-            });
-            self.position.players[seat_index(card.owner)]
-                .cemetery
-                .push(card);
+            self.discard_card(frame, card, outcomes);
         }
         Ok(Vec::new())
+    }
+
+    /// Each player holds only cards of their own.
+    pub(super) fn discard_card(
+        &mut self,
+        frame: &EffectFrame,
+        card: CardInstance,
+        outcomes: &mut OutcomeLog<'_>,
+    ) {
+        let definition = &self.rules.cards[usize::from(card.card_id.0)];
+        let zone = if matches!(definition.facts, CardFacts::Site(_)) {
+            "atlas"
+        } else {
+            "spellbook"
+        };
+        outcomes.push("card-discarded", || {
+            json!({"cardId": definition.id, "instanceId": card.instance_id, "owner": card.owner,
+                "seat": card.owner, "sourceInstanceId": frame.source.instance_id, "zone": zone})
+        });
+        self.position.players[seat_index(card.owner)]
+            .cemetery
+            .push(card);
     }
 
     fn steal_random_spell(
@@ -597,10 +637,10 @@ impl Game {
     fn haul_target(
         &mut self,
         frame: &mut EffectFrame,
+        hauled: UnitSet,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let Some((instance_id, kind, seat)) = self.effect_recipients(frame, UnitSet::Target)?.pop()
-        else {
+        let Some((instance_id, kind, seat)) = self.effect_recipients(frame, hauled)?.pop() else {
             return Ok(());
         };
         let (region, cells) = self.effect_anchor(&frame.source)?;

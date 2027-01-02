@@ -43,6 +43,8 @@ pub(super) enum AbilityEntry {
     Deathrite,
     EntersPlace,
     Moment,
+    /// What a card lets another unit do.
+    Lent,
 }
 
 impl AbilityEntry {
@@ -57,6 +59,7 @@ impl AbilityEntry {
             Self::Deathrite => "deathrite",
             Self::EntersPlace => "enters-place",
             Self::Moment => "moment",
+            Self::Lent => "lent",
         }
     }
 
@@ -73,6 +76,7 @@ impl AbilityEntry {
             Self::StartOfControllerTurn => 5,
             Self::EntersPlace => 6,
             Self::Moment => 7,
+            Self::Lent => 8,
         };
         range << 20
     }
@@ -368,6 +372,7 @@ impl Game {
             AbilityEntry::Deathrite => &abilities.deathrite,
             AbilityEntry::EntersPlace => &abilities.enters_place,
             AbilityEntry::Moment => &abilities.moment,
+            AbilityEntry::Lent => &abilities.lent,
         }
         .as_ref()
     }
@@ -1225,7 +1230,9 @@ impl Game {
             let effect = program.effects.get(frame.cursor);
             let Some(effect) = effect else {
                 // The cursor stands one past the end once the activation itself is over.
-                if frame.entry == AbilityEntry::Activated && frame.cursor == program.effects.len() {
+                if matches!(frame.entry, AbilityEntry::Activated | AbilityEntry::Lent)
+                    && frame.cursor == program.effects.len()
+                {
                     frame.cursor += 1;
                     if self.end_activation_stealth(&frame, outcomes)? {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
@@ -1653,6 +1660,15 @@ impl Game {
                         return Ok(());
                     }
                 }
+                Effect::Special {
+                    what: crate::ability::Special::DrawShownForPain,
+                } => {
+                    let amount = self.draw_shown_spell(&frame, outcomes)?;
+                    let casualties = self.damage_source(&mut frame, amount, outcomes)?;
+                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                        return self.settle_operation_deaths(frame, &casualties, outcomes);
+                    }
+                }
                 Effect::Special { what } => {
                     let destroyed = self.op_special(&mut frame, what, outcomes)?;
                     if !destroyed.is_empty() {
@@ -1800,7 +1816,7 @@ impl Game {
                         {
                             "artifact-damage-allocated"
                         }
-                        AbilityEntry::Activated => "area-damage-allocated",
+                        AbilityEntry::Activated | AbilityEntry::Lent => "area-damage-allocated",
                         AbilityEntry::EndOfControllerTurn => "end-turn-damage-allocated",
                         AbilityEntry::StartOfControllerTurn => "start-turn-damage-allocated",
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
@@ -3011,7 +3027,7 @@ impl Game {
     pub(super) fn effect_frame_value(&self, frame: &EffectFrame) -> Value {
         let mut value = json!({
             "kind": "effect", "cardId": self.rules.cards[usize::from(frame.card_id.0)].id,
-            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EntersPlace => "enters-place", AbilityEntry::Moment => "moment", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
+            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EntersPlace => "enters-place", AbilityEntry::Moment => "moment", AbilityEntry::Lent => "lent", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
             "cursor": frame.cursor, "started": frame.started,
             "declarationPending": frame.declaration_pending,
             "source": frame.source.value(),

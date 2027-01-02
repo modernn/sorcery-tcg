@@ -43,7 +43,7 @@ impl Game {
     }
 
     /// Rolls a die for a program. The action records the draw with its other ones.
-    fn roll_die(
+    pub(super) fn roll_die(
         &mut self,
         frame: &EffectFrame,
         sides: u8,

@@ -265,6 +265,10 @@ impl Game {
                 self.apply_damage_order_action(*modifier_index, outcomes)
             }
             ActionDescriptor::ActivateProgram {
+                user_instance_id: Some(_),
+                ..
+            } => self.apply_lent_ability_action(action, outcomes),
+            ActionDescriptor::ActivateProgram {
                 source_instance_id, ..
             } if self
                 .position

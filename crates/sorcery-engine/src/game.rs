@@ -61,6 +61,7 @@ mod from_hand;
 mod gaze;
 mod held_spells;
 mod legal_actions;
+mod lent_abilities;
 mod magic;
 mod magic_choices;
 mod modifiers;
@@ -159,6 +160,8 @@ pub struct RulesContext {
     has_place_entry: bool,
     /// Whether any card has an ability that triggers when something happens.
     has_moments: bool,
+    /// Whether any card lends units an ability.
+    has_lent_abilities: bool,
     has_site_entry_effects: bool,
     first_seat: Seat,
     manifest_id: IdentityHash,
@@ -591,6 +594,8 @@ struct AvatarPosition {
     life: u16,
     /// Its most life, once something other than the card says so.
     life_limit: Option<u16>,
+    /// Power it has gained for good.
+    lasting_power: u16,
     location: Cell,
     tapped: bool,
     temporary_modifiers: TemporaryModifiers,
@@ -1764,6 +1769,7 @@ const fn card_kind(facts: &CardFacts) -> CardKind {
 fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> {
     let mut programs = printed_programs(facts);
     programs.extend(facts.moment().map(|ability| &ability.program));
+    programs.extend(facts.lent().map(|ability| &ability.program));
     programs
 }
 
@@ -2079,6 +2085,7 @@ fn account_for_selfplay_avatar_fields(facts: &AvatarFacts) {
 fn account_for_selfplay_site_fields(facts: &SiteFacts) {
     let SiteFacts {
         moment: _,
+        lent: _,
         static_program: _,
         activated_program: _,
         subtypes: _,
@@ -2127,6 +2134,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
 fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
     let MinionFacts {
         moment: _,
+        lent: _,
         rarity: _,
         disabled_unless_adjacent_allied_spellcaster: _,
         airborne: _,
@@ -2372,6 +2380,7 @@ impl Game {
             suppressors,
             has_continuous_flood: cards.iter().any(|card| floods::floods_own_site(&card.facts)),
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
+            has_lent_abilities: cards.iter().any(|card| card.facts.lent().is_some()),
             has_moments: cards.iter().any(|card| card.facts.moment().is_some()),
             has_place_entry: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.at_enters_place.is_some()
                     || facts.at_leaves_site_damage_each_unit_there.is_some())
@@ -3741,6 +3750,7 @@ fn create_player(
         last_picked_up_artifacts_turn: None,
         life: u16::from(avatar_facts.life),
         life_limit: None,
+        lasting_power: 0,
         location: Cell::parse(if seat == Seat::North { "C4" } else { "C1" })
             .map_err(|_| invalid("avatar start cell must be valid"))?,
         tapped: false,

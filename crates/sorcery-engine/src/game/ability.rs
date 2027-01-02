@@ -26,6 +26,8 @@ pub(super) struct CompiledAbilities {
     /// Whatever triggers when something happens.
     pub(super) moment: Option<Arc<AbilityProgram>>,
     pub(super) deathrite: Option<Arc<AbilityProgram>>,
+    /// What units near the card can do because of it.
+    pub(super) lent: Option<Arc<AbilityProgram>>,
 }
 
 impl CompiledAbilities {
@@ -46,6 +48,9 @@ impl CompiledAbilities {
         abilities.moment = facts
             .moment()
             .map(|ability| Arc::new(ability.program.clone()));
+        abilities.lent = facts
+            .lent()
+            .map(|ability| Arc::new(ability.program.clone()));
         abilities
     }
 
@@ -53,6 +58,7 @@ impl CompiledAbilities {
         match facts {
             CardFacts::Magic(facts) => Self {
                 moment: None,
+                lent: None,
                 magic: compile_magic(facts),
                 genesis: None,
                 entry: None,
@@ -64,6 +70,7 @@ impl CompiledAbilities {
             },
             CardFacts::Minion(facts) => Self {
                 moment: None,
+                lent: None,
                 magic: None,
                 genesis: compile_genesis(facts),
                 entry: (!facts.enters_carrying.is_empty()).then(|| Arc::new(AbilityProgram {
@@ -88,6 +95,7 @@ impl CompiledAbilities {
             },
             CardFacts::Artifact(facts) => Self {
                 moment: None,
+                lent: None,
                 magic: None,
                 genesis: None,
                 entry: None,
@@ -125,6 +133,7 @@ disables: None,
             },
             CardFacts::Avatar(facts) => Self {
                 moment: None,
+                lent: None,
                 magic: None,
                 genesis: None,
                 entry: None,
@@ -139,6 +148,7 @@ disables: None,
             },
             CardFacts::Site(facts) => Self {
                 moment: None,
+                lent: None,
                 magic: None,
                 genesis: facts.genesis_program.clone(),
                 entry: None,
@@ -153,6 +163,7 @@ disables: None,
             },
             CardFacts::Aura(facts) => Self {
                 moment: None,
+                lent: None,
                 magic: None,
                 genesis: None,
                 entry: None,

@@ -65,6 +65,7 @@ impl Game {
             target: Some(target.clone()),
             target_location: None,
             banished_instance_id: None,
+            user_instance_id: None,
         }
     }
 

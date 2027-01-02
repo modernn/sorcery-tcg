@@ -25,7 +25,16 @@ impl Game {
             CardZone::Spellbook => own.spellbook.iter().collect(),
             CardZone::Atlas => own.atlas.iter().collect(),
             // Whose it is, is known only while a program runs.
-            CardZone::SameCemetery | CardZone::Looked | CardZone::CollectionLikeHeld => Vec::new(),
+            CardZone::SameCemetery
+            | CardZone::Looked
+            | CardZone::CollectionLikeHeld
+            | CardZone::WallsAndMonumentsBeside => Vec::new(),
+            CardZone::AnyRealm => self
+                .position
+                .artifacts
+                .iter()
+                .map(|artifact| &artifact.card)
+                .collect(),
             CardZone::HandOrSpellbook => own.hand_spellbook.iter().chain(&own.spellbook).collect(),
             CardZone::HandCemeteryOrSpellbook => own
                 .hand_spellbook
@@ -168,8 +177,14 @@ impl Game {
                 rarity.is_some() && self.artifact_rarity(Some(&card.instance_id)) == rarity
             });
         }
+        if zone == CardZone::WallsAndMonumentsBeside {
+            candidates = self.walls_and_monuments_beside(frame)?;
+        }
         for card in candidates {
-            if zone == CardZone::OwnRealm {
+            if matches!(
+                zone,
+                CardZone::OwnRealm | CardZone::AnyRealm | CardZone::WallsAndMonumentsBeside
+            ) {
                 found.push(card.instance_id.clone());
                 continue;
             }
@@ -266,6 +281,7 @@ impl Game {
                             .map(|artifact| &artifact.card),
                     )
                     .chain(self.position.auras.iter().map(|aura| &aura.card))
+                    .chain(self.position.sites.iter().flatten().map(|site| &site.card))
                     .find(|card| card.instance_id == *id)
                     .map(|card| self.rules.cards[usize::from(card.card_id.0)].id.clone())
             });
@@ -335,6 +351,8 @@ impl Game {
                         | CardZone::SameCemetery
                         | CardZone::OwnDeadThisTurn
                         | CardZone::OwnRealm
+                        | CardZone::AnyRealm
+                        | CardZone::WallsAndMonumentsBeside
                 )
             });
             json!({"cardInstanceId": shown, "chosen": card.is_some(), "seat": seat,

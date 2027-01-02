@@ -213,6 +213,8 @@ pub struct SiteFacts {
     pub rarity: Option<Rarity>,
     /// An ability that triggers when something happens.
     pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
+    /// An ability units near it have because of it.
+    pub lent: Option<std::sync::Arc<crate::ability::LentAbility>>,
     /// What it does all the time.
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     /// The printed activated ability of this site.
@@ -315,6 +317,8 @@ pub struct TurnsFromHand {
 pub struct ArtifactFacts {
     /// An ability that triggers when something happens.
     pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
+    /// An ability units near it have because of it.
+    pub lent: Option<std::sync::Arc<crate::ability::LentAbility>>,
     /// What it does all the time.
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     /// Total power this Artifact adds to each unit that carries it.
@@ -373,6 +377,8 @@ pub enum AuraEffect {
 pub struct AuraFacts {
     /// An ability that triggers when something happens.
     pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
+    /// An ability units near it have because of it.
+    pub lent: Option<std::sync::Arc<crate::ability::LentAbility>>,
     /// What it does all the time.
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub effect: AuraEffect,
@@ -509,6 +515,18 @@ impl CardFacts {
         }
     }
 
+    /// The ability the card gives to units near it.
+    #[must_use]
+    pub fn lent(&self) -> Option<&crate::ability::LentAbility> {
+        match self {
+            Self::Artifact(facts) => facts.lent.as_deref(),
+            Self::Aura(facts) => facts.lent.as_deref(),
+            Self::Minion(facts) => facts.lent.as_deref(),
+            Self::Site(facts) => facts.lent.as_deref(),
+            Self::Avatar(_) | Self::Magic(_) => None,
+        }
+    }
+
     /// Whether damage from this card is damage of an element: one of the card's own elements
     /// or thresholds. Absent when the card doesn't list its elements and that could matter.
     /// An avatar has no element, and one naming the element of its damage is asked elsewhere.
@@ -590,6 +608,8 @@ pub struct NearbyDamagePrevention {
 pub struct MinionFacts {
     /// An ability that triggers when something happens.
     pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
+    /// An ability units near it have because of it.
+    pub lent: Option<std::sync::Arc<crate::ability::LentAbility>>,
     pub disabled_unless_adjacent_allied_spellcaster: bool,
     pub airborne: bool,
     pub alternative_summon_payment: Option<AlternativeSummonPayment>,
@@ -1304,6 +1324,7 @@ const SITE_FIELDS: &[&str] = &[
     "atEndOfControllerTurnProgram",
     "staticProgram",
     "whenProgram",
+    "lentProgram",
     "atStartOfControllerTurnProgram",
     "activatedProgram",
     "airborneMinionsAtopMoveFreelyAway",
@@ -1351,6 +1372,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
     "atEndOfControllerTurnUntapNearbyAllies",
     "staticProgram",
     "whenProgram",
+    "lentProgram",
     "atEndOfEachTurnSiteControllerLosesLife",
     "atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn",
     "bearerControllerChoosesExtraRandomOutcome",
@@ -1384,6 +1406,7 @@ const AURA_FIELDS: &[&str] = &[
     "ordinary",
     "staticProgram",
     "whenProgram",
+    "lentProgram",
     "atEntersPlaceProgram",
     "disableMinionsAndArtifactsAtopAffectedSites",
     "silenceMinionsAtAffectedSites",
@@ -1627,6 +1650,7 @@ const MINION_FIELDS: &[&str] = &[
     "otherControlledMortalsPowerBonus",
     "otherNearbyAlliesPowerBonus",
     "staticProgram",
+    "lentProgram",
     "whenProgram",
     "preventsDamageFromUnitsWithPowerAtLeast",
     "preventsDamageFrom",
@@ -1708,6 +1732,21 @@ fn parse_moment(
             crate::ability::MomentAbility::from_json(value, host)
                 .map(std::sync::Arc::new)
                 .map_err(|message| FactError::new(format!("{path}.whenProgram"), message))
+        })
+        .transpose()
+}
+
+fn parse_lent(
+    object: &Map<String, Value>,
+    host: crate::ability::StaticHost,
+    path: &str,
+) -> Result<Option<std::sync::Arc<crate::ability::LentAbility>>, FactError> {
+    object
+        .get("lentProgram")
+        .map(|value| {
+            crate::ability::LentAbility::from_json(value, host)
+                .map(std::sync::Arc::new)
+                .map_err(|message| FactError::new(format!("{path}.lentProgram"), message))
         })
         .transpose()
 }
@@ -2232,6 +2271,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
     }
     Ok(SiteFacts {
         moment: parse_moment(object, crate::ability::StaticHost::Site, path)?,
+        lent: parse_lent(object, crate::ability::StaticHost::Site, path)?,
         activated_program: parse_activated_program(object, path)?,
         subtypes: parse_subtypes(object, path)?,
         affinity,
@@ -2496,6 +2536,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
     if exclusive_count == 0
         && !nearby_must_attack
         && !object.contains_key("whenProgram")
+        && !object.contains_key("lentProgram")
         && !nearby_double
         && bearer_unit_strike.is_none()
         && static_program.is_none()
@@ -2519,6 +2560,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
     };
     Ok(ArtifactFacts {
         moment: parse_moment(object, crate::ability::StaticHost::Artifact, path)?,
+        lent: parse_lent(object, crate::ability::StaticHost::Artifact, path)?,
         static_program,
         bearer_power_bonus: bearer_power_bonus.or(legacy_bearer_power.then_some(2)),
         bearer_spellcaster_elements,
@@ -2670,12 +2712,14 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
                 .then_some(AuraEffect::ShelterAffectedSitesUntilControllerTurn),
             parse_eruption(object, path)?,
             parse_scorch(object, path)?,
-            static_program.as_ref().map(|_| AuraEffect::Continuous),
+            (static_program.is_some() || object.contains_key("lentProgram"))
+                .then_some(AuraEffect::Continuous),
         ],
         path,
     )?;
     Ok(AuraFacts {
         moment: parse_moment(object, crate::ability::StaticHost::Aura, path)?,
+        lent: parse_lent(object, crate::ability::StaticHost::Aura, path)?,
         rarity: parse_listed_rarity(object, path)?,
         static_program,
         ordinary: true_only(object, "ordinary", path)?,
@@ -3667,6 +3711,11 @@ fn parse_activated_program(
         .program
         .validate_paid_with(ability.banishes_dead)
         .map_err(error)?;
+    if ability.program.effects.iter().any(
+        |effect| matches!(effect, crate::ability::Effect::Special { what } if what.needs_lender()),
+    ) {
+        return Err(error("only a lent ability can name who lent it".to_owned()));
+    }
     ability
         .program
         .admit(if on_site {
@@ -4512,6 +4561,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     .map(compact_u8);
     Ok(MinionFacts {
         moment: parse_moment(object, crate::ability::StaticHost::Minion, path)?,
+        lent: parse_lent(object, crate::ability::StaticHost::Minion, path)?,
         rarity: parse_listed_rarity(object, path)?,
         form,
         disabled_unless_adjacent_allied_spellcaster: true_only(

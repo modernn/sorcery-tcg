@@ -117,7 +117,9 @@ type SpecialOperation = 'opponent-discards-random' | 'near-avatars-discard-rando
   | 'each-draws-per-faerie' | 'lose-per-evil' | 'fill-life' | 'halve-most-life' | 'shuffle-spellbook'
   | 'reveal-opponent-hand' | 'reveal-top-spell' | 'look-top-seven' | 'take-looked' | 'looked-to-bottom'
   | 'trade-held-card' | 'pay-one' | 'hold-unit' | 'fight-held' | 'ward-chosen-site' | 'transform-chosen-site'
-  | 'life-pays-next-spell' | 'host-next-dragon';
+  | 'life-pays-next-spell' | 'host-next-dragon' | 'gain-one-mana' | 'draw-shown-for-pain' | 'throw-lender'
+  | 'roll-for-spells' | 'destroy-chosen-card' | 'banish-chosen-artifact' | 'shot-ahead' | 'haul-hit'
+  | 'sacrifice-all-for-power' | 'discard-both' | 'ask-again';
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
   /** Limits the minions, but no artifact, to those that are disabled now. */
@@ -306,7 +308,7 @@ const POSITION_CONDITIONS = ['enemy-turn', 'lost-life-this-turn', 'ally-died-las
   'no-enemy-here', 'no-allied-ward-adjacent', 'bearer-is-minion'] as const;
 const CARD_ZONES = ['collection', 'hand', 'own-cemetery', 'any-cemetery', 'opponent-cemetery', 'spellbook', 'atlas',
   'same-cemetery', 'own-dead-this-turn', 'own-realm', 'hand-or-spellbook', 'hand-cemetery-or-spellbook',
-  'looked', 'collection-like-held'] as const;
+  'looked', 'collection-like-held', 'any-realm', 'walls-and-monuments-beside'] as const;
 type CardZone = (typeof CARD_ZONES)[number];
 /** Cards outside the realm; each field given must hold. */
 type CardFilter = Readonly<{
@@ -333,6 +335,12 @@ type Moment =
   | Readonly<{ 'bearer-casts-magic-on-ally': Readonly<Record<string, never>> }>;
 /** An ability that triggers when something happens; the event's place or unit counts as chosen. */
 type MomentAbility = Readonly<{ program: EffectProgram; when: Moment }>;
+/** An ability units near a card have because of it; they tap to use it. */
+type LentAbility = Readonly<{
+  program: EffectProgram;
+  subtype?: string;
+  to: 'allies-at-site' | 'bearer' | 'here' | 'minions-in-area' | 'others-at-site';
+}>;
 /** Conditions of an `if` that are only yes or no. */
 const PLAIN_CONDITIONS: ReadonlySet<string> = new Set([
   'fewer-sites-than-opponent', 'opponent-holds-more-cards', 'source-carries-artifact',
@@ -554,7 +562,7 @@ type EffectProgramEffect =
     kind?: 'avatar' | 'minion' | null;
     /** Restricts the choice further. */
     only?: 'weaker-than-source' | 'stronger-than-target' | 'wounded' | 'elsewhere' | 'enemy' | 'evil' | 'beside-held'
-      | 'enemy-beside-held';
+      | 'enemy-beside-held' | 'at-shot';
     /** Only minions with this printed subtype; goes with kind `minion`. */
     subtype?: string | null;
   }>
@@ -654,6 +662,7 @@ type ArtifactCharacteristics = Readonly<{
   bearerPowerBonus?: number;
   staticProgram?: StaticProgram;
   whenProgram?: MomentAbility;
+  lentProgram?: LentAbility;
   elements?: readonly GameElement[];
   rarity?: CardRarity;
   subtypes?: readonly string[];
@@ -728,6 +737,9 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   }
   if (card.cardType === 'minion' && card.atStartOfControllerTurnProgram !== undefined) {
     addProgramRequirements(card.atStartOfControllerTurnProgram.effects);
+  }
+  if ('lentProgram' in card && card.lentProgram !== undefined) {
+    addProgramRequirements(card.lentProgram.program.effects);
   }
   if ('whenProgram' in card && card.whenProgram !== undefined) {
     addProgramRequirements(card.whenProgram.program.effects);
@@ -856,6 +868,7 @@ export type GameCardDefinition =
     replaceAdjacentRubbleWithTopAtlasSite?: true;
     staticProgram?: StaticProgram;
     whenProgram?: MomentAbility;
+    lentProgram?: LentAbility;
     tapDamageRandomOtherUnitAtNearbyLocationPerAirThresholdCastThisTurn?: true;
     takesLessDamage?: number;
   }>
@@ -1189,6 +1202,7 @@ export type GameCardDefinition =
     sacrificeToDestroyNearbySite?: true;
     staticProgram?: StaticProgram;
     whenProgram?: MomentAbility;
+    lentProgram?: LentAbility;
     /** It enters with a Ward. */
     ward?: true;
     siteEntryEffect?: 'grantStealthToEnteringMinion';
@@ -1207,6 +1221,7 @@ export type GameCardDefinition =
     shelterAffectedSitesUntilControllerTurn?: true;
     staticProgram?: StaticProgram;
     whenProgram?: MomentAbility;
+    lentProgram?: LentAbility;
     cardType: 'aura';
     elements?: readonly GameElement[];
     disableMinionsAndArtifactsAtopAffectedSites?: never;
@@ -1648,6 +1663,7 @@ export type GameCardDefinition =
     otherNearbyAlliesPowerBonus?: 1;
     staticProgram?: StaticProgram;
     whenProgram?: MomentAbility;
+    lentProgram?: LentAbility;
     preventsDamageFrom?: DamagePreventionSource;
     preventsDamageFromUnitsWithPowerAtLeast?: number;
     provides?: GameElement;
@@ -2481,6 +2497,7 @@ type GameActionDescriptor =
   | Readonly<{
     banishedInstanceId?: StateHash;
     kind: 'activate-program';
+    userInstanceId?: StateHash;
     sourceInstanceId: StateHash;
     target?: GameUnitRef;
     targetLocation?: GameLocation;
@@ -2621,7 +2638,7 @@ const SUPPORTED_CARD_FIELDS = {
     sacrificeToCastOrdinaryFromCollection surfacedSacrificeToDraw
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps
-    tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity staticProgram whenProgram subtypes
+    tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity staticProgram whenProgram lentProgram subtypes
   `.trim().split(/\s+/)),
   aura: new Set(`
     ordinary rarity
@@ -2633,7 +2650,7 @@ const SUPPORTED_CARD_FIELDS = {
     atEntersPlaceProgram
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf atStartOfControllerTurnErupt
     atEndOfEachTurnScorchThenMoveWest cardType elements
-    shelterAffectedSitesUntilControllerTurn staticProgram
+    shelterAffectedSitesUntilControllerTurn staticProgram lentProgram
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns disableMinionsAndArtifactsAtopAffectedSites silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
   `.trim().split(/\s+/)),
   avatar: new Set(`
@@ -2682,7 +2699,7 @@ const SUPPORTED_CARD_FIELDS = {
     movesOnlyForward movesOnlySideways mustAttackAUnitIfAble
     cannotBeTargetedByMagic mustBeCastAwayFromAllies mustBeCastBurrowed mustBeCastSubmerged mustBeCastToOuterColumn mustBeCastToWaterSite
     nearbyAvatarsMayDiscardCardToGainControlOfThis nearbyDamagePrevention nearbyEnemiesPermanentlyLoseStealth occupiesSquareArea ordinary rarity otherControlledMortalsPowerBonus
-    otherNearbyAlliesPowerBonus staticProgram whenProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
+    otherNearbyAlliesPowerBonus staticProgram whenProgram lentProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
     sacrificeMinionAtSummoningLocationForManaDiscount shootsDragProjectile siteProvidesNoThreshold
     spellcaster spellcasterElements stealth strikesFirstWhileAttacking strikesFirstWhileDefending submerge summonToAnySite
     tapToDamageEachUnitAtAdjacentLocation tapToShootProjectileDamage tapForMana takesLessDamage thresholds token form
@@ -2697,7 +2714,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
     genesisProgram genesisReorderNextSpells
-    isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite staticProgram whenProgram ward subtypes
+    isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite staticProgram whenProgram lentProgram ward subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid disabledHereUntilLeaving
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary rarity
@@ -3539,7 +3556,7 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath}.amount must be 1-255`);
     }
     if (value.op === 'strike-own-site' || value.op === 'slide' || value.op === 'push' || value.op === 'fire-trail') {
-      if (entry !== (value.op === 'push' ? 'site-activated' : 'magic')) {
+      if (!(value.op === 'push' ? ['site-activated', 'turn-end'] : ['magic']).includes(entry as string)) {
         throw new RangeError(`${effectPath} ${value.op} is unsupported for ${entry} programs`);
       }
       const unit = value.op === 'strike-own-site' ? value.striker : value.recipients;
@@ -3602,7 +3619,7 @@ function validateEffectProgram(
         (effect ?? {}) as Record<string, unknown>);
       const next = later.findIndex((effect) => effect.op === 'projectile');
       const damagesFromImpact = (next < 0 ? later : later.slice(0, next)).some((effect) =>
-        effect.op === 'damage-grid' && effect.anchor === 'impact');
+        effect.op === 'damage-grid' && effect.anchor === 'impact') || later[0]?.what === 'haul-hit';
       hasImpact = value.piercing !== true;
       if (!('amount' in value) && value.piercing !== true && !('element' in value)
         && damagesFromImpact) return;
@@ -3792,7 +3809,7 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.kind is unsupported`);
       }
       if (value.only !== undefined && (!['weaker-than-source', 'stronger-than-target', 'wounded', 'elsewhere', 'enemy', 'evil', 'beside-held',
-        'enemy-beside-held'].includes(value.only as string)
+        'enemy-beside-held', 'at-shot'].includes(value.only as string)
         || (value.only === 'stronger-than-target' && record(candidate.selection).kind !== 'unit'))) {
         throw new RangeError(`${effectPath}.only is unsupported`);
       }
@@ -3895,6 +3912,11 @@ function validateEffectProgram(
       if (value.from === 'same-cemetery' && !(record(effects[0]).op === 'choose-card' && record(effects[0]).from === 'any-cemetery')) {
         throw new RangeError(`${effectPath}.from same-cemetery follows a choice from any-cemetery`);
       }
+      const meant = value.from === 'any-realm' ? 'banish-chosen-artifact'
+        : value.from === 'walls-and-monuments-beside' ? 'destroy-chosen-card' : undefined;
+      if (meant !== undefined && record(effects[index + 1]).what !== meant) {
+        throw new RangeError(`${effectPath}.from needs its own operation next`);
+      }
       if (value.from === 'own-realm' && !['sacrifice-card', 'sacrifice-card-or-skip', 'sacrifice-card-then-done']
         .includes(record(effects[index + 1]).what as string)) {
         throw new RangeError(`${effectPath}.from own-realm is only for a sacrifice`);
@@ -3934,10 +3956,10 @@ function validateEffectProgram(
         'banish-site': [['turn-end'], earlier.some(({ op }) => op === 'choose-site')],
         'shuffle-in-card': [['magic'], last?.op === 'choose-card' && last.optional === true
           && last.byOpponent !== true && last.from !== 'own-realm'],
-        'hold-card': [['site-genesis'], last?.op === 'choose-card' && (last.byOpponent === true
-          ? record(last.cards).kind === 'minion' : last.from === 'hand' && last.optional === true)],
+        'hold-card': [['site-genesis', 'magic'], last?.op === 'choose-card' && (last.byOpponent === true
+          ? record(last.cards).kind === 'minion' : last.from === 'hand')],
         'sacrifice-card-then-done': [['genesis'], last?.op === 'choose-card' && last.from === 'own-realm'],
-        'done': [['genesis', 'site-genesis', 'turn-start'], true],
+        'done': [['genesis', 'site-genesis', 'turn-start', 'activated'], true],
         'done-if-chosen': [['genesis'], earlier.some(({ op }) => op === 'choose-unit')],
         'done-unless-three-dead': [['turn-end'], true],
         'draw-per-void-minion': [['genesis'], true],
@@ -3952,6 +3974,20 @@ function validateEffectProgram(
         'pay-one': [['genesis', 'site-genesis'], last?.op === 'may'],
         'life-pays-next-spell': [['magic'], true],
         'host-next-dragon': [['activated'], true],
+        'gain-one-mana': [['activated'], true],
+        'draw-shown-for-pain': [['activated'], true],
+        'throw-lender': [['activated'], record(candidate.selection).unitKind === 'minion'],
+        'roll-for-spells': [['activated'], true],
+        'destroy-chosen-card': [['activated'], last?.op === 'choose-card' && last.from === 'walls-and-monuments-beside'],
+        'banish-chosen-artifact': [['activated'], last?.op === 'choose-card' && last.from === 'any-realm'
+          && last.byOpponent !== true && record(last.cards).kind === 'artifact'],
+        'shot-ahead': [['activated'], directed],
+        'haul-hit': [['activated'], last?.op === 'projectile'],
+        'sacrifice-all-for-power': [['magic'], true],
+        'discard-both': [['magic'], last?.op === 'choose-card' && last.from === 'hand' && last.optional !== true
+          && last.byOpponent === true && earlier.at(-2)?.op === 'special' && earlier.at(-2)?.what === 'hold-card'],
+        'ask-again': [['turn-end'], last?.op === 'push' && earlier.at(-2)?.op === 'choose-unit'
+          && earlier.at(-2)?.optional === true && earlier.at(-2)?.relation === 'here'],
         'hold-unit': [['genesis', 'activated'], earlier.some(({ op }) => op === 'choose-unit')],
         'fight-held': [['genesis', 'activated'], last?.op === 'choose-unit'
           && earlier.some(({ op, what }) => op === 'special' && what === 'hold-unit')],
@@ -5131,6 +5167,30 @@ function validateArtifactMetadata(
   }
 }
 
+/** Checks who a lent ability is for, and that its program only does what is worked out for one. */
+function validateLentAbility(
+  ability: unknown,
+  path: string,
+  host: GameCardDefinition['cardType'],
+): asserts ability is LentAbility {
+  const { program, subtype, to, ...rest } = (ability ?? {}) as Record<string, unknown>;
+  const hosts: Readonly<Record<string, string>> = {
+    'allies-at-site': 'site', bearer: 'artifact', here: 'artifact', 'minions-in-area': 'aura', 'others-at-site': 'minion',
+  };
+  if (typeof to !== 'string' || !Object.hasOwn(hosts, to) || hosts[to] !== host || Object.keys(rest).length > 0
+    || (subtype !== undefined && (typeof subtype !== 'string' || subtype.length === 0))) {
+    throw new RangeError(`${path}.to is unsupported`);
+  }
+  validateEffectProgram(program, `${path}.program`, undefined, 'activated');
+  const specials = ['gain-one-mana', 'draw-shown-for-pain', 'destroy-chosen-card',
+    ...(host === 'artifact' ? ['throw-lender'] : []), ...(host === 'minion' ? ['roll-for-spells'] : [])];
+  const plain = ['choose-card', 'choose-direction', 'projectile', 'damage', 'heal', 'draw-card', 'draw'];
+  if (!(program as EffectProgram).effects.every((effect) =>
+    plain.includes(effect.op) || (effect.op === 'special' && specials.includes(effect.what)))) {
+    throw new RangeError(`${path}.program does something not worked out for a lent ability`);
+  }
+}
+
 /** Works out what the event gives the program, and that the program only does what is worked out. */
 function validateMomentAbility(
   ability: unknown,
@@ -5182,6 +5242,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     throw new RangeError(`${path}.genesisDrawSpell is obsolete; use genesisDrawSpells`);
   }
   rejectUnknownCardFields(card, path);
+  if ('lentProgram' in card && card.lentProgram !== undefined) {
+    validateLentAbility(card.lentProgram, `${path}.lentProgram`, card.cardType);
+  }
   if ('whenProgram' in card && card.whenProgram !== undefined) {
     validateMomentAbility(card.whenProgram, `${path}.whenProgram`, card.cardType);
   }
@@ -5595,6 +5658,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
         && card.bearerUnitStrike === undefined
         && card.staticProgram === undefined
         && card.whenProgram === undefined
+        && card.lentProgram === undefined
         && card.bearerPowerBonus === undefined
         && card.bearerSpellcasterElements === undefined
         && card.grantsBearerPower === undefined
@@ -5695,7 +5759,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       throw new RangeError(`${path}.atEndOfEachTurnScorchThenMoveWest must be two amounts of 1-255`);
     }
     if (Number(entry !== undefined)
-      + Number(lasting !== undefined)
+      + Number(lasting !== undefined || ('lentProgram' in card && card.lentProgram !== undefined))
       + Number(scorch !== undefined)
       + Number(shelter !== undefined)
       + Number(eruption !== undefined)
@@ -7119,6 +7183,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
           life: card.life,
           ...(card.staticProgram !== undefined
             ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
+            ...('lentProgram' in card && card.lentProgram !== undefined
+              ? { lentProgram: { ...structuredClone(card.lentProgram), program: cloneEffectProgram(card.lentProgram.program) } }
+              : {}),
             ...(card.whenProgram !== undefined
               ? { whenProgram: { program: cloneEffectProgram(card.whenProgram.program), when: structuredClone(card.whenProgram.when) } }
               : {}),
@@ -7138,6 +7205,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             cardType: 'artifact' as const,
           ...(card.staticProgram !== undefined
             ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
+            ...('lentProgram' in card && card.lentProgram !== undefined
+              ? { lentProgram: { ...structuredClone(card.lentProgram), program: cloneEffectProgram(card.lentProgram.program) } }
+              : {}),
             ...(card.whenProgram !== undefined
               ? { whenProgram: { program: cloneEffectProgram(card.whenProgram.program), when: structuredClone(card.whenProgram.when) } }
               : {}),
@@ -7239,6 +7309,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             cardType: 'site' as const,
           ...(card.staticProgram !== undefined
             ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
+            ...('lentProgram' in card && card.lentProgram !== undefined
+              ? { lentProgram: { ...structuredClone(card.lentProgram), program: cloneEffectProgram(card.lentProgram.program) } }
+              : {}),
             ...(card.whenProgram !== undefined
               ? { whenProgram: { program: cloneEffectProgram(card.whenProgram.program), when: structuredClone(card.whenProgram.when) } }
               : {}),
@@ -7329,6 +7402,12 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ? {
               ...('atEntersPlaceProgram' in card && card.atEntersPlaceProgram !== undefined
                 ? { atEntersPlaceProgram: AURA_ENTERS_PLACE }
+                : 'lentProgram' in card && card.lentProgram !== undefined
+                ? {
+                  lentProgram: { ...structuredClone(card.lentProgram), program: cloneEffectProgram(card.lentProgram.program) },
+                  ...('staticProgram' in card && card.staticProgram !== undefined
+                    ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
+                }
                 : 'staticProgram' in card && card.staticProgram !== undefined
                 ? { staticProgram: cloneEffectProgram(card.staticProgram) }
                 : 'shelterAffectedSitesUntilControllerTurn' in card
@@ -7672,6 +7751,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.staticProgram !== undefined
               ? { staticProgram: cloneEffectProgram(card.staticProgram) }
+              : {}),
+            ...('lentProgram' in card && card.lentProgram !== undefined
+              ? { lentProgram: { ...structuredClone(card.lentProgram), program: cloneEffectProgram(card.lentProgram.program) } }
               : {}),
             ...(card.whenProgram !== undefined
               ? { whenProgram: { program: cloneEffectProgram(card.whenProgram.program), when: structuredClone(card.whenProgram.when) } }

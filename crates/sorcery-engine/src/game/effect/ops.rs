@@ -9,6 +9,7 @@ mod draw_split;
 mod fight_or_transform;
 mod forced_steps;
 mod heal_units;
+mod lender;
 mod link_sites;
 mod may;
 mod moving_sites;

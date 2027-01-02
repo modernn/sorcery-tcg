@@ -373,18 +373,25 @@ impl AbilityProgram {
                                 "{path}.amount is required when piercing or named"
                             ));
                         }
-                        if !self.effects[index + 1..]
-                            .iter()
-                            .take_while(|later| !matches!(later, Effect::Projectile { .. }))
-                            .any(|later| {
-                                matches!(
-                                    later,
-                                    Effect::DamageGrid {
-                                        anchor: GridAnchor::Impact,
-                                        ..
-                                    }
-                                )
+                        let hauls = matches!(
+                            self.effects.get(index + 1),
+                            Some(Effect::Special {
+                                what: Special::HaulHit
                             })
+                        );
+                        if !hauls
+                            && !self.effects[index + 1..]
+                                .iter()
+                                .take_while(|later| !matches!(later, Effect::Projectile { .. }))
+                                .any(|later| {
+                                    matches!(
+                                        later,
+                                        Effect::DamageGrid {
+                                            anchor: GridAnchor::Impact,
+                                            ..
+                                        }
+                                    )
+                                })
                         {
                             return Err(format!(
                                 "{path}.amount can be omitted only before a damage-grid at its impact"
@@ -837,6 +844,17 @@ impl AbilityProgram {
                         )
                     {
                         return Err(format!("{path}.from own-realm is only for a sacrifice"));
+                    }
+                    let meant = match from {
+                        CardZone::AnyRealm => Some(Special::BanishChosenArtifact),
+                        CardZone::WallsAndMonumentsBeside => Some(Special::DestroyChosenCard),
+                        _ => None,
+                    };
+                    if let Some(meant) = meant
+                        && !matches!(self.effects.get(index + 1),
+                            Some(Effect::Special { what }) if *what == meant)
+                    {
+                        return Err(format!("{path}.from needs its own operation next"));
                     }
                 }
                 Effect::BringInCard { at } => {
@@ -2711,6 +2729,8 @@ pub enum UnitTrait {
     BesideHeld,
     /// Another enemy minion where the held unit is.
     EnemyBesideHeld,
+    /// On the source's level, at the square `shot-ahead` came to.
+    AtShot,
 }
 
 impl UnitChoiceSpec {
@@ -3424,9 +3444,39 @@ pub enum Special {
     LifePaysNextSpell,
     /// The controller's next Dragon this turn is free if cast to where the source is.
     HostNextDragon,
+    /// The controller gains one mana.
+    GainOneMana,
+    /// The controller shows and draws their top spell, and the source takes its cost in damage.
+    DrawShownForPain,
+    /// The card that lent the ability goes to the target, which it destroys.
+    ThrowLender,
+    /// Rolls a 20-sided die. From 14 on, the minion that lent the ability is banished and the
+    /// controller draws three spells.
+    RollForSpells,
+    /// Destroys the chosen card in the realm.
+    DestroyChosenCard,
+    /// Banishes the chosen artifact in the realm.
+    BanishChosenArtifact,
+    /// Goes on to the next square in the chosen direction, for a choice `at-shot`. At the edge
+    /// of the realm the program ends.
+    ShotAhead,
+    /// Moves the unit the last projectile hit to the source's place, and it is the chosen one.
+    HaulHit,
+    /// Both Avatars sacrifice all their minions and keep one power for each.
+    SacrificeAllForPower,
+    /// The held card and the one chosen since are discarded together.
+    DiscardBoth,
+    /// Asks the last optional `choose-unit` again, as long as the unit chosen has gone from
+    /// where the source is.
+    AskAgain,
 }
 
 impl Special {
+    /// Whether it asks which card lent the ability to the unit that uses it.
+    pub(crate) const fn needs_lender(self) -> bool {
+        matches!(self, Self::ThrowLender | Self::RollForSpells)
+    }
+
     /// Whether the controller draws so many cards, from either deck.
     pub(crate) const fn counts_draws(self) -> bool {
         matches!(
@@ -3460,18 +3510,29 @@ impl Special {
             | Self::TransformChosenSite => &[Magic],
             Self::PayOne => &[Genesis, SiteGenesis],
             Self::LifePaysNextSpell => &[Magic],
-            Self::HostNextDragon => &[Activated],
+            Self::HostNextDragon
+            | Self::GainOneMana
+            | Self::DrawShownForPain
+            | Self::ThrowLender
+            | Self::RollForSpells
+            | Self::DestroyChosenCard
+            | Self::BanishChosenArtifact
+            | Self::HaulHit
+            | Self::ShotAhead => &[Activated],
+            Self::SacrificeAllForPower | Self::DiscardBoth => &[Magic],
+            Self::AskAgain => &[TurnEnd],
             Self::HoldUnit | Self::FightHeld => &[Genesis, Activated],
             Self::SacrificeCardThenDone
             | Self::DoneIfChosen
             | Self::DrawPerVoidMinion
             | Self::LosePerEvil => &[Genesis],
-            Self::Done => &[Genesis, SiteGenesis, TurnStart],
+            Self::Done => &[Genesis, SiteGenesis, TurnStart, Activated],
             Self::ShuffleSpellbook => &[Genesis, Activated],
             Self::EachDrawsPerFaerie => &[TurnStart],
             Self::DoneUnlessThreeDead | Self::RevealTopSpell => &[TurnEnd],
             Self::RevealOpponentHand | Self::TradeHeldCard => &[SiteGenesis],
-            Self::DestroyArmsNear | Self::HoldCard | Self::RaiseBoth => &[SiteGenesis],
+            Self::DestroyArmsNear | Self::RaiseBoth => &[SiteGenesis],
+            Self::HoldCard => &[SiteGenesis, Magic],
             Self::PushAll | Self::RecallChosen => &[Magic],
             Self::SlideColumn => &[SiteGenesis],
             Self::HaulTarget => &[Genesis],
@@ -3528,7 +3589,52 @@ impl Special {
             | Self::LookTopSeven
             | Self::LifePaysNextSpell
             | Self::HostNextDragon
+            | Self::GainOneMana
+            | Self::DrawShownForPain
+            | Self::RollForSpells
+            | Self::SacrificeAllForPower
             | Self::LookedToBottom => true,
+            Self::ThrowLender => matches!(
+                selection,
+                Some(SelectionSpec::Unit {
+                    kind: Some(UnitKind::Minion),
+                    ..
+                })
+            ),
+            Self::DestroyChosenCard => {
+                matches!(card(), Some((CardZone::WallsAndMonumentsBeside, ..)))
+            }
+            Self::BanishChosenArtifact => matches!(
+                card(),
+                Some((CardZone::AnyRealm, Some(FilterKind::Artifact), _, false))
+            ),
+            Self::ShotAhead => directed(),
+            Self::HaulHit => matches!(earlier.last(), Some(Effect::Projectile { .. })),
+            Self::DiscardBoth => {
+                matches!(card(), Some((CardZone::Hand, _, false, true)))
+                    && matches!(
+                        earlier,
+                        [
+                            ..,
+                            Effect::Special {
+                                what: Self::HoldCard
+                            },
+                            _
+                        ]
+                    )
+            }
+            Self::AskAgain => matches!(
+                earlier,
+                [
+                    ..,
+                    Effect::ChooseUnit(UnitChoiceSpec {
+                        optional: true,
+                        relation: SpatialRelation::Here,
+                        ..
+                    }),
+                    Effect::Push { .. }
+                ]
+            ),
             Self::PayOne => matches!(earlier.last(), Some(Effect::May { .. })),
             Self::FightHeld => {
                 matches!(earlier.last(), Some(Effect::ChooseUnit(_)))
@@ -3564,7 +3670,7 @@ impl Special {
             }
             Self::HoldCard => matches!(
                 card(),
-                Some((_, Some(FilterKind::Minion), _, true) | (CardZone::Hand, _, true, false))
+                Some((_, Some(FilterKind::Minion), _, true) | (CardZone::Hand, _, _, false))
             ),
             Self::RaiseBoth => {
                 matches!(card(), Some((_, Some(FilterKind::Minion), _, false)))
@@ -4458,6 +4564,97 @@ pub struct MomentAbility {
     pub program: AbilityProgram,
 }
 
+/// An ability units near a card have because of it. They tap to use it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LentAbility {
+    /// Who has it.
+    pub to: LentTo,
+    /// Only minions with this subtype.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<SubtypeName>,
+    /// What it does. The unit that taps is its source.
+    pub program: AbilityProgram,
+}
+
+/// Who has a [`LentAbility`].
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", rename_all = "kebab-case")]
+pub enum LentTo {
+    /// Whoever carries the artifact.
+    Bearer,
+    /// Every unit where the artifact is.
+    Here,
+    /// Every minion atop the Aura's sites.
+    MinionsInArea,
+    /// Every other unit at the card's site, at any level.
+    OthersAtSite,
+    /// The units of the card's controller at its site, at any level.
+    AlliesAtSite,
+}
+
+impl TryFrom<String> for LentTo {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        Ok(match word.as_str() {
+            "bearer" => Self::Bearer,
+            "here" => Self::Here,
+            "minions-in-area" => Self::MinionsInArea,
+            "others-at-site" => Self::OthersAtSite,
+            "allies-at-site" => Self::AlliesAtSite,
+            _ => return Err(format!("unknown borrower `{word}`")),
+        })
+    }
+}
+
+impl LentAbility {
+    /// Reads and checks one.
+    ///
+    /// # Errors
+    ///
+    /// Returns what can't be written or isn't worked out.
+    pub fn from_json(value: &serde_json::Value, host: StaticHost) -> Result<Self, String> {
+        let ability: Self =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        let fits = match ability.to {
+            LentTo::Bearer | LentTo::Here => host == StaticHost::Artifact,
+            LentTo::MinionsInArea => host == StaticHost::Aura,
+            LentTo::OthersAtSite => host == StaticHost::Minion,
+            LentTo::AlliesAtSite => host == StaticHost::Site,
+        };
+        if !fits {
+            return Err("to needs another kind of card".to_owned());
+        }
+        ability.program.validate()?;
+        ability.program.admit(EntryContext::Activated)?;
+        for effect in &ability.program.effects {
+            let worked = match effect {
+                Effect::Special { what } => match what {
+                    Special::ThrowLender => host == StaticHost::Artifact,
+                    Special::RollForSpells => host == StaticHost::Minion,
+                    Special::GainOneMana
+                    | Special::DrawShownForPain
+                    | Special::DestroyChosenCard => true,
+                    _ => false,
+                },
+                Effect::ChooseCard { .. }
+                | Effect::ChooseDirection { .. }
+                | Effect::Projectile { .. }
+                | Effect::Damage { .. }
+                | Effect::Heal { .. }
+                | Effect::DrawCard { .. }
+                | Effect::Draw { .. } => true,
+                _ => false,
+            };
+            if !worked {
+                return Err("program does something not worked out for a lent ability".to_owned());
+            }
+        }
+        Ok(ability)
+    }
+}
+
 /// Something that sets a [`MomentAbility`] off.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -5140,7 +5337,7 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::Push,
-            allowed: &[SiteActivated],
+            allowed: &[SiteActivated, TurnEnd],
             refusal: "push is unsupported for {entry} programs",
         },
         // Each has been worked out only for a card that casts it.
@@ -5614,6 +5811,10 @@ pub enum CardZone {
     Looked,
     /// The controller's collection, only artifacts of the rarity of the held card.
     CollectionLikeHeld,
+    /// Everybody's artifacts in the realm.
+    AnyRealm,
+    /// Walls and Monuments adjacent to the source, sites too.
+    WallsAndMonumentsBeside,
 }
 
 /// Where `bring-in-card` puts the card.

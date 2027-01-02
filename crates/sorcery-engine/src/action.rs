@@ -224,6 +224,9 @@ pub enum ActionDescriptor {
         /// Dead minion banished to pay for it, when the ability costs one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         banished_instance_id: Option<IdentityHash>,
+        /// The unit that taps, when the source lends it the ability.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_instance_id: Option<IdentityHash>,
     },
     /// Tap one ready minion to damage every unit at one adjacent location.
     ActivateAreaDamage {
@@ -1115,7 +1118,28 @@ impl ActionDescriptor {
                 source_instance_id,
                 target,
                 target_location,
+                user_instance_id: Some(user),
+                ..
+            } => Some(format!(
+                "Use {}… with {}…{}",
+                short_identity(source_instance_id),
+                short_identity(user),
+                match (target, target_location) {
+                    (Some(target), _) => format!(
+                        " on {} {}…",
+                        target.kind(),
+                        short_identity(target.instance_id())
+                    ),
+                    (None, Some(location)) => format!(" at {}", location_label(*location)),
+                    (None, None) => String::new(),
+                }
+            )),
+            Self::ActivateProgram {
+                source_instance_id,
+                target,
+                target_location,
                 banished_instance_id: Some(banished),
+                user_instance_id: None,
             } => Some(format!(
                 "Activate {}…{} banishing {}…",
                 short_identity(source_instance_id),
@@ -1135,6 +1159,7 @@ impl ActionDescriptor {
                 target,
                 target_location,
                 banished_instance_id: None,
+                user_instance_id: None,
             } => Some(match (target, target_location) {
                 (Some(target), _) => format!(
                     "Activate {}… on {} {}…",
@@ -1992,12 +2017,14 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                             target: left_target,
                             target_location: left_location,
                             banished_instance_id: left_banished,
+                            user_instance_id: left_user,
                         },
                         ActionDescriptor::ActivateProgram {
                             source_instance_id: right,
                             target: right_target,
                             target_location: right_location,
                             banished_instance_id: right_banished,
+                            user_instance_id: right_user,
                         },
                     ) => left
                         .cmp(right)
@@ -2008,7 +2035,8 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                             )
                         })
                         .then_with(|| left_location.cmp(right_location))
-                        .then_with(|| left_banished.cmp(right_banished)),
+                        .then_with(|| left_banished.cmp(right_banished))
+                        .then_with(|| left_user.cmp(right_user)),
                     (
                         ActionDescriptor::ChooseAbility {
                             source_instance_id: left,

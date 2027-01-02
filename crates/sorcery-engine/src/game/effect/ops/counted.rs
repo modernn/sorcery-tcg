@@ -217,6 +217,23 @@ impl Game {
                     || json!({"deal": "free-dragon", "seat": seat, "sourceInstanceId": source}),
                 );
             }
+            Special::GainOneMana => {
+                let player = &mut self.position.players[seat_index(seat)];
+                player.mana = player.mana.checked_add(1).ok_or(GameError::IllegalAction)?;
+                outcomes.push(
+                    "mana-gained",
+                    || json!({"amount": 1, "seat": seat, "sourceInstanceId": source}),
+                );
+            }
+            Special::DiscardBoth => {
+                let both = [frame.held_card.take(), frame.chosen_card.take()];
+                for card in both.into_iter().flatten() {
+                    if let Some(card) = self.take_from_zones(&card) {
+                        self.discard_card(frame, card, outcomes);
+                    }
+                }
+            }
+            Special::BanishChosenArtifact => self.banish_chosen_artifact(frame, outcomes)?,
             Special::HoldUnit => frame.held_unit.clone_from(&frame.chosen),
             Special::FightHeld | Special::WardChosenSite | Special::TransformChosenSite => {
                 self.fight_or_transform(frame, what, outcomes)?

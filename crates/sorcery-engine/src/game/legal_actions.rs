@@ -1656,6 +1656,7 @@ impl Game {
             }
         }
         self.append_activated_program_actions(actions, seat)?;
+        self.append_lent_ability_actions(actions, seat)?;
         self.append_hand_turns(actions, seat)?;
         self.append_area_damage_actions(actions, seat);
         self.append_discard_random_damage_actions(actions, seat);

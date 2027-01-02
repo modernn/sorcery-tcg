@@ -160,7 +160,7 @@ impl Game {
         })
     }
 
-    fn unit_has_trait(
+    pub(super) fn unit_has_trait(
         &self,
         frame: &EffectFrame,
         unit: &UnitTarget,
@@ -192,6 +192,13 @@ impl Game {
                 minion.card.instance_id == *unit.instance_id() && self.minion_is_evil(minion)
             }),
             UnitTrait::BesideHeld => self.beside_held(frame, unit),
+            UnitTrait::AtShot => frame.shot.is_some_and(|shot| {
+                self.unit_target_region(unit)
+                    .is_ok_and(|own| own == shot.region)
+                    && self
+                        .unit_target_occupied_cells(unit)
+                        .is_ok_and(|own| own.contains(&shot.origin))
+            }),
             UnitTrait::EnemyBesideHeld => {
                 self.is_enemy_minion(frame, unit) && self.beside_held(frame, unit)
             }

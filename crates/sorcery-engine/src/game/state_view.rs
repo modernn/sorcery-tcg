@@ -868,6 +868,9 @@ impl Game {
         if let Some(most) = player.avatar.life_limit {
             value["avatar"]["mostLife"] = json!(most);
         }
+        if player.avatar.lasting_power > 0 {
+            value["avatar"]["lastingPower"] = json!(player.avatar.lasting_power);
+        }
         if let (true, Value::Object(object)) = (player.mana_deficit > 0, &mut value) {
             object.insert("manaDeficit".to_owned(), json!(player.mana_deficit));
         }

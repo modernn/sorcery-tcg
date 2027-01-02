@@ -137,7 +137,24 @@ impl Game {
             if ended || (operands.settles_each_location() && flight.unsettled) {
                 let casualties = self.deal_projectile_damage(frame, &operands, outcomes)?;
                 if ended {
-                    frame.flight = None;
+                    let struck = frame
+                        .flight
+                        .take()
+                        .and_then(|mut flight| flight.struck.pop());
+                    let hauls = self
+                        .compiled_ability(frame.card_id, frame.entry)
+                        .and_then(|program| program.effects.get(frame.cursor))
+                        .is_some_and(|next| {
+                            matches!(
+                                next,
+                                crate::ability::Effect::Special {
+                                    what: crate::ability::Special::HaulHit
+                                }
+                            )
+                        });
+                    if hauls {
+                        frame.chosen = struck;
+                    }
                 } else {
                     frame.cursor -= 1;
                 }

@@ -276,6 +276,7 @@ impl Game {
                     target: choice.target.clone(),
                     target_location: choice.target_location,
                     banished_instance_id: banished.clone(),
+                    user_instance_id: None,
                 })
         })
         .collect()
@@ -368,6 +369,7 @@ impl Game {
             target,
             target_location,
             banished_instance_id,
+            user_instance_id: None,
         } = &action.descriptor
         else {
             return Err(GameError::IllegalAction);
