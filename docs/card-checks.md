@@ -134,6 +134,8 @@ turns verified rows into engine data and writes `.local/authority/converted-card
 - `--notes` names the notes a person has read, `{"<card>": {"notesSha256", "means"}}`. `means` is `squares-at-once`, or
   `nothing-more` when the note only says what the abilities already say. Damage written
   square by square becomes one operation only with that note.
+- A row may name a token or another card that has no row in the file, if the installed card data has it. The engine
+  then reads the new card beside that token's data.
 - `--hold <card>`, once per card, keeps back a card whose checks haven't passed yet. It is listed as refused.
 - Every converted card is loaded by the engine before it is written. A card the engine refuses is refused.
 - Whatever loads this file must not fall back to an older entry for a card in `refused`. The command lists the

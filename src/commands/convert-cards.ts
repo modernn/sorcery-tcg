@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { canonicalJson, parseJsonWithDuplicateKeyCheck, type JsonValue } from '../authority/canonical-json.ts';
 import { loadPrivateCardSnapshot } from '../authority/private-cards.ts';
 import { readBoundedWithinAuthorityRoot, resolveWithinAuthorityRoot } from '../authority/validate-bundle.ts';
-import { validateCardDefinition, type GameCardDefinition } from '../engine/game.ts';
+import { tokenDependencies, validateCardDefinition, type GameCardDefinition } from '../engine/game.ts';
 import { RustSessionClient } from '../engine/rust-engine.ts';
 import { assertPrintedCardFacts, buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
@@ -81,22 +81,27 @@ export type ConvertedCards = Readonly<{
   refused: readonly Readonly<{ cardId: string; name: string; reasons: readonly string[] }>[];
 }>;
 
+/** Cards that other cards may name: their ids by name, and the engine data of those that have it. */
+export type NamedCards = Readonly<{ ids: Readonly<Record<string, string>>; facts: Readonly<Record<string, Json>> }>;
+
 export async function convertCards(
   client: RustSessionClient,
   rows: readonly (VerifiedCard & Readonly<{ cardId: string }>)[],
   extensions: Extensions,
   notes: (row: VerifiedCard) => NoteMeaning | undefined = () => undefined,
   held: ReadonlySet<string> = new Set(),
+  named: NamedCards = { facts: {}, ids: {} },
 ): Promise<Pick<ConvertedCards, 'cards' | 'refused'>> {
   const cards: ConvertedCard[] = [];
   const refused: { cardId: string; name: string; reasons: readonly string[] }[] = [];
-  const ids = Object.fromEntries(rows.map((row) => [nameKey(row.name), row.cardId]));
-  if (Object.keys(ids).length !== rows.length) throw new Error('two rows are of the same card');
+  const own = Object.fromEntries(rows.map((row) => [nameKey(row.name), row.cardId]));
+  const ids = { ...named.ids, ...own };
+  if (Object.keys(own).length !== rows.length) throw new Error('two rows are of the same card');
   for (const row of rows) {
     const result = convertCard(row, extensions, notes(row), ids);
     const reasons = result.status === 'refused' ? result.reasons
       : held.has(row.name) ? ['on hold: a rules point or a check is still open']
-      : [await engineRefusal(client, result.facts, result.forms)].filter((reason) => reason !== undefined);
+      : [await engineRefusal(client, result.facts, { ...tokensOf(result.facts, named), ...result.forms })].filter((reason) => reason !== undefined);
     if (result.status === 'converted' && reasons.length === 0) cards.push({
       cardId: row.cardId, facts: result.facts, ...(result.forms ? { forms: result.forms } : {}), name: row.name,
     });
@@ -109,6 +114,12 @@ export async function convertCards(
     cards: cards.filter((card) => !asks(card)),
     refused: [...refused, ...cards.filter(asks).map(({ cardId, name }) => ({ cardId, name, reasons: ['no row says which cards carry the printed mark'] }))],
   };
+}
+
+/** A card that makes tokens can only be read beside them. */
+function tokensOf(facts: Json, named: NamedCards): Readonly<Record<string, Json>> {
+  return Object.fromEntries(tokenDependencies(facts as unknown as GameCardDefinition)
+    .flatMap((id) => named.facts[id]?.token === true ? [[id, named.facts[id]] as const] : []));
 }
 
 /** Fields that are not the same in the data someone already reviewed. */
@@ -148,17 +159,21 @@ export async function main(argv: readonly string[]): Promise<string> {
   const notes = values.notes === undefined ? undefined : readNotes(parseJsonWithDuplicateKeyCheck(await read(values.notes, 'notes')));
   const engine = await pinned(values.engine);
   if (engine) hashes.engine = createHash('sha256').update(await readFile(engine.executablePath)).digest('hex');
+  const authority = await loadPrivateCardSnapshot(resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), REPOSITORY_ROOT);
+  const pool = await loadReviewedCardBindings(authorityRoot, authority,
+    buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
+  const named: NamedCards = {
+    facts: Object.fromEntries([...pool].map(([id, { definition }]) => [id, definition as unknown as Json])),
+    ids: Object.fromEntries(authority.cards.map(({ name, stableId }) => [nameKey(name), stableId])),
+  };
   const client = await RustSessionClient.start(engine);
   let result: Pick<ConvertedCards, 'cards' | 'refused'>;
   try {
-    result = await convertCards(client, rows, settledExtensions(shapes), notes, new Set([...heldCards(shapes), ...hold]));
+    result = await convertCards(client, rows, settledExtensions(shapes), notes, new Set([...heldCards(shapes), ...hold]), named);
   } finally {
     await client.close();
   }
 
-  const authority = await loadPrivateCardSnapshot(resolve(authorityRoot, 'scenarios/vanilla-constructed.json'), REPOSITORY_ROOT);
-  const pool = await loadReviewedCardBindings(authorityRoot, authority,
-    buildPresetCardPool(authority, await loadPrivateScenarioCatalog()));
   const sources = new Map(authority.cards.map((card) => [card.stableId, card]));
   const snapshot = result.cards.filter(({ cardId, facts }) => {
     const source = sources.get(cardId);
