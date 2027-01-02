@@ -114,3 +114,33 @@ fn an_eruption_burns_outward_and_destroys_its_own_site() {
         },
     );
 }
+
+#[test]
+fn a_single_square_aura_may_be_moved_over_the_void() {
+    scenario(
+        &json!({"eruption":spell("aura", &json!({"atStartOfControllerTurnErupt":[5,3,1]})),
+            "shift":spell("magic", &json!({"teleportTargetMinionArtifactOrAuraOneDiagonal":true}))}),
+        &LAND,
+        &["eruption", "shift", "plain", "plain", "plain", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            cast(session, "eruption", "C4")?;
+            act(session, |d| {
+                d["cardId"] == "shift"
+                    && d["targetAuraInstanceId"].is_string()
+                    && d["targetLocation"] == json!({"cell":"B3","region":"void"})
+            })?;
+            assert_eq!(state(session)["realm"]["auras"][0]["cells"], json!(["B3"]));
+            checkpoint(session);
+            pass(session, "spellbook")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "spellbook")?;
+            assert_eq!(
+                state(session)["players"]["north"]["avatar"]["life"],
+                19,
+                "one corner away"
+            );
+            Some(())
+        },
+    );
+}

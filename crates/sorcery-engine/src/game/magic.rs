@@ -1210,7 +1210,9 @@ impl Game {
                 } else if let Some(aura_id) = target_aura_instance_id.as_ref() {
                     self.apply_teleport_aura_one_diagonal(
                         aura_id,
-                        *ally_destination_cells,
+                        ally_destination_cells
+                            .as_ref()
+                            .map_or(&[destination.cell][..], |cells| &cells[..]),
                         card_instance_id,
                         outcomes,
                     )?;
@@ -2064,11 +2066,10 @@ impl Game {
     pub(super) fn apply_teleport_aura_one_diagonal(
         &mut self,
         aura_instance_id: &IdentityHash,
-        destination_cells: Option<SquareArea>,
+        destination: &[Cell],
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let destination = destination_cells.ok_or(GameError::IllegalAction)?;
         let aura = self
             .position
             .auras
@@ -2076,7 +2077,7 @@ impl Game {
             .find(|aura| aura.card.instance_id == *aura_instance_id)
             .ok_or(GameError::IllegalAction)?;
         let from = aura.cells.clone();
-        if from.as_slice() == destination.as_slice() {
+        if from.as_slice() == destination {
             return Ok(());
         }
         aura.cells = destination.to_vec();

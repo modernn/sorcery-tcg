@@ -1346,28 +1346,32 @@ impl Game {
                 });
             }
         }
-        if caster_location.region == Region::Surface {
-            for aura in &self.position.auras {
-                let Some(area) = Self::aura_covered_square(aura) else {
-                    continue;
+        // An Aura lies over squares, with or without a site, so the caster's layer doesn't matter.
+        for aura in &self.position.auras {
+            let destinations: Vec<(Cell, Option<SquareArea>)> =
+                match (Self::aura_covered_square(aura), &aura.cells[..]) {
+                    (Some(area), _) => Self::aura_one_diagonal_areas(area)
+                        .into_iter()
+                        .map(|area| (area[0], Some(area)))
+                        .collect(),
+                    (None, [cell]) => cell
+                        .diagonals(crate::board::JoinedEdges::default())
+                        .map(|cell| (cell, None))
+                        .collect(),
+                    _ => continue,
                 };
-                for destination in Self::aura_one_diagonal_areas(area) {
-                    if !destination
-                        .iter()
-                        .all(|cell| self.location_exists_in_region(*cell, Region::Surface))
-                    {
-                        continue;
-                    }
-                    choices.push(MagicChoice {
-                        ally_destination_cells: Some(destination),
-                        target_aura_instance_id: Some(aura.card.instance_id.clone()),
-                        target_location: Some(Location {
-                            cell: destination[0],
-                            region: Region::Surface,
-                        }),
-                        ..MagicChoice::default()
-                    });
-                }
+            for (cell, area) in destinations {
+                let region = if self.surface_location_exists(cell) {
+                    Region::Surface
+                } else {
+                    Region::Void
+                };
+                choices.push(MagicChoice {
+                    ally_destination_cells: area,
+                    target_aura_instance_id: Some(aura.card.instance_id.clone()),
+                    target_location: Some(Location { cell, region }),
+                    ..MagicChoice::default()
+                });
             }
         }
         Ok(choices)
