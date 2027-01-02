@@ -605,7 +605,7 @@ const snare = (effects: readonly JsonValue[], more: Json = {}, extra: object = {
     keywords: [{ keyword: 'trap' }], stats: { elements: ['Earth'], rarity: 'Ordinary', subtypes: [], threshold: { earth: 1 } }, ...extra,
   });
 const sprung = (program: Json, requires: Json = {}): Json => ({
-  cardType: 'site', elements: ['earth'], subtypes: [], trap: true,
+  cardType: 'site', elements: ['earth'], ordinary: true, subtypes: [], trap: true,
   activatedProgram: { limit: 'once-per-game', cost: [{ cost: 'mana', amount: 2 }], ...requires, program },
 });
 const beside: Json = { term: 'adjacent' };
@@ -615,6 +615,14 @@ const stuck = { anyOf: [{ term: 'disabled' }, { term: 'kw', kw: 'immobile' }] };
 const drift = (word: string, ...who: readonly Json[]): Json[] => [
   { op: 'select', recipients: [{ term: 'site' }, { term: 'n', n: 1 }, beside] }, { op: word, recipients: held }, { op: 'skipUntap', recipients: [...held, ...who] },
 ];
+const toss = (term: string, by = 'flying'): Json => ({
+  op: 'move', by, to: [{ term: 'site' }, { term: 'nearby' }], recipients: [{ term }, { term: 'atop' }, { term: 'n', n: 1 }] });
+const burst = (n: number, last = 4): Json => ({ control: 'choose', n, modes: ['west', 'north', 'east', 'south'].map((dir) =>
+  [{ op: 'projectile', dir, hit: [damage(dir === 'south' ? last : 4, it1)] }]) });
+const trade = (...where: readonly Json[]): Json => ({ op: 'swap', with: [{ term: 'site' }, { term: 'other' }, { term: 'n', n: 1 }, ...where] });
+const slip = (dir: string): Json => ({ op: 'flow', dir, carry: [{ term: 'unit' }, { term: 'region', r: 'surface' }], effects: [
+  { op: 'disable', recipients: it1, duration: { until: 'untilYourNextTurn' } }] });
+const everyTurn: Json = { kind: 'activated', limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: [{ term: 'you' }] } };
 const hitThere = damage(3, [{ term: 'unit' }, { term: 'at', of: [{ term: 'target' }] }]);
 
 /** Shapes the engine got for one card at a time. */
@@ -774,8 +782,20 @@ const single: readonly (readonly [Row, Json])[] = [
   [snare([damage(2, [{ term: 'unit' }, { term: 'here' }, { term: 'n', n: 1 }])]), sprung({ effects: [
     { op: 'choose-unit', relation: 'source-site' }, { op: 'damage', amount: 2, recipients: 'chosen' }] })],
   [snare([damage(2, [minions, beside])], {}, { stats: { elements: ['Earth'], rarity: 'Unique', subtypes: ['Pond'], threshold: { earth: 1 } } }), {
-    ...sprung({ effects: [{ op: 'damage', amount: 2, recipients: { query: { area: 'source', kind: 'minion', relation: 'adjacent-sites' } } }] }),
-    subtypes: ['Pond'], uniqueOrLegendary: true }],
+    cardType: 'site', elements: ['earth'], subtypes: ['Pond'], trap: true, uniqueOrLegendary: true,
+    activatedProgram: sprung({ effects: [{ op: 'damage', amount: 2, recipients: { query: { area: 'source', kind: 'minion', relation: 'adjacent-sites' } } }] }).activatedProgram!,
+  }],
+  [snare([toss('unit')]), sprung({ effects: [
+    { op: 'choose-unit', relation: 'here' }, { op: 'choose-site', area: 'near-source' }, { op: 'throw', recipients: 'chosen', site: 'chosen' }] })],
+  [snare([burst(2)]), sprung({ effects: [
+    { op: 'choose-direction' }, { op: 'projectile', amount: 4 }, { op: 'choose-direction', another: true }, { op: 'projectile', amount: 4 }] })],
+  [snare([trade(beside)]), sprung({ effects: [{ op: 'choose-site', area: 'bordering-source' }, { op: 'swap-sites', site: 'chosen' }] })],
+  [snare([slip('forward')]), sprung({ effects: [{ op: 'carry-forward', disables: 'until-your-next-turn' }] })],
+  [row('gusty hill', 'site', [{ ...everyTurn, effects: [toss('minion')] }]), {
+    cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
+      { op: 'choose-unit', relation: 'here', kind: 'minion' }, { op: 'choose-site', area: 'near-source' },
+      { op: 'throw', recipients: 'chosen', site: 'chosen' }] } },
+  }],
   [snare([{ op: 'destroy', recipients: [{ term: 'target' }] }], { target: [[minions, beside, stuck]] }), sprung({
     selection: { kind: 'unit', unitKind: 'minion', relation: 'adjacent-sites', disabled: true, orImmobile: true },
     effects: [{ op: 'destroy', recipients: 'target' }] })],
@@ -805,6 +825,13 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a Trap that wakes them', snare(drift('untap')), /another effect/u],
   ['a Trap for what is only disabled', snare([{ op: 'destroy', recipients: [{ term: 'target' }] }], { target: [[minions, beside, { term: 'disabled' }]] }), /another effect/u],
   ['a Trap that can hit its own square', snare([hitThere], { target: [[{ term: 'location' }, beside]] }), /another effect/u],
+  ['a Trap that walks a unit away', snare([toss('unit', 'forced')]), /another effect/u],
+  ['a Trap with one shot unlike the others', snare([burst(2, 5)]), /another effect/u],
+  ['a Trap with more shots than directions', snare([burst(5)]), /more directions/u],
+  ['a Trap that swaps with any site nearby', snare([trade({ term: 'nearby' })]), /another effect/u],
+  ['a Trap that flows sideways', snare([slip('sideways')]), /another effect/u],
+  ['a Trap that does nothing yet', snare([]), /another effect/u],
+  ['a hill that targets what it flings', row('x', 'site', [{ ...everyTurn, target: [[{ term: 'atop' }, { term: 'minion' }]], effects: [toss('minion')] }]), /target/u],
   ['a minion that is a Trap', row('x', 'minion', [], { keywords: [{ keyword: 'trap' }] }), /keyword trap on a minion/u],
   ['a swing that is not the same each way', row('x', 'minion', [swing(1)]), /"choose"/u],
   ['a spell of its own that others may cast', row('x', 'minion', [ownDraw('ally')]), /draw with to/u],

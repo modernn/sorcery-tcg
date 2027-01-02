@@ -764,6 +764,33 @@ const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; 
 
 const TRAP = { keyword: 'trap' };
 
+/** One unit on top of the site is flown to a site nearby, which may be the same one. Both are picked, not targeted. */
+function flung(effects: readonly JsonValue[]): Json | undefined {
+  const kind = ['unit', 'minion'].find((term) => is([{
+    op: 'move', by: 'flying', to: [{ term: 'nearby' }, { term: 'site' }], recipients: [{ term: 'n', n: 1 }, { term: 'atop' }, { term }],
+  }], effects as JsonValue[]));
+  return kind === undefined ? undefined : { effects: [
+    { op: 'choose-unit', relation: 'here', ...(kind === 'minion' ? { kind } : {}) }, { op: 'choose-site', area: 'near-source' },
+    { op: 'throw', recipients: 'chosen', site: 'chosen' },
+  ] };
+}
+
+/** Some of the four directions, each picked once, with the same shot in each. */
+function volley(effects: readonly JsonValue[]): Json | undefined {
+  const found: Record<string, JsonValue> = {};
+  const shots = ['north', 'east', 'south', 'west'].map((dir) =>
+    [{ op: 'projectile', dir, hit: [{ op: 'damage', n: '$n', recipients: [{ term: 'it' }] }] }]);
+  const [first] = effects;
+  if (effects.length !== 1 || !isObject(first) || !Array.isArray(first.modes) || first.modes.length !== shots.length
+    || !matches({ control: 'choose', n: '$times', modes: '$modes' }, first, found)
+    || !shots.every((shot) => (first.modes as JsonValue[]).some((mode) => matches(shot, mode, found)))) return undefined;
+  const [times, hit] = [amount(found.times, 'how many directions'), amount(found.n, 'projectile damage')];
+  if (times > shots.length) no('more directions than there are');
+  return { effects: Array.from({ length: times }, (_, index) => [
+    { op: 'choose-direction', ...(index > 0 ? { another: true } : {}) }, { op: 'projectile', amount: hit },
+  ]).flat() };
+}
+
 /** What a Trap does when it is sprung, which counts both levels of a site. Only effects known from end to end. */
 function sprung(effects: readonly JsonValue[], target: JsonValue | undefined): Json {
   const found: Record<string, JsonValue> = {};
@@ -776,6 +803,15 @@ function sprung(effects: readonly JsonValue[], target: JsonValue | undefined): J
   const minion = { term: 'minion' };
   const aimed = [{ term: 'target' }];
   if (target === undefined) {
+    const moved = flung(effects) ?? volley(effects);
+    if (moved) return moved;
+    if (fits({ op: 'swap', with: [{ term: 'n', n: 1 }, { term: 'adjacent' }, { term: 'other' }, { term: 'site' }] })) {
+      return { effects: [{ op: 'choose-site', area: 'bordering-source' }, { op: 'swap-sites', site: 'chosen' }] };
+    }
+    // It flows from the site itself, away from its controller. How far is not said, so the engine's reading holds.
+    if (fits({ op: 'flow', dir: 'forward', carry: [{ term: 'region', r: 'surface' }, { term: 'unit' }], effects: [
+      { op: 'disable', recipients: [{ term: 'it' }], duration: NAP },
+    ] })) return { effects: [{ op: 'carry-forward', disables: 'until-your-next-turn' }] };
     if (fits(hurt({ term: 'region', r: 'surface' }, minion))) {
       return { effects: [damage({ query: { area: { realm: { region: 'surface' } }, kind: 'minion' } })] };
     }
@@ -977,6 +1013,10 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
     }];
   }
   if (card.type === 'minion' && !selected && fits(DRAW_OR_PLAY)) return [{ op: 'draw-or-play-site' }];
+  if (card.type === 'site' && !selected) {
+    const thrown = flung(effects);
+    if (thrown) return thrown.effects as Json[];
+  }
   if (card.type === 'site' && !selected && fits({
     op: 'grantAbility', duration: { until: 'thisTurn' }, ability: {
       kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: 'nearby' }, { term: 'unit' }] }], effects: [{ op: 'addAmount', n: '$n' }],
@@ -1150,8 +1190,6 @@ export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, 
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
   const together = whole(card);
   if (facts.trap === true) {
-    // The engine has no word for an Ordinary Trap: face down each one passes for Ordinary.
-    delete facts.ordinary;
     add('its abilities', () => trap(card));
   } else if (together) add('its abilities', () => together);
   else card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
