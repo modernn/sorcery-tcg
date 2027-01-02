@@ -139,6 +139,10 @@ turns verified rows into engine data and writes `.local/authority/converted-card
 - Whatever loads this file must not fall back to an older entry for a card in `refused`. The command lists the
   refused cards that have one under `refusedWithOlderEntry`. Such an entry loads only if a person names the card.
 - The command also names fields that differ from reviewed data and from the card snapshot.
+- `run-starter-gauntlet.ts --converted <that file>` plays starter decks with it. Cards newer than the installed
+  snapshot need `--card-snapshot <revision>`. The installed bindings don't change: a reviewed card plays there only
+  if it is the same in both snapshots, its text included. `--official-details <file>`, `{"cards": [{"name",
+  "keywords", "umbrellas"}]}`, names the official keywords a person has read. A card with others is refused.
 - `run-card-checks.ts --facts <that file>` runs the checks on converted data only: a card the converter
   refused is unsupported, even if older data exists. Whoever changes the converter must
   not write the checks, so one mistake can't pass both.
