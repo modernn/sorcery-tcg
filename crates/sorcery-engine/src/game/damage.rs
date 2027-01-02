@@ -523,6 +523,10 @@ impl Game {
                 )),
             };
         };
+        // Evil is no printed type: it stands for three of them.
+        if required == "Evil" {
+            return Ok(Self::facts_are_evil(facts));
+        }
         Ok(subtypes
             .binary_search_by(|name| name.as_str().cmp(required))
             .is_ok())

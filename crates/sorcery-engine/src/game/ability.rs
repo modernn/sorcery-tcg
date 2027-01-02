@@ -88,6 +88,7 @@ controller: None,
                                 power: None,
                                 exclude_source: false,
                                 disabled: false, or_immobile: false,
+                                subtype: None,
                             }),
                             [Effect::Damage {
                                 recipients: UnitSet::Target,
@@ -242,6 +243,7 @@ fn ally_grant(
             allied_only: true,
             or_disabled_enemy: false,
             optional: false,
+            subtype: None,
         }),
         Effect::Grant {
             duration: EffectDuration::ThisTurn,
@@ -329,6 +331,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     exclude_source: false,
                     disabled: false,
                     or_immobile: false,
+                    subtype: None,
                 }),
                 [Effect::Destroy {
                     recipients: UnitSet::Target,
@@ -345,6 +348,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     or_disabled_enemy: false,
                     exclude_source: false,
                     optional: false,
+                    subtype: None,
                 }),
                 Effect::SummonToken {
                     token: token.clone(),
@@ -406,6 +410,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             });
             return Some(if *untap_target_minion_after_damage {
                 ability_with_selection(
@@ -431,6 +436,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     exclude_source: false,
                     disabled: false,
                     or_immobile: false,
+                    subtype: None,
                 }),
                 [Effect::GiveStealth {
                     recipients: UnitSet::Target,
@@ -471,6 +477,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     exclude_source: false,
                     disabled: false,
                     or_immobile: false,
+                    subtype: None,
                 }),
                 [Effect::Tap {
                     recipients: UnitSet::Target,
@@ -499,6 +506,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     exclude_source: false,
                     disabled: false,
                     or_immobile: false,
+                    subtype: None,
                 }),
                 [Effect::Untap {
                     recipients: UnitSet::Target,
@@ -515,6 +523,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     exclude_source: false,
                     disabled: false,
                     or_immobile: false,
+                    subtype: None,
                 }),
                 [Effect::Disable {
                     recipients: UnitSet::Target,
@@ -721,6 +730,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             }),
             true,
             [Effect::Damage {
@@ -740,6 +750,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 allied_only: true,
                 or_disabled_enemy: false,
                 optional: false,
+                subtype: None,
             }),
             Effect::Untap {
                 recipients: UnitSet::Chosen,
@@ -929,6 +940,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             })
         );
     }
@@ -952,6 +964,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             })
         );
 
@@ -993,6 +1006,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             })
         );
 
@@ -1055,6 +1069,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             })
         );
         assert_eq!(
@@ -1087,6 +1102,7 @@ mod tests {
                     allied_only: true,
                     or_disabled_enemy: false,
                     optional: false,
+                    subtype: None,
                 }),
                 Effect::Untap {
                     recipients: UnitSet::Chosen,

@@ -105,6 +105,7 @@ impl Game {
                 .filter(|unit| self.is_disabled_minion(unit.instance_id())),
             );
         }
+        units.retain(|unit| self.target_subtype_matches(unit.instance_id(), spec.subtype));
         units
     }
 

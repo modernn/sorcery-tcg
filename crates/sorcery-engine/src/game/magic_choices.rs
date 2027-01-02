@@ -28,6 +28,7 @@ impl Game {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             }),
         ))
     }

@@ -2057,6 +2057,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         site_entry_usage: _,
         unique_or_legendary: _,
         trap: _,
+        ward: _,
     } = facts;
 }
 
@@ -2138,6 +2139,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         disables_resting_minions_ahead: _,
         nearby_allies_unaffected_by_sites: _,
         cannot_be_forcibly_moved: _,
+        cannot_be_immobilized: _,
         lethal: _,
         heals_controller_for_strike_damage: _,
         mana_cost: _,
@@ -3129,12 +3131,13 @@ fn may_give_stealth<'a>(
     let query_includes = |query: &UnitCohort| {
         // An unlisted subtype is unknown, never absent.
         let other_subtype = query.subtype.is_some_and(|subtype| {
-            source.subtypes.as_deref().is_some_and(|printed| {
-                !printed.iter().any(|name| {
-                    name == subtype.as_str()
-                        || query.or_subtype.is_some_and(|other| name == other.as_str())
+            subtype.as_str() != "Evil"
+                && source.subtypes.as_deref().is_some_and(|printed| {
+                    !printed.iter().any(|name| {
+                        name == subtype.as_str()
+                            || query.or_subtype.is_some_and(|other| name == other.as_str())
+                    })
                 })
-            })
         });
         !(own && query.exclude_source || query.kind == Some(UnitKind::Avatar) || other_subtype)
     };
@@ -3202,6 +3205,17 @@ fn static_programs_answerable<'a>(
         CardFacts::Minion(minion) => minion.subtypes.is_some(),
         _ => true,
     });
+    if !complete_subtypes
+        && cards.clone().any(|id| {
+            authored_programs(&facts[id])
+                .iter()
+                .any(|program| program.selects_subtype())
+        })
+    {
+        return Err(invalid(
+            "a target or choice of one subtype requires subtype metadata on every minion",
+        ));
+    }
     for id in cards.clone() {
         let CardFacts::Minion(minion) = &facts[id] else {
             continue;

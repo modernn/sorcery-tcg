@@ -279,6 +279,25 @@ impl Game {
             || (or_immobile && self.is_immobile_minion(instance_id))
     }
 
+    /// Whether a unit has the subtype a selection asks for. Only a minion has any.
+    pub(super) fn target_subtype_matches(
+        &self,
+        instance_id: &IdentityHash,
+        subtype: Option<crate::ability::SubtypeName>,
+    ) -> bool {
+        let Some(subtype) = subtype else {
+            return true;
+        };
+        self.position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .is_some_and(|unit| {
+                self.minion_has_subtype(unit, subtype.as_str())
+                    .unwrap_or(false)
+            })
+    }
+
     /// Whether this is a minion that cannot move now, by its own Immobile or by an area's.
     fn is_immobile_minion(&self, instance_id: &IdentityHash) -> bool {
         self.position
@@ -287,15 +306,16 @@ impl Game {
             .find(|unit| unit.card.instance_id == *instance_id)
             .is_some_and(|unit| {
                 self.minion_has_keyword(unit, self.minion_facts_of(unit).immobile, false)
-                    || Self::unit_occupied_cells(unit).iter().any(|cell| {
-                        self.location_is_immobilized(
-                            Location {
-                                cell: *cell,
-                                region: unit.region,
-                            },
-                            true,
-                        )
-                    })
+                    || !self.cannot_be_immobilized(unit)
+                        && Self::unit_occupied_cells(unit).iter().any(|cell| {
+                            self.location_is_immobilized(
+                                Location {
+                                    cell: *cell,
+                                    region: unit.region,
+                                },
+                                true,
+                            )
+                        })
             })
     }
 
@@ -337,13 +357,14 @@ impl Game {
                 exclude_source,
                 disabled,
                 or_immobile,
+                subtype,
             }) => self
                 .selected_units(
                     UnitQuery {
                         region: Some(region),
                         cells: Some(anchor),
                         kind,
-                        controller: controller.map(|_| crate::game::other_seat(seat)),
+                        controller: controller.map(|who| who.seat(seat)),
                         exclude: source.filter(|_| exclude_source),
                     },
                     relation,
@@ -357,6 +378,7 @@ impl Game {
                             disabled,
                             or_immobile,
                         )
+                        && self.target_subtype_matches(target.instance_id(), subtype)
                 })
                 .map(|target| MagicChoice {
                     target: Some(target),
@@ -376,6 +398,7 @@ impl Game {
                         exclude_source: false,
                         disabled: false,
                         or_immobile: false,
+                        subtype: None,
                     }),
                 );
                 // A minion that is an artifact too needs no disabling.
@@ -445,3 +468,13 @@ impl Game {
 
 #[cfg(test)]
 mod tests;
+
+impl crate::ability::TargetController {
+    /// The player whose units a target must be, for a source `controller` controls.
+    pub(super) const fn seat(self, controller: Seat) -> Seat {
+        match self {
+            Self::Enemy => crate::game::other_seat(controller),
+            Self::Allied => controller,
+        }
+    }
+}

@@ -128,6 +128,15 @@ impl AbilityProgram {
                 return Err("selection.disabled requires unitKind minion".to_owned());
             }
             if let SelectionSpec::Unit {
+                kind,
+                subtype: Some(_),
+                ..
+            } = selection
+                && kind != Some(UnitKind::Minion)
+            {
+                return Err("selection.subtype requires unitKind minion".to_owned());
+            }
+            if let SelectionSpec::Unit {
                 disabled: false,
                 or_immobile: true,
                 ..
@@ -209,6 +218,7 @@ impl AbilityProgram {
                 ));
             }
             match effect {
+                Effect::WardSourceSite {} => {}
                 Effect::Damage {
                     recipients,
                     amount,
@@ -628,7 +638,11 @@ impl AbilityProgram {
                     {
                         return Err(format!("{path}.destination cannot use near-source sites"));
                     }
-                    if *destination == TokenDestination::EachAdjacentToSource {
+                    if matches!(
+                        destination,
+                        TokenDestination::EachAdjacentToSource
+                            | TokenDestination::EachBorderingSource
+                    ) {
                         if matches!(effect, Effect::ConjureToken { .. }) {
                             return Err(format!(
                                 "{path}.destination each-adjacent-to-source requires summon-token"
@@ -893,6 +907,11 @@ impl AbilityProgram {
                 }
                 Effect::ChooseUnit(spec) => {
                     validate_relation(spec.relation)?;
+                    if spec.subtype.is_some()
+                        && (spec.kind != Some(UnitKind::Minion) || spec.or_disabled_enemy)
+                    {
+                        return Err(format!("{path}.subtype requires kind minion"));
+                    }
                     if spec.or_disabled_enemy && !spec.allied_only {
                         return Err(format!("{path}.orDisabledEnemy requires alliedOnly"));
                     }
@@ -915,7 +934,9 @@ impl AbilityProgram {
                     amount,
                     duration,
                 } => {
-                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if *recipients != UnitSet::Source {
+                        self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    }
                     if *modifier == TemporaryModifierKind::CannotBeIntercepted
                         && *duration != EffectDuration::ThisTurn
                     {
@@ -939,7 +960,7 @@ impl AbilityProgram {
                         &path,
                     )?;
                 }
-                Effect::GiveStealth { recipients } => {
+                Effect::GiveStealth { recipients } | Effect::GiveWard { recipients } => {
                     self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
                     if !minion_only(*recipients, self.selection, previous_choice, &bound_sets) {
                         return Err(format!(
@@ -1267,6 +1288,7 @@ impl AbilityProgram {
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
+            | Effect::GiveWard { recipients }
             | Effect::HealUnits { recipients, .. }
             | Effect::Strike { recipients, .. }
             | Effect::Pull { recipients, .. }
@@ -1368,7 +1390,9 @@ impl AbilityProgram {
             Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
                 matches!(
                     destination,
-                    TokenDestination::Source | TokenDestination::EachAdjacentToSource
+                    TokenDestination::Source
+                        | TokenDestination::EachAdjacentToSource
+                        | TokenDestination::EachBorderingSource
                 )
             }
             Effect::Damage {
@@ -1383,6 +1407,7 @@ impl AbilityProgram {
             | Effect::Destroy { recipients }
             | Effect::Grant { recipients, .. }
             | Effect::GiveStealth { recipients }
+            | Effect::GiveWard { recipients }
             | Effect::Strike { recipients, .. }
             | Effect::Pull { recipients, .. }
             | Effect::Step { recipients, .. }
@@ -1416,6 +1441,7 @@ impl AbilityProgram {
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
+            | Effect::WardSourceSite {}
             | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
@@ -1471,6 +1497,7 @@ impl AbilityProgram {
             | Effect::Banish { recipients }
             | Effect::Destroy { recipients }
             | Effect::GiveStealth { recipients }
+            | Effect::GiveWard { recipients }
             | Effect::Disable { recipients, .. }
             | Effect::Strike { recipients, .. }
             | Effect::Pull { recipients, .. }
@@ -1504,6 +1531,7 @@ impl AbilityProgram {
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
+            | Effect::WardSourceSite {}
             | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
@@ -1545,7 +1573,8 @@ impl AbilityProgram {
             matches!(
                 effect,
                 Effect::SummonToken {
-                    destination: TokenDestination::EachAdjacentToSource,
+                    destination: TokenDestination::EachAdjacentToSource
+                        | TokenDestination::EachBorderingSource,
                     ..
                 }
             )
@@ -1587,6 +1616,21 @@ impl AbilityProgram {
             )
     }
 
+    /// Whether the target or a choice is limited to one subtype.
+    #[must_use]
+    pub fn selects_subtype(&self) -> bool {
+        matches!(
+            self.selection,
+            Some(SelectionSpec::Unit {
+                subtype: Some(_),
+                ..
+            })
+        ) || self
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::ChooseUnit(spec) if spec.subtype.is_some()))
+    }
+
     /// Every cohort position, shared by structural validation and entry admission.
     fn cohorts(&self) -> impl Iterator<Item = &UnitCohort> {
         self.effects.iter().flat_map(|effect| {
@@ -1599,6 +1643,7 @@ impl AbilityProgram {
                 | Effect::Banish { recipients }
                 | Effect::Destroy { recipients }
                 | Effect::GiveStealth { recipients }
+                | Effect::GiveWard { recipients }
                 | Effect::Disable { recipients, .. }
                 | Effect::Strike { recipients, .. }
                 | Effect::Pull { recipients, .. }
@@ -1812,7 +1857,11 @@ impl AbilityProgram {
                             } | Effect::HealUnits {
                                 recipients: UnitSet::Source,
                                 ..
+                            } | Effect::Grant {
+                                recipients: UnitSet::Source,
+                                ..
                             } | Effect::Teleport { .. }
+                                | Effect::WardSourceSite {}
                         )
                     }) || matches!(
                         self.selection,
@@ -2160,6 +2209,9 @@ pub enum SelectionSpec {
             skip_serializing_if = "std::ops::Not::not"
         )]
         or_immobile: bool,
+        /// Restricts the target to minions with this printed subtype, when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subtype: Option<SubtypeName>,
     },
     /// A location target.
     Location {
@@ -2220,6 +2272,8 @@ pub enum TargetPower {
 pub enum TargetController {
     /// A unit the source's controller does not control.
     Enemy,
+    /// A unit the source's controller controls.
+    Allied,
 }
 
 /// Predicates that describe which units match a filter.
@@ -2311,6 +2365,9 @@ pub struct UnitChoiceSpec {
     /// Allows declining the choice.
     #[serde(default)]
     pub optional: bool,
+    /// Restricts the choice to minions with this printed subtype, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<SubtypeName>,
 }
 
 impl UnitChoiceSpec {
@@ -2538,6 +2595,7 @@ impl Effect {
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
             | Self::GiveStealth { recipients }
+            | Self::GiveWard { recipients }
             | Self::Pull { recipients, .. }
             | Self::Step { recipients, .. }
             | Self::Disable { recipients, .. } => *recipients == UnitSet::Target,
@@ -2582,6 +2640,7 @@ impl Effect {
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
+            | Self::WardSourceSite {}
             | Self::BurrowArea {}
             | Self::StrikeOwnSite { .. }
             | Self::Push { .. }
@@ -2625,6 +2684,7 @@ impl Effect {
             | Self::Destroy { recipients }
             | Self::Grant { recipients, .. }
             | Self::GiveStealth { recipients }
+            | Self::GiveWard { recipients }
             | Self::Strike { recipients, .. }
             | Self::Pull { recipients, .. }
             | Self::Step { recipients, .. }
@@ -2650,7 +2710,9 @@ impl Effect {
             Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
                 matches!(
                     destination,
-                    TokenDestination::Source | TokenDestination::EachAdjacentToSource
+                    TokenDestination::Source
+                        | TokenDestination::EachAdjacentToSource
+                        | TokenDestination::EachBorderingSource
                 )
             }
             Self::ChooseLocation { relation } => *relation != SpatialRelation::Anywhere,
@@ -2692,6 +2754,7 @@ impl Effect {
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
+            | Self::WardSourceSite {}
             | Self::BurrowArea {}
             | Self::StrikeOwnSite { .. }
             | Self::Push { .. }
@@ -3060,6 +3123,8 @@ pub enum TokenDestination {
     /// Summon one token at every location the source occupies or borders, in the source's
     /// region, as one entry group. Locations the token cannot enter are skipped.
     EachAdjacentToSource,
+    /// The same without the locations the source occupies.
+    EachBorderingSource,
 }
 
 /// The bounded geometry of a token site destination.
@@ -3124,7 +3189,8 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
                     | TokenDestination::Target
                     | TokenDestination::Location
                     | TokenDestination::ChosenLocation
-                    | TokenDestination::EachAdjacentToSource => None,
+                    | TokenDestination::EachAdjacentToSource
+                    | TokenDestination::EachBorderingSource => None,
                 }
             }
             Effect::Damage { amount, .. } | Effect::LoseLife { amount, .. } => quantity(amount),
@@ -3164,6 +3230,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
+            | Effect::WardSourceSite {}
             | Effect::BurrowArea {}
             | Effect::StrikeOwnSite { .. }
             | Effect::Push { .. }
@@ -3197,6 +3264,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::CarryForward { .. }
             | Effect::BindUnitSet { .. }
             | Effect::GiveStealth { .. }
+            | Effect::GiveWard { .. }
             | Effect::Disable { .. } => None,
         },
         QueryOperation::Static(effect) => match effect {
@@ -3457,7 +3525,7 @@ strict_words!(StepLayer {
     Any = "any",
 });
 strict_words!(SiteTerrain { Water = "water" });
-strict_words!(TargetController { Enemy = "enemy" });
+strict_words!(TargetController { Enemy = "enemy", Allied = "allied" });
 strict_words!(TargetPower {
     LessThanSource = "less-than-source",
 });
@@ -5428,6 +5496,13 @@ pub enum Effect {
         /// The cohort receiving stealth.
         recipients: UnitSet,
     },
+    /// Puts a Ward on a minion recipient cohort. An Evil or already warded minion stays as it is.
+    GiveWard {
+        /// The cohort receiving a Ward.
+        recipients: UnitSet,
+    },
+    /// Puts a Ward on every site the source is at.
+    WardSourceSite {},
     /// Raises every damage dealt this turn to a unit nearby the site this comes from, before
     /// anything prevents it. The place stays even if the site leaves.
     RaiseDamageNearby {
@@ -5908,6 +5983,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -5945,6 +6021,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -5966,6 +6043,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -6197,6 +6275,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             }),
             optional_selection: false,
             effects: vec![Effect::GiveStealth {
@@ -6242,6 +6321,7 @@ mod tests {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             }),
             optional_selection: false,
             effects: vec![Effect::Disable {
@@ -6273,6 +6353,7 @@ mod tests {
             exclude_source: false,
             disabled: false,
             or_immobile: false,
+            subtype: None,
         });
         program.effects[0] = Effect::Disable {
             recipients: UnitSet::Target,

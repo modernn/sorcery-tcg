@@ -78,12 +78,14 @@ type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | 'here'
   | 'adjacent-sites' | 'bordering-sites' | 'source-site' | 'source-rivers' | Readonly<{ measured: number }>;
 type EffectProgramUnitSelection = Readonly<{
   kind: 'unit';
-  /** Only the other player's units. */
-  controller?: 'enemy';
+  /** Only one player's units, seen from the source's controller. */
+  controller?: 'enemy' | 'allied';
   /** Only a minion that is disabled now. */
   disabled?: true;
   /** Also a minion that is Immobile now; goes with `disabled`. */
   orImmobile?: true;
+  /** Only minions with this printed subtype; `Evil` is any Demon, Monster or Undead. */
+  subtype?: string | null;
   /** Leaves the source itself out, for "another" unit; needs a source in the realm. */
   excludeSource?: boolean;
   /** Only for a minion target of a minion's own ability. */
@@ -203,7 +205,7 @@ type SummonTokenEffect = Readonly<{
   controller?: 'controller' | 'opponent';
   count: number;
   destination: 'source' | 'chosen' | 'target' | 'location' | 'chosen-location'
-    | 'each-adjacent-to-source';
+    | 'each-adjacent-to-source' | 'each-bordering-source';
   op: 'summon-token';
   token: string;
 }>;
@@ -381,12 +383,15 @@ type EffectProgramEffect =
     optional?: boolean;
     relation: EffectProgramRelation;
     kind?: 'avatar' | 'minion' | null;
+    /** Only minions with this printed subtype; goes with kind `minion`. */
+    subtype?: string | null;
   }>
   | Readonly<{
     amount: number;
     op: 'grant';
     modifier: EffectProgramModifier;
-    recipients: EffectProgramRecipients;
+    /** `source` is only for power or movement of a unit's own ability. */
+    recipients: EffectProgramRecipients | 'source';
     /** `no-end` goes with `cannot-be-disabled`, and only with it. */
     duration: EffectDuration | 'no-end';
   }>
@@ -412,6 +417,8 @@ type EffectProgramEffect =
   /** Banishes each site and plays the top of its controller's atlas there, one after another. */
   | Readonly<{ op: 'replace-sites'; sites: 'column-forward' }>
   | Readonly<{ op: 'give-stealth'; recipients: EffectProgramRecipients }>
+  | Readonly<{ op: 'give-ward'; recipients: EffectProgramRecipients }>
+  | Readonly<{ op: 'ward-source-site' }>
   /** Several cards from either deck: the split is declared first, then they are drawn. */
   | Readonly<{ count?: number; op: 'draw-card' }>;
 type EffectProgram = Readonly<{
@@ -976,6 +983,8 @@ export type GameCardDefinition =
     evensAffinity?: readonly [GameElement, GameElement];
     rangedUnitsHereRangeBonus?: 1;
     sacrificeToDestroyNearbySite?: true;
+    /** It enters with a Ward. */
+    ward?: true;
     siteEntryEffect?: 'grantStealthToEnteringMinion';
     siteEntryUsage?: 'firstEntry';
     uniqueOrLegendary?: true;
@@ -1306,6 +1315,8 @@ export type GameCardDefinition =
     alsoArtifact?: true;
     isBear?: true;
     cannotBeDisabled?: true;
+    /** No area of another card keeps it from moving. */
+    cannotBeImmobilized?: true;
     sealsRealmEdges?: true;
     collectionMark?: true;
     excessAttackDamageHitsSite?: true;
@@ -2419,7 +2430,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled cannotBeImmobilized sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2445,7 +2456,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
     genesisProgram genesisReorderNextSpells
-    isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
+    isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite ward subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid disabledHereUntilLeaving
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
@@ -2470,7 +2481,7 @@ const EFFECT_FIELDS = {
   'snowfall': ['amount', 'disables'],
   'choose-location': ['relation'],
   'choose-site': ['area'],
-  'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'orDisabledEnemy', 'relation'],
+  'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'orDisabledEnemy', 'relation', 'subtype'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'disables', 'recipients'],
   'damage-grid': ['anchor', 'atSites', 'disables', 'excludeCaster', 'oneSided', 'squares'],
@@ -2484,6 +2495,7 @@ const EFFECT_FIELDS = {
   'flood-site': ['duration', 'site'],
   'flood-sites': ['duration', 'sites'],
   'give-stealth': ['recipients'],
+  'give-ward': ['recipients'],
   'grant': ['amount', 'duration', 'modifier', 'recipients'],
   'heal': ['amount', 'who'],
   'heal-units': ['amount', 'recipients'],
@@ -2498,6 +2510,7 @@ const EFFECT_FIELDS = {
   'push': ['recipients'],
   'slide': ['recipients'],
   'strike-own-site': ['striker'],
+  'ward-source-site': [],
   'emerge': [],
   'fire-trail': ['amount', 'recipients'],
   'rearrange-area': [],
@@ -2650,9 +2663,14 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
     case 'damage-grid': return effect.anchor === 'shot-origin' || effect.anchor === 'source';
     case 'conjure-token': return effect.placement !== 'carried' && effect.destination === 'source';
     case 'summon-token':
-      return effect.destination === 'source' || effect.destination === 'each-adjacent-to-source';
+      return effect.destination === 'source' || effect.destination === 'each-adjacent-to-source'
+        || effect.destination === 'each-bordering-source';
     default: return false;
   }
+}
+
+function isSubtypeName(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value, 'utf8') <= 32;
 }
 
 /** Every operation that can hold a site query makes its admission decision here. */
@@ -2684,7 +2702,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'strike': case 'pull': case 'damage-grid': case 'choose-location': case 'choose-site':
     case 'flood-site': case 'flood-sites': case 'destroy-cards': case 'return-to-hand':
     case 'sacrifice-site': case 'play-top-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
-    case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth':
+    case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
     case 'disable': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'step':
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
@@ -2766,7 +2784,7 @@ function validateEffectProgram(
     }
     const unknownSelectionField = Object.keys(value).find((key) =>
       key !== 'kind' && key !== 'relation'
-      && !((key === 'unitKind' || key === 'controller' || key === 'power' || key === 'excludeSource') && value.kind === 'unit')
+      && !((key === 'unitKind' || key === 'controller' || key === 'power' || key === 'excludeSource' || key === 'subtype') && value.kind === 'unit')
       && !(key === 'orImmobile' && value.kind === 'unit')
       && !(key === 'disabled' && (value.kind === 'unit' || value.kind === 'minion-or-artifact'))
       && !(key === 'terrain' && value.kind === 'site')
@@ -2791,8 +2809,11 @@ function validateEffectProgram(
     if (value.orImmobile !== undefined && (value.orImmobile !== true || value.disabled !== true)) {
       throw new RangeError(`${path}.selection.orImmobile must be true and requires disabled`);
     }
-    if (value.controller !== undefined && value.controller !== 'enemy') {
-      throw new RangeError(`${path}.selection.controller must be enemy when defined`);
+    if (value.subtype != null && (value.unitKind !== 'minion' || !isSubtypeName(value.subtype))) {
+      throw new RangeError(`${path}.selection.subtype requires unitKind minion and a name of 1-32 bytes`);
+    }
+    if (value.controller !== undefined && value.controller !== 'enemy' && value.controller !== 'allied') {
+      throw new RangeError(`${path}.selection.controller must be enemy or allied when defined`);
     }
     if (value.power !== undefined) {
       if (value.power !== 'less-than-source') {
@@ -3118,8 +3139,8 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
       }
     } else if (value.recipients === 'source' && value.op !== 'heal-units' && value.op !== 'surface'
-      && value.op !== 'step') {
-      throw new RangeError(`${effectPath}.recipients source is only for a strike, a heal or a surfacing`);
+      && value.op !== 'step' && !(value.op === 'grant' && (value.modifier === 'power' || value.modifier === 'movement'))) {
+      throw new RangeError(`${effectPath}.recipients source is only for a strike, a heal, a surfacing or power`);
     }
     if (value.op === 'pull') {
       if (value.toward !== 'source' && value.toward !== 'target') {
@@ -3470,6 +3491,10 @@ function validateEffectProgram(
       }
       if (value.kind != null && value.kind !== 'avatar' && value.kind !== 'minion') {
         throw new RangeError(`${effectPath}.kind is unsupported`);
+      }
+      if (value.subtype != null && (value.kind !== 'minion' || value.orDisabledEnemy === true
+        || !isSubtypeName(value.subtype))) {
+        throw new RangeError(`${effectPath}.subtype requires kind minion and a name of 1-32 bytes`);
       }
     }
     if (value.op === 'choose-location' || value.op === 'choose-unit') {
@@ -4117,6 +4142,12 @@ function validateSiteGenesisProgram(
     && ['raise-damage-nearby', 'cast-from-collection', 'cast-marked-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
     return;
   }
+  const [choice, mark] = program.effects;
+  if (program.selection == null && program.effects.length === 2 && choice?.op === 'choose-unit'
+    && choice.kind === 'minion' && choice.alliedOnly === true && choice.excludeSource !== true
+    && (mark?.op === 'give-stealth' || mark?.op === 'give-ward') && mark.recipients === 'chosen') {
+    return;
+  }
   if (program.selection?.kind !== 'site') {
     throw new RangeError(`${path} requires site selection for site Genesis programs`);
   }
@@ -4331,8 +4362,8 @@ function validateCardCharacteristics(
   }
   const subtypes = card.subtypes;
   if (subtypes === undefined) return;
-  if (!Array.isArray(subtypes) || subtypes.length > 16) {
-    throw new RangeError(`${path}.subtypes must contain at most 16 strings`);
+  if (!Array.isArray(subtypes) || subtypes.length > 32) {
+    throw new RangeError(`${path}.subtypes must contain at most 32 strings`);
   }
   if (subtypes.some((subtype) => !isValidSubtypeName(subtype))) {
     throw new RangeError(`${path}.subtypes must contain trimmed strings of 1-64 characters/bytes without controls`);
@@ -4559,6 +4590,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.connectsBurrowedAllies !== undefined && typeof card.connectsBurrowedAllies !== 'boolean') {
       throw new RangeError(`${path}.connectsBurrowedAllies must be boolean`);
     }
+    if (card.ward !== undefined && card.ward !== true) throw new RangeError(`${path}.ward must be true when defined`);
     if (card.sacrificeToDestroyNearbySite !== undefined
       && card.sacrificeToDestroyNearbySite !== true) {
       throw new RangeError(`${path}.sacrificeToDestroyNearbySite must be true when defined`);
@@ -5448,7 +5480,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     rejectUnknownThresholds(card.turnsFromHand.thresholds, `${path}.turnsFromHand`, elements);
   }
   for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'isBear', 'alsoArtifact',
-    'cannotBeDisabled', 'sealsRealmEdges', 'collectionMark', 'excessAttackDamageHitsSite', 'disablesRestingMinionsHereAndAhead', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
+    'cannotBeDisabled', 'cannotBeImmobilized', 'sealsRealmEdges', 'collectionMark', 'excessAttackDamageHitsSite', 'disablesRestingMinionsHereAndAhead', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
   }
   if (card.occupiesOuterSquares === true) {
@@ -6413,6 +6445,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.rangedUnitsHereRangeBonus === 1
               ? { rangedUnitsHereRangeBonus: 1 as const }
               : {}),
+            ...(card.ward === true ? { ward: true as const } : {}),
             ...(card.sacrificeToDestroyNearbySite === true
               ? { sacrificeToDestroyNearbySite: true as const }
               : {}),
@@ -6788,6 +6821,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.alsoArtifact === true ? { alsoArtifact: true as const } : {}),
             ...(card.occupiesOuterSquares === true ? { occupiesOuterSquares: true as const } : {}),
             ...(card.cannotBeDisabled === true ? { cannotBeDisabled: true as const } : {}),
+            ...(card.cannotBeImmobilized === true ? { cannotBeImmobilized: true as const } : {}),
             ...(card.disablesRestingMinionsHereAndAhead === true ? { disablesRestingMinionsHereAndAhead: true as const } : {}),
             ...(card.excessAttackDamageHitsSite === true ? { excessAttackDamageHitsSite: true as const } : {}),
             ...(card.collectionMark === true ? { collectionMark: true as const } : {}),

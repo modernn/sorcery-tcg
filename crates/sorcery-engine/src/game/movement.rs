@@ -383,6 +383,15 @@ impl Game {
             .any(|area| self.immobile_area_applies(area, location, minion))
     }
 
+    /// Whether no area can hold this minion, by an ability it has now.
+    pub(super) fn cannot_be_immobilized(&self, unit: &super::UnitPosition) -> bool {
+        self.minion_has_keyword(
+            unit,
+            self.minion_facts_of(unit).cannot_be_immobilized,
+            false,
+        )
+    }
+
     /// Whether an Airborne minion standing at `location` is grounded by a conjured area.
     pub(super) fn location_suppresses_airborne(&self, location: Location) -> bool {
         self.position.immobile_areas.iter().any(|area| {

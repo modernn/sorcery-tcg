@@ -249,6 +249,8 @@ pub struct SiteFacts {
     pub prevents_units_with_power_at_least_from_entering: Option<u8>,
     pub ranged_units_here_range_bonus: bool,
     pub sacrifice_to_destroy_nearby_site: bool,
+    /// It enters with a Ward, unless it enters without its abilities.
+    pub ward: bool,
     pub site_entry_effect: Option<SiteEntryEffect>,
     pub site_entry_usage: SiteEntryUsage,
     pub unique_or_legendary: bool,
@@ -635,6 +637,8 @@ pub struct MinionFacts {
     pub nearby_allies_unaffected_by_sites: bool,
     /// Nothing but its own steps moves it while it has its abilities.
     pub cannot_be_forcibly_moved: bool,
+    /// Nothing another card does stops it from moving.
+    pub cannot_be_immobilized: bool,
     pub lethal: bool,
     pub heals_controller_for_strike_damage: bool,
     /// Printed cost; explicit absence is admitted only for noncastable tokens.
@@ -1017,8 +1021,8 @@ fn parse_subtypes(
     let field = format!("{path}.subtypes");
     let values = value
         .as_array()
-        .filter(|values| values.len() <= 16)
-        .ok_or_else(|| FactError::new(&field, "must be an array of at most 16 subtypes"))?;
+        .filter(|values| values.len() <= 32)
+        .ok_or_else(|| FactError::new(&field, "must be an array of at most 32 subtypes"))?;
     let mut names = Vec::<String>::with_capacity(values.len());
     for value in values {
         let name = value
@@ -1183,6 +1187,7 @@ const SITE_FIELDS: &[&str] = &[
     "rangedUnitsHereRangeBonus",
     "sacrificeToDestroyNearbySite",
     "trap",
+    "ward",
     "siteEntryEffect",
     "siteEntryUsage",
     "uniqueOrLegendary",
@@ -1430,6 +1435,7 @@ const MINION_FIELDS: &[&str] = &[
     "turnsFromHand",
     "nearbyAlliesUnaffectedBySites",
     "cannotBeForciblyMoved",
+    "cannotBeImmobilized",
     "lethal",
     "healsControllerForStrikeDamage",
     "manaCost",
@@ -1796,6 +1802,23 @@ fn parse_site_genesis_program(
     {
         return Ok(Some(std::sync::Arc::new(program)));
     }
+    // A minion nearby, chosen as the program resolves, gains a mark. Nothing waits on it.
+    if let [
+        Effect::ChooseUnit(choice),
+        Effect::GiveStealth {
+            recipients: UnitSet::Chosen,
+        }
+        | Effect::GiveWard {
+            recipients: UnitSet::Chosen,
+        },
+    ] = program.effects[..]
+        && program.selection.is_none()
+        && choice.kind == Some(UnitKind::Minion)
+        && choice.allied_only
+        && !choice.exclude_source
+    {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
     if !matches!(program.selection, Some(SelectionSpec::Site { .. })) {
         return Err(error(
             "requires site selection for site Genesis programs".to_owned(),
@@ -1963,6 +1986,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
         evens_affinity: parse_evened_elements(object, path)?,
         ranged_units_here_range_bonus: fixed_integer(object, "rangedUnitsHereRangeBonus", 1, path)?,
         sacrifice_to_destroy_nearby_site: true_only(object, "sacrificeToDestroyNearbySite", path)?,
+        ward: true_only(object, "ward", path)?,
         site_entry_effect,
         site_entry_usage,
         unique_or_legendary: true_only(object, "uniqueOrLegendary", path)?,
@@ -3547,7 +3571,9 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
                 | Effect::LoseLife { .. }
                 | Effect::Mill { .. }
                 | Effect::SummonToken {
-                    destination: TokenDestination::Source | TokenDestination::EachAdjacentToSource,
+                    destination: TokenDestination::Source
+                        | TokenDestination::EachAdjacentToSource
+                        | TokenDestination::EachBorderingSource,
                     ..
                 }
                 | Effect::Untap { .. }
@@ -4180,6 +4206,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         cannot_be_disabled,
         nearby_allies_unaffected_by_sites,
         cannot_be_forcibly_moved,
+        cannot_be_immobilized: true_only(object, "cannotBeImmobilized", path)?,
         lethal: optional_bool(object, "lethal", path)?,
         heals_controller_for_strike_damage: optional_bool(
             object,

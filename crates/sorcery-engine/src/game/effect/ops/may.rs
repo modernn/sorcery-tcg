@@ -75,6 +75,7 @@ impl Game {
                 | Effect::Destroy { recipients }
                 | Effect::Grant { recipients, .. }
                 | Effect::GiveStealth { recipients }
+                | Effect::GiveWard { recipients }
                 | Effect::Disable { recipients, .. }
                     if matches!(
                         recipients,

@@ -481,11 +481,12 @@ impl Game {
         player.domain_established = true;
         let mut card = card;
         card.enter_realm()?;
+        let warded = facts.ward && !self.site_facts_abilities_lost(cell, &facts);
         self.position.sites[cell.index()] = Some(SitePosition {
             card,
             controller: seat,
             last_flight_turn: None,
-            warded: false,
+            warded,
         });
         self.record_new_form_site(cell);
         self.drop_departed_site_floods();
@@ -1069,6 +1070,7 @@ impl Game {
         };
         let replacing_with_water = facts.elements.contains(Element::Water);
         let defer_token = facts.genesis_pay_one_mana_to_summon_token.is_some();
+        let warded = facts.ward && !self.site_facts_abilities_lost(target_cell, facts);
         let compact_card_id = top.card_id;
         let (genesis_gain_mana, genesis_spell_draw_count) =
             self.site_genesis_gain_and_draws(seat, target_cell, compact_card_id, facts);
@@ -1085,7 +1087,7 @@ impl Game {
             card,
             controller: seat,
             last_flight_turn: None,
-            warded: false,
+            warded,
         });
         self.record_new_form_site(target_cell);
         self.drop_departed_site_floods();

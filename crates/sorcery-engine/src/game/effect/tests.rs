@@ -185,6 +185,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Destroy { recipients }
         | Effect::Grant { recipients, .. }
         | Effect::GiveStealth { recipients }
+        | Effect::GiveWard { recipients }
         | Effect::Strike { recipients, .. }
         | Effect::Disable { recipients, .. } => match recipients {
             UnitSet::Target => Some(SelectionSpec::Unit {
@@ -195,6 +196,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             }),
             UnitSet::Query(UnitCohort {
                 area: UnitArea::Location,
@@ -221,6 +223,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Emerge {}
         | Effect::FireTrail { .. }
         | Effect::RearrangeArea {}
+        | Effect::WardSourceSite {}
         | Effect::BurrowArea {}
         | Effect::DestroySource { .. }
         | Effect::StrikeOwnSite { .. }
@@ -523,6 +526,7 @@ fn selection_is_revalidated_before_protection_but_not_after_an_effect_starts() {
         exclude_source: false,
         disabled: false,
         or_immobile: false,
+        subtype: None,
     });
     let frame = game
         .effect_frame(
@@ -594,6 +598,7 @@ fn a_target_must_still_be_disabled_when_the_ability_starts() {
         exclude_source: false,
         disabled: true,
         or_immobile: false,
+        subtype: None,
     });
     for (awake_at_start, started_first, tapped) in [
         (true, false, true),
@@ -830,6 +835,7 @@ fn magic_moved_caster_with_spatial_selection_returns_explicit_unsupported_error(
         exclude_source: false,
         disabled: false,
         or_immobile: false,
+        subtype: None,
     });
     let mut effect_source = source("moved-source", Seat::North, 0, None);
     effect_source.instance_id = magic_id.clone();
@@ -2154,6 +2160,7 @@ fn ordinary_unit_choice_resumes_one_effect_and_survives_checkpoint_cloning() {
                 allied_only: true,
                 or_disabled_enemy: false,
                 optional: false,
+                subtype: None,
             }),
             Effect::Untap {
                 recipients: UnitSet::Chosen,
@@ -2234,6 +2241,7 @@ fn emptied_choice_after_source_departure_resumes_independent_effects() {
                 allied_only: true,
                 or_disabled_enemy: false,
                 optional: false,
+                subtype: None,
             }),
             Effect::Untap {
                 recipients: UnitSet::Chosen,
@@ -2289,6 +2297,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
         allied_only: true,
         or_disabled_enemy: false,
         optional: false,
+        subtype: None,
     };
     assert_eq!(game.ability_unit_choices(&source, spec), vec![selected]);
     assert!(
@@ -2314,6 +2323,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
                 exclude_source: false,
                 disabled: false,
                 or_immobile: false,
+                subtype: None,
             })
         )
         .is_empty()
@@ -2539,6 +2549,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
                 allied_only: true,
                 or_disabled_enemy: false,
                 optional: false,
+                subtype: None,
             }),
             Effect::If {
                 condition: crate::ability::Condition::Exists {
@@ -2726,6 +2737,7 @@ fn empty_second_choice_does_not_reuse_first_chosen_unit() {
         allied_only: true,
         or_disabled_enemy: false,
         optional: false,
+        subtype: None,
     };
     let id = install(
         &mut game,
@@ -3288,6 +3300,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
                 allied_only: false,
                 or_disabled_enemy: false,
                 optional: false,
+                subtype: None,
             }),
             Effect::Disable {
                 recipients: UnitSet::Chosen,
@@ -3689,6 +3702,7 @@ fn ordinary_choice_excludes_only_the_sources_original_realm_incarnation() {
         or_disabled_enemy: false,
         exclude_source: true,
         optional: false,
+        subtype: None,
     };
     let choices = game.ability_unit_choices(&source, spec);
     assert_eq!(choices.len(), 1);

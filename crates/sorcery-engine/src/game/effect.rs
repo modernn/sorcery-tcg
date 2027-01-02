@@ -562,14 +562,14 @@ impl Game {
                     exclude_source,
                     disabled,
                     or_immobile,
+                    subtype,
                 }) => self
                     .selected_units(
                         UnitQuery {
                             region: Some(frame.source.region),
                             cells: Some(&frame.source.cells),
                             kind,
-                            controller: controller
-                                .map(|_| crate::game::other_seat(frame.source.controller)),
+                            controller: controller.map(|who| who.seat(frame.source.controller)),
                             exclude: exclude_source.then_some(&frame.source.instance_id),
                         },
                         relation,
@@ -588,6 +588,7 @@ impl Game {
                                 disabled,
                                 or_immobile,
                             )
+                            && self.target_subtype_matches(target.instance_id(), subtype)
                     }),
                 Some(SelectionSpec::MinionOrArtifact { .. }) => self
                     .selection_choices(
@@ -1206,12 +1207,19 @@ impl Game {
                         }
                         _ => frame.source.controller,
                     };
-                    if destination == TokenDestination::EachAdjacentToSource {
+                    if matches!(
+                        destination,
+                        TokenDestination::EachAdjacentToSource
+                            | TokenDestination::EachBorderingSource
+                    ) {
                         let (region, cells) = self.effect_anchor(&frame.source)?;
                         let mut adjacent = std::collections::BTreeSet::new();
-                        for cell in cells {
-                            adjacent.insert(cell);
+                        for cell in &cells {
+                            adjacent.insert(*cell);
                             adjacent.extend(cell.bordering(crate::board::JoinedEdges::default()));
+                        }
+                        if destination == TokenDestination::EachBorderingSource {
+                            adjacent.retain(|cell| !cells.contains(cell));
                         }
                         // Preflight every location before constructing or entering any member.
                         let mut locations = Vec::new();
@@ -2120,6 +2128,34 @@ impl Game {
                         )?;
                     }
                 }
+                Effect::GiveWard { recipients } => {
+                    for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
+                        if kind != UnitKind::Minion {
+                            return Err(GameError::IllegalAction);
+                        }
+                        self.apply_grant_ward_minion(
+                            &id,
+                            seat,
+                            &frame.source.instance_id,
+                            outcomes,
+                        )?;
+                    }
+                }
+                Effect::WardSourceSite {} => {
+                    let (_, cells) = self.effect_anchor(&frame.source)?;
+                    for cell in cells {
+                        let Some(site) = &self.position.sites[cell.index()] else {
+                            continue;
+                        };
+                        let site = site.card.instance_id.clone();
+                        self.apply_grant_ward_site(
+                            cell,
+                            &site,
+                            &frame.source.instance_id,
+                            outcomes,
+                        )?;
+                    }
+                }
                 Effect::Disable {
                     recipients,
                     duration,
@@ -2417,7 +2453,8 @@ impl Game {
             | TokenDestination::ChosenLocation
             | TokenDestination::ChooseSite(_)
             | TokenDestination::EachSite(_)
-            | TokenDestination::EachAdjacentToSource => None,
+            | TokenDestination::EachAdjacentToSource
+            | TokenDestination::EachBorderingSource => None,
         }
     }
 
@@ -2429,7 +2466,8 @@ impl Game {
         let (region, cells) = match destination {
             TokenDestination::ChooseSite(_)
             | TokenDestination::EachSite(_)
-            | TokenDestination::EachAdjacentToSource => {
+            | TokenDestination::EachAdjacentToSource
+            | TokenDestination::EachBorderingSource => {
                 return Err(GameError::IllegalAction);
             }
             TokenDestination::Source => self.effect_anchor(&frame.source)?,

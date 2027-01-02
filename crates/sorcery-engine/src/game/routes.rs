@@ -141,13 +141,16 @@ impl<'g> RouteMap<'g> {
             next: Vec::new(),
         };
         if profile.maximum_cost.is_none()
-            || game.footprint_is_immobilized(
-                profile.occupied_cells,
-                start.cell,
-                current,
-                profile.moving_minion,
-                profile.joined_edges,
-            )
+            || !self
+                .mover
+                .is_some_and(|mover| game.cannot_be_immobilized(mover))
+                && game.footprint_is_immobilized(
+                    profile.occupied_cells,
+                    start.cell,
+                    current,
+                    profile.moving_minion,
+                    profile.joined_edges,
+                )
         {
             return held;
         }
