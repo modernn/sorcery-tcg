@@ -12,6 +12,8 @@ impl TemporaryModifierKind {
         match self {
             Self::Airborne => "airborne-granted",
             Self::CannotBeIntercepted => "cannot-be-intercepted-granted",
+            Self::CannotBeDisabled => "cannot-be-disabled-granted",
+            Self::TakesNoDamage => "takes-no-damage-granted",
             Self::Charge => "charge-granted",
             Self::FirstStrike => "first-strike-granted",
             Self::Lethal => "lethal-granted",
@@ -27,6 +29,8 @@ impl TemporaryModifierKind {
         match self {
             Self::Airborne => "airborne-expired",
             Self::CannotBeIntercepted => "cannot-be-intercepted-expired",
+            Self::CannotBeDisabled => "cannot-be-disabled-expired",
+            Self::TakesNoDamage => "takes-no-damage-expired",
             Self::Charge => "charge-expired",
             Self::FirstStrike => "first-strike-expired",
             Self::Lethal => "lethal-expired",
@@ -231,7 +235,9 @@ impl TemporaryModifiers {
         expires_at_seat: Option<Seat>,
     ) -> impl Iterator<Item = TemporaryModifier> + '_ {
         self.entries.extract_if(.., move |modifier| {
-            modifier.expires_at_seat == expires_at_seat
+            // This one is granted only for good.
+            modifier.kind != TemporaryModifierKind::CannotBeDisabled
+                && modifier.expires_at_seat == expires_at_seat
         })
     }
 

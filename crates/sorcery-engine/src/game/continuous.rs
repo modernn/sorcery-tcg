@@ -59,9 +59,13 @@ impl<'a> EffectiveView<'a> {
                 }))
     }
 
-    /// Whether its own ability keeps the minion from being disabled. Silence takes that away.
+    /// Whether an ability, its own or given, keeps the minion from being disabled. Silence takes that away.
     pub(super) fn cannot_be_disabled(&self, unit: &UnitPosition) -> bool {
-        self.game.minion_facts_of(unit).cannot_be_disabled && !self.silenced(unit)
+        (self.game.minion_facts_of(unit).cannot_be_disabled
+            || unit
+                .temporary_modifiers
+                .has(TemporaryModifierKind::CannotBeDisabled))
+            && !self.silenced(unit)
     }
 
     /// Rubble is a site here too. Entry queries may project the incoming site before its

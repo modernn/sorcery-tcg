@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
+use effect::EffectSource;
 
 /// What decides whether a unit or site can use its printed ability.
 struct ActivationSource<'a> {
@@ -13,6 +14,8 @@ struct ActivationSource<'a> {
     cannot_tap: bool,
     stealthed: bool,
     last_activated_turn: Option<u64>,
+    /// Whether the card is in its owner's cemetery.
+    dead: bool,
 }
 
 impl Game {
@@ -32,6 +35,7 @@ impl Game {
             && self.position.active_seat == seat
             && self.position.decision_seat == seat
             && !source.abilities_lost
+            && ability.banishes_self == source.dead
             && !(ability.taps && source.cannot_tap)
             && ability
                 .requires_affinity
@@ -155,6 +159,7 @@ impl Game {
                 || (unit.summoning_sickness && !self.minion_has_active_charge(unit)),
             stealthed: unit.stealthed,
             last_activated_turn: unit.last_activated_turn,
+            dead: false,
         }
     }
 
@@ -169,6 +174,7 @@ impl Game {
             cannot_tap: avatar.tapped,
             stealthed: false,
             last_activated_turn: avatar.last_activated_turn,
+            dead: false,
         }
     }
 
@@ -192,7 +198,26 @@ impl Game {
             cannot_tap: true,
             stealthed: false,
             last_activated_turn: used.then_some(self.position.turn_number),
+            dead: false,
         }
+    }
+
+    /// The cards in `seat`'s own cemetery that may have an ability there.
+    fn dead_activation_sources(&self, seat: Seat) -> impl Iterator<Item = ActivationSource<'_>> {
+        self.position.players[seat_index(seat)]
+            .cemetery
+            .iter()
+            .map(move |card| ActivationSource {
+                card,
+                controller: seat,
+                region: Region::Surface,
+                cells: &[],
+                abilities_lost: false,
+                cannot_tap: true,
+                stealthed: false,
+                last_activated_turn: None,
+                dead: true,
+            })
     }
 
     /// Every way the controller can activate this source's printed ability right now.
@@ -248,6 +273,7 @@ impl Game {
         for source in std::iter::once(self.avatar_activation_source(seat))
             .chain(minions)
             .chain(sites)
+            .chain(self.dead_activation_sources(seat))
         {
             for descriptor in self.activated_program_descriptors(&source) {
                 let label = descriptor
@@ -329,10 +355,14 @@ impl Game {
             (site.controller == seat && site.card.instance_id == *source_instance_id)
                 .then_some((cell, site))
         });
+        let dead = self
+            .dead_activation_sources(seat)
+            .find(|source| source.card.instance_id == *source_instance_id);
+        let from_cemetery = dead.is_some();
         let source = match (index, site) {
             (Some(index), _) => self.minion_activation_source(&self.position.units[index]),
             (None, Some((cell, site))) => self.site_activation_source(cell, site),
-            (None, None) => self.avatar_activation_source(seat),
+            (None, None) => dead.unwrap_or_else(|| self.avatar_activation_source(seat)),
         };
         if source.card.instance_id != *source_instance_id
             || !self
@@ -355,7 +385,23 @@ impl Game {
         let turn = Some(self.position.turn_number);
         let player = &mut self.position.players[seat_index(seat)];
         player.mana -= u16::from(mana);
-        let source = if let Some(source) = site_source {
+        let source = if from_cemetery {
+            EffectSource {
+                instance_id: source_instance_id.clone(),
+                owner: seat,
+                controller: seat,
+                realm: None,
+                actor: None,
+                region: Region::Surface,
+                cells: Vec::new(),
+                damage: UnitDamageSource {
+                    card: card_id,
+                    origin: DamageOrigin::Other,
+                    current_power: 0,
+                    lethal: false,
+                },
+            }
+        } else if let Some(source) = site_source {
             if springs {
                 self.position.sprung_traps.extend(source.realm.clone());
                 outcomes.push(
@@ -401,6 +447,9 @@ impl Game {
                     "sourceInstanceId": source_instance_id,
                 })
             });
+        }
+        if from_cemetery {
+            self.banish_one_dead_minion(source_instance_id, outcomes)?;
         }
         if let Some(banished) = banished_instance_id {
             self.banish_one_dead_minion(banished, outcomes)?;

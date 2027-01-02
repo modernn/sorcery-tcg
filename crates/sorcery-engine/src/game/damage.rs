@@ -607,6 +607,12 @@ impl Game {
                         || unit.last_damaged_turn != Some(self.position.turn_number));
             }
         }
+        // Not an ability of the minion, so losing its abilities changes nothing.
+        prevention.everything |= minion.is_some_and(|index| {
+            self.position.units[index]
+                .temporary_modifiers
+                .has(TemporaryModifierKind::TakesNoDamage)
+        });
         if self.rules.has_nearby_damage_prevention {
             for source in &self.position.units {
                 let CardFacts::Minion(facts) =

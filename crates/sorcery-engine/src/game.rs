@@ -3247,6 +3247,7 @@ fn referenced_manifest_cards<'a>(
                 // Activating ends the source's Stealth. Whether a mark it gains meanwhile
                 // survives is unsettled, so only a group without the source may gain one.
                 if let Some(ability) = &minion.activated_program
+                    && !ability.banishes_self
                     && may_give_stealth(&ability.program, minion, true, facts, &mut BTreeSet::new())
                 {
                     return Err(invalid(format!(

@@ -141,7 +141,9 @@ impl Game {
         let end = match duration {
             EffectDuration::UntilYourNextTurn => MarkEnd::NextTurnOf(frame.source.controller),
             EffectDuration::WhileSourceInRealm => MarkEnd::SourceLeaves,
-            EffectDuration::ThisTurn => return Err(GameError::IllegalAction),
+            EffectDuration::ThisTurn | EffectDuration::NoEnd => {
+                return Err(GameError::IllegalAction);
+            }
         };
         let mut changed = Vec::new();
         for cell in cells {

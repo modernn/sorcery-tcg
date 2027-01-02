@@ -725,7 +725,7 @@ impl AbilityProgram {
                 Effect::SuppressSites {
                     sites, duration, ..
                 } => {
-                    if *duration == EffectDuration::ThisTurn {
+                    if matches!(duration, EffectDuration::ThisTurn | EffectDuration::NoEnd) {
                         return Err(format!("{path}.duration this-turn is unsupported"));
                     }
                     if (*sites == SuppressedSites::Target)
@@ -851,7 +851,10 @@ impl AbilityProgram {
                             "{path}.duration must be this-turn for this modifier"
                         ));
                     }
-                    if *duration == EffectDuration::WhileSourceInRealm {
+                    if *duration == EffectDuration::WhileSourceInRealm
+                        || (*duration == EffectDuration::NoEnd)
+                            != (*modifier == TemporaryModifierKind::CannotBeDisabled)
+                    {
                         return Err(format!("{path}.duration is unsupported for grant"));
                     }
                     validate_grant(
@@ -886,7 +889,7 @@ impl AbilityProgram {
                             "{path}.recipients requires units that can be disabled"
                         ));
                     }
-                    if *duration == EffectDuration::ThisTurn {
+                    if matches!(duration, EffectDuration::ThisTurn | EffectDuration::NoEnd) {
                         return Err(format!(
                             "{path}.duration only supports until-your-next-turn and while-source-in-realm"
                         ));
@@ -1875,6 +1878,8 @@ fn validate_grant(
         modifier,
         TemporaryModifierKind::Airborne
             | TemporaryModifierKind::Ranged
+            | TemporaryModifierKind::CannotBeDisabled
+            | TemporaryModifierKind::TakesNoDamage
             | TemporaryModifierKind::Lethal
     ) && !minion_only(recipients, selection, previous_choice, bound_sets)
     {
@@ -2759,6 +2764,10 @@ pub enum TemporaryModifierKind {
     Airborne,
     /// Nobody can intercept the unit. It can still be defended against.
     CannotBeIntercepted,
+    /// Nothing disables the minion.
+    CannotBeDisabled,
+    /// The unit takes no damage.
+    TakesNoDamage,
     /// Grants the Charge keyword.
     Charge,
     /// Grants the First Strike keyword.
@@ -2799,6 +2808,8 @@ pub enum EffectDuration {
     UntilYourNextTurn,
     /// Lasts while the exact source is in the realm, whatever becomes of its abilities.
     WhileSourceInRealm,
+    /// Lasts as long as the unit is in the realm.
+    NoEnd,
 }
 
 /// The sites a `suppress-sites` reaches. Rubble is never among them.

@@ -2894,6 +2894,8 @@ pub struct ActivatedAbility {
     pub banishes_one_dead: bool,
     /// Sacrifices the source itself, which stays in the realm until the ability has resolved.
     pub sacrifices_self: bool,
+    /// It works only from its owner's cemetery, which it leaves for good as part of the cost.
+    pub banishes_self: bool,
     /// Affinity its controller must have, all of it at once, to use it, without spending any.
     pub requires_affinity: Thresholds,
     pub program: std::sync::Arc<crate::ability::AbilityProgram>,
@@ -2916,6 +2918,8 @@ struct RawActivatedAbility {
 enum RawActivationCost {
     Tap {},
     BreakStealth {},
+    /// The card banishes itself from its owner's cemetery, the only place it works from.
+    BanishSelfFromCemetery {},
     SacrificeSelf {},
     Mana {
         amount: u8,
@@ -3003,6 +3007,7 @@ fn parse_activated_program(
         banishes_dead: None,
         banishes_one_dead: false,
         sacrifices_self: false,
+        banishes_self: false,
         requires_affinity: raw
             .requires
             .map_or_else(|| Ok(Thresholds::default()), parse_required_affinity)
@@ -3012,6 +3017,9 @@ fn parse_activated_program(
     for cost in raw.cost {
         match cost {
             RawActivationCost::Tap {} if !ability.taps => ability.taps = true,
+            RawActivationCost::BanishSelfFromCemetery {} if !ability.banishes_self => {
+                ability.banishes_self = true;
+            }
             RawActivationCost::BreakStealth {} if !ability.breaks_stealth => {
                 ability.breaks_stealth = true;
             }
@@ -3042,6 +3050,7 @@ fn parse_activated_program(
         && ability.banishes_dead.is_none()
         && !ability.banishes_one_dead
         && !ability.sacrifices_self
+        && !ability.banishes_self
         && !ability.breaks_stealth
         && !ability.once_per_turn
         && !ability.once_per_game
@@ -3059,6 +3068,9 @@ fn parse_activated_program(
             "break-stealth, banish-one-dead and once-per-game are supported only on minions"
                 .to_owned(),
         ));
+    }
+    if ability.banishes_self {
+        check_cemetery_activation(&ability, card_type).map_err(error)?;
     }
     if !on_site && ability.sacrifices_self {
         return Err(error(
@@ -3105,6 +3117,46 @@ fn parse_activated_program(
         ));
     }
     Ok(Some(ability))
+}
+
+/// A card in a cemetery stands nowhere, so its ability may only choose a unit anywhere and change
+/// it.
+fn check_cemetery_activation(
+    ability: &ActivatedAbility,
+    card_type: Option<&str>,
+) -> Result<(), String> {
+    use crate::ability::{Effect, SpatialRelation, UnitSet};
+
+    if card_type != Some("minion") {
+        return Err("banish-self-from-cemetery is supported only on minions".to_owned());
+    }
+    if ability.taps
+        || ability.breaks_stealth
+        || ability.banishes_dead.is_some()
+        || ability.banishes_one_dead
+        || ability.once_per_turn
+        || ability.once_per_game
+    {
+        return Err("banish-self-from-cemetery goes with mana only".to_owned());
+    }
+    if ability.program.selection.is_some() {
+        return Err("declared selection is unsupported from a cemetery".to_owned());
+    }
+    for (index, effect) in ability.program.effects.iter().enumerate() {
+        let settled = match effect {
+            Effect::ChooseUnit(spec) => {
+                spec.relation == SpatialRelation::Anywhere && !spec.exclude_source
+            }
+            Effect::GiveStealth { recipients } | Effect::Grant { recipients, .. } => {
+                *recipients == UnitSet::Chosen
+            }
+            _ => false,
+        };
+        if !settled {
+            return Err(format!("effects[{index}] is unsupported from a cemetery"));
+        }
+    }
+    Ok(())
 }
 
 /// A Trap costs mana at most. Its operations have to work with a site as their source.

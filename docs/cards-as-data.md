@@ -519,6 +519,16 @@ Three moves belong to a site's own ability:
   happens without a site or when the unit can't strike. The cohort area `others-near-chosen` is then
   every other unit at the sites near it, its own included, at every level.
 
+### Protection, and an ability in the cemetery
+
+`grant` may give `takes-no-damage` (`this-turn` or `until-your-next-turn`) and `cannot-be-disabled`
+(only `no-end`: as long as the minion is in the realm, and not while it is silenced). The first is no
+ability of the minion, so a disabled minion keeps it. Both need a minion-only recipient.
+
+The cost `{"cost": "banish-self-from-cemetery"}`, alone or with mana, makes a minion's
+`activatedProgram` work only from its owner's cemetery, on that player's turn. Such a program may
+choose a unit anywhere, give it Stealth and use `grant` on it.
+
 ### An area put in a new order
 
 `{"op": "rearrange-area"}`, for a Magic, lets the controller pick a two-by-two area (by its first

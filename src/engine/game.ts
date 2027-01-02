@@ -207,7 +207,7 @@ type ConjureTokenEffect = Readonly<{
   token: string;
 }>;
 type EffectProgramModifier =
-  | 'airborne' | 'cannot-be-intercepted' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
+  | 'airborne' | 'cannot-be-disabled' | 'cannot-be-intercepted' | 'takes-no-damage' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
   | 'movement' | 'power' | 'ranged' | 'silence';
 type EffectProgramEffect =
   | Readonly<{ id: number; op: 'bind-unit-set'; query: EffectProgramUnitCohort }>
@@ -354,7 +354,8 @@ type EffectProgramEffect =
     op: 'grant';
     modifier: EffectProgramModifier;
     recipients: EffectProgramRecipients;
-    duration: EffectDuration;
+    /** `no-end` goes with `cannot-be-disabled`, and only with it. */
+    duration: EffectDuration | 'no-end';
   }>
   | Readonly<{
     op: 'disable';
@@ -391,6 +392,8 @@ type ActivatedProgram = Readonly<{
     | Readonly<{ cost: 'tap' }>
     | Readonly<{ amount: number; cost: 'mana' }>
     | Readonly<{ cost: 'break-stealth' }>
+    /** The card leaves its owner's cemetery for good, and its ability works only from there. */
+    | Readonly<{ cost: 'banish-self-from-cemetery' }>
     | Readonly<{ cost: 'sacrifice-self' }>
     | Readonly<{ cost: 'banish-one-dead'; kind: 'minion' }>
     | Readonly<{ cost: 'banish-dead'; element: GameElement; kind: 'minion' }>
@@ -1361,7 +1364,7 @@ type ImmobileArea = Readonly<{
 
 export type TemporaryModifier = Readonly<{
   amount: number;
-  kind: 'airborne' | 'cannot-be-intercepted' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
+  kind: 'airborne' | 'cannot-be-disabled' | 'cannot-be-intercepted' | 'takes-no-damage' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
     | 'movement' | 'power' | 'ranged' | 'silence';
   sourceInstanceId: StateHash;
   expiresAtSeat?: GameSeat;
@@ -3295,9 +3298,9 @@ function validateEffectProgram(
     }
 
     if (value.op === 'grant'
-      && value.duration !== 'this-turn'
-      && value.duration !== 'until-your-next-turn') {
-      throw new RangeError(`${effectPath}.duration must be this-turn or until-your-next-turn`);
+      && (value.modifier === 'cannot-be-disabled' ? value.duration !== 'no-end'
+        : value.duration !== 'this-turn' && value.duration !== 'until-your-next-turn')) {
+      throw new RangeError(`${effectPath}.duration must be this-turn or until-your-next-turn, or no-end for cannot-be-disabled`);
     }
     if (value.op === 'grant' && value.modifier === 'cannot-be-intercepted'
       && (value.amount !== 1 || value.duration !== 'this-turn')) {
@@ -3393,9 +3396,10 @@ function validateActivatedProgram(
       throw new RangeError(`${at} must be an object`);
     }
     const { cost, ...rest } = entry as Record<string, unknown>;
-    const allowed = cost === 'tap' || cost === 'sacrifice-self' || cost === 'break-stealth' ? [] : cost === 'mana' ? ['amount']
+    const allowed = cost === 'tap' || cost === 'sacrifice-self' || cost === 'break-stealth'
+      || cost === 'banish-self-from-cemetery' ? [] : cost === 'mana' ? ['amount']
       : cost === 'banish-dead' ? ['element', 'kind'] : cost === 'banish-one-dead' ? ['kind'] : undefined;
-    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana, break-stealth, sacrifice-self, banish-one-dead or banish-dead`);
+    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana, break-stealth, banish-self-from-cemetery, sacrifice-self, banish-one-dead or banish-dead`);
     if (Object.keys(rest).some((field) => !allowed.includes(field))) {
       throw new RangeError(`${at} contains an unknown field`);
     }
@@ -3444,6 +3448,20 @@ function validateActivatedProgram(
   if (!onMinion && (paid.has('break-stealth') || paid.has('banish-one-dead')
     || (ability.limit === 'once-per-game' && !onSite))) {
     throw new RangeError(`${path} break-stealth, banish-one-dead and once-per-game are supported only on minions`);
+  }
+  if (paid.has('banish-self-from-cemetery')) {
+    if (!onMinion || limited || [...paid].some((cost) => cost !== 'mana' && cost !== 'banish-self-from-cemetery')) {
+      throw new RangeError(`${path} banish-self-from-cemetery goes with mana only, on a minion`);
+    }
+    const { effects, selection } = (ability.program ?? {}) as Record<string, unknown>;
+    if (selection != null) throw new RangeError(`${path}.program declared selection is unsupported from a cemetery`);
+    for (const [index, entry] of (Array.isArray(effects) ? effects as readonly unknown[] : []).entries()) {
+      const effect = entry as Record<string, unknown>;
+      if (effect.op === 'choose-unit' ? effect.relation !== 'anywhere' || effect.excludeSource === true
+        : (effect.op !== 'give-stealth' && effect.op !== 'grant') || effect.recipients !== 'chosen') {
+        throw new RangeError(`${path}.program.effects[${index}] is unsupported from a cemetery`);
+      }
+    }
   }
   if (!onSite && paid.has('sacrifice-self')) {
     throw new RangeError(`${path} sacrifice-self is supported only on sites`);

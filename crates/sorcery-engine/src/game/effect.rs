@@ -2050,7 +2050,8 @@ impl Game {
                     duration,
                 } => {
                     let expires_at_seat = match duration {
-                        crate::ability::EffectDuration::ThisTurn => None,
+                        crate::ability::EffectDuration::ThisTurn
+                        | crate::ability::EffectDuration::NoEnd => None,
                         crate::ability::EffectDuration::UntilYourNextTurn => {
                             Some(frame.source.controller)
                         }
