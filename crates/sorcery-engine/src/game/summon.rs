@@ -1503,7 +1503,12 @@ impl Game {
         if old_life > 0 {
             let healed_life = u64::from(old_life)
                 .saturating_add(attempted_amount)
-                .min(u64::from(avatar_facts.life));
+                .min(u64::from(
+                    player
+                        .avatar
+                        .life_limit
+                        .unwrap_or(u16::from(avatar_facts.life)),
+                ));
             player.avatar.life =
                 u16::try_from(healed_life).map_err(|_| GameError::IllegalAction)?;
         }

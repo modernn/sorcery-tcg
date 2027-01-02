@@ -801,11 +801,23 @@ impl AbilityProgram {
                             "{path}.from same-cemetery follows a choice from any-cemetery"
                         ));
                     }
+                    let before = |wanted: Special| {
+                        self.effects[..index].iter().any(
+                            |earlier| matches!(earlier, Effect::Special { what } if *what == wanted),
+                        )
+                    };
+                    if *from == CardZone::Looked && !before(Special::LookTopSeven)
+                        || *from == CardZone::CollectionLikeHeld && !before(Special::HoldCard)
+                    {
+                        return Err(format!("{path}.from lacks what has to come before it"));
+                    }
                     if *from == CardZone::OwnRealm
                         && !matches!(
                             self.effects.get(index + 1),
                             Some(Effect::Special {
-                                what: Special::SacrificeCard | Special::SacrificeCardOrSkip
+                                what: Special::SacrificeCard
+                                    | Special::SacrificeCardOrSkip
+                                    | Special::SacrificeCardThenDone
                             })
                         )
                     {
@@ -818,12 +830,16 @@ impl AbilityProgram {
                             .iter()
                             .rev()
                             .find_map(|earlier| match earlier {
-                                Effect::ChooseCard { cards, .. } => Some(cards),
+                                Effect::ChooseCard { cards, .. } => Some(cards.kind),
+                                Effect::Special {
+                                    what: Special::RevealTopSpell,
+                                } => Some(Some(FilterKind::Minion)),
                                 _ => None,
                             });
-                    if !picked.is_some_and(|cards| {
-                        matches!(cards.kind, Some(FilterKind::Minion | FilterKind::Artifact))
-                    }) {
+                    if !matches!(
+                        picked,
+                        Some(Some(FilterKind::Minion | FilterKind::Artifact))
+                    ) {
                         return Err(format!(
                             "{path} requires a preceding choose-card of minions or artifacts"
                         ));
@@ -2381,7 +2397,9 @@ fn validate_grant(
             | TemporaryModifierKind::CannotBeDisabled
             | TemporaryModifierKind::TakesNoDamage
             | TemporaryModifierKind::Lethal
+            | TemporaryModifierKind::Spellcaster
     ) && !minion_only(recipients, selection, previous_choice, bound_sets)
+        && (modifier, recipients) != (TemporaryModifierKind::Spellcaster, UnitSet::Source)
     {
         return Err(format!("{path}.modifier requires a minion-only recipient"));
     }
@@ -3325,12 +3343,61 @@ pub enum Special {
     SacrificeCard,
     /// The same; but if none was chosen, the next two operations are skipped.
     SacrificeCardOrSkip,
+    /// The same; and then the program ends, unless none was chosen.
+    SacrificeCardThenDone,
+    /// The program ends here. After a `may` this makes what follows its alternative.
+    Done,
+    /// The program ends here if the last `choose-unit` found a unit.
+    DoneIfChosen,
+    /// The program ends here unless three minions lie in the controller's cemetery.
+    DoneUnlessThreeDead,
+    /// The controller draws one spell for each minion in the void.
+    DrawPerVoidMinion,
+    /// The controller draws a card for each Unique minion they control.
+    DrawPerUniqueAlly,
+    /// The controller draws a card for each rarity found among the minions they control.
+    DrawPerRarity,
+    /// The controller draws a card for each differently named Undead minion and Instrument
+    /// near the caster.
+    DrawPerUndeadOrInstrument,
+    /// Every player draws one spell for each Faerie in the realm.
+    EachDrawsPerFaerie,
+    /// Every player loses 1 life for each Evil minion they control or have in their cemetery.
+    LosePerEvil,
+    /// Every Avatar is healed to its most life.
+    FillLife,
+    /// The most life of every Avatar is halved, rounded up.
+    HalveMostLife,
+    /// The controller shuffles their spellbook.
+    ShuffleSpellbook,
+    /// The opponent shows their hand.
+    RevealOpponentHand,
+    /// The opponent shows their top spell. A minion counts as the chosen card then, and
+    /// anything else goes to the bottom.
+    RevealTopSpell,
+    /// The controller looks at their top seven spells, for `choose-card` from `looked`.
+    LookTopSeven,
+    /// The chosen card goes to the hand, and no other of its name can follow. If none was
+    /// chosen, the program goes on with its last operation.
+    TakeLooked,
+    /// What is left of the cards looked at goes to the bottom of the spellbook.
+    LookedToBottom,
+    /// The held card goes to the collection, and the one chosen since to the hand.
+    TradeHeldCard,
 }
 
 impl Special {
+    /// Whether the controller draws so many cards, from either deck.
+    pub(crate) const fn counts_draws(self) -> bool {
+        matches!(
+            self,
+            Self::DrawPerUniqueAlly | Self::DrawPerRarity | Self::DrawPerUndeadOrInstrument
+        )
+    }
+
     /// Where it has been worked out.
     const fn allowed(self) -> &'static [EntryContext] {
-        use EntryContext::{Activated, Deathrite, Genesis, Magic, SiteGenesis, TurnEnd};
+        use EntryContext::{Activated, Deathrite, Genesis, Magic, SiteGenesis, TurnEnd, TurnStart};
         match self {
             Self::OpponentDiscardsRandom => &[Deathrite],
             Self::NearAvatarsDiscardRandom | Self::BanishSite => &[TurnEnd],
@@ -3340,7 +3407,24 @@ impl Special {
             | Self::DestroyBelow
             | Self::ShuffleInCard
             | Self::SacrificeCard
-            | Self::SacrificeCardOrSkip => &[Magic],
+            | Self::SacrificeCardOrSkip
+            | Self::DrawPerUniqueAlly
+            | Self::DrawPerRarity
+            | Self::DrawPerUndeadOrInstrument
+            | Self::FillLife
+            | Self::HalveMostLife
+            | Self::LookTopSeven
+            | Self::TakeLooked
+            | Self::LookedToBottom => &[Magic],
+            Self::SacrificeCardThenDone
+            | Self::DoneIfChosen
+            | Self::DrawPerVoidMinion
+            | Self::LosePerEvil => &[Genesis],
+            Self::Done => &[Genesis, SiteGenesis, TurnStart],
+            Self::ShuffleSpellbook => &[Genesis, Activated],
+            Self::EachDrawsPerFaerie => &[TurnStart],
+            Self::DoneUnlessThreeDead | Self::RevealTopSpell => &[TurnEnd],
+            Self::RevealOpponentHand | Self::TradeHeldCard => &[SiteGenesis],
             Self::DestroyArmsNear | Self::HoldCard | Self::RaiseBoth => &[SiteGenesis],
             Self::PushAll | Self::RecallChosen => &[Magic],
             Self::SlideColumn => &[SiteGenesis],
@@ -3381,14 +3465,39 @@ impl Special {
             | Self::DestroyEverything
             | Self::DestroyNoble
             | Self::DestroyBelow
-            | Self::DestroyArmsNear => true,
+            | Self::DestroyArmsNear
+            | Self::Done
+            | Self::DoneUnlessThreeDead
+            | Self::DrawPerVoidMinion
+            | Self::DrawPerUniqueAlly
+            | Self::DrawPerRarity
+            | Self::DrawPerUndeadOrInstrument
+            | Self::EachDrawsPerFaerie
+            | Self::LosePerEvil
+            | Self::FillLife
+            | Self::HalveMostLife
+            | Self::ShuffleSpellbook
+            | Self::RevealOpponentHand
+            | Self::RevealTopSpell
+            | Self::LookTopSeven
+            | Self::LookedToBottom => true,
+            Self::DoneIfChosen => earlier
+                .iter()
+                .any(|effect| matches!(effect, Effect::ChooseUnit(_))),
+            Self::TakeLooked => matches!(card(), Some((CardZone::Looked, _, true, false))),
+            Self::TradeHeldCard => {
+                matches!(card(), Some((CardZone::CollectionLikeHeld, _, _, false)))
+            }
             Self::BanishSite => earlier
                 .iter()
                 .any(|effect| matches!(effect, Effect::ChooseSite { .. })),
             Self::ShuffleInCard => {
                 matches!(card(), Some((from, _, true, false)) if from != CardZone::OwnRealm)
             }
-            Self::HoldCard => matches!(card(), Some((_, Some(FilterKind::Minion), _, true))),
+            Self::HoldCard => matches!(
+                card(),
+                Some((_, Some(FilterKind::Minion), _, true) | (CardZone::Hand, _, true, false))
+            ),
             Self::RaiseBoth => {
                 matches!(card(), Some((_, Some(FilterKind::Minion), _, false)))
                     && earlier.iter().any(|effect| {
@@ -3400,7 +3509,7 @@ impl Special {
                         )
                     })
             }
-            Self::SacrificeCard | Self::SacrificeCardOrSkip => {
+            Self::SacrificeCard | Self::SacrificeCardOrSkip | Self::SacrificeCardThenDone => {
                 matches!(card(), Some((CardZone::OwnRealm, ..)))
             }
             Self::PushAll | Self::SlideColumn | Self::Advance => directed(),
@@ -3623,6 +3732,8 @@ pub enum TemporaryModifierKind {
     Ranged,
     /// Grants the Silence keyword.
     Silence,
+    /// Grants the Spellcaster keyword.
+    Spellcaster,
 }
 
 const fn one_card() -> u8 {
@@ -5424,6 +5535,14 @@ pub enum CardZone {
     Spellbook,
     /// The controller's atlas.
     Atlas,
+    /// The controller's hand and spellbook together.
+    HandOrSpellbook,
+    /// The controller's hand, cemetery and spellbook together.
+    HandCemeteryOrSpellbook,
+    /// What the controller looks at on top of their spellbook.
+    Looked,
+    /// The controller's collection, only artifacts of the rarity of the held card.
+    CollectionLikeHeld,
 }
 
 /// Where `bring-in-card` puts the card.
@@ -5493,6 +5612,23 @@ pub struct CardFilter {
     /// Or, for a minion, with one of these `nameWords`.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     pub or_name_words: Box<[SubtypeName]>,
+    /// Only minions with the Airborne keyword.
+    #[serde(
+        default,
+        deserialize_with = "only_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub airborne: bool,
+    /// Only minions that are Evil.
+    #[serde(
+        default,
+        deserialize_with = "only_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub evil: bool,
+    /// Only minions with a printed cost of at most this much.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cost: Option<u8>,
 }
 
 impl CardFilter {
@@ -5510,6 +5646,11 @@ impl CardFilter {
         }
         if !self.or_name_words.is_empty() && self.kind != Some(FilterKind::Minion) {
             return Err(format!("{path}.cards.orNameWords needs minions"));
+        }
+        if (self.airborne || self.evil || self.max_cost.is_some())
+            && self.kind != Some(FilterKind::Minion)
+        {
+            return Err(format!("{path}.cards needs minions for what it asks"));
         }
         Ok(())
     }
@@ -5573,6 +5714,12 @@ impl CardFilter {
             })
             && self.rarity.is_none_or(|only| rarity == Some(only))
             && words_hold
+            && (!self.airborne || matches!(facts, CardFacts::Minion(facts) if facts.airborne))
+            && (!self.evil || matches!(facts, CardFacts::Minion(facts) if facts.is_evil()))
+            && self.max_cost.is_none_or(|most| {
+                matches!(facts, CardFacts::Minion(facts)
+                    if facts.mana_cost.is_some_and(|cost| cost <= u64::from(most)))
+            })
     }
 }
 

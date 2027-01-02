@@ -111,7 +111,12 @@ type SpecialOperation = 'opponent-discards-random' | 'near-avatars-discard-rando
   | 'destroy-random-artifact' | 'destroy-everything' | 'destroy-noble' | 'destroy-below' | 'destroy-arms-near'
   | 'banish-site' | 'shuffle-in-card' | 'hold-card' | 'raise-both' | 'sacrifice-card' | 'sacrifice-card-or-skip'
   | 'push-all' | 'slide-column' | 'recall-chosen' | 'haul-target' | 'face-forward' | 'advance'
-  | 'burrow-source' | 'hold-site' | 'swap-held-site';
+  | 'burrow-source' | 'hold-site' | 'swap-held-site'
+  | 'sacrifice-card-then-done' | 'done' | 'done-if-chosen' | 'done-unless-three-dead'
+  | 'draw-per-void-minion' | 'draw-per-unique-ally' | 'draw-per-rarity' | 'draw-per-undead-or-instrument'
+  | 'each-draws-per-faerie' | 'lose-per-evil' | 'fill-life' | 'halve-most-life' | 'shuffle-spellbook'
+  | 'reveal-opponent-hand' | 'reveal-top-spell' | 'look-top-seven' | 'take-looked' | 'looked-to-bottom'
+  | 'trade-held-card';
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
   /** Limits the minions, but no artifact, to those that are disabled now. */
@@ -298,12 +303,19 @@ type StaticEffect = Readonly<{ op: 'special'; what: StaticSpecial }> | Readonly<
 const POSITION_CONDITIONS = ['enemy-turn', 'lost-life-this-turn', 'ally-died-last-enemy-turn', 'alone-furthest-forward',
   'no-enemy-here', 'no-allied-ward-adjacent', 'bearer-is-minion'] as const;
 const CARD_ZONES = ['collection', 'hand', 'own-cemetery', 'any-cemetery', 'opponent-cemetery', 'spellbook', 'atlas',
-  'same-cemetery', 'own-dead-this-turn', 'own-realm'] as const;
+  'same-cemetery', 'own-dead-this-turn', 'own-realm', 'hand-or-spellbook', 'hand-cemetery-or-spellbook',
+  'looked', 'collection-like-held'] as const;
 type CardZone = (typeof CARD_ZONES)[number];
 /** Cards outside the realm; each field given must hold. */
 type CardFilter = Readonly<{
+  /** Only minions with Airborne. */
+  airborne?: true;
   card?: string;
+  /** Only Evil minions. */
+  evil?: true;
   kind?: 'artifact' | 'aura' | 'magic' | 'minion' | 'site' | 'spell';
+  /** Only minions whose printed cost is at most this. */
+  maxCost?: number;
   orNameWords?: readonly string[];
   rarity?: CardRarity;
   subtypes?: readonly string[];
@@ -351,7 +363,7 @@ type ConjureTokenEffect = Readonly<{
 type ArtifactCastEntry = Readonly<{ chosenBy: 'opponent'; region: 'underwater'; site: 'controlled-water' }>;
 type EffectProgramModifier =
   | 'airborne' | 'cannot-be-disabled' | 'cannot-be-intercepted' | 'takes-no-damage' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
-  | 'movement' | 'power' | 'ranged' | 'silence';
+  | 'movement' | 'power' | 'ranged' | 'silence' | 'spellcaster';
 type EffectProgramEffect =
   | Readonly<{ id: number; op: 'bind-unit-set'; query: EffectProgramUnitCohort }>
   | Readonly<{ amount: EffectProgramQuantity; op: 'damage'; recipients: EffectProgramRecipients }>
@@ -1735,7 +1747,7 @@ type ImmobileArea = Readonly<{
 export type TemporaryModifier = Readonly<{
   amount: number;
   kind: 'airborne' | 'cannot-be-disabled' | 'cannot-be-intercepted' | 'takes-no-damage' | 'charge' | 'first-strike' | 'lethal' | 'next-strike-double'
-    | 'movement' | 'power' | 'ranged' | 'silence';
+    | 'movement' | 'power' | 'ranged' | 'silence' | 'spellcaster';
   sourceInstanceId: StateHash;
   expiresAtSeat?: GameSeat;
 }>;
@@ -3399,7 +3411,7 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.striker chosen requires a preceding choose-unit`);
       }
     } else if (value.recipients === 'source' && value.op !== 'heal-units' && value.op !== 'surface'
-      && value.op !== 'step' && !(value.op === 'grant' && (value.modifier === 'power' || value.modifier === 'movement'))) {
+      && value.op !== 'step' && !(value.op === 'grant' && (['power', 'movement', 'spellcaster'].includes(value.modifier as string)))) {
       throw new RangeError(`${effectPath}.recipients source is only for a strike, a heal, a surfacing or power`);
     }
     if (value.op === 'pull') {
@@ -3875,12 +3887,19 @@ function validateEffectProgram(
       if (value.from === 'same-cemetery' && !(record(effects[0]).op === 'choose-card' && record(effects[0]).from === 'any-cemetery')) {
         throw new RangeError(`${effectPath}.from same-cemetery follows a choice from any-cemetery`);
       }
-      if (value.from === 'own-realm' && !['sacrifice-card', 'sacrifice-card-or-skip'].includes(record(effects[index + 1]).what as string)) {
+      if (value.from === 'own-realm' && !['sacrifice-card', 'sacrifice-card-or-skip', 'sacrifice-card-then-done']
+        .includes(record(effects[index + 1]).what as string)) {
         throw new RangeError(`${effectPath}.from own-realm is only for a sacrifice`);
+      }
+      const needed = value.from === 'looked' ? 'look-top-seven' : value.from === 'collection-like-held' ? 'hold-card' : undefined;
+      if (needed && !effects.slice(0, index).some((step) => record(step).what === needed)) {
+        throw new RangeError(`${effectPath}.from lacks what has to come before it`);
       }
     }
     if (value.op === 'bring-in-card' || value.op === 'move-card') {
-      const picked = effects.slice(0, index).map(record).filter(({ op }) => op === 'choose-card').at(-1);
+      const shown = effects.slice(0, index).some((step) => record(step).what === 'reveal-top-spell');
+      const picked = effects.slice(0, index).map(record).filter(({ op }) => op === 'choose-card').at(-1)
+        ?? (shown ? { cards: { kind: 'minion' } } : undefined);
       const earlier = (op: string) => effects.slice(0, index).some((step) => record(step).op === op);
       if (!picked || (value.op === 'move-card'
         ? !['hand', 'cemetery', 'banished', 'deck-top', 'deck-bottom'].includes(value.to as string)
@@ -3907,8 +3926,29 @@ function validateEffectProgram(
         'banish-site': [['turn-end'], earlier.some(({ op }) => op === 'choose-site')],
         'shuffle-in-card': [['magic'], last?.op === 'choose-card' && last.optional === true
           && last.byOpponent !== true && last.from !== 'own-realm'],
-        'hold-card': [['site-genesis'], last?.op === 'choose-card' && last.byOpponent === true
-          && record(last.cards).kind === 'minion'],
+        'hold-card': [['site-genesis'], last?.op === 'choose-card' && (last.byOpponent === true
+          ? record(last.cards).kind === 'minion' : last.from === 'hand' && last.optional === true)],
+        'sacrifice-card-then-done': [['genesis'], last?.op === 'choose-card' && last.from === 'own-realm'],
+        'done': [['genesis', 'site-genesis', 'turn-start'], true],
+        'done-if-chosen': [['genesis'], earlier.some(({ op }) => op === 'choose-unit')],
+        'done-unless-three-dead': [['turn-end'], true],
+        'draw-per-void-minion': [['genesis'], true],
+        'draw-per-unique-ally': [['magic'], true],
+        'draw-per-rarity': [['magic'], true],
+        'draw-per-undead-or-instrument': [['magic'], true],
+        'each-draws-per-faerie': [['turn-start'], true],
+        'lose-per-evil': [['genesis'], true],
+        'fill-life': [['magic'], true],
+        'halve-most-life': [['magic'], true],
+        'shuffle-spellbook': [['genesis', 'activated'], true],
+        'reveal-opponent-hand': [['site-genesis'], true],
+        'reveal-top-spell': [['turn-end'], true],
+        'look-top-seven': [['magic'], true],
+        'take-looked': [['magic'], last?.op === 'choose-card' && last.from === 'looked' && last.optional === true
+          && last.byOpponent !== true],
+        'looked-to-bottom': [['magic'], true],
+        'trade-held-card': [['site-genesis'], last?.op === 'choose-card' && last.from === 'collection-like-held'
+          && last.byOpponent !== true],
         'raise-both': [['site-genesis'], last?.op === 'choose-card' && last.byOpponent !== true
           && record(last.cards).kind === 'minion' && earlier.some(({ op, what }) => op === 'special' && what === 'hold-card')],
         'sacrifice-card': [['magic'], last?.op === 'choose-card' && last.from === 'own-realm'],
@@ -4763,7 +4803,8 @@ function validateSiteActivatedProgram(value: unknown, path: string): void {
 function validateCardFilter(value: unknown, path: string): void {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new RangeError(`${path} must be an object`);
   const cards = value as Record<string, unknown>;
-  if (Object.keys(cards).some((key) => !['card', 'kind', 'orNameWords', 'rarity', 'subtypes'].includes(key))) {
+  if (Object.keys(cards).some((key) => !['airborne', 'card', 'evil', 'kind', 'maxCost', 'orNameWords', 'rarity', 'subtypes']
+    .includes(key))) {
     throw new RangeError(`${path} has an unknown field`);
   }
   const words = (list: unknown) => list === undefined || (Array.isArray(list) && list.length >= 1 && list.length <= 8
@@ -4773,7 +4814,10 @@ function validateCardFilter(value: unknown, path: string): void {
     || (cards.rarity !== undefined && !['ordinary', 'exceptional', 'elite', 'unique'].includes(cards.rarity as string))
     || !words(cards.subtypes) || !words(cards.orNameWords)
     || (cards.subtypes !== undefined && !['minion', 'artifact'].includes(cards.kind as string))
-    || (cards.orNameWords !== undefined && cards.kind !== 'minion')) {
+    || (['airborne', 'evil', 'maxCost', 'orNameWords'].some((key) => cards[key] !== undefined) && cards.kind !== 'minion')
+    || ['airborne', 'evil'].some((key) => cards[key] !== undefined && cards[key] !== true)
+    || (cards.maxCost !== undefined && (!Number.isInteger(cards.maxCost) || Number(cards.maxCost) < 0
+      || Number(cards.maxCost) > 255))) {
     throw new RangeError(`${path} is unsupported`);
   }
 }
@@ -4794,7 +4838,12 @@ function validateSiteGenesisProgram(
   }
   if (program.selection == null && program.effects.length >= 1 && program.effects.every((effect) =>
     effect.op === 'choose-card' || effect.op === 'move-card' || effect.op === 'may'
-    || (effect.op === 'special' && ['hold-card', 'raise-both', 'destroy-arms-near'].includes(effect.what)))) {
+    || (effect.op === 'special' && ['hold-card', 'raise-both', 'destroy-arms-near', 'trade-held-card',
+      'reveal-opponent-hand'].includes(effect.what)))) {
+    return;
+  }
+  if (program.selection == null && program.effects.length >= 1 && program.effects.every((effect) =>
+    effect.op === 'may' || effect.op === 'provide-affinity' || (effect.op === 'special' && effect.what === 'done'))) {
     return;
   }
   if (program.selection == null && program.effects.length === 2 && program.effects[0]!.op === 'choose-card'

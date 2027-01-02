@@ -124,6 +124,12 @@ impl Game {
                 self.raze_for(frame, (Vec::new(), arms, Vec::new(), Vec::new()), outcomes)
             }
             Special::SacrificeCard => self.sacrifice_card(frame, outcomes),
+            Special::SacrificeCardThenDone => {
+                if frame.chosen_card.is_some() {
+                    self.end_program(frame)?;
+                }
+                self.sacrifice_card(frame, outcomes)
+            }
             Special::SacrificeCardOrSkip => {
                 if frame.chosen_card.is_none() {
                     frame.cursor += 2;
@@ -182,7 +188,7 @@ impl Game {
                 Ok(())
             }
             Special::RaiseBoth => self.raise_both(frame, outcomes),
-            _ => Err(GameError::IllegalAction),
+            _ => self.op_counted(frame, what, outcomes),
         }
     }
 

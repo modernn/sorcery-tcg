@@ -588,6 +588,8 @@ struct AvatarPosition {
     last_interacted_turn: Option<u64>,
     last_picked_up_artifacts_turn: Option<u64>,
     life: u16,
+    /// Its most life, once something other than the card says so.
+    life_limit: Option<u16>,
     location: Cell,
     tapped: bool,
     temporary_modifiers: TemporaryModifiers,
@@ -3737,6 +3739,7 @@ fn create_player(
         last_interacted_turn: None,
         last_picked_up_artifacts_turn: None,
         life: u16::from(avatar_facts.life),
+        life_limit: None,
         location: Cell::parse(if seat == Seat::North { "C4" } else { "C1" })
             .map_err(|_| invalid("avatar start cell must be valid"))?,
         tapped: false,

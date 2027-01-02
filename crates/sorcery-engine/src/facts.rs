@@ -754,6 +754,20 @@ pub struct MinionFacts {
     pub waterbound: bool,
 }
 
+impl MinionFacts {
+    /// Demon, Monster and Undead minions are Evil.
+    #[must_use]
+    pub fn is_evil(&self) -> bool {
+        self.demon
+            || self.undead
+            || self.subtypes.as_ref().is_some_and(|subtypes| {
+                subtypes
+                    .iter()
+                    .any(|name| matches!(name.as_str(), "Demon" | "Monster" | "Undead"))
+            })
+    }
+}
+
 /// A rejected card-fact definition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FactError {
@@ -2001,7 +2015,26 @@ fn parse_site_genesis_program(
                     | Effect::MoveCard { .. }
                     | Effect::May { .. }
                     | Effect::Special {
-                        what: Special::HoldCard | Special::RaiseBoth | Special::DestroyArmsNear
+                        what: Special::HoldCard
+                            | Special::RaiseBoth
+                            | Special::DestroyArmsNear
+                            | Special::TradeHeldCard
+                            | Special::RevealOpponentHand
+                    }
+            )
+        })
+    {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
+    // One of several affinities.
+    if program.selection.is_none()
+        && program.effects.iter().all(|effect| {
+            matches!(
+                effect,
+                Effect::May { .. }
+                    | Effect::ProvideAffinity { .. }
+                    | Effect::Special {
+                        what: crate::ability::Special::Done
                     }
             )
         })

@@ -25,7 +25,14 @@ impl Game {
             CardZone::Spellbook => own.spellbook.iter().collect(),
             CardZone::Atlas => own.atlas.iter().collect(),
             // Whose it is, is known only while a program runs.
-            CardZone::SameCemetery => Vec::new(),
+            CardZone::SameCemetery | CardZone::Looked | CardZone::CollectionLikeHeld => Vec::new(),
+            CardZone::HandOrSpellbook => own.hand_spellbook.iter().chain(&own.spellbook).collect(),
+            CardZone::HandCemeteryOrSpellbook => own
+                .hand_spellbook
+                .iter()
+                .chain(&own.cemetery)
+                .chain(&own.spellbook)
+                .collect(),
             CardZone::OwnDeadThisTurn => own
                 .cemetery
                 .iter()
@@ -147,7 +154,21 @@ impl Game {
             (CardZone::SameCemetery, Some(seat)) => (seat, CardZone::OwnCemetery),
             _ => (self.card_chooser(frame), *from),
         };
-        for card in self.cards_in_zone(seat, zone, cards) {
+        let mut candidates = self.cards_in_zone(seat, zone, cards);
+        if zone == CardZone::Looked {
+            candidates = self.cards_in_zone(seat, CardZone::Spellbook, cards);
+            candidates.retain(|card| {
+                frame.looked.contains(&card.instance_id)
+                    && !frame.taken_names.contains(&card.card_id)
+            });
+        } else if zone == CardZone::CollectionLikeHeld {
+            let rarity = self.artifact_rarity(frame.held_card.as_ref());
+            candidates = self.cards_in_zone(seat, CardZone::Collection, cards);
+            candidates.retain(|card| {
+                rarity.is_some() && self.artifact_rarity(Some(&card.instance_id)) == rarity
+            });
+        }
+        for card in candidates {
             if zone == CardZone::OwnRealm {
                 found.push(card.instance_id.clone());
                 continue;
@@ -165,6 +186,15 @@ impl Game {
         }
         found.sort_unstable();
         Ok((found, *optional, *from))
+    }
+
+    /// The rarity of an artifact in somebody's hand or collection.
+    fn artifact_rarity(&self, card: Option<&IdentityHash>) -> Option<crate::deck::Rarity> {
+        let card = self.card_outside(card?)?;
+        match &self.rules.cards[usize::from(card.card_id.0)].facts {
+            CardFacts::Artifact(facts) => facts.rarity,
+            _ => None,
+        }
     }
 
     fn note_card_cemetery(&self, frame: &mut EffectFrame) {
@@ -316,7 +346,11 @@ impl Game {
     }
 
     fn chosen_card(&self, frame: &EffectFrame) -> Option<&CardInstance> {
-        let id = frame.chosen_card.as_ref()?;
+        self.card_outside(frame.chosen_card.as_ref()?)
+    }
+
+    /// The card with this identity in a hand, deck, cemetery or collection.
+    pub(in crate::game) fn card_outside(&self, id: &IdentityHash) -> Option<&CardInstance> {
         self.position.players.iter().find_map(|player| {
             player
                 .collection

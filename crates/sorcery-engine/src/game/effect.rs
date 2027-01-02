@@ -274,6 +274,10 @@ pub(super) struct EffectFrame {
     held_site: Option<SiteDestinationReference>,
     /// Kept by `hold-card` until both cards enter.
     held_card: Option<IdentityHash>,
+    /// On top of the controller's spellbook, from `look-top-seven` on.
+    pub(super) looked: Vec<IdentityHash>,
+    /// Cards of which one was taken from among them.
+    taken_names: Vec<CardId>,
     /// Whose cemetery the last card was picked from.
     pub(super) card_cemetery: Option<Seat>,
     /// The squares an enemy entered while the source watched them.
@@ -550,6 +554,8 @@ impl Game {
             site_sacrificed: false,
             held_site: None,
             held_card: None,
+            looked: Vec::new(),
+            taken_names: Vec::new(),
             card_cemetery: None,
             flight: None,
             impact: None,
@@ -1624,6 +1630,18 @@ impl Game {
                 Effect::DrawOrPlaySite {} => {
                     if self.can_draw_or_play_site(frame.source.controller)? {
                         self.begin_draw_or_play_site(frame);
+                        return Ok(());
+                    }
+                }
+                Effect::Special { what } if what.counts_draws() => {
+                    let count = self.counted_draws(&frame, what)?;
+                    if let Some((zone, left)) = Self::single_deck_left(&mut frame) {
+                        let (seat, source) = (frame.source.controller, &frame.source.instance_id);
+                        self.apply_genesis_draws(seat, source, zone, left, outcomes);
+                        continue;
+                    }
+                    if count > 0 || frame.has_draw_split() {
+                        self.begin_ability_draw_choice(frame, count);
                         return Ok(());
                     }
                 }

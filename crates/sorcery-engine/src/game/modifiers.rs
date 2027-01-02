@@ -22,6 +22,7 @@ impl TemporaryModifierKind {
             Self::Power => "power-granted",
             Self::Ranged => "ranged-granted",
             Self::Silence => "silence-granted",
+            Self::Spellcaster => "spellcaster-granted",
         }
     }
 
@@ -39,6 +40,7 @@ impl TemporaryModifierKind {
             Self::Power => "power-expired",
             Self::Ranged => "ranged-expired",
             Self::Silence => "silence-expired",
+            Self::Spellcaster => "spellcaster-expired",
         }
     }
 }

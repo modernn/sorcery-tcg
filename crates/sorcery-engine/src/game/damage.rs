@@ -548,13 +548,7 @@ impl Game {
 
     /// Demon, Monster and Undead minions are Evil, so they can never have a Ward.
     pub(super) fn facts_are_evil(facts: &crate::facts::MinionFacts) -> bool {
-        facts.demon
-            || facts.undead
-            || facts.subtypes.as_ref().is_some_and(|subtypes| {
-                subtypes
-                    .iter()
-                    .any(|name| matches!(name.as_str(), "Demon" | "Monster" | "Undead"))
-            })
+        facts.is_evil()
     }
 
     pub(super) fn minion_is_evil(&self, unit: &UnitPosition) -> bool {

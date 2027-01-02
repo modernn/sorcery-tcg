@@ -211,7 +211,7 @@ fn a_trap_shows_nothing_else_and_only_sites_reach_every_level() {
     let mut plain = trap(&burst(), &json!({}));
     plain.as_object_mut().unwrap().remove("trap");
     assert!(refused(plain), "once per game goes with a Trap");
-    let creature = minion(&json!({"genesisProgram":burst()}));
+    let creature = minion(&json!({"deathriteProgram":burst()}));
     let cards = json!({"creature":creature});
     assert!(
         Session::new(&manifest(

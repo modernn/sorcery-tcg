@@ -32,7 +32,7 @@ test('a Trap springs once, for mana at most, and reaches both levels of a site',
   }
   assert.throws(() => validateCardDefinition({ attack: 1, cardType: 'minion', defense: 1, manaCost: 0,
     thresholds: { air: 0, earth: 0, fire: 0, water: 0 },
-    genesisProgram: { effects: [reach('adjacent-sites')] } } as unknown as GameCardDefinition, 'fixture'), RangeError);
+    deathriteProgram: { effects: [reach('adjacent-sites')] } } as unknown as GameCardDefinition, 'fixture'), RangeError);
 });
 
 test('a site throws, shoots in other directions, swaps and sweeps', () => {

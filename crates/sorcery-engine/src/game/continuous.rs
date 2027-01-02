@@ -187,7 +187,11 @@ impl<'a> EffectiveView<'a> {
         if tower || (own && facts.spellcaster && facts.spellcaster_elements.is_none()) {
             return Some(None);
         }
-        if self.game.standing_card_makes_spellcaster(unit) {
+        if self.game.standing_card_makes_spellcaster(unit)
+            || unit
+                .temporary_modifiers
+                .has(TemporaryModifierKind::Spellcaster)
+        {
             return Some(None);
         }
         let mut elements = (own && facts.spellcaster)
