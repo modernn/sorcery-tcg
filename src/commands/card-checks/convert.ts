@@ -750,6 +750,10 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
     && is([{ op: 'holdDuration', of: 'disable', recipients: [{ term: 'here' }, { term: 'minion' }], endsWhen: 'leaves' }], list)) {
     return { disabledHereUntilLeaving: true };
   }
+  // Whoever is near it at the time, not only those there as it enters.
+  if (card.type === 'site' && target === undefined && is({ kind: 'triggered', trigger: [{ event: 'genesis' }] }, shell) && is([{
+    op: 'protect', from: [{ term: 'unit', not: true }], recipients: [{ term: 'ally' }, { term: 'nearby' }, { term: 'unit' }], duration: NAP,
+  }], list)) return { genesisProgram: { effects: [{ op: 'shield-nearby' }] } };
   const reused: Record<string, JsonValue> = {};
   const trap = [{ term: 'n', n: 1 }, { term: 'adjacent' }, { term: 'site' }, { term: 'kw', kw: 'trap' }];
   // Only a Trap that lies face up is used again, whoever has it. Its player pays, and its affinity is still needed.
@@ -820,6 +824,22 @@ const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; 
         { term: 'at', of: [{ term: 'n', n: 1 }, { term: 'ally' }, { term: 'chosenBy', who: [{ term: 'opponent' }] }, { term: 'site' }, { term: 'water' }] },
         { term: 'region', r: 'underwater' },
       ] }] }] },
+    ],
+  },
+  {
+    // It burns the surface every turn, hardest where it is, and goes west until it can't.
+    type: 'aura', facts: { atEndOfEachTurnScorchThenMoveWest: [20, 1] }, abilities: [
+      { kind: 'triggered', trigger: [{ event: 'endTurn', who: [{ term: 'player' }] }], effects: [
+        { op: 'damage', n: 20, recipients: [{ term: 'here' }, { term: 'region', r: 'surface' }, { term: 'minion' }] },
+        { op: 'damage', n: 1, recipients: [{ term: 'here', not: true }, { term: 'region', r: 'surface' }, { term: 'minion' }] },
+        { op: 'move', n: 1, dir: 'west' }, { control: 'if', condition: { cond: 'done', not: true }, effects: [{ op: 'destroy' }] },
+      ] },
+    ],
+  },
+  {
+    // Sites do nothing to it, its player's other units near it, or the Avatar.
+    type: 'minion', facts: { nearbyAlliesUnaffectedBySites: true }, abilities: [
+      { kind: 'static', effects: [{ op: 'protect', from: [{ term: 'site' }], recipients: [{ term: 'ally' }, { term: 'nearby' }, { term: 'unit' }] }] },
     ],
   },
   {
@@ -1167,6 +1187,32 @@ function wave(effects: readonly JsonValue[]): readonly number[] | undefined {
   return fits ? every.map((index) => amount(found[`n${index}`], 'damage')) : undefined;
 }
 
+/** Rows of sites that move, a ball that gathers units, and snow from several sites. */
+function snowed(effects: readonly JsonValue[]): readonly Json[] | undefined {
+  const shift = (dir: string): Json => ({ op: 'shiftRealm', dir, wrap: true });
+  if (effects.length > 0 && [['north', 'south'], ['south', 'north']].some(([one, two]) =>
+    is({ control: 'choose', n: 1, modes: [[shift(one!)], [shift(two!)]] }, effects[0]))) {
+    const before: Before = {};
+    return [
+      { op: 'choose-direction', lengthways: true }, { op: 'shift-rows' }, ...effects.slice(1).flatMap((effect) => operations(effect, undefined, before, true)),
+    ];
+  }
+  const gathered = [{ term: 'gathered' }];
+  if (is([{
+    op: 'projectile', piercing: true, gather: [{ term: 'unit' }, { term: 'caster', not: true }], hit: [],
+    atStop: [{ op: 'damage', n: { quantity: 'count', of: gathered }, recipients: gathered }],
+  }], effects as JsonValue[])) return [{ op: 'choose-direction' }, { op: 'snowball' }];
+  const it = [{ term: 'it' }];
+  const found: Record<string, JsonValue> = {};
+  // 99 stands for any number.
+  return matches([
+    { op: 'select', recipients: [{ term: 'upTo', n: 99 }, { term: 'ally' }, { term: 'site' }] },
+    { op: 'flow', from: it, dir: 'forward', carry: [{ term: 'region', r: 'surface' }, { term: 'unit' }], effects: [
+      { op: 'damage', n: '$n', recipients: it }, { op: 'disable', recipients: it, duration: NAP },
+    ] },
+  ], effects as JsonValue[], found) ? [{ op: 'snowfall', amount: amount(found.n, 'damage'), disables: 'until-your-next-turn' }] : undefined;
+}
+
 /** Effects that only mean one thing together, as engine operations. Each list is matched from end to end. */
 function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Json | undefined): readonly Json[] | undefined {
   const found: Record<string, JsonValue> = {};
@@ -1317,6 +1363,8 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
       { op: 'fire-trail', recipients: 'chosen', amount: amount(found.n, 'damage') },
     ];
   }
+  const snow = magic && !selected ? snowed(effects) : undefined;
+  if (snow) return snow;
   const columns = wave(effects);
   if (columns) return [{ op: 'choose-direction', sideways: true }, { op: 'damage-wave', amounts: columns }];
   const it = [{ term: 'it' }];
