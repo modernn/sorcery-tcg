@@ -81,6 +81,7 @@ impl Game {
             .and_then(|()| self.ensure_supported_decision());
         if result.is_err() {
             self.position = before;
+            self.program_draws.clear();
         }
         // Both public callers keep their logs local and return none of them on failure.
         result
@@ -113,7 +114,7 @@ impl Game {
         &mut self,
         action: &IssuedAction,
         outcomes: &mut OutcomeLog<'_>,
-        random_draws: Option<&mut Vec<EngineRandomDraw>>,
+        mut random_draws: Option<&mut Vec<EngineRandomDraw>>,
         forced_random_outcome: Option<&IdentityHash>,
     ) -> Result<(), GameError> {
         if self.answer_collection_cast(action)? {
@@ -124,7 +125,12 @@ impl Game {
         } else {
             self.take_held_spell(action)?
         };
-        self.dispatch_action(action, outcomes, random_draws, forced_random_outcome)?;
+        self.dispatch_action(
+            action,
+            outcomes,
+            random_draws.as_deref_mut(),
+            forced_random_outcome,
+        )?;
         // A cast that waits for another answer keeps its card in the hand meanwhile.
         if let Some(spell) = taken
             && self.position.players[seat_index(action.seat)]
@@ -137,6 +143,12 @@ impl Game {
             ));
         }
         self.resume_after_genesis_answer(outcomes)?;
+        if let Some(random_draws) = random_draws
+            && !self.program_draws.is_empty()
+        {
+            random_draws.append(&mut self.program_draws);
+            random_draws.sort_by_key(EngineRandomDraw::sequence);
+        }
         self.bury_abandoned_spells(outcomes);
         self.settle_collection_cast()
     }

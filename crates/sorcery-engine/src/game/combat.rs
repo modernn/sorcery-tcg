@@ -2031,7 +2031,19 @@ impl Game {
         seat: Seat,
         instance_id: &IdentityHash,
     ) -> Result<StrikeStats, GameError> {
-        let (attack, damage_source) = self.combatant_damage_stats(kind, seat, instance_id)?;
+        self.combatant_strike_stats_with(kind, seat, instance_id, None)
+    }
+
+    /// The same, with `instead` in place of its power when something says so.
+    pub(super) fn combatant_strike_stats_with(
+        &self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+        instead: Option<u16>,
+    ) -> Result<StrikeStats, GameError> {
+        let (power, damage_source) = self.combatant_damage_stats(kind, seat, instance_id)?;
+        let attack = instead.unwrap_or(power);
         let lance_count = if kind == UnitKind::Minion {
             self.position
                 .units

@@ -326,6 +326,8 @@ pub struct Game {
     initial_random_draws: Arc<[EngineRandomDraw]>,
     rules: Arc<RulesContext>,
     position: Position,
+    /// Random draws of programs in the action being applied, until it records them.
+    program_draws: Vec<EngineRandomDraw>,
 }
 
 /// One authoritative setup PRNG draw with its accepted domain and state hashes.
@@ -338,6 +340,12 @@ pub struct EngineRandomDraw {
     pre_prng_state_hash: IdentityHash,
     purpose: String,
     result: u32,
+}
+
+impl EngineRandomDraw {
+    const fn sequence(&self) -> u64 {
+        self.draw_sequence
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -2303,6 +2311,7 @@ impl Game {
         Ok(Self {
             initial_random_draws: initial_random_draws.into(),
             rules,
+            program_draws: Vec::new(),
             position: Position {
                 arrivals: Vec::new(),
                 flood_sources: Vec::new(),

@@ -2,9 +2,10 @@
 
 use super::super::{
     EffectFrame, EffectSettlement, Game, GameError, IdentityHash, OutcomeLog, Seat, UnitKind,
-    UnitSet, UnitTarget,
+    UnitSet, UnitTarget, json,
 };
 use crate::ability::Striker;
+use crate::game::draw_index;
 use crate::game::effect_strikes::EffectStrikes;
 
 /// A unit named by a program: its identity, kind and controller.
@@ -40,6 +41,38 @@ impl Game {
         Ok((!targets.is_empty()).then_some((striker, targets)))
     }
 
+    /// Rolls a die for a program. The action records the draw with its other ones.
+    fn roll_die(
+        &mut self,
+        frame: &EffectFrame,
+        sides: u8,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<u16, GameError> {
+        let seat = frame.source.controller;
+        if self.lucky_charm_count(seat) > 0 {
+            return Err(GameError::UnsupportedMechanic(
+                "choosing between two rolls of a die".to_owned(),
+            ));
+        }
+        let index = draw_index(
+            &mut self.position.prng,
+            usize::from(sides),
+            "program_die_roll",
+            "die_face",
+            Some(&mut self.program_draws),
+        )?;
+        let result = u16::try_from(index + 1).map_err(|_| GameError::IllegalAction)?;
+        outcomes.push("die-rolled", || {
+            json!({
+                "result": result,
+                "seat": seat,
+                "sides": sides,
+                "sourceInstanceId": frame.source.instance_id,
+            })
+        });
+        Ok(result)
+    }
+
     /// Strikes every recipient at once and says whether a strike happened. The caller then
     /// resumes the program behind whatever the strike left open.
     pub(in crate::game) fn op_strike(
@@ -47,6 +80,7 @@ impl Game {
         frame: &mut EffectFrame,
         striker: Striker,
         recipients: UnitSet,
+        die: Option<u8>,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<bool, GameError> {
         let Some(((instance_id, kind, seat), targets)) =
@@ -61,7 +95,11 @@ impl Game {
                 UnitKind::Minion => UnitTarget::Minion { instance_id, seat },
             })
             .collect();
-        let strike = self.combatant_strike_stats(kind, seat, &instance_id)?;
+        let rolled = match die {
+            Some(sides) => Some(self.roll_die(frame, sides, outcomes)?),
+            None => None,
+        };
+        let strike = self.combatant_strike_stats_with(kind, seat, &instance_id, rolled)?;
         // Ending Stealth can change who controls a minion, and more can follow from that.
         frame.pending_settlement = Some(EffectSettlement::Consequences);
         self.resolve_effect_strikes(

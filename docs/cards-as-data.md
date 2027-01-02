@@ -428,6 +428,10 @@ from its own strike no later step may be measured from it.
 minion. The answer is kept from the moment it moved, whatever the realm settling afterwards does to
 the minion. A `strike` by a source that is gone or disabled by then does nothing.
 
+`"die": 6` on a `strike` rolls a die as it happens and uses the result in place of the striker's
+power; bonuses to the strike still add to it. With an effect that lets a player choose between
+random outcomes the game stops.
+
 ## Playing a site
 
 `"playProgram": {"allow": [{"at": "realm-corner"}]}` on a site lets that card also be played at

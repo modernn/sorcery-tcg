@@ -298,6 +298,8 @@ type EffectProgramEffect =
   }>
   | Readonly<{
     op: 'strike';
+    /** Rolls a die with this many sides and uses the result in place of the striker's power. */
+    die?: number;
     recipients: EffectProgramRecipients | 'source';
     striker: 'source' | 'target' | 'chosen';
   }>
@@ -2463,7 +2465,7 @@ const EFFECT_FIELDS = {
   'rearrange-area': [],
   'burrow-area': [],
   'step': ['layer', 'recipients', 'within'],
-  'strike': ['recipients', 'striker'],
+  'strike': ['die', 'recipients', 'striker'],
   'submerge': ['recipients'],
   'suppress-sites': ['duration', 'how', 'sites'],
   'destroy-cards': ['recipients'],
@@ -3057,6 +3059,9 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath} uses a target that may not have been declared`);
     }
     if (value.op === 'strike') {
+      if (value.die !== undefined && (!Number.isInteger(value.die) || Number(value.die) < 2 || Number(value.die) > 20)) {
+        throw new RangeError(`${effectPath}.die must have 2-20 sides`);
+      }
       if (value.striker !== 'source' && value.striker !== 'target' && value.striker !== 'chosen') {
         throw new RangeError(`${effectPath}.striker must be source, target or chosen`);
       }

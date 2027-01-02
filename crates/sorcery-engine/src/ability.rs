@@ -495,7 +495,11 @@ impl AbilityProgram {
                 Effect::Strike {
                     striker,
                     recipients,
+                    die,
                 } => {
+                    if die.is_some_and(|sides| !(2..=20).contains(&sides)) {
+                        return Err(format!("{path}.die must have 2-20 sides"));
+                    }
                     match striker {
                         Striker::Source => {}
                         Striker::Target => self.validate_recipients(
@@ -2454,6 +2458,7 @@ impl Effect {
             Self::Strike {
                 striker,
                 recipients,
+                die: _,
             } => *striker == Striker::Target || *recipients == UnitSet::Target,
             Self::Teleport { .. } | Self::SwapSites { .. } | Self::CarryForward { .. } => true,
             Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
@@ -4959,6 +4964,9 @@ pub enum Effect {
         striker: Striker,
         /// The units it strikes, which may include itself.
         recipients: UnitSet,
+        /// Rolls a die with this many sides and uses the result in place of its power.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        die: Option<u8>,
     },
     /// Pulls every unit one square up, down, left or right, closer to one place, all at once and
     /// before anything they cause. It is forced: Immobile and disabled units move too, nobody

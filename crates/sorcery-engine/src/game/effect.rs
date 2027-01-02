@@ -1758,8 +1758,9 @@ impl Game {
                 Effect::Strike {
                     striker,
                     recipients,
+                    die,
                 } => {
-                    if self.op_strike(&mut frame, striker, recipients, outcomes)? {
+                    if self.op_strike(&mut frame, striker, recipients, die, outcomes)? {
                         // A damage-order choice or deaths may be open; the program follows them.
                         return self.continue_resolution(
                             ResolutionContinuation::Effect(Box::new(frame)),

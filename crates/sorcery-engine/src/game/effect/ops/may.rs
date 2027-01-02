@@ -59,6 +59,7 @@ impl Game {
                 Effect::Strike {
                     striker,
                     recipients,
+                    die: _,
                 } => self.program_strike(frame, *striker, *recipients)?.is_some(),
                 Effect::Emerge {} => !self.emerging_places(frame)?.is_empty(),
                 Effect::Teleport { .. } => match self.teleport_moves_target(frame) {
