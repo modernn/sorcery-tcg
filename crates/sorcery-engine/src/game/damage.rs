@@ -195,6 +195,52 @@ impl Game {
         Ok(remaining)
     }
 
+    /// Every damage to a unit near a square that raises it, before anything prevents it. No damage
+    /// stays no damage.
+    fn raised_damage<'a>(
+        &self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+        sources: &'a [(u16, UnitDamageSource)],
+    ) -> Result<std::borrow::Cow<'a, [(u16, UnitDamageSource)]>, GameError> {
+        if self.position.damage_raises.is_empty() {
+            return Ok(std::borrow::Cow::Borrowed(sources));
+        }
+        let avatar = &self.position.players[seat_index(seat)].avatar;
+        let (region, cells) = match kind {
+            UnitKind::Avatar => (Region::Surface, std::slice::from_ref(&avatar.location)),
+            UnitKind::Minion => {
+                let unit = self
+                    .position
+                    .units
+                    .iter()
+                    .find(|unit| unit.card.instance_id == *instance_id)
+                    .ok_or(GameError::IllegalAction)?;
+                (unit.region, Self::unit_occupied_cells(unit))
+            }
+        };
+        let more: u16 = self
+            .position
+            .damage_raises
+            .iter()
+            .filter(|raise| {
+                region != Region::Void
+                    && Self::footprints_nearby(std::slice::from_ref(&raise.cell), cells)
+            })
+            .map(|raise| u16::from(raise.amount))
+            .sum();
+        let mut sources = std::borrow::Cow::Borrowed(sources);
+        if more > 0 {
+            for (amount, _) in sources.to_mut() {
+                if *amount > 0 {
+                    *amount = amount.saturating_add(more);
+                }
+            }
+        }
+        Ok(sources)
+    }
+
     /// Applies one recipient's snapshotted incoming damage. Prevention applies to each source;
     /// one Ward protects against all simultaneous sources, and only dealt damage can be Lethal.
     /// The caller finalizes power casualties after every recipient and concurrent mutation.
@@ -211,6 +257,7 @@ impl Game {
         status: UnitDamageStatus,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageResult, GameError> {
+        let sources = &*self.raised_damage(kind, seat, instance_id, sources)?;
         let amount = sources
             .iter()
             .try_fold(0_u16, |total, (amount, _)| total.checked_add(*amount))

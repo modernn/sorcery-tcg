@@ -372,7 +372,17 @@ impl Game {
                 self.position.phase == Phase::FilteredSitePlay && pending.seat == seat
             })
             .cloned();
+        let ability_play = self
+            .position
+            .pending_ability_choice
+            .as_ref()
+            .is_some_and(|pending| {
+                self.position.phase == Phase::AbilityChoice
+                    && pending.spec == choices::AbilityChoiceSpec::DrawOrPlaySite
+                    && pending.frame.source.controller == seat
+            });
         if extra_site_play.is_none()
+            && !ability_play
             && (self.position.phase != Phase::Main
                 || self.position.players[player_index].avatar.tapped)
         {
@@ -463,7 +473,7 @@ impl Game {
         player.gain_mana(1)?;
         let card = player.hand_atlas.remove(hand_index);
         let replaced_rubble = self.position.rubble[cell.index()].take();
-        if extra_site_play.is_none() {
+        if extra_site_play.is_none() && !ability_play {
             player.avatar.tapped = true;
         }
         player.domain_established = true;
@@ -510,6 +520,14 @@ impl Game {
             seat,
         };
         self.settle_region_occupancy(outcomes)?;
+        if ability_play {
+            let pending = self
+                .position
+                .pending_ability_choice
+                .take()
+                .ok_or(GameError::IllegalAction)?;
+            return self.resume_with_played_site(*pending, continuation, outcomes);
+        }
         if extra_site_play.is_some() {
             self.position.pending_filtered_site_play = None;
         }

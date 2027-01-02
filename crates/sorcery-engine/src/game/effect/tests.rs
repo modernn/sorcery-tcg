@@ -221,6 +221,9 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::ChooseSite { .. }
         | Effect::FloodSite { .. }
         | Effect::FloodSites { .. }
+        | Effect::SuppressSites { .. }
+        | Effect::RaiseDamageNearby { .. }
+        | Effect::DrawOrPlaySite {}
         | Effect::DestroyCards { .. }
         | Effect::ReturnToHand { .. }
         | Effect::SacrificeSite { .. }

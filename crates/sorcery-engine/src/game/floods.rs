@@ -111,7 +111,9 @@ impl Game {
 
     /// Whether some minion in this game floods sites or switches their affinity off.
     pub(super) fn has_minion_terrain(&self) -> bool {
-        self.rules.has_continuous_flood || self.rules.has_affinity_suppression
+        self.rules.has_continuous_flood
+            || self.rules.has_affinity_suppression
+            || self.has_affinity_marks()
     }
 
     /// Brings the layers below every site up to date with the terrain minions carry. Nothing else
@@ -305,7 +307,7 @@ impl Game {
         true
     }
 
-    fn site_cannot_be_modified(&self, cell: Cell) -> bool {
+    pub(super) fn site_cannot_be_modified(&self, cell: Cell) -> bool {
         self.position.sites[cell.index()]
             .as_ref()
             .is_some_and(|site| {

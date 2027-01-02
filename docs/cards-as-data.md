@@ -285,6 +285,19 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - The Aura effect `disableMinionsAndArtifactsAtopAffectedSites` reaches the surface only, Rubble
   included. The site fact `evensAffinity` (two elements) raises its controller's lower affinity of
   the two to the higher one, after everything else has been counted.
+- `{"op":"suppress-sites","sites":"near-source|source|target","how":...,"duration":...}` in a
+  minion's Genesis or end-of-turn program. `silenced` takes a site's abilities, and it keeps its
+  mana and printed affinity; `silenced-without-affinity` takes the affinity too; `disabled` takes
+  the mana as well. A site without affinity is land. The mark stays with that exact site. Rubble
+  is never reached.
+- The duration `while-source-in-realm`, for `suppress-sites` and `disable`, lasts while that exact
+  source is in the realm, even silenced or disabled.
+- `{"op":"raise-damage-nearby","amount":1}` is a whole site Genesis program: for this turn, each
+  damage dealt to a unit nearby that place is raised before anything prevents it.
+- `{"op":"draw-or-play-site"}` ends a minion's Genesis: the controller draws a site or plays one
+  from hand without tapping their Avatar, whichever can be done.
+- `"atLeavesSiteDamageEachUnitThere": 2` on a minion: each step off a site damages every unit
+  still there, on every layer, before the next step.
 
 ## Pulling units
 

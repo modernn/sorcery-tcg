@@ -629,6 +629,29 @@ impl AbilityProgram {
                     }
                 }
                 Effect::ChooseSite { .. } | Effect::FloodSite { .. } => {}
+                Effect::RaiseDamageNearby { amount } => {
+                    if *amount == 0 {
+                        return Err(format!("{path}.amount must be positive"));
+                    }
+                }
+                Effect::DrawOrPlaySite {} => {
+                    // What the new site's own Genesis asks would overlap with a later step.
+                    if index + 1 != self.effects.len() {
+                        return Err(format!("{path} must be the last operation"));
+                    }
+                }
+                Effect::SuppressSites {
+                    sites, duration, ..
+                } => {
+                    if *duration == EffectDuration::ThisTurn {
+                        return Err(format!("{path}.duration this-turn is unsupported"));
+                    }
+                    if (*sites == SuppressedSites::Target)
+                        != matches!(self.selection, Some(SelectionSpec::Site { .. }))
+                    {
+                        return Err(format!("{path}.sites target goes with site selection"));
+                    }
+                }
                 Effect::FloodSites { sites, duration } => {
                     let query = sites.query;
                     if query.area != SiteDestinationArea::Realm
@@ -740,6 +763,9 @@ impl AbilityProgram {
                             "{path}.duration must be this-turn for this modifier"
                         ));
                     }
+                    if *duration == EffectDuration::WhileSourceInRealm {
+                        return Err(format!("{path}.duration is unsupported for grant"));
+                    }
                     validate_grant(
                         *recipients,
                         *modifier,
@@ -772,9 +798,9 @@ impl AbilityProgram {
                             "{path}.recipients requires units that can be disabled"
                         ));
                     }
-                    if *duration != EffectDuration::UntilYourNextTurn {
+                    if *duration == EffectDuration::ThisTurn {
                         return Err(format!(
-                            "{path}.duration only supports until-your-next-turn"
+                            "{path}.duration only supports until-your-next-turn and while-source-in-realm"
                         ));
                     }
                 }
@@ -1183,6 +1209,9 @@ impl AbilityProgram {
             | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::FloodSites { .. }
+            | Effect::SuppressSites { .. }
+            | Effect::RaiseDamageNearby { .. }
+            | Effect::DrawOrPlaySite {}
             | Effect::Submerge { .. }
             | Effect::ReturnToHand { .. }
             | Effect::SacrificeSite { .. }
@@ -1239,6 +1268,9 @@ impl AbilityProgram {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::FloodSites { .. }
+            | Effect::SuppressSites { .. }
+            | Effect::RaiseDamageNearby { .. }
+            | Effect::DrawOrPlaySite {}
             | Effect::Submerge { .. }
             | Effect::ReturnToHand { .. }
             | Effect::SacrificeSite { .. }
@@ -1376,7 +1408,9 @@ impl AbilityProgram {
                 }
                 Need::SiteSelection => {
                     matches!(self.selection, Some(SelectionSpec::Site { .. }))
+                        && !self.only_suppresses_target()
                 }
+                Need::SuppressTarget => self.only_suppresses_target(),
                 Need::CardSelection => {
                     matches!(self.selection, Some(SelectionSpec::MinionOrArtifact { .. }))
                 }
@@ -1516,6 +1550,27 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::FloodSites { .. })),
+                Need::SuppressSites => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::SuppressSites { .. })),
+                Need::RaiseDamage => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::RaiseDamageNearby { .. })),
+                Need::DrawOrPlaySite => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::DrawOrPlaySite {})),
+                Need::WhileSource => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Disable {
+                            duration: EffectDuration::WhileSourceInRealm,
+                            ..
+                        }
+                    )
+                }),
                 Need::UnitsAtNearbySites => self
                     .cohorts()
                     .any(|cohort| cohort.area == UnitArea::SitesNearSource),
@@ -1544,6 +1599,19 @@ impl AbilityProgram {
             }
         }
         Ok(())
+    }
+
+    /// Whether the program targets a site and only suppresses it.
+    fn only_suppresses_target(&self) -> bool {
+        self.effects.iter().all(|effect| {
+            matches!(
+                effect,
+                Effect::SuppressSites {
+                    sites: SuppressedSites::Target,
+                    ..
+                }
+            )
+        })
     }
 
     /// Whether a step heals the source of all the damage it has, a number only a minion has.
@@ -2090,6 +2158,9 @@ impl Effect {
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
             | Self::FloodSites { .. }
+            | Self::SuppressSites { .. }
+            | Self::RaiseDamageNearby { .. }
+            | Self::DrawOrPlaySite {}
             | Self::ReturnSourceToHand {}
             | Self::ReturnToHand { .. }
             | Self::SacrificeSite { .. }
@@ -2148,6 +2219,11 @@ impl Effect {
             Self::ChooseUnit(spec) => spec.is_at_source(),
             Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
+            Self::SuppressSites {
+                sites: SuppressedSites::NearSource | SuppressedSites::Source,
+                ..
+            } => true,
+            Self::RaiseDamageNearby { .. } => true,
             Self::Teleport { .. } => true,
             Self::DestroyCards { recipients } => matches!(
                 recipients,
@@ -2160,6 +2236,11 @@ impl Effect {
             ),
             Self::FloodSite { .. }
             | Self::FloodSites { .. }
+            | Self::SuppressSites {
+                sites: SuppressedSites::Target,
+                ..
+            }
+            | Self::DrawOrPlaySite {}
             | Self::Submerge { .. }
             | Self::ReturnToHand { .. }
             | Self::SacrificeSite { .. }
@@ -2447,6 +2528,32 @@ pub enum EffectDuration {
     ThisTurn,
     /// Expires at the source controller's next turn, before untapping.
     UntilYourNextTurn,
+    /// Lasts while the exact source is in the realm, whatever becomes of its abilities.
+    WhileSourceInRealm,
+}
+
+/// The sites a `suppress-sites` reaches. Rubble is never among them.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SuppressedSites {
+    /// The sites nearby the source, its own included.
+    NearSource,
+    /// The sites the source is at.
+    Source,
+    /// The declared target site.
+    Target,
+}
+
+/// What a `suppress-sites` does to a site.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SiteSuppression {
+    /// It loses its abilities and keeps providing mana and affinity.
+    Silenced,
+    /// It loses its abilities and provides mana, but no affinity.
+    SilencedWithoutAffinity,
+    /// It is disabled: it loses its abilities and provides neither mana nor affinity.
+    Disabled,
 }
 
 /// A location supplied by the source, a unit binding, or a declared location.
@@ -2559,6 +2666,9 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::FloodSites { .. }
+            | Effect::SuppressSites { .. }
+            | Effect::RaiseDamageNearby { .. }
+            | Effect::DrawOrPlaySite {}
             | Effect::Submerge { .. }
             | Effect::ReturnToHand { .. }
             | Effect::SacrificeSite { .. }
@@ -2994,6 +3104,11 @@ enum Need {
     SiteChoice,
     FloodSite,
     FloodSites,
+    SuppressSites,
+    SuppressTarget,
+    RaiseDamage,
+    DrawOrPlaySite,
+    WhileSource,
     Submerge,
     DestroyCards,
     DisablingDamage,
@@ -3106,6 +3221,11 @@ const ADMISSION: &[Admission] = {
             allowed: &[SiteGenesis, Magic],
             refusal: "site selection is unsupported for {entry} programs",
         },
+        Admission {
+            need: Need::SuppressTarget,
+            allowed: &[Genesis],
+            refusal: "suppressing a target site is unsupported for {entry} programs",
+        },
         // A trigger without a legal target is not settled, and only its own site is always there.
         Admission {
             need: Need::SiteTerrain,
@@ -3163,6 +3283,27 @@ const ADMISSION: &[Admission] = {
             need: Need::FloodSites,
             allowed: &[Magic],
             refusal: "flood-sites is unsupported for {entry} programs",
+        },
+        // What a Magic or a dead minion would leave behind has no source in the realm.
+        Admission {
+            need: Need::SuppressSites,
+            allowed: &[Genesis, TurnEnd],
+            refusal: "suppress-sites is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::RaiseDamage,
+            allowed: &[SiteGenesis],
+            refusal: "raise-damage-nearby is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::DrawOrPlaySite,
+            allowed: &[Genesis],
+            refusal: "draw-or-play-site is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::WhileSource,
+            allowed: &[Genesis, TurnEnd],
+            refusal: "disable while-source-in-realm is unsupported for {entry} programs",
         },
         // Only a cast can declare an artifact so far.
         Admission {
@@ -4383,7 +4524,25 @@ pub enum Effect {
         /// The cohort receiving stealth.
         recipients: UnitSet,
     },
-    /// Disables a minion recipient cohort until the source controller's next turn.
+    /// Raises every damage dealt this turn to a unit nearby the site this comes from, before
+    /// anything prevents it. The place stays even if the site leaves.
+    RaiseDamageNearby {
+        /// How much each damage is raised by.
+        amount: u8,
+    },
+    /// The controller draws a site or plays one from their hand without tapping their Avatar,
+    /// whichever can be done. Nothing happens when neither can.
+    DrawOrPlaySite {},
+    /// Silences or disables sites.
+    SuppressSites {
+        /// The sites reached, fixed when this resolves.
+        sites: SuppressedSites,
+        /// What they lose.
+        how: SiteSuppression,
+        /// How long it lasts.
+        duration: EffectDuration,
+    },
+    /// Disables a minion recipient cohort.
     Disable {
         /// The cohort receiving disable.
         recipients: UnitSet,

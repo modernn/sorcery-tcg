@@ -429,6 +429,7 @@ impl Game {
         // Activate the incoming turn and its player control only once those events finish.
         self.position.turn_number += 1;
         self.position.site_activations.clear();
+        self.position.damage_raises.clear();
         let turn_number = self.position.turn_number;
         for player in &mut self.position.players {
             if player
@@ -449,6 +450,7 @@ impl Game {
         self.position
             .immobile_areas
             .retain(|area| area.expires_at_seat != Some(next_seat));
+        self.end_suppression(next_seat, outcomes);
         let expired_next_turn = self.take_expired_modifiers(Some(next_seat));
         Self::emit_expired_modifiers(expired_next_turn, outcomes);
         for (instance_id, controller, source_instance_id) in expired_disable_effects {
@@ -486,8 +488,12 @@ impl Game {
             .position
             .sites
             .iter()
-            .flatten()
-            .filter(|site| site.controller == next_seat)
+            .enumerate()
+            .filter(|(index, site)| {
+                site.as_ref()
+                    .is_some_and(|site| site.controller == next_seat)
+                    && !self.site_is_disabled(Cell::ALL[*index])
+            })
             .count();
         let next_mana = u16::try_from(next_mana).map_err(|_| GameError::IllegalAction)?;
         let next_player = &mut self.position.players[seat_index(next_seat)];

@@ -137,7 +137,7 @@ impl EffectSource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BindingState {
+pub(super) enum BindingState {
     Active,
     Invalid,
     Protected,
@@ -160,10 +160,10 @@ struct UnitBinding {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct LocationBinding {
-    location: Location,
+pub(super) struct LocationBinding {
+    pub(super) location: Location,
     site: Option<RealmReference>,
-    state: BindingState,
+    pub(super) state: BindingState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -240,7 +240,7 @@ pub(super) struct EffectFrame {
     pub(super) chosen_site: Option<SiteDestinationReference>,
     pub(super) token_location: Option<ResolvedTokenLocation>,
     site_tokens: Option<SiteTokenPlacement>,
-    location: Option<LocationBinding>,
+    pub(super) location: Option<LocationBinding>,
     /// Chosen by `choose-direction` and reused by every later projectile.
     shot: Option<ShotDirection>,
     flight: Option<ProjectileFlight>,
@@ -1418,6 +1418,37 @@ impl Game {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }
+                Effect::RaiseDamageNearby { amount } => {
+                    let (_, cells) = self.effect_anchor(&frame.source)?;
+                    for cell in cells {
+                        outcomes.push("nearby-damage-raised", || {
+                            json!({
+                                "amount": amount,
+                                "cell": cell,
+                                "sourceInstanceId": frame.source.instance_id,
+                            })
+                        });
+                        self.position.damage_raises.push(super::DamageRaise {
+                            cell,
+                            amount,
+                            source_instance_id: frame.source.instance_id.clone(),
+                        });
+                    }
+                }
+                Effect::DrawOrPlaySite {} => {
+                    if self.can_draw_or_play_site(frame.source.controller)? {
+                        self.begin_draw_or_play_site(frame);
+                        return Ok(());
+                    }
+                }
+                Effect::SuppressSites {
+                    sites,
+                    how,
+                    duration,
+                } => {
+                    self.op_suppress_sites(&frame, sites, how, duration, outcomes)?;
+                    frame.pending_settlement = Some(EffectSettlement::Consequences);
+                }
                 Effect::Submerge { recipients } => {
                     if self.op_submerge(&frame, recipients, outcomes)? {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
@@ -1808,13 +1839,15 @@ impl Game {
                     recipients,
                     duration,
                 } => {
-                    if duration != EffectDuration::UntilYourNextTurn {
-                        return Err(GameError::IllegalAction);
-                    }
                     // An effect never disables an Avatar unless it names Avatars, and none
                     // does (Codex 30561063).
                     let mut recipients = self.effect_recipients(&frame, recipients)?;
                     recipients.retain(|(_, kind, _)| *kind == UnitKind::Minion);
+                    if duration == EffectDuration::WhileSourceInRealm {
+                        self.hold_minions(&frame, &recipients, outcomes)?;
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                        continue;
+                    }
                     self.apply_disable_minions_until_next_turn(
                         &recipients,
                         frame.source.controller,
@@ -1863,6 +1896,9 @@ impl Game {
                         crate::ability::EffectDuration::ThisTurn => None,
                         crate::ability::EffectDuration::UntilYourNextTurn => {
                             Some(frame.source.controller)
+                        }
+                        crate::ability::EffectDuration::WhileSourceInRealm => {
+                            return Err(GameError::IllegalAction);
                         }
                     };
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {

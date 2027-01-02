@@ -85,6 +85,7 @@ mod spellcast;
 mod state_view;
 mod statics;
 mod summon;
+mod suppression;
 mod trigger_order;
 #[cfg(test)]
 mod trigger_tests;
@@ -193,6 +194,12 @@ pub struct Position {
     site_activations: Vec<RealmReference>,
     site_entry_uses: Vec<RealmReference>,
     site_floods: Vec<floods::SiteFlood>,
+    /// Squares near which units are dealt more damage this turn.
+    damage_raises: Vec<DamageRaise>,
+    /// Sites an ability silenced or disabled.
+    site_marks: Vec<suppression::SiteMark>,
+    /// Minions disabled while another card is in the realm.
+    held_minions: Vec<suppression::HeldMinion>,
     sites: [Option<SitePosition>; 20],
     state_version: u64,
     temporary_controls: Vec<TemporaryControl>,
@@ -743,6 +750,14 @@ struct ImmobileArea {
     source_instance_id: IdentityHash,
     /// Whether the area also grounds the Airborne minions it holds.
     suppresses_airborne: bool,
+}
+
+/// Each damage dealt this turn to a unit nearby this square is raised.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DamageRaise {
+    cell: Cell,
+    amount: u8,
+    source_instance_id: IdentityHash,
 }
 
 /// One conjured Aura, the canonical area it covers, and the controller turns it has survived.
@@ -2005,6 +2020,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         lance_count: _,
         landbound: _,
         outerbound: _,
+        at_leaves_site_damage_each_unit_there: _,
         untaps_at_first_damage_each_turn: _,
         lethal: _,
         heals_controller_for_strike_damage: _,
@@ -2150,7 +2166,8 @@ impl Game {
             }),
             has_continuous_flood: cards.iter().any(|card| floods::floods_own_site(&card.facts)),
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
-            has_place_entry: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.at_enters_place.is_some())
+            has_place_entry: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.at_enters_place.is_some()
+                    || facts.at_leaves_site_damage_each_unit_there.is_some())
                     || matches!(&card.facts, CardFacts::Aura(facts) if facts.effect == AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)),
             has_site_entry_effects: cards.iter().any(|card| matches!(&card.facts, CardFacts::Site(facts) if facts.site_entry_effect.is_some())),
             cards: cards.into_boxed_slice(),
@@ -2220,6 +2237,9 @@ impl Game {
                 place_entries: Vec::new(),
                 waiting_entries: Vec::new(),
                 site_floods: Vec::new(),
+                damage_raises: Vec::new(),
+                site_marks: Vec::new(),
+                held_minions: Vec::new(),
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,
                 temporary_controls: Vec::new(),
@@ -2471,6 +2491,9 @@ impl Game {
                     }
                     if site.warded {
                         site_value["warded"] = json!(true);
+                    }
+                    if let Some(marks) = self.site_marks_public_value(cell) {
+                        site_value["suppressed"] = marks;
                     }
                     if let Some(floods) = self.site_floods_public_value(cell) {
                         site_value["floods"] = floods;

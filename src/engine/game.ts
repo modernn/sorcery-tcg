@@ -324,8 +324,19 @@ type EffectProgramEffect =
   | Readonly<{
     op: 'disable';
     recipients: EffectProgramRecipients;
-    duration: 'until-your-next-turn';
+    duration: 'until-your-next-turn' | 'while-source-in-realm';
   }>
+  /** What the sites lose: abilities; abilities and affinity; or abilities, affinity and mana. */
+  | Readonly<{
+    duration: 'until-your-next-turn' | 'while-source-in-realm';
+    how: 'silenced' | 'silenced-without-affinity' | 'disabled';
+    op: 'suppress-sites';
+    sites: 'near-source' | 'source' | 'target';
+  }>
+  /** Every damage dealt this turn to a unit nearby this site is raised; only a site's own Genesis. */
+  | Readonly<{ amount: number; op: 'raise-damage-nearby' }>
+  /** Draws a site or plays one from hand without tapping the Avatar; always the last operation. */
+  | Readonly<{ op: 'draw-or-play-site' }>
   | Readonly<{ op: 'give-stealth'; recipients: EffectProgramRecipients }>
   /** Several cards from either deck: the split is declared first, then they are drawn. */
   | Readonly<{ count?: number; op: 'draw-card' }>;
@@ -1078,6 +1089,8 @@ export type GameCardDefinition =
     connectsSides?: boolean;
     projectilesConnectTopBottom?: true;
     untapsAtFirstDamageEachTurn?: true;
+    /** Each time it moves off a site it damages every unit there, on every layer. */
+    atLeavesSiteDamageEachUnitThere?: number;
     deathriteDamageEachUnitHere?: number;
     deathriteHeal?: number;
     deathriteDrawSite?: boolean;
@@ -2161,7 +2174,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2215,6 +2228,7 @@ const EFFECT_FIELDS = {
   'disable': ['duration', 'recipients'],
   'draw': ['count', 'from', 'zone'],
   'draw-card': ['count'],
+  'draw-or-play-site': [],
   'flood-site': ['duration', 'site'],
   'flood-sites': ['duration', 'sites'],
   'give-stealth': ['recipients'],
@@ -2231,7 +2245,9 @@ const EFFECT_FIELDS = {
   'step': ['layer', 'recipients', 'within'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
+  'suppress-sites': ['duration', 'how', 'sites'],
   'destroy-cards': ['recipients'],
+  'raise-damage-nearby': ['amount'],
   'return-to-hand': ['recipients'],
   'sacrifice-site': ['site'],
   'play-top-site': ['site'],
@@ -2398,7 +2414,8 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'sacrifice-site': case 'play-top-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth':
     case 'disable': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
-    case 'flood': case 'replace-damage': case 'cannot': case 'step': return;
+    case 'flood': case 'replace-damage': case 'cannot': case 'step':
+    case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -2454,7 +2471,9 @@ function validateEffectProgram(
       throw new RangeError(`${path}.selection must be an object`);
     }
     const value = selection as Record<string, unknown>;
-    if (value.kind === 'site' && entry !== 'site-genesis' && !hasSpellcaster) {
+    if (value.kind === 'site' && entry !== 'site-genesis' && !hasSpellcaster
+      && (entry !== 'genesis' || !Array.isArray(candidate.effects)
+        || !candidate.effects.every((effect) => (effect as { op?: unknown } | null)?.op === 'suppress-sites'))) {
       throw new RangeError(`${path}.selection site is supported only for site Genesis and Magic programs`);
     }
     if (value.kind === 'site' && value.terrain != null
@@ -3084,8 +3103,29 @@ function validateEffectProgram(
       && (value.amount !== 1 || value.duration !== 'this-turn')) {
       throw new RangeError(`${effectPath} cannot-be-intercepted needs amount 1 and this-turn`);
     }
-    if (value.op === 'disable' && value.duration !== 'until-your-next-turn') {
-      throw new RangeError(`${effectPath}.duration must be until-your-next-turn`);
+    if ((value.op === 'disable' || value.op === 'suppress-sites')
+      && value.duration !== 'until-your-next-turn' && value.duration !== 'while-source-in-realm') {
+      throw new RangeError(`${effectPath}.duration must be until-your-next-turn or while-source-in-realm`);
+    }
+    if ((value.op === 'suppress-sites' || value.duration === 'while-source-in-realm')
+      && entry !== 'genesis' && entry !== 'turn-end') {
+      throw new RangeError(`${effectPath} needs a Genesis or an end-of-turn source in the realm`);
+    }
+    if (value.op === 'suppress-sites') {
+      if (!['near-source', 'source', 'target'].includes(value.sites as string)
+        || !['silenced', 'silenced-without-affinity', 'disabled'].includes(value.how as string)) {
+        throw new RangeError(`${effectPath} suppress-sites is unsupported`);
+      }
+      if ((value.sites === 'target') !== (record(candidate.selection).kind === 'site')) {
+        throw new RangeError(`${effectPath}.sites target goes with site selection`);
+      }
+    }
+    if (value.op === 'raise-damage-nearby' && (entry !== 'site-genesis' || !Number.isInteger(value.amount)
+      || Number(value.amount) < 1 || Number(value.amount) > 255)) {
+      throw new RangeError(`${effectPath} needs a site Genesis and an amount of 1-255`);
+    }
+    if (value.op === 'draw-or-play-site' && (entry !== 'genesis' || index + 1 !== effects.length)) {
+      throw new RangeError(`${effectPath} must be the last operation of a Genesis program`);
     }
     if (value.op === 'disable') {
       // The group may include Avatars, who are left as they are; Avatars alone are not settled.
@@ -3538,6 +3578,10 @@ function validateSiteGenesisProgram(
   validateEffectProgram(program, path, undefined, 'site-genesis');
   if (program.selection?.kind === 'unit' && program.selection.relation === 'source-body-of-water'
     && !program.optionalSelection && program.effects.length === 1 && program.effects[0]?.op === 'step') {
+    return;
+  }
+  if (program.selection == null && program.effects.length === 1
+    && program.effects[0]?.op === 'raise-damage-nearby') {
     return;
   }
   if (program.selection?.kind !== 'site') {
@@ -4788,6 +4832,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.deathriteMillSpells !== undefined && typeof card.deathriteMillSpells !== 'boolean') {
     throw new RangeError(`${path}.deathriteMillSpells must be boolean`);
+  }
+  if (card.atLeavesSiteDamageEachUnitThere !== undefined
+    && (!Number.isSafeInteger(card.atLeavesSiteDamageEachUnitThere) || card.atLeavesSiteDamageEachUnitThere < 1
+      || card.atLeavesSiteDamageEachUnitThere > MAX_COMBAT_STAT)) {
+    throw new RangeError(
+      `${path}.atLeavesSiteDamageEachUnitThere must be a safe integer between 1 and ${MAX_COMBAT_STAT}`,
+    );
   }
   if (card.deathriteDamageEachUnitHere !== undefined
     && (!Number.isSafeInteger(card.deathriteDamageEachUnitHere)
@@ -6045,6 +6096,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.connectsSides === true ? { connectsSides: true } : {}),
             ...(card.projectilesConnectTopBottom === true ? { projectilesConnectTopBottom: true as const } : {}),
             ...(card.untapsAtFirstDamageEachTurn === true ? { untapsAtFirstDamageEachTurn: true as const } : {}),
+            ...(card.atLeavesSiteDamageEachUnitThere
+              ? { atLeavesSiteDamageEachUnitThere: card.atLeavesSiteDamageEachUnitThere }
+              : {}),
             ...(card.deathriteDamageEachUnitHere
               ? { deathriteDamageEachUnitHere: card.deathriteDamageEachUnitHere }
               : {}),

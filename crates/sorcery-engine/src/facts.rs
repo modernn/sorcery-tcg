@@ -582,6 +582,8 @@ pub struct MinionFacts {
     pub landbound: bool,
     /// Disabled while no part of it is on a square at the edge of the realm.
     pub outerbound: bool,
+    /// Each time it moves off a site it damages every unit there, on every layer.
+    pub at_leaves_site_damage_each_unit_there: Option<u8>,
     /// The first damage dealt to it each turn untaps it, if it survives.
     pub untaps_at_first_damage_each_turn: bool,
     pub lethal: bool,
@@ -1305,6 +1307,7 @@ const MINION_FIELDS: &[&str] = &[
     "lanceCount",
     "landbound",
     "outerbound",
+    "atLeavesSiteDamageEachUnitThere",
     "untapsAtFirstDamageEachTurn",
     "lethal",
     "healsControllerForStrikeDamage",
@@ -1581,6 +1584,12 @@ fn parse_site_genesis_program(
     program.admit(EntryContext::SiteGenesis).map_err(error)?;
     // One step of a unit in the site's water. Validation ties the step to that target.
     if matches!(program.effects[..], [Effect::Step { .. }]) && !program.optional_selection {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
+    // It asks nothing and touches no unit.
+    if matches!(program.effects[..], [Effect::RaiseDamageNearby { .. }])
+        && program.selection.is_none()
+    {
         return Ok(Some(std::sync::Arc::new(program)));
     }
     if !matches!(program.selection, Some(SelectionSpec::Site { .. })) {
@@ -3634,6 +3643,14 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         lance_count: optional_bounded_integer(object, "lanceCount", 1, 3, path)?.map(compact_u8),
         landbound,
         outerbound,
+        at_leaves_site_damage_each_unit_there: optional_bounded_integer(
+            object,
+            "atLeavesSiteDamageEachUnitThere",
+            1,
+            MAX_COMBAT_STAT,
+            path,
+        )?
+        .map(compact_u8),
         untaps_at_first_damage_each_turn,
         lethal: optional_bool(object, "lethal", path)?,
         heals_controller_for_strike_damage: optional_bool(

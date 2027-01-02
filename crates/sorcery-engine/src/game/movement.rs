@@ -964,6 +964,9 @@ impl Game {
         cell: Cell,
         moved: Option<super::floods::MovedFlood<'_>>,
     ) -> bool {
+        if self.site_mark_stops_affinity(cell) {
+            return true;
+        }
         if !self.rules.has_affinity_suppression {
             return false;
         }
@@ -1069,6 +1072,9 @@ impl Game {
 
     /// Official Fate is a Lose effect: a covered non-Ordinary site has no printed abilities.
     pub(super) fn site_abilities_lost(&self, cell: Cell) -> bool {
+        if self.site_is_suppressed(cell) {
+            return true;
+        }
         self.position.sites[cell.index()]
             .as_ref()
             .is_some_and(|site| {

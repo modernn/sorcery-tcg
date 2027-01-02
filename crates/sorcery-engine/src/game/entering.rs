@@ -8,7 +8,8 @@ use super::effect::{EffectFrame, EffectSource, RealmReference};
 use super::triggers::GenesisTrigger;
 use super::{
     AbilityEntry, AuraEffect, AuraPosition, CardFacts, Cell, DamageOrigin, Game, GameError,
-    IdentityHash, Location, OutcomeLog, Region, UnitDamageSource, UnitTarget, Value, json,
+    IdentityHash, Location, OutcomeLog, Region, UnitDamageSource, UnitPosition, UnitTarget, Value,
+    json,
 };
 
 /// One corner a minion has entered.
@@ -259,6 +260,7 @@ impl Game {
         if !self.rules.has_place_entry || from == to {
             return Ok(());
         }
+        let leaves = self.leaving_damage(unit).is_some();
         let steps = self.card_effect_step_destinations(target, from)?;
         if steps.contains(&to) {
             return Ok(());
@@ -288,7 +290,7 @@ impl Game {
                     .any(|cell| cell == to.cell)
         });
         let watching = corners || self.entry_auras().next().is_some();
-        if passes || watching && unit.occupied_cells.is_some() {
+        if passes || leaves || watching && unit.occupied_cells.is_some() {
             return Err(unresolved("a watched place on an unrecorded way"));
         }
         Ok(())
@@ -303,6 +305,110 @@ impl Game {
                 "an entry trigger before the strikes of the same move",
             ))
         }
+    }
+
+    /// What a minion that damages the sites it leaves does there, asked before it moves.
+    pub(super) fn leaving_damage(&self, unit: &UnitPosition) -> Option<u8> {
+        match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
+            CardFacts::Minion(facts) => facts
+                .at_leaves_site_damage_each_unit_there
+                .filter(|_| unit.region != Region::Void && !self.minion_abilities_lost(unit)),
+            _ => None,
+        }
+    }
+
+    /// Notes the trigger of a minion that moved off sites. Going below a site isn't leaving it.
+    pub(super) fn record_left_sites(
+        &mut self,
+        instance_id: &IdentityHash,
+        before: &[Cell],
+    ) -> Result<(), GameError> {
+        let unit = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        let cells: Vec<_> = before
+            .iter()
+            .copied()
+            .filter(|cell| {
+                !Self::unit_occupied_cells(unit).contains(cell)
+                    && self.surface_location_exists(*cell)
+            })
+            .collect();
+        if cells.is_empty() {
+            return Ok(());
+        }
+        let card_id = unit.card.card_id;
+        let source = self.unit_effect_source(&UnitTarget::Minion {
+            instance_id: instance_id.clone(),
+            seat: unit.controller,
+        })?;
+        self.position
+            .waiting_entries
+            .push(GenesisTrigger::LeftSite {
+                card_id,
+                source,
+                cells,
+            });
+        Ok(())
+    }
+
+    /// Damages every unit at the sites left, on every layer. Nothing happens once the minion has
+    /// left the realm.
+    pub(super) fn resolve_left_site(
+        &mut self,
+        source: &EffectSource,
+        cells: &[Cell],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let reference = source.realm.as_ref().ok_or(GameError::IllegalAction)?;
+        if !self.realm_reference_exists(reference) {
+            return Ok(());
+        }
+        let CardFacts::Minion(facts) = &self.rules.cards[usize::from(source.damage.card.0)].facts
+        else {
+            return Err(GameError::IllegalAction);
+        };
+        let amount = facts
+            .at_leaves_site_damage_each_unit_there
+            .ok_or(GameError::IllegalAction)?;
+        let mut targets = Vec::new();
+        for cell in cells {
+            for region in [Region::Surface, Region::Underground, Region::Underwater] {
+                for target in self.units_at_location(Location {
+                    cell: *cell,
+                    region,
+                }) {
+                    if !targets.contains(&target) {
+                        targets.push(target);
+                    }
+                }
+            }
+        }
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let casualties = self.apply_area_damage(
+            targets,
+            amount.into(),
+            source.damage,
+            ("leaves-site-damage-allocated", &source.instance_id),
+            outcomes,
+        )?;
+        let casualties =
+            self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)?;
+        if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+            self.begin_minion_deaths(
+                &casualties.minions,
+                &casualties.avatars,
+                self.position.phase,
+                self.position.decision_seat,
+                outcomes,
+            )?;
+        }
+        Ok(())
     }
 
     /// Lets the triggers of the last step go. Returns whether something waits now.

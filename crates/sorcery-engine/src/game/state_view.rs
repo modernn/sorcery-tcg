@@ -118,6 +118,35 @@ impl Game {
                     sources.map(floods::FloodSource::value).collect(),
                 );
             }
+            if !self.position.damage_raises.is_empty() {
+                let raises = self.position.damage_raises.iter();
+                object.insert(
+                    "damageRaises".to_owned(),
+                    raises
+                        .map(|raise| {
+                            json!({
+                                "amount": raise.amount,
+                                "cell": raise.cell,
+                                "sourceInstanceId": raise.source_instance_id,
+                            })
+                        })
+                        .collect(),
+                );
+            }
+            if !self.position.site_marks.is_empty() {
+                let marks = self.position.site_marks.iter();
+                object.insert(
+                    "siteMarks".to_owned(),
+                    marks.map(suppression::SiteMark::value).collect(),
+                );
+            }
+            if !self.position.held_minions.is_empty() {
+                let held = self.position.held_minions.iter();
+                object.insert(
+                    "heldMinions".to_owned(),
+                    held.map(suppression::HeldMinion::value).collect(),
+                );
+            }
             if !self.position.site_floods.is_empty() {
                 object.insert(
                     "siteFloods".to_owned(),

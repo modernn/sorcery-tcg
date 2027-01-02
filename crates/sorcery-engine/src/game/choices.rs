@@ -39,6 +39,8 @@ pub(super) enum AbilityChoiceSpec {
     ProjectileHit,
     May,
     TeleportPlace,
+    /// Draw a site, or play one from hand.
+    DrawOrPlaySite,
 }
 
 impl Game {
@@ -272,6 +274,32 @@ impl Game {
         Ok(())
     }
 
+    pub(super) fn can_draw_or_play_site(&self, seat: Seat) -> Result<bool, GameError> {
+        if !self.position.players[super::seat_index(seat)]
+            .atlas
+            .is_empty()
+        {
+            return Ok(true);
+        }
+        let mut plays = Vec::new();
+        self.append_play_site_actions(&mut plays, seat, None)?;
+        Ok(!plays.is_empty())
+    }
+
+    pub(super) fn begin_draw_or_play_site(&mut self, frame: EffectFrame) {
+        let controller = frame.source.controller;
+        self.position.pending_ability_choice = Some(Box::new(PendingAbilityChoice {
+            frame: Box::new(frame),
+            spec: AbilityChoiceSpec::DrawOrPlaySite,
+            continuation: None,
+            interrupted: self.position.pending_ability_choice.take(),
+            return_phase: self.position.phase,
+            return_decision_seat: self.position.decision_seat,
+        }));
+        self.position.phase = Phase::AbilityChoice;
+        self.position.decision_seat = controller;
+    }
+
     pub(super) fn begin_ability_draw_choice(&mut self, frame: EffectFrame, count: u8) {
         let controller = frame.source.controller;
         let spec = if count > 1 && !frame.has_draw_split() {
@@ -310,6 +338,20 @@ impl Game {
                 if spec.optional {
                     self.push_ability_choice(actions, &pending.frame.source.instance_id, None);
                 }
+            }
+            AbilityChoiceSpec::DrawOrPlaySite => {
+                let seat = pending.frame.source.controller;
+                if !self.position.players[super::seat_index(seat)]
+                    .atlas
+                    .is_empty()
+                {
+                    self.push_ability_draw_choice(
+                        actions,
+                        &pending.frame.source.instance_id,
+                        DeckZone::Atlas,
+                    );
+                }
+                self.append_play_site_actions(actions, seat, None)?;
             }
             AbilityChoiceSpec::Direction => {
                 self.append_projectile_direction_actions(actions, &pending.frame);
@@ -464,7 +506,12 @@ impl Game {
         if self.position.phase != Phase::AbilityChoice
             || seat != pending.frame.source.controller
             || source != &pending.frame.source.instance_id
-            || pending.spec != AbilityChoiceSpec::DrawCard
+            || !(pending.spec == AbilityChoiceSpec::DrawCard
+                || pending.spec == AbilityChoiceSpec::DrawOrPlaySite
+                    && zone == DeckZone::Atlas
+                    && !self.position.players[super::seat_index(seat)]
+                        .atlas
+                        .is_empty())
         {
             return Err(GameError::IllegalAction);
         }
@@ -473,7 +520,9 @@ impl Game {
             .pending_ability_choice
             .take()
             .expect("pending draw choice");
-        pending.frame.take_from_draw_split(zone)?;
+        if pending.spec == AbilityChoiceSpec::DrawCard {
+            pending.frame.take_from_draw_split(zone)?;
+        }
         outcomes.push(
             "ability-draw-choice-committed",
             || json!({"seat": seat, "sourceInstanceId": source, "zone": zone}),
@@ -512,6 +561,24 @@ impl Game {
         )
     }
 
+    /// Ends the ability that played a site, and then resolves what the site does on its own.
+    pub(super) fn resume_with_played_site(
+        &mut self,
+        pending: PendingAbilityChoice,
+        site: super::SiteGenesisContinuation,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        self.position.phase = pending.return_phase;
+        self.position.decision_seat = pending.return_decision_seat;
+        self.position.pending_ability_choice = pending.interrupted;
+        let mut steps = vec![
+            ResolutionContinuation::Effect(pending.frame),
+            ResolutionContinuation::SiteGenesis(site),
+        ];
+        steps.extend(pending.continuation);
+        self.continue_resolution(ResolutionContinuation::Sequence(steps), outcomes)
+    }
+
     /// Settlement may remove every eligible unit while an interrupted choice is pending.
     pub(super) fn resume_empty_ability_choice(
         &mut self,
@@ -543,6 +610,9 @@ impl Game {
                 self.projectile_hit_choices(&pending.frame)?.is_empty()
             }
             AbilityChoiceSpec::May => !self.may_has_effect(&pending.frame)?,
+            AbilityChoiceSpec::DrawOrPlaySite => {
+                !self.can_draw_or_play_site(pending.frame.source.controller)?
+            }
             AbilityChoiceSpec::DrawCard
             | AbilityChoiceSpec::DrawSplit(_)
             | AbilityChoiceSpec::Direction => false,
@@ -570,6 +640,7 @@ impl Game {
                 AbilityChoiceSpec::DrawCard
                 | AbilityChoiceSpec::DrawSplit(_)
                 | AbilityChoiceSpec::Direction
+                | AbilityChoiceSpec::DrawOrPlaySite
                 | AbilityChoiceSpec::TeleportPlace
                 | AbilityChoiceSpec::StepLanding(_) => {}
             }
@@ -604,6 +675,7 @@ impl Game {
                 AbilityChoiceSpec::TokenLocation(_) => "token-location",
                 AbilityChoiceSpec::SiteTokenLocation => "site-token-location",
                 AbilityChoiceSpec::May => "may",
+                AbilityChoiceSpec::DrawOrPlaySite => "draw-or-play-site",
                 AbilityChoiceSpec::TeleportPlace => "teleport-place",
                 AbilityChoiceSpec::PullLanding => "pull-landing",
                 AbilityChoiceSpec::StepLanding(_) => "step-landing",

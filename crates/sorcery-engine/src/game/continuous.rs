@@ -80,6 +80,7 @@ impl<'a> EffectiveView<'a> {
     fn independently_disabled(&self, unit: &UnitPosition) -> bool {
         if unit.disabled_until_damaged
             || !unit.disable_effects.is_empty()
+            || self.game.minion_is_held(unit)
             || self.disabled_atop(unit.region, Game::unit_occupied_cells(unit), None)
         {
             return true;

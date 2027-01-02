@@ -1,0 +1,249 @@
+//! What an ability puts on sites, and on minions for as long as its source stays in the realm.
+//!
+//! A mark belongs to the exact site or Rubble it was put on and is gone once that has left. One
+//! that lasts while its source is in the realm is asked live, so nothing happens when it ends.
+
+#[allow(clippy::wildcard_imports)] // One module, split by area.
+use super::*;
+use crate::ability::{EffectDuration, SiteSuppression, SuppressedSites};
+use effect::{EffectFrame, RealmReference, SiteDestinationReference};
+
+/// When something an ability put in place ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MarkEnd {
+    /// As this player's next turn starts.
+    NextTurnOf(Seat),
+    /// When the exact source is no longer in the realm.
+    SourceLeaves,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SiteMark {
+    site: SiteDestinationReference,
+    source: RealmReference,
+    end: MarkEnd,
+    how: SiteSuppression,
+}
+
+impl SiteMark {
+    pub(super) fn value(&self) -> Value {
+        json!({
+            "expiresAtSeat": match self.end {
+                MarkEnd::NextTurnOf(seat) => Some(seat),
+                MarkEnd::SourceLeaves => None,
+            },
+            "how": self.how,
+            "site": self.site.value(),
+            "source": self.source.value(),
+        })
+    }
+}
+
+/// A minion disabled for as long as `source` is in the realm.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct HeldMinion {
+    unit: RealmReference,
+    source: RealmReference,
+}
+
+impl HeldMinion {
+    pub(super) fn value(&self) -> Value {
+        json!({"source": self.source.value(), "unit": self.unit.value()})
+    }
+}
+
+impl Game {
+    fn site_marks_at(&self, cell: Cell) -> impl Iterator<Item = &SiteMark> {
+        self.position.site_marks.iter().filter(move |mark| {
+            self.site_destination_cell(&mark.site) == Some(cell)
+                && (mark.end != MarkEnd::SourceLeaves || self.realm_reference_exists(&mark.source))
+        })
+    }
+
+    /// Whether an ability silenced or disabled the site that is at `cell` now.
+    pub(super) fn site_is_suppressed(&self, cell: Cell) -> bool {
+        self.site_marks_at(cell).next().is_some()
+    }
+
+    /// Whether an ability stops the site at `cell` from providing affinity.
+    pub(super) fn site_mark_stops_affinity(&self, cell: Cell) -> bool {
+        self.site_marks_at(cell)
+            .any(|mark| mark.how != SiteSuppression::Silenced)
+    }
+
+    /// Whether an ability disabled the site at `cell`, which then provides no mana either.
+    pub(super) fn site_is_disabled(&self, cell: Cell) -> bool {
+        self.site_marks_at(cell)
+            .any(|mark| mark.how == SiteSuppression::Disabled)
+    }
+
+    /// Whether some site could gain its affinity, and so its water, back when a minion leaves.
+    pub(super) fn has_affinity_marks(&self) -> bool {
+        self.position
+            .site_marks
+            .iter()
+            .any(|mark| mark.how != SiteSuppression::Silenced)
+    }
+
+    /// Whether the minion is disabled by something that is still in the realm.
+    pub(super) fn minion_is_held(&self, unit: &UnitPosition) -> bool {
+        self.position
+            .held_minions
+            .iter()
+            .any(|held| held.unit.matches(&unit.card) && self.realm_reference_exists(&held.source))
+    }
+
+    /// Silences or disables sites. They are fixed now; a site played later is not among them.
+    pub(in crate::game) fn op_suppress_sites(
+        &mut self,
+        frame: &EffectFrame,
+        sites: SuppressedSites,
+        how: SiteSuppression,
+        duration: EffectDuration,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let source = frame
+            .source
+            .realm
+            .clone()
+            .or_else(|| frame.source.actor.clone())
+            .ok_or(GameError::IllegalAction)?;
+        let (region, anchor) = match sites {
+            SuppressedSites::Target => {
+                let binding = frame.location.as_ref().ok_or(GameError::IllegalAction)?;
+                if binding.state != effect::BindingState::Active {
+                    return Ok(());
+                }
+                (Region::Surface, vec![binding.location.cell])
+            }
+            _ => self.effect_anchor(&frame.source)?,
+        };
+        let cells: BTreeSet<_> = match sites {
+            SuppressedSites::Target => anchor.into_iter().collect(),
+            SuppressedSites::Source if region == Region::Void => BTreeSet::new(),
+            SuppressedSites::Source => anchor.into_iter().collect(),
+            SuppressedSites::NearSource => {
+                let edges = JoinedEdges::default();
+                anchor
+                    .into_iter()
+                    .flat_map(|cell| {
+                        std::iter::once(cell)
+                            .chain(cell.bordering(edges))
+                            .chain(cell.diagonals(edges))
+                    })
+                    .collect()
+            }
+        };
+        let end = match duration {
+            EffectDuration::UntilYourNextTurn => MarkEnd::NextTurnOf(frame.source.controller),
+            EffectDuration::WhileSourceInRealm => MarkEnd::SourceLeaves,
+            EffectDuration::ThisTurn => return Err(GameError::IllegalAction),
+        };
+        let mut changed = Vec::new();
+        for cell in cells {
+            if self.position.sites[cell.index()].is_none() || self.site_cannot_be_modified(cell) {
+                continue;
+            }
+            let Some(site) = self.capture_site_destination(cell)? else {
+                continue;
+            };
+            outcomes.push("site-suppressed", || {
+                json!({
+                    "cell": cell,
+                    "duration": duration,
+                    "how": how,
+                    "instanceId": site.instance_id(),
+                    "sourceInstanceId": frame.source.instance_id,
+                })
+            });
+            self.position.site_marks.push(SiteMark {
+                site,
+                source: source.clone(),
+                end,
+                how,
+            });
+            changed.push(cell);
+        }
+        self.settle_overlay_layers(&changed);
+        Ok(())
+    }
+
+    /// Disables minions for as long as the source of the ability is in the realm.
+    pub(in crate::game) fn hold_minions(
+        &mut self,
+        frame: &EffectFrame,
+        recipients: &[(IdentityHash, UnitKind, Seat)],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let source = frame.source.realm.clone().ok_or(GameError::IllegalAction)?;
+        for (instance_id, _, seat) in recipients {
+            let unit = self
+                .position
+                .units
+                .iter_mut()
+                .find(|unit| unit.card.instance_id == *instance_id)
+                .ok_or(GameError::IllegalAction)?;
+            unit.stealthed = false;
+            unit.warded = false;
+            let held = HeldMinion {
+                unit: RealmReference::from_card(&unit.card),
+                source: source.clone(),
+            };
+            if self.position.held_minions.contains(&held) {
+                continue;
+            }
+            self.position.held_minions.push(held);
+            outcomes.push("minion-disabled", || {
+                json!({
+                    "instanceId": instance_id,
+                    "seat": seat,
+                    "sourceInstanceId": frame.source.instance_id,
+                    "whileSourceInRealm": true,
+                })
+            });
+        }
+        Ok(())
+    }
+
+    /// Ends what lasted until this player's turn and forgets what nothing can show any more.
+    pub(super) fn end_suppression(&mut self, next_seat: Seat, outcomes: &mut OutcomeLog<'_>) {
+        if self.position.site_marks.is_empty() && self.position.held_minions.is_empty() {
+            return;
+        }
+        let marks = std::mem::take(&mut self.position.site_marks);
+        let (kept, ended): (Vec<_>, Vec<_>) = marks.into_iter().partition(|mark| {
+            self.site_destination_cell(&mark.site).is_some()
+                && match mark.end {
+                    MarkEnd::NextTurnOf(seat) => seat != next_seat,
+                    MarkEnd::SourceLeaves => self.realm_reference_exists(&mark.source),
+                }
+        });
+        self.position.site_marks = kept;
+        let mut cells = Vec::new();
+        for mark in ended {
+            let Some(cell) = self.site_destination_cell(&mark.site) else {
+                continue;
+            };
+            cells.push(cell);
+            outcomes.push(
+                "site-suppression-ended",
+                || json!({"cell": cell, "sourceInstanceId": mark.source.instance_id()}),
+            );
+        }
+        let mut held = std::mem::take(&mut self.position.held_minions);
+        held.retain(|held| {
+            self.realm_reference_exists(&held.source) && self.realm_reference_exists(&held.unit)
+        });
+        self.position.held_minions = held;
+        self.settle_overlay_layers(&cells);
+    }
+
+    /// What is on `cell`'s site, as every player sees it.
+    pub(super) fn site_marks_public_value(&self, cell: Cell) -> Option<Value> {
+        let marks: Vec<_> = self
+            .site_marks_at(cell)
+            .map(|mark| json!(mark.how))
+            .collect();
+        (!marks.is_empty()).then(|| json!(marks))
+    }
+}

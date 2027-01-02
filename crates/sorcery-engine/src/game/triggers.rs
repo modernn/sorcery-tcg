@@ -21,6 +21,12 @@ pub(super) enum GenesisTrigger {
         card_id: CardId,
         source: EffectSource,
     },
+    /// A minion that moved off these sites and damages every unit still there.
+    LeftSite {
+        card_id: CardId,
+        source: EffectSource,
+        cells: Vec<crate::board::Cell>,
+    },
     Legacy {
         card_id: CardId,
         source: EffectSource,
@@ -33,6 +39,7 @@ impl GenesisTrigger {
             Self::Compiled(frame) => frame.card_id,
             Self::Legacy { card_id, .. }
             | Self::ReturnArtifact { card_id, .. }
+            | Self::LeftSite { card_id, .. }
             | Self::WanderingAura { card_id, .. } => *card_id,
         }
     }
@@ -41,6 +48,7 @@ impl GenesisTrigger {
             Self::Compiled(frame) => &frame.source,
             Self::Legacy { source, .. }
             | Self::ReturnArtifact { source, .. }
+            | Self::LeftSite { source, .. }
             | Self::WanderingAura { source, .. } => source,
         }
     }
@@ -152,10 +160,12 @@ impl Game {
                 outcomes,
             );
         }
-        if triggers
-            .iter()
-            .any(|trigger| !matches!(trigger, GenesisTrigger::Compiled(_)))
-        {
+        if triggers.iter().any(|trigger| {
+            !matches!(
+                trigger,
+                GenesisTrigger::Compiled(_) | GenesisTrigger::LeftSite { .. }
+            )
+        }) {
             return Err(GameError::UnsupportedMechanic(
                 "simultaneous Genesis requires compiled effects and post-entry choices".to_owned(),
             ));
@@ -250,6 +260,9 @@ impl Game {
                     &source.instance_id,
                     outcomes,
                 )
+            }
+            GenesisTrigger::LeftSite { source, cells, .. } => {
+                self.resolve_left_site(&source, &cells, outcomes)
             }
             GenesisTrigger::WanderingAura { card_id, source } => {
                 if self.settle_within_turn_programs(outcomes)? {
@@ -370,6 +383,7 @@ impl Game {
             GenesisTrigger::Compiled(frame) => self.compiled_ability(frame.card_id, frame.entry),
             GenesisTrigger::ReturnArtifact { .. }
             | GenesisTrigger::WanderingAura { .. }
+            | GenesisTrigger::LeftSite { .. }
             | GenesisTrigger::Legacy { .. } => None,
         }
     }
@@ -604,6 +618,16 @@ impl Game {
             GenesisTrigger::ReturnArtifact { card_id, source } => json!({
                 "kind":"after-turn-artifact-return",
                 "cardId":self.rules.cards[usize::from(card_id.0)].id,
+                "source":source.value(),
+            }),
+            GenesisTrigger::LeftSite {
+                card_id,
+                source,
+                cells,
+            } => json!({
+                "kind":"left-site",
+                "cardId":self.rules.cards[usize::from(card_id.0)].id,
+                "cells":cells,
                 "source":source.value(),
             }),
             GenesisTrigger::WanderingAura { card_id, source } => json!({
