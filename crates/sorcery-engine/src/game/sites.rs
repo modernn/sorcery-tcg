@@ -1852,6 +1852,7 @@ impl Game {
             .iter()
             .position(|aura| aura.card.instance_id == *instance_id)
             .ok_or(GameError::IllegalAction)?;
+        self.keep_aura_disables(index);
         Ok(self.position.auras.remove(index))
     }
 

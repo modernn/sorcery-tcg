@@ -335,6 +335,10 @@ pub enum AuraEffect {
     /// its own site, the sites beside it and the ones at its corners, at every level, and then
     /// destroys everything at its own site and itself.
     AtStartOfControllerTurnErupt([u8; 3]),
+    /// At the end of every turn it deals the first amount to each minion on the surface of its
+    /// squares and the second to each other minion on the surface. Then it moves one column west
+    /// or is dispelled.
+    AtEndOfEachTurnScorchThenMoveWest([u8; 2]),
 }
 
 /// Aura facts.
@@ -1185,6 +1189,7 @@ const AURA_FIELDS: &[&str] = &[
     "atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent",
     "atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf",
     "atStartOfControllerTurnErupt",
+    "atEndOfEachTurnScorchThenMoveWest",
     "shelterAffectedSitesUntilControllerTurn",
     "cardType",
     "elements",
@@ -2242,6 +2247,7 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
             true_only(object, "shelterAffectedSitesUntilControllerTurn", path)?
                 .then_some(AuraEffect::ShelterAffectedSitesUntilControllerTurn),
             parse_eruption(object, path)?,
+            parse_scorch(object, path)?,
         ],
         path,
     )?;
@@ -2273,6 +2279,23 @@ fn parse_eruption(
             FactError::new(
                 format!("{path}.atStartOfControllerTurnErupt"),
                 "must be three amounts of 1-255",
+            )
+        })
+}
+
+/// The damage to surface minions inside the Aura's squares and to all others.
+fn parse_scorch(object: &Map<String, Value>, path: &str) -> Result<Option<AuraEffect>, FactError> {
+    let Some(value) = object.get("atEndOfEachTurnScorchThenMoveWest") else {
+        return Ok(None);
+    };
+    serde_json::from_value::<[u8; 2]>(value.clone())
+        .ok()
+        .filter(|amounts| !amounts.contains(&0))
+        .map(|amounts| Some(AuraEffect::AtEndOfEachTurnScorchThenMoveWest(amounts)))
+        .ok_or_else(|| {
+            FactError::new(
+                format!("{path}.atEndOfEachTurnScorchThenMoveWest"),
+                "must be two amounts of 1-255",
             )
         })
 }

@@ -99,6 +99,81 @@ impl Game {
         self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)
     }
 
+    /// Damages every minion on the surface, by whether it is inside the source Aura's squares.
+    pub(in crate::game) fn op_scorch_surface(
+        &mut self,
+        frame: &mut EffectFrame,
+        (here, elsewhere): (u8, u8),
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<DamageCasualties, GameError> {
+        let Some(aura) = self
+            .position
+            .auras
+            .iter()
+            .find(|aura| aura.card.instance_id == frame.source.instance_id)
+        else {
+            return Ok(DamageCasualties::default());
+        };
+        let mut hits: Vec<_> = self
+            .position
+            .units
+            .iter()
+            .filter(|unit| unit.region == Region::Surface && !unit.death_marked)
+            .map(|unit| {
+                let inside = Self::unit_occupied_cells(unit)
+                    .iter()
+                    .any(|cell| aura.cells.contains(cell));
+                (
+                    unit.card.instance_id.clone(),
+                    UnitKind::Minion,
+                    unit.controller,
+                    vec![u16::from(if inside { here } else { elsewhere })],
+                )
+            })
+            .collect();
+        hits.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        let casualties = self.deal_damage_group(
+            frame,
+            hits,
+            None,
+            "aura-end-turn-damage-allocated",
+            outcomes,
+        )?;
+        self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)
+    }
+
+    /// Moves the source Aura one column west, or dispels it at the edge.
+    pub(in crate::game) fn op_move_source_west(
+        &mut self,
+        frame: &EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let source = frame.source.instance_id.clone();
+        let Some(aura) = self
+            .position
+            .auras
+            .iter()
+            .find(|aura| aura.card.instance_id == source)
+        else {
+            return Ok(());
+        };
+        let west: Option<Vec<Cell>> = aura
+            .cells
+            .iter()
+            .map(|from| {
+                Cell::ALL.into_iter().find(|to| {
+                    to.file_index() + 1 == from.file_index() && to.rank_index() == from.rank_index()
+                })
+            })
+            .collect();
+        match west {
+            Some(cells) => {
+                self.apply_teleport_aura_one_diagonal(&source, &cells, &source, outcomes)
+            }
+            None => self.dispel_aura(&source, outcomes),
+        }
+    }
+
     /// Damages everyone atop a site column by column from the edge the chosen direction leaves.
     pub(in crate::game) fn op_damage_wave(
         &mut self,

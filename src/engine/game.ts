@@ -1018,6 +1018,25 @@ export type GameCardDefinition =
     atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep?: never;
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
+    /** At the end of every turn: damage to surface minions in its squares and to all others, then one column west. */
+    atEndOfEachTurnScorchThenMoveWest: readonly [number, number];
+    cardType: 'aura';
+    elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: never;
+    silenceMinionsAtAffectedSites?: never;
+    silenceAffectedSitesAndArtifactsThere?: never;
+    immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
+    manaCost: number;
+    ordinary?: true;
+    thresholds: GameThresholds;
+  }>
+  | Readonly<{
+    affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities?: never;
+    affectedSitesAreFlooded?: never;
+    affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold?: never;
+    atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep?: never;
+    atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
+    atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     /** Submerges a minion that enters an affected water site, then returns to hand. */
     atEntersPlaceProgram: AuraEntersPlaceAbility;
     cardType: 'aura';
@@ -2347,7 +2366,8 @@ const SUPPORTED_CARD_FIELDS = {
     atEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStep
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent
     atEntersPlaceProgram
-    atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf atStartOfControllerTurnErupt cardType elements
+    atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf atStartOfControllerTurnErupt
+    atEndOfEachTurnScorchThenMoveWest cardType elements
     shelterAffectedSitesUntilControllerTurn
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns disableMinionsAndArtifactsAtopAffectedSites silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
   `.trim().split(/\s+/)),
@@ -4767,7 +4787,14 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
         typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255))) {
       throw new RangeError(`${path}.atStartOfControllerTurnErupt must be three amounts of 1-255`);
     }
+    const scorch: unknown = 'atEndOfEachTurnScorchThenMoveWest' in card ? card.atEndOfEachTurnScorchThenMoveWest : undefined;
+    if (scorch !== undefined && (!Array.isArray(scorch) || scorch.length !== 2
+      || scorch.some((amount: unknown) =>
+        typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255))) {
+      throw new RangeError(`${path}.atEndOfEachTurnScorchThenMoveWest must be two amounts of 1-255`);
+    }
     if (Number(entry !== undefined)
+      + Number(scorch !== undefined)
       + Number(shelter !== undefined)
       + Number(eruption !== undefined)
       + Number(card.disableMinionsAndArtifactsAtopAffectedSites === true)
@@ -6342,6 +6369,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                 : 'shelterAffectedSitesUntilControllerTurn' in card
                   && card.shelterAffectedSitesUntilControllerTurn !== undefined
                 ? { shelterAffectedSitesUntilControllerTurn: true as const }
+                : 'atEndOfEachTurnScorchThenMoveWest' in card && card.atEndOfEachTurnScorchThenMoveWest !== undefined
+                ? { atEndOfEachTurnScorchThenMoveWest: [...card.atEndOfEachTurnScorchThenMoveWest] as const }
                 : 'atStartOfControllerTurnErupt' in card && card.atStartOfControllerTurnErupt !== undefined
                 ? { atStartOfControllerTurnErupt: [...card.atStartOfControllerTurnErupt] as const }
                 : card.atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf === true

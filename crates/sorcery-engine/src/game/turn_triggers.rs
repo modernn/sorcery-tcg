@@ -646,6 +646,7 @@ impl Game {
                 direct_deaths.push(instance_id.clone());
             }
         }
+        self.keep_aura_disables(aura_index);
         let aura = self.position.auras.remove(aura_index);
         let owner = aura.card.owner;
         let controller = aura.controller;
@@ -1063,6 +1064,7 @@ impl Game {
             | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
             | AuraEffect::ShelterAffectedSitesUntilControllerTurn
  | AuraEffect::AtStartOfControllerTurnErupt(_)
+| AuraEffect::AtEndOfEachTurnScorchThenMoveWest(_)
  | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
             | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf
             | AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns => {
@@ -1642,6 +1644,7 @@ impl Game {
             .iter()
             .position(|aura| aura.card.instance_id == *aura_instance_id)
             .ok_or(GameError::IllegalAction)?;
+        self.keep_aura_disables(index);
         let aura = self.position.auras.remove(index);
         let overlay_cells = self
             .aura_changes_site_water(&aura)

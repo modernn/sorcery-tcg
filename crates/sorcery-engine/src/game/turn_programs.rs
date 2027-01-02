@@ -90,8 +90,7 @@ impl Game {
                     &facts.at_end_of_controller_turn_program,
                 ),
                 CardFacts::Aura(_) => {
-                    return boundary == TurnBoundary::Start
-                        && card.abilities.turn_program(boundary).is_some();
+                    return card.abilities.turn_program(boundary).is_some();
                 }
                 _ => return false,
             };
@@ -164,7 +163,8 @@ impl Game {
                     .auras
                     .iter()
                     .filter(|aura| {
-                        aura.controller == seat
+                        // An Aura's end-of-turn program goes off at the end of every turn.
+                        (aura.controller == seat || boundary == TurnBoundary::End)
                             && self
                                 .compiled_ability(aura.card.card_id, boundary.entry())
                                 .is_some()

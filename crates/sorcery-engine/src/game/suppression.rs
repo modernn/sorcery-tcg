@@ -113,6 +113,40 @@ impl Game {
         .filter(|_| !self.site_abilities_lost(cell))
     }
 
+    /// Before an Aura that disables leaves its squares: what it disabled on a site that keeps it so
+    /// stays disabled.
+    pub(super) fn keep_aura_disables(&mut self, aura_index: usize) {
+        let aura = &self.position.auras[aura_index];
+        if !matches!(&self.rules.cards[usize::from(aura.card.card_id.0)].facts,
+            CardFacts::Aura(facts)
+                if facts.effect == super::AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites)
+        {
+            return;
+        }
+        let source_instance_id = aura.card.instance_id.clone();
+        let (cells, seat) = (aura.cells.clone(), self.position.active_seat);
+        let kept: Vec<_> = (0..self.position.units.len())
+            .filter(|index| {
+                let unit = &self.position.units[*index];
+                unit.region == crate::board::Region::Surface
+                    && Self::unit_occupied_cells(unit)
+                        .iter()
+                        .any(|cell| cells.contains(cell))
+                    && self.disable_keeper(unit).is_some()
+                    && !self.minion_cannot_be_disabled(&unit.card.instance_id)
+            })
+            .collect();
+        for index in kept {
+            self.position.units[index]
+                .disable_effects
+                .push(super::DisableEffect {
+                    expires_at_seat: seat,
+                    overstayed: true,
+                    source_instance_id: source_instance_id.clone(),
+                });
+        }
+    }
+
     /// A minion that left every site that kept it disabled is free of what disabled it there.
     pub(super) fn end_kept_disables(&mut self, unit_index: usize, before: &[Cell]) {
         let after = Self::unit_occupied_cells(&self.position.units[unit_index]).to_vec();

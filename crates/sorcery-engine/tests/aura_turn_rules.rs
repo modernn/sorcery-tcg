@@ -144,3 +144,42 @@ fn a_single_square_aura_may_be_moved_over_the_void() {
         },
     );
 }
+
+#[test]
+fn a_sun_scorches_the_surface_after_every_turn_and_goes_west_until_it_leaves() {
+    let sun = spell(
+        "aura",
+        &json!({"atEndOfEachTurnScorchThenMoveWest":[20, 1]}),
+    );
+    scenario(
+        &json!({"sun":sun,"wall":minion(&json!({"defense":9})),
+            "mole":minion(&json!({"burrowing":true}))}),
+        &LAND,
+        &["sun", "wall", "mole", "sun", "wall", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            let inside = summon(session, "wall", "C4", None)?;
+            let below = summon(session, "mole", "C4", Some("underground"))?;
+            act(session, |d| {
+                d["kind"] == "cast-aura" && d["cells"] == json!(["B3", "B4", "C3", "C4"])
+            })?;
+            let squares = |session: &Session| state(session)["realm"]["auras"][0]["cells"].clone();
+            pass(session, "atlas")?;
+            checkpoint(session);
+            assert!(unit(session, &inside).is_none());
+            assert!(unit(session, &below).is_some());
+            assert_eq!(squares(session), json!(["A3", "A4", "B3", "B4"]));
+            assert_eq!(state(session)["players"]["north"]["avatar"]["life"], 20);
+            play_site(session, "land", "C1")?;
+            let far = summon(session, "wall", "C1", None)?;
+            // The opponent's turn ends too: one damage there, and no place further west.
+            let (_, events) = act(session, |d| d["kind"] == "end-turn")?;
+            assert_eq!(event(&events, "damage-dealt")?["instanceId"], far);
+            assert_eq!(event(&events, "damage-dealt")?["amount"], 1);
+            assert!(event(&events, "aura-dispelled").is_some());
+            assert_eq!(auras(session), 0);
+            checkpoint(session);
+            Some(())
+        },
+    );
+}

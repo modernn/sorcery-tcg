@@ -125,6 +125,7 @@ impl Game {
                     | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
                     | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
                     | AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns
+                    | AuraEffect::AtEndOfEachTurnScorchThenMoveWest(_)
                     | AuraEffect::AtEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStepThree => {
                         descriptors.extend(Cell::SQUARE_AREAS.into_iter().map(|cells| {
                             ActionDescriptor::CastAura {

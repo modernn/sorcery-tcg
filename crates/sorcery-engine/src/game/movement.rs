@@ -1063,6 +1063,7 @@ impl Game {
                 | AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
                 | AuraEffect::ShelterAffectedSitesUntilControllerTurn
  | AuraEffect::AtStartOfControllerTurnErupt(_)
+| AuraEffect::AtEndOfEachTurnScorchThenMoveWest(_)
  | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
                 | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf
                 | AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns

@@ -92,6 +92,39 @@ fn a_disabled_minion_stays_disabled_on_the_site_and_is_free_once_it_leaves() {
     });
 }
 
+#[test]
+fn what_an_aura_disabled_there_outlasts_the_aura() {
+    let mut cards = json!({"ice":cold()["ice"]});
+    cards["frost"] = spell(
+        "aura",
+        &json!({"disableMinionsAndArtifactsAtopAffectedSites":true}),
+    );
+    cards["dispel"] = spell(
+        "magic",
+        &json!({"destroyArtifactsAndAurasAtLocationWithinTwoSteps":true}),
+    );
+    let atlas = ["ice", "land", "ice", "land", "ice", "land"];
+    let spells = ["frost", "dispel", "plain", "frost", "dispel", "plain"];
+    for (site, kept) in [("land", false), ("ice", true)] {
+        scenario(&cards, &atlas, &spells, |session| {
+            play_site(session, site, "C4")?;
+            let mine = summon(session, "plain", "C4", None)?;
+            act(session, |d| {
+                d["kind"] == "cast-aura" && d.to_string().contains("\"C4\"")
+            })?;
+            act(session, |d| {
+                d["kind"] == "cast-magic" && d.to_string().contains("\"C4\"")
+            })?;
+            checkpoint(session);
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            assert_eq!(acts(session, &mine), !kept);
+            Some(())
+        });
+    }
+}
+
 fn program() -> Value {
     json!({"selection":{"kind":"site","relation":"nearby"},
         "effects":[{"op":"damage","amount":1,

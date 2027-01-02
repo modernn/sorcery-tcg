@@ -1672,6 +1672,23 @@ impl Game {
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }
+                Effect::ScorchSurface { here, elsewhere } => {
+                    let casualties =
+                        self.op_scorch_surface(&mut frame, (here, elsewhere), outcomes)?;
+                    frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                        return self.begin_minion_deaths_with_continuation(
+                            &casualties.minions,
+                            &casualties.avatars,
+                            self.position.phase,
+                            self.position.active_seat,
+                            Some(ResolutionContinuation::Effect(Box::new(frame))),
+                            outcomes,
+                            None,
+                        );
+                    }
+                }
+                Effect::MoveSourceWest {} => self.op_move_source_west(&frame, outcomes)?,
                 Effect::DestroySource { here } => {
                     let destroyed = self.op_destroy_source(&frame, here, outcomes)?;
                     frame.pending_settlement = Some(EffectSettlement::Consequences);

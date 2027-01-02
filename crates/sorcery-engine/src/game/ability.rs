@@ -140,7 +140,16 @@ disables: None,
                 genesis: None,
                 entry: None,
                 activated: None,
-                end_of_controller_turn: None,
+                end_of_controller_turn: match facts.effect {
+                    crate::facts::AuraEffect::AtEndOfEachTurnScorchThenMoveWest([
+                        here,
+                        elsewhere,
+                    ]) => Some(ability([
+                        Effect::ScorchSurface { here, elsewhere },
+                        Effect::MoveSourceWest {},
+                    ])),
+                    _ => None,
+                },
                 start_of_controller_turn: aura_start_turn_program(facts.effect),
                 deathrite: None,
                 enters_place: (facts.effect

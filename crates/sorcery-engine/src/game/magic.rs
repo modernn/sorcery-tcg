@@ -2197,16 +2197,18 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let aura = self
+        let index = self
             .position
             .auras
-            .iter_mut()
-            .find(|aura| aura.card.instance_id == *aura_instance_id)
+            .iter()
+            .position(|aura| aura.card.instance_id == *aura_instance_id)
             .ok_or(GameError::IllegalAction)?;
-        let from = aura.cells.clone();
+        let from = self.position.auras[index].cells.clone();
         if from.as_slice() == destination {
             return Ok(());
         }
+        self.keep_aura_disables(index);
+        let aura = &mut self.position.auras[index];
         aura.cells = destination.to_vec();
         if let Some(area) = self
             .position

@@ -1800,6 +1800,7 @@ const fn unsupported_selfplay_aura(facts: &AuraFacts) -> Option<&'static str> {
         | AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
         | AuraEffect::ShelterAffectedSitesUntilControllerTurn
         | AuraEffect::AtStartOfControllerTurnErupt(_)
+        | AuraEffect::AtEndOfEachTurnScorchThenMoveWest(_)
         | AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
         | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf => None,
     }

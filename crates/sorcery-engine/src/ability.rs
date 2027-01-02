@@ -691,7 +691,10 @@ impl AbilityProgram {
                     }
                 }
                 // No card data can name it: an Aura's fact stands for its whole program.
-                Effect::DestroySource { .. } | Effect::SacrificeSource {} => {
+                Effect::DestroySource { .. }
+                | Effect::SacrificeSource {}
+                | Effect::ScorchSurface { .. }
+                | Effect::MoveSourceWest {} => {
                     return Err(format!("{path} is not authorable"));
                 }
                 Effect::Emerge {} => {}
@@ -1363,6 +1366,8 @@ impl AbilityProgram {
             | Effect::DestroySource { .. }
             | Effect::Emerge {}
             | Effect::SacrificeSource {}
+            | Effect::ScorchSurface { .. }
+            | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
@@ -1443,6 +1448,8 @@ impl AbilityProgram {
             | Effect::DestroySource { .. }
             | Effect::Emerge {}
             | Effect::SacrificeSource {}
+            | Effect::ScorchSurface { .. }
+            | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
@@ -2496,6 +2503,8 @@ impl Effect {
             | Self::DestroySource { .. }
             | Self::Emerge {}
             | Self::SacrificeSource {}
+            | Self::ScorchSurface { .. }
+            | Self::MoveSourceWest {}
             | Self::CastFromCollection { .. }
             | Self::ReactivateGenesis { .. }
             | Self::UseTrapAgain { .. }
@@ -2598,6 +2607,8 @@ impl Effect {
             | Self::DestroySource { .. }
             | Self::Emerge {}
             | Self::SacrificeSource {}
+            | Self::ScorchSurface { .. }
+            | Self::MoveSourceWest {}
             | Self::CastFromCollection { .. }
             | Self::ReactivateGenesis { .. }
             | Self::UseTrapAgain { .. }
@@ -3062,6 +3073,8 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::PlaceRubble { .. }
             | Effect::Emerge {}
             | Effect::SacrificeSource {}
+            | Effect::ScorchSurface { .. }
+            | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
@@ -5077,6 +5090,17 @@ pub enum Effect {
     /// Sacrifices the carried artifact this program belongs to. Without it the program ends. Only
     /// an artifact's own fixed ability uses it.
     SacrificeSource {},
+    /// Damages every minion on the surface at once: one amount inside the source Aura's squares,
+    /// another everywhere else. Only an Aura's own fixed ability uses it.
+    ScorchSurface {
+        /// Inside the Aura's squares.
+        here: u8,
+        /// Everywhere else.
+        elsewhere: u8,
+    },
+    /// Moves the source Aura one column west, or dispels it where that is not possible. Only an
+    /// Aura's own fixed ability uses it.
+    MoveSourceWest {},
     /// Lets the controller cast one named minion from their collection onto the source site, at
     /// its usual cost. Nothing happens without the card or the affinity.
     CastFromCollection {

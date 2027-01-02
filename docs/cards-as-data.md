@@ -306,6 +306,9 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
   settled, its controller may activate one Trap that lies face up on a bordering site, whoever
   controls that site, or refuse. It costs that much less mana, its affinity is still needed, and the
   player who uses it is its controller while it resolves.
+- The Aura fact `atEndOfEachTurnScorchThenMoveWest: [20, 1]`: at the end of every turn, minions on
+  the surface in its squares take the first amount and every other surface minion the second, all at
+  once. Then it moves one column west, or is dispelled when it can't.
 - The site fact `disabledHereUntilLeaving`: whatever disables a minion here lasts until the minion
   leaves the site, neither longer nor shorter. If the site loses the ability first, what should
   already have run out ends then.
