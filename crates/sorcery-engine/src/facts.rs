@@ -1735,7 +1735,8 @@ fn parse_site_genesis_program(
         program.effects[..],
         [Effect::RaiseDamageNearby { .. }
             | Effect::CastFromCollection { .. }
-            | Effect::ReactivateGenesis { .. }]
+            | Effect::ReactivateGenesis { .. }
+            | Effect::UseTrapAgain { .. }]
     ) && program.selection.is_none()
     {
         return Ok(Some(std::sync::Arc::new(program)));

@@ -703,6 +703,11 @@ impl AbilityProgram {
                         return Err(format!("{path} must stand alone"));
                     }
                 }
+                Effect::UseTrapAgain { .. } => {
+                    if self.effects.len() != 1 || self.selection.is_some() {
+                        return Err(format!("{path} must stand alone"));
+                    }
+                }
                 Effect::ReactivateGenesis { subtype } => {
                     if subtype.is_empty() || self.effects.len() != 1 || self.selection.is_some() {
                         return Err(format!("{path} needs a subtype and must stand alone"));
@@ -1360,6 +1365,7 @@ impl AbilityProgram {
             | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
+            | Effect::UseTrapAgain { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -1439,6 +1445,7 @@ impl AbilityProgram {
             | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
+            | Effect::UseTrapAgain { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -1775,6 +1782,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::CastFromCollection { .. })),
+                Need::UseTrapAgain => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::UseTrapAgain { .. })),
                 Need::ReactivateGenesis => self
                     .effects
                     .iter()
@@ -2487,6 +2498,7 @@ impl Effect {
             | Self::SacrificeSource {}
             | Self::CastFromCollection { .. }
             | Self::ReactivateGenesis { .. }
+            | Self::UseTrapAgain { .. }
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
@@ -2588,6 +2600,7 @@ impl Effect {
             | Self::SacrificeSource {}
             | Self::CastFromCollection { .. }
             | Self::ReactivateGenesis { .. }
+            | Self::UseTrapAgain { .. }
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
@@ -3051,6 +3064,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
+            | Effect::UseTrapAgain { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
@@ -3548,6 +3562,7 @@ enum Need {
     RaiseDamage,
     CastFromCollection,
     ReactivateGenesis,
+    UseTrapAgain,
     RollFromCollection,
     DrawOrPlaySite,
     DrawHeldSpell,
@@ -3767,6 +3782,11 @@ const ADMISSION: &[Admission] = {
             need: Need::CastFromCollection,
             allowed: &[SiteGenesis],
             refusal: "cast-from-collection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::UseTrapAgain,
+            allowed: &[SiteGenesis],
+            refusal: "use-trap-again is unsupported for {entry} programs",
         },
         Admission {
             need: Need::ReactivateGenesis,
@@ -5065,6 +5085,12 @@ pub enum Effect {
         /// The affinity the controller needs as this resolves.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         requires: Option<CollectionRequirement>,
+    },
+    /// The controller may use one Trap that lies face up beside the source again, whoever has it,
+    /// for this much less mana.
+    UseTrapAgain {
+        /// How much less it costs.
+        discount: u8,
     },
     /// The Genesis of each nearby site of this subtype that the controller has happens again. The
     /// source is not one of them.

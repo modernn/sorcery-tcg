@@ -117,7 +117,7 @@ impl Game {
         mut random_draws: Option<&mut Vec<EngineRandomDraw>>,
         forced_random_outcome: Option<&IdentityHash>,
     ) -> Result<(), GameError> {
-        if self.answer_collection_cast(action)? {
+        if self.answer_collection_cast(action)? || self.answer_trap_reuse(action)? {
             return Ok(());
         }
         let taken = if self.position.held_spells.is_empty() {
@@ -150,6 +150,7 @@ impl Game {
             random_draws.sort_by_key(EngineRandomDraw::sequence);
         }
         self.bury_abandoned_spells(outcomes);
+        self.settle_trap_reuse()?;
         self.settle_collection_cast()
     }
 

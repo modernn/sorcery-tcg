@@ -345,3 +345,81 @@ fn a_sweep_takes_everyone_to_the_last_site_and_disables_the_minions() {
         },
     );
 }
+
+fn rest() -> Value {
+    json!({"cardType":"site","elements":["earth"],
+        "genesisProgram":{"effects":[{"op":"use-trap-again","discount":1}]}})
+}
+
+#[test]
+fn a_site_lets_a_sprung_trap_beside_it_be_used_again_for_less_whoever_has_it() {
+    let cards = json!({"rest":rest(),
+        "den":trap(&burst(), &json!({"cost":[{"cost":"mana","amount":2}]}))});
+    for refused in [false, true] {
+        scenario(
+            &cards,
+            &["den", "den", "rest", "rest", "land", "land"],
+            &PLAIN,
+            |session| {
+                play_site(session, "land", "C4")?;
+                pass(session, "atlas")?;
+                play_site(session, "land", "C1")?;
+                pass(session, "atlas")?;
+                play_site(session, "den", "D4")?;
+                let plain = summon(session, "plain", "D4", None)?;
+                pass(session, "atlas")?;
+                play_site(session, "den", "C2")?;
+                let theirs = summon(session, "plain", "C2", None)?;
+                spring(session)?;
+                pass(session, "atlas")?;
+                let mana = state(session)["players"]["north"]["mana"].as_u64().unwrap();
+                play_site(session, "rest", "C3")?;
+                checkpoint(session);
+                // Only the enemy's Trap lies face up, and nothing else may be done meanwhile.
+                assert_eq!(springs(session).len(), 1);
+                assert_eq!(session.legal_actions().unwrap().len(), 2);
+                let before = damage(session, &theirs);
+                if refused {
+                    act(session, |d| d["kind"] == "choose-ability-may")?;
+                } else {
+                    let events = spring(session)?;
+                    assert_eq!(event(&events, "trap-used-again").unwrap()["seat"], "north");
+                }
+                checkpoint(session);
+                let after = state(session);
+                assert!(after["trapReuse"].is_null());
+                // The new site gives one mana, and the Trap costs one instead of two.
+                let paid = u64::from(!refused);
+                assert_eq!(
+                    after["players"]["north"]["mana"].as_u64().unwrap(),
+                    mana + 1 - paid
+                );
+                assert_eq!(damage(session, &theirs), before + i64::from(!refused));
+                assert_eq!(damage(session, &plain), 0);
+                // Its own, never sprung, can still be used as usual.
+                assert_eq!(after["phase"], "main");
+                Some(())
+            },
+        );
+    }
+}
+
+#[test]
+fn without_a_sprung_trap_or_the_mana_nothing_is_asked() {
+    let costly = trap(&burst(), &json!({"cost":[{"cost":"mana","amount":5}]}));
+    scenario(
+        &json!({"rest":rest(),"den":costly}),
+        &["den", "rest", "land", "den", "rest", "land"],
+        &PLAIN,
+        |session| {
+            play_site(session, "den", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "rest", "C3")?;
+            assert!(state(session)["trapReuse"].is_null());
+            assert!(act(session, |d| d["kind"] == "end-turn").is_some());
+            Some(())
+        },
+    );
+}

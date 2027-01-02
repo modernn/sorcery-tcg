@@ -89,13 +89,14 @@ mod state_view;
 mod statics;
 mod summon;
 mod suppression;
-mod trigger_order;
-#[cfg(test)]
-mod trigger_tests;
 #[expect(
     clippy::large_enum_variant,
     reason = "bounded in-flight site placements stay in the approved effect frame; trigger ownership is unchanged"
 )]
+mod trap_reuse;
+mod trigger_order;
+#[cfg(test)]
+mod trigger_tests;
 mod triggers;
 mod turn_end;
 #[cfg(test)]
@@ -218,6 +219,7 @@ pub struct Position {
     held_spells: Vec<held_spells::HeldSpell>,
     /// The cast from the collection offered now, or on its way.
     collection_cast: Option<collection::CollectionCast>,
+    trap_reuse: Option<trap_reuse::TrapReuse>,
     sites: [Option<SitePosition>; 20],
     state_version: u64,
     temporary_controls: Vec<TemporaryControl>,
@@ -2361,6 +2363,7 @@ impl Game {
                 held_minions: Vec::new(),
                 held_spells: Vec::new(),
                 collection_cast: None,
+                trap_reuse: None,
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,
                 temporary_controls: Vec::new(),

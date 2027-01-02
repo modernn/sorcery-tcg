@@ -268,6 +268,8 @@ type EffectProgramEffect =
   | Readonly<{ op: 'cast-from-collection'; card: string; requires?: Readonly<{ affinity: GameElement; atLeast: number }> }>
   /** Only for a Trap, last: rolls one named artifact from the collection out of it in the chosen direction. */
   | Readonly<{ op: 'roll-from-collection'; card: string }>
+  /** The controller may use one face-up Trap beside the source again, whoever has it, for less. */
+  | Readonly<{ op: 'use-trap-again'; discount: number }>
   /** The Genesis of the controller's other nearby sites of this subtype happens again. */
   | Readonly<{ op: 'reactivate-genesis'; subtype: string }>
   /** Only for Magic: this turn each finished move of the unit burns everyone where it was. */
@@ -2471,6 +2473,7 @@ const EFFECT_FIELDS = {
   'destroy-cards': ['recipients'],
   'raise-damage-nearby': ['amount'],
   'reactivate-genesis': ['subtype'],
+  'use-trap-again': ['discount'],
   'roll-from-collection': ['card'],
   'replace-sites': ['sites'],
   'return-to-hand': ['recipients'],
@@ -2649,7 +2652,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
     case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area':
-    case 'reactivate-genesis': case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
+    case 'use-trap-again': case 'reactivate-genesis': case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -3483,6 +3486,11 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath} needs a site Genesis of its own, a card and a positive affinity`);
       }
     }
+    if (value.op === 'use-trap-again' && (entry !== 'site-genesis' || steps.length !== 1
+      || candidate.selection != null || !Number.isInteger(value.discount)
+      || Number(value.discount) < 0 || Number(value.discount) > 255)) {
+      throw new RangeError(`${effectPath} needs a site Genesis of its own and a discount of 0-255`);
+    }
     if (value.op === 'reactivate-genesis' && (entry !== 'site-genesis' || steps.length !== 1
       || candidate.selection != null || typeof value.subtype !== 'string' || !value.subtype)) {
       throw new RangeError(`${effectPath} needs a site Genesis of its own and a subtype`);
@@ -4034,7 +4042,7 @@ function validateSiteGenesisProgram(
     return;
   }
   if (program.selection == null && program.effects.length === 1
-    && ['raise-damage-nearby', 'cast-from-collection', 'reactivate-genesis'].includes(program.effects[0]!.op)) {
+    && ['raise-damage-nearby', 'cast-from-collection', 'reactivate-genesis', 'use-trap-again'].includes(program.effects[0]!.op)) {
     return;
   }
   if (program.selection?.kind !== 'site') {

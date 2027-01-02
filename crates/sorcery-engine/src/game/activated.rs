@@ -14,6 +14,8 @@ struct ActivationSource<'a> {
     cannot_tap: bool,
     stealthed: bool,
     last_activated_turn: Option<u64>,
+    /// How much less mana it costs now.
+    discount: u8,
     /// Whether the card is in its owner's cemetery.
     dead: bool,
 }
@@ -43,7 +45,8 @@ impl Game {
                 .iter()
                 .zip(self.elemental_affinities(seat))
                 .all(|(required, has)| has >= *required)
-            && u16::from(ability.mana) <= self.position.players[seat_index(seat)].mana
+            && u16::from(ability.mana.saturating_sub(source.discount))
+                <= self.position.players[seat_index(seat)].mana
             && !(ability.breaks_stealth && !source.stealthed)
             && !(ability.once_per_game && source.last_activated_turn.is_some())
             && !(ability.once_per_turn
@@ -159,6 +162,7 @@ impl Game {
                 || (unit.summoning_sickness && !self.minion_has_active_charge(unit)),
             stealthed: unit.stealthed,
             last_activated_turn: unit.last_activated_turn,
+            discount: 0,
             dead: false,
         }
     }
@@ -174,12 +178,14 @@ impl Game {
             cannot_tap: avatar.tapped,
             stealthed: false,
             last_activated_turn: avatar.last_activated_turn,
+            discount: 0,
             dead: false,
         }
     }
 
     fn site_activation_source<'a>(
         &self,
+        seat: Seat,
         cell: &'a Cell,
         site: &'a SitePosition,
     ) -> ActivationSource<'a> {
@@ -189,17 +195,29 @@ impl Game {
             .iter()
             .chain(&self.position.sprung_traps)
             .any(|used| used.matches(&site.card));
+        let reused = self.reused_trap(seat, &site.card.instance_id);
         ActivationSource {
             card: &site.card,
-            controller: site.controller,
+            controller: seat,
             region: Region::Surface,
             cells: std::slice::from_ref(cell),
             abilities_lost: self.site_abilities_lost(*cell),
             cannot_tap: true,
             stealthed: false,
-            last_activated_turn: used.then_some(self.position.turn_number),
+            last_activated_turn: (used && reused.is_none()).then_some(self.position.turn_number),
+            discount: reused.map_or(0, |(_, discount)| discount),
             dead: false,
         }
+    }
+
+    /// Every way `seat` can activate the printed ability of this site right now.
+    pub(super) fn site_program_descriptors(
+        &self,
+        seat: Seat,
+        cell: &Cell,
+        site: &SitePosition,
+    ) -> Vec<ActionDescriptor> {
+        self.activated_program_descriptors(&self.site_activation_source(seat, cell, site))
     }
 
     /// The cards in `seat`'s own cemetery that may have an ability there.
@@ -216,6 +234,7 @@ impl Game {
                 cannot_tap: true,
                 stealthed: false,
                 last_activated_turn: None,
+                discount: 0,
                 dead: true,
             })
     }
@@ -268,7 +287,7 @@ impl Game {
             .map(|unit| self.minion_activation_source(unit));
         let sites = Cell::ALL.iter().filter_map(|cell| {
             let site = self.position.sites[cell.index()].as_ref()?;
-            (site.controller == seat).then(|| self.site_activation_source(cell, site))
+            (site.controller == seat).then(|| self.site_activation_source(seat, cell, site))
         });
         for source in std::iter::once(self.avatar_activation_source(seat))
             .chain(minions)
@@ -352,8 +371,10 @@ impl Game {
         });
         let site = Cell::ALL.iter().find_map(|cell| {
             let site = self.position.sites[cell.index()].as_ref()?;
-            (site.controller == seat && site.card.instance_id == *source_instance_id)
-                .then_some((cell, site))
+            (site.card.instance_id == *source_instance_id
+                && (site.controller == seat
+                    || self.reused_trap(seat, source_instance_id).is_some()))
+            .then_some((cell, site))
         });
         let dead = self
             .dead_activation_sources(seat)
@@ -361,7 +382,7 @@ impl Game {
         let from_cemetery = dead.is_some();
         let source = match (index, site) {
             (Some(index), _) => self.minion_activation_source(&self.position.units[index]),
-            (None, Some((cell, site))) => self.site_activation_source(cell, site),
+            (None, Some((cell, site))) => self.site_activation_source(seat, cell, site),
             (None, None) => dead.unwrap_or_else(|| self.avatar_activation_source(seat)),
         };
         if source.card.instance_id != *source_instance_id
@@ -375,7 +396,11 @@ impl Game {
         let ability = self
             .usable_activated_ability(&source)
             .ok_or(GameError::IllegalAction)?;
-        let (taps, mana, banishes) = (ability.taps, ability.mana, ability.banishes_dead);
+        let (taps, mana, banishes) = (
+            ability.taps,
+            ability.mana.saturating_sub(source.discount),
+            ability.banishes_dead,
+        );
         let breaks_stealth = ability.breaks_stealth;
         let springs = ability.once_per_game;
         let sacrificed = site
@@ -383,6 +408,7 @@ impl Game {
             .map(|(cell, site)| (*cell, site.card.owner));
         let site_source = site.map(|(cell, site)| Self::site_effect_source(site, *cell, seat));
         let turn = Some(self.position.turn_number);
+        let again = self.position.trap_reuse.take().is_some();
         let player = &mut self.position.players[seat_index(seat)];
         player.mana -= u16::from(mana);
         let source = if from_cemetery {
@@ -402,7 +428,12 @@ impl Game {
                 },
             }
         } else if let Some(source) = site_source {
-            if springs {
+            if again {
+                outcomes.push(
+                    "trap-used-again",
+                    || json!({"instanceId": source_instance_id, "seat": seat}),
+                );
+            } else if springs {
                 self.position.sprung_traps.extend(source.realm.clone());
                 outcomes.push(
                     "trap-sprung",

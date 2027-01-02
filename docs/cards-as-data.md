@@ -302,6 +302,10 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
 - `{"op":"reactivate-genesis","subtype":"Desert"}` is a whole site Genesis program: the Genesis of
   each other nearby site of that subtype its controller has happens again, in the order they
   choose. Every site in the game must list its subtypes, and such a Genesis must be a program.
+- `{"op":"use-trap-again","discount":1}` is a whole site Genesis program. Once the site has
+  settled, its controller may activate one Trap that lies face up on a bordering site, whoever
+  controls that site, or refuse. It costs that much less mana, its affinity is still needed, and the
+  player who uses it is its controller while it resolves.
 - The site fact `disabledHereUntilLeaving`: whatever disables a minion here lasts until the minion
   leaves the site, neither longer nor shorter. If the site loses the ability first, what should
   already have run out ends then.

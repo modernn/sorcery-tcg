@@ -36,7 +36,9 @@ impl Game {
             Phase::Intercept => self.append_intercept_actions(&mut actions)?,
             Phase::Mulligan => self.append_mulligan_actions(&mut actions)?,
             Phase::Main => {
-                if !self.append_collection_actions(&mut actions)? {
+                if !self.append_collection_actions(&mut actions)?
+                    && !self.append_trap_reuse_actions(&mut actions)?
+                {
                     self.append_main_actions(&mut actions)?;
                     self.append_held_spell_casts(self.position.decision_seat, &mut actions)?;
                 }

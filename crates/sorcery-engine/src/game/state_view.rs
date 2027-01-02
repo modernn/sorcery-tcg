@@ -180,6 +180,9 @@ impl Game {
                     self.collection_cast_value(cast),
                 );
             }
+            if let Some(offer) = &self.position.trap_reuse {
+                object.insert("trapReuse".to_owned(), offer.value());
+            }
             if !self.position.held_minions.is_empty() {
                 let held = self.position.held_minions.iter();
                 object.insert(

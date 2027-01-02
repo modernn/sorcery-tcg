@@ -1717,6 +1717,7 @@ impl Game {
                     }
                     frame.pending_settlement = Some(EffectSettlement::Consequences);
                 }
+                Effect::UseTrapAgain { discount } => self.op_reuse_trap(&frame, discount)?,
                 Effect::ReactivateGenesis { ref subtype } => {
                     self.op_reactivate_genesis(&frame.source, subtype)?;
                 }
