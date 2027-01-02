@@ -457,12 +457,12 @@ fn admission_refuses_unknown_words_and_unsettled_places() {
     ] {
         refused(
             json!({"plain":minion(&json!({field:{"effects":[choice, flood]}}))}),
-            "choose-site is unsupported",
+            "is unsupported for",
         );
     }
     refused(
         json!({"plain":spell("magic", &json!({"effectProgram":{"effects":[choice, flood]}}))}),
-        "choose-site is unsupported",
+        "is unsupported for",
     );
     let lasting = with(flood, &json!({"duration":"until-used-again"}));
     refused(

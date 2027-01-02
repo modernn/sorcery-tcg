@@ -11,6 +11,7 @@ struct ActivationSource<'a> {
     cells: &'a [Cell],
     abilities_lost: bool,
     cannot_tap: bool,
+    stealthed: bool,
     last_activated_turn: Option<u64>,
 }
 
@@ -39,6 +40,8 @@ impl Game {
                 .zip(self.elemental_affinities(seat))
                 .all(|(required, has)| has >= *required)
             && u16::from(ability.mana) <= self.position.players[seat_index(seat)].mana
+            && !(ability.breaks_stealth && !source.stealthed)
+            && !(ability.once_per_game && source.last_activated_turn.is_some())
             && !(ability.once_per_turn
                 && source.last_activated_turn == Some(self.position.turn_number)))
         .then_some(ability)
@@ -108,6 +111,7 @@ impl Game {
             abilities_lost: unit.death_marked || self.minion_abilities_lost(unit),
             cannot_tap: unit.tapped
                 || (unit.summoning_sickness && !self.minion_has_active_charge(unit)),
+            stealthed: unit.stealthed,
             last_activated_turn: unit.last_activated_turn,
         }
     }
@@ -121,6 +125,7 @@ impl Game {
             cells: std::slice::from_ref(&avatar.location),
             abilities_lost: false,
             cannot_tap: avatar.tapped,
+            stealthed: false,
             last_activated_turn: avatar.last_activated_turn,
         }
     }
@@ -142,6 +147,7 @@ impl Game {
             cells: std::slice::from_ref(cell),
             abilities_lost: self.site_abilities_lost(*cell),
             cannot_tap: true,
+            stealthed: false,
             last_activated_turn: used.then_some(self.position.turn_number),
         }
     }
@@ -284,6 +290,7 @@ impl Game {
             .usable_activated_ability(&source)
             .ok_or(GameError::IllegalAction)?;
         let (taps, mana, banishes) = (ability.taps, ability.mana, ability.banishes_dead);
+        let breaks_stealth = ability.breaks_stealth;
         let sacrificed = site
             .filter(|_| ability.sacrifices_self)
             .map(|(cell, site)| (*cell, site.card.owner));
@@ -340,6 +347,9 @@ impl Game {
             None,
         )?;
         frame.banished_thresholds = banished;
+        if breaks_stealth {
+            self.end_activation_stealth(&frame, outcomes)?;
+        }
         frame.settle_before_start();
         self.run_effect_frame(frame, outcomes)?;
         self.position.state_version += 1;

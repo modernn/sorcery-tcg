@@ -79,6 +79,7 @@ struct ProjectileOperands {
     amount: Option<ProjectileAmount>,
     piercing: bool,
     optional_damage: bool,
+    range: Option<u8>,
     element: Option<crate::ability::DamageElement>,
 }
 
@@ -100,6 +101,7 @@ impl Game {
             amount,
             piercing,
             optional_damage,
+            range,
             element,
         }) = effect
         else {
@@ -109,6 +111,7 @@ impl Game {
             amount: amount.clone(),
             piercing: *piercing,
             optional_damage: *optional_damage,
+            range: *range,
             element: *element,
         })
     }
@@ -310,7 +313,10 @@ impl Game {
         flight.deciding = None;
         flight.passed += 1;
         let spent = matches!(&operands.amount, Some(ProjectileAmount::ByLocation(amounts))
-            if flight.passed >= amounts.len());
+            if flight.passed >= amounts.len())
+            || operands
+                .range
+                .is_some_and(|range| flight.passed > usize::from(range));
         flight.location = (!stopped && !spent)
             .then(|| Self::projectile_step(location.cell, shot.direction))
             .flatten()

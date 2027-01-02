@@ -56,10 +56,20 @@ impl Game {
         else {
             return Ok(false);
         };
+        self.bury_site(cell, &frame.source.instance_id, outcomes)?;
+        Ok(true)
+    }
+
+    /// Puts one site into its owner's cemetery and Rubble in its place.
+    pub(super) fn bury_site(
+        &mut self,
+        cell: Cell,
+        source: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
         let site = self.position.sites[cell.index()]
             .clone()
             .ok_or(GameError::IllegalAction)?;
-        let source = &frame.source.instance_id;
         let (cards, rubble) = self.destroy_sites_into_rubble(vec![(cell, site)], source)?;
         for card in cards {
             self.position.players[seat_index(card.owner)]
@@ -72,7 +82,7 @@ impl Game {
                 || json!({"cell": cell, "instanceId": instance_id, "sourceInstanceId": source}),
             );
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The site itself as an ability's source: it lends no power and no Lethal.

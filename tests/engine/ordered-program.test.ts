@@ -290,7 +290,7 @@ test('location choices preserve their own destination independently of unit choi
 });
 
 test('location choices require a valid relation and cannot be optional', () => {
-  for (const relation of [undefined, null, 'here', 2, {}, { measured: 0 }, { measured: -1 },
+  for (const relation of [undefined, null, 'there', 2, {}, { measured: 0 }, { measured: -1 },
     { measured: 1.5 }, { measured: 256 }, { measured: 2, extra: true }]) {
     assert.throws(() => createGameManifest(input({ effects: [
       { op: 'choose-location', relation },
@@ -350,7 +350,7 @@ test('projectile and bottom-draw operations are admitted as strictly as the Rust
     [aim, { op: 'projectile', amount: [3, 2] }],
     [aim, { op: 'projectile', amount: [], piercing: true }],
     [aim, { op: 'projectile', amount: 1, optionalDamage: true }],
-    [aim, { op: 'projectile', amount: 1, range: 2 }],
+    [aim, { op: 'projectile', amount: 1, range: 0 }],
     [aim, { op: 'projectile', amount: 1, element: 'metal' }],
     [aim, { op: 'projectile', amount: 1, element: 'fire' }],
     [{ op: 'choose-direction', relation: 'adjacent' }],

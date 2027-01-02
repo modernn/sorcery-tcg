@@ -35,6 +35,7 @@ impl Game {
                     })
                     .collect(),
             ),
+            SpatialRelation::Here => Some(anchor.to_vec()),
             SpatialRelation::Measured(steps) => Some(
                 self.locations_within_measured_steps_from_cells(anchor, region, steps)
                     .into_iter()

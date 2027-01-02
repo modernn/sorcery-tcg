@@ -66,11 +66,12 @@ impl<'a> EffectiveView<'a> {
             return true;
         };
         // Waterbound and Landbound survive the disability they cause, but Silence removes them.
-        if !(facts.waterbound || facts.landbound) || self.silenced(unit) {
+        if !(facts.waterbound || facts.landbound || facts.outerbound) || self.silenced(unit) {
             return false;
         }
         let occupied = Game::unit_occupied_cells(unit);
         (facts.waterbound && !occupied.iter().any(|cell| self.game.is_water_site(*cell)))
+            || (facts.outerbound && !Game::on_outer_square(occupied))
             || (facts.landbound && !occupied.iter().any(|cell| self.game.is_land_site(*cell)))
     }
 

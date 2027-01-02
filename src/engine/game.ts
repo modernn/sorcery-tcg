@@ -65,7 +65,7 @@ const AURA_ENTERS_PLACE: AuraEntersPlaceAbility = {
 export type GameRegion = 'surface' | 'underground' | 'underwater' | 'void';
 export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell];
 
-type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | Readonly<{ measured: number }>;
+type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | 'here' | Readonly<{ measured: number }>;
 type EffectProgramUnitSelection = Readonly<{
   kind: 'unit';
   /** Only a minion that is disabled now. */
@@ -90,7 +90,7 @@ type EffectProgramSiteSelection = Readonly<{
   /** Only sites that are water now, flooded ones included; Magic only. */
   terrain?: 'water' | null;
 }>;
-/** A carried artifact is a target of its own. Only `submerge` can act on such a target. */
+/** A carried artifact is a target of its own. Only `submerge` and `destroy-cards` can act on such a target. */
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
   /** Limits the minions, but no artifact, to those that are disabled now. */
@@ -106,8 +106,11 @@ type EffectProgramSelection =
 type EffectProgramCards = 'target' | Readonly<{
   query: Readonly<{ area: 'realm' | 'location'; kind: 'minion-or-artifact' }>;
 }>;
+type EffectProgramDestroyedCards = 'target' | Readonly<{
+  query: Readonly<{ area: 'near-source'; kind: 'artifact-or-disabled-minion' }>;
+}>;
 type EffectProgramUnitArea = 'source' | 'location' | 'chosen-site' | 'source-body-of-water'
-  | 'sites-near-source' | Readonly<{
+  | 'sites-near-source' | 'impact' | Readonly<{
   realm: Readonly<{ region?: GameRegion | null }>;
 }>;
 type EffectProgramUnitCohort = Readonly<{
@@ -176,7 +179,7 @@ type StaticEffect = Readonly<{
   site: 'source';
 }>;
 type StaticProgram = Readonly<{
-  condition?: 'source-has-ward';
+  condition?: 'source-has-ward' | 'source-has-stealth';
   effects: readonly StaticEffect[];
 }>;
 type SummonTokenEffect = Readonly<{
@@ -221,7 +224,8 @@ type EffectProgramEffect =
   | Readonly<{
     condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>
       | Readonly<{ 'target-declared': boolean }>
-      | Readonly<{ 'source-surfaced': boolean }>;
+      | Readonly<{ 'source-surfaced': boolean }>
+      | Readonly<{ 'site-chosen': boolean }>;
     op: 'if';
     then: number;
   }>
@@ -237,6 +241,8 @@ type EffectProgramEffect =
     op: 'projectile';
     optionalDamage?: boolean;
     piercing?: boolean;
+    /** How many steps it flies at most, 1-255. */
+    range?: number;
   }>
   | Readonly<{
     op: 'strike';
@@ -245,6 +251,11 @@ type EffectProgramEffect =
   }>
   | Readonly<{
     anchor: 'target' | 'impact' | 'shot-origin';
+    /** Strikes every layer of the sites in the grid, and nothing in the void. */
+    atSites?: boolean;
+    /** Disables every minion the damage was dealt to, in the same event. */
+    disables?: 'until-your-next-turn';
+    excludeCaster?: boolean;
     op: 'damage-grid';
     squares: readonly Readonly<{ amount: number; forward: number; side: number }>[];
   }>
@@ -264,7 +275,14 @@ type EffectProgramEffect =
   | SummonTokenEffect
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
-  | Readonly<{ op: 'choose-site'; area: 'adjacent-to-source' | 'near-source-body-of-water' }>
+  | Readonly<{ op: 'choose-site';
+    area: 'adjacent-to-source' | 'near-source-body-of-water' | 'adjacent-rubble' | 'allied';
+  }>
+  | Readonly<{ op: 'sacrifice-site'; site: 'chosen' }>
+  /** Plays the top atlas card onto the Rubble just chosen; always the last operation. */
+  | Readonly<{ op: 'play-top-site'; site: 'chosen' }>
+  | Readonly<{ op: 'return-to-hand'; recipients: 'chosen' }>
+  | Readonly<{ op: 'destroy-cards'; recipients: EffectProgramDestroyedCards }>
   | Readonly<{ op: 'flood-site'; site: 'chosen'; duration: 'this-turn' | 'until-used-again' }>
   | Readonly<{
     /** Every matching site at once, read before any of them is water. */
@@ -309,10 +327,11 @@ type ActivatedProgram = Readonly<{
   cost?: readonly (
     | Readonly<{ cost: 'tap' }>
     | Readonly<{ amount: number; cost: 'mana' }>
+    | Readonly<{ cost: 'break-stealth' }>
     | Readonly<{ cost: 'sacrifice-self' }>
     | Readonly<{ cost: 'banish-dead'; element: GameElement; kind: 'minion' }>
   )[];
-  limit?: 'once-per-turn' | null;
+  limit?: 'once-per-turn' | 'once-per-game' | null;
   program: EffectProgram;
   /** One element as an object; two or more, all needed at once, as a list. */
   requires?: RequiredAffinity | readonly RequiredAffinity[] | null;
@@ -1063,6 +1082,8 @@ export type GameCardDefinition =
     immobile?: boolean;
     lanceCount?: 1 | 2 | 3;
     landbound?: boolean;
+    /** Disabled while no part of it is on a square at the edge of the realm. */
+    outerbound?: boolean;
     lethal?: boolean;
     healsControllerForStrikeDamage?: boolean;
     manaCost: number | null;
@@ -1098,6 +1119,8 @@ export type GameCardDefinition =
     mortal?: true;
     undead?: true;
     movementBonus?: 1 | 2 | 3;
+    /** How many steps its printed Ranged reaches; requires `ranged`. */
+    rangedSteps?: 2 | 3 | 4 | 5;
     movesOnlyForward?: boolean;
     movesOnlySideways?: boolean;
     mustAttackAUnitIfAble?: true;
@@ -2111,8 +2134,8 @@ const SUPPORTED_CARD_FIELDS = {
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
     genesisLoseControllerLife genesisMayDamageTargetAdjacentUnit genesisProgram genesisStrikeEachEnemyHere genesisUntapAdjacentAllies
     gainsPowerRangedAndSpellcasterAtopTower gainsStealthAtEndOfTurn
-    entersCarrying gainsStealthAtEndOfTurnIfNoEnemiesNearby immobile lanceCount landbound lethal healsControllerForStrikeDamage elements subtypes
-    manaCost mayRangedStrikeOnceDuringBasicMovement mayStepAfterRangedStrike demon mortal undead movementBonus
+    entersCarrying gainsStealthAtEndOfTurnIfNoEnemiesNearby immobile lanceCount landbound outerbound lethal healsControllerForStrikeDamage elements subtypes
+    manaCost mayRangedStrikeOnceDuringBasicMovement mayStepAfterRangedStrike demon mortal undead movementBonus rangedSteps
     movesOnlyForward movesOnlySideways mustAttackAUnitIfAble
     mustBeCastBurrowed mustBeCastSubmerged mustBeCastToOuterColumn mustBeCastToWaterSite
     nearbyAvatarsMayDiscardCardToGainControlOfThis nearbyDamagePrevention nearbyEnemiesPermanentlyLoseStealth occupiesSquareArea ordinary otherControlledMortalsPowerBonus
@@ -2153,8 +2176,8 @@ const EFFECT_FIELDS = {
   'choose-site': ['area'],
   'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
-  'damage': ['amount', 'recipients'],
-  'damage-grid': ['anchor', 'squares'],
+  'damage': ['amount', 'disables', 'recipients'],
+  'damage-grid': ['anchor', 'atSites', 'disables', 'excludeCaster', 'squares'],
   'destroy': ['recipients'],
   'disable': ['duration', 'recipients'],
   'draw': ['count', 'from', 'zone'],
@@ -2169,12 +2192,16 @@ const EFFECT_FIELDS = {
   'lose-life': ['amount', 'who'],
   'may': ['then'],
   'mill': ['count', 'who', 'zone'],
-  'projectile': ['amount', 'element', 'optionalDamage', 'piercing'],
+  'projectile': ['amount', 'element', 'optionalDamage', 'piercing', 'range'],
   'pull': ['recipients', 'through', 'toward'],
   'skip-next-untap': ['recipients'],
   'step': ['layer', 'recipients', 'within'],
   'strike': ['recipients', 'striker'],
   'submerge': ['recipients'],
+  'destroy-cards': ['recipients'],
+  'return-to-hand': ['recipients'],
+  'sacrifice-site': ['site'],
+  'play-top-site': ['site'],
   'surface': ['recipients'],
   'summon-token': ['controller', 'count', 'destination', 'token'],
   'tap': ['recipients'],
@@ -2193,7 +2220,7 @@ function validateCasterExclusion(
   }
   const object = value as Record<string, unknown>;
   if ('excludeCaster' in object) {
-    if (!cohorts.includes(object)) throw new RangeError(`${path}.excludeCaster is unsupported`);
+    if (!cohorts.includes(object) && object.op !== 'damage-grid') throw new RangeError(`${path}.excludeCaster is unsupported`);
     if (typeof object.excludeCaster !== 'boolean') {
       throw new RangeError(`${path}.excludeCaster must be a boolean`);
     }
@@ -2258,7 +2285,7 @@ function validateUnitQuery(value: unknown, path: string): void {
     && Object.keys(part).every((key) => key === field);
   const { area, controller, excludeSource, kind, relation } = query;
   if (typeof area === 'string') {
-    if (!['source', 'location', 'chosen-site', 'source-body-of-water', 'sites-near-source'].includes(area)) {
+    if (!['source', 'location', 'chosen-site', 'source-body-of-water', 'sites-near-source', 'impact'].includes(area)) {
       refuse('area');
     }
   } else if (!onlyField(area, 'realm') || !onlyField(area.realm, 'region')
@@ -2294,7 +2321,7 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
   const areas = [effect.query, inner(effect.recipients, 'query'), inner(effect.amount, 'count'),
     inner(inner(effect.condition, 'exists'), 'query')].map((query) => inner(query, 'area'));
   if (areas.some((area) => area === 'source' || area === 'source-body-of-water'
-    || area === 'sites-near-source')) return true;
+    || area === 'sites-near-source' || area === 'near-source')) return true;
   switch (effect.op) {
     case 'choose-direction': case 'choose-site': case 'projectile': case 'teleport': return true;
     case 'choose-location': return effect.relation !== 'anywhere';
@@ -2334,7 +2361,8 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'untap': case 'tap': case 'skip-next-untap': case 'heal': case 'heal-units':
     case 'mill': case 'banish': case 'destroy': case 'draw': case 'choose-direction':
     case 'strike': case 'pull': case 'damage-grid': case 'choose-location': case 'choose-site':
-    case 'flood-site': case 'flood-sites': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
+    case 'flood-site': case 'flood-sites': case 'destroy-cards': case 'return-to-hand':
+    case 'sacrifice-site': case 'play-top-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth':
     case 'disable': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'step': return;
@@ -2526,7 +2554,7 @@ function validateEffectProgram(
     }
     for (const [query, at] of [
       // Submerging asks for minions and artifacts together and checks its own query.
-      [value.op === 'submerge' ? undefined : member(value.recipients, 'query'), 'recipients.query'],
+      [value.op === 'submerge' || value.op === 'destroy-cards' ? undefined : member(value.recipients, 'query'), 'recipients.query'],
       [value.op === 'bind-unit-set' ? value.query : undefined, 'query'],
       [member(value.amount, 'count'), 'amount.count'],
       [value.op === 'if' ? member(member(value.condition, 'exists'), 'query') : undefined,
@@ -2545,7 +2573,7 @@ function validateEffectProgram(
     if (mayHaveKilledSource && needsSourceLocation(value)) {
       throw new RangeError(`${effectPath} needs the source's location after a destroy or strike`);
     }
-    if (value.op === 'destroy' || value.op === 'strike') mayHaveKilledSource = true;
+    if (value.op === 'destroy' || value.op === 'destroy-cards' || value.op === 'strike') mayHaveKilledSource = true;
     if (effects.slice(0, index).some((earlier) => (earlier as Record<string, unknown>).op === 'surface')
       && needsSourceLocation(value) && !(value.op === 'strike' && value.striker === 'source')) {
       throw new RangeError(`${effectPath} needs the source's location after a surface`);
@@ -2580,7 +2608,7 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.recipients requires a minion-only recipient`);
       }
       if (typeof area === 'string'
-        ? !['source', 'location', 'chosen-site', 'source-body-of-water', 'sites-near-source'].includes(area)
+        ? !['source', 'location', 'chosen-site', 'source-body-of-water', 'sites-near-source', 'impact'].includes(area)
         : record(area).realm === undefined || record(area).realm === null) {
         throw new RangeError(`${effectPath}.recipients.query.area is unsupported`);
       }
@@ -2653,7 +2681,7 @@ function validateEffectProgram(
       const [key, ...others] = Object.keys(condition);
       const exists = record(condition.exists);
       if (others.length > 0
-        || (key !== 'exists' && key !== 'target-declared' && key !== 'source-surfaced')
+        || (key !== 'exists' && key !== 'target-declared' && key !== 'source-surfaced' && key !== 'site-chosen')
         || (key === 'exists' && (Object.keys(exists).some((field) => field !== 'atLeast' && field !== 'query')
           || !Number.isInteger(exists.atLeast) || Number(exists.atLeast) < 1 || Number(exists.atLeast) > 255
           || exists.query === null || typeof exists.query !== 'object' || Array.isArray(exists.query)))) {
@@ -2675,6 +2703,37 @@ function validateEffectProgram(
       }
       if (!effects.slice(0, index).some((earlier) => record(earlier).op === 'surface')) {
         throw new RangeError(`${effectPath}.condition source-surfaced requires an earlier surface`);
+      }
+    }
+    if (value.op === 'if' && 'site-chosen' in condition) {
+      if (typeof condition['site-chosen'] !== 'boolean' || Object.keys(condition).length !== 1) {
+        throw new RangeError(`${effectPath}.condition is unsupported`);
+      }
+      if (!hasSiteChoice) {
+        throw new RangeError(`${effectPath}.condition site-chosen requires an earlier choose-site`);
+      }
+    }
+    if (value.op === 'return-to-hand') {
+      if (entry !== 'genesis') {
+        throw new RangeError(`${effectPath} return-to-hand is supported only for Genesis programs`);
+      }
+      if (value.recipients !== 'chosen' || chosenKind !== 'minion') {
+        throw new RangeError(`${effectPath}.recipients must be a chosen minion`);
+      }
+    }
+    if (value.op === 'sacrifice-site' || value.op === 'play-top-site') {
+      const sacrifice = value.op === 'sacrifice-site';
+      if (value.site !== 'chosen') throw new RangeError(`${effectPath}.site is unsupported`);
+      if (entry !== (sacrifice ? 'magic' : 'genesis')) {
+        throw new RangeError(`${effectPath} ${value.op} is unsupported here`);
+      }
+      const earlier = effects.slice(0, index).map(record);
+      const chosen = sacrifice
+        ? earlier.some(({ area, op }) => op === 'choose-site' && area === 'allied')
+        : earlier.at(-1)?.op === 'choose-site' && earlier.at(-1)?.area === 'adjacent-rubble';
+      if (!chosen) throw new RangeError(`${effectPath} requires its own choose-site before it`);
+      if (!sacrifice && index + 1 !== effects.length) {
+        throw new RangeError(`${effectPath} must be the last operation`);
       }
     }
     if (value.op === 'surface') {
@@ -2753,7 +2812,22 @@ function validateEffectProgram(
       }
     }
     if (value.op === 'choose-direction') hasDirectionChoice = true;
+    if (value.disables !== undefined && (value.op === 'damage' || value.op === 'damage-grid')) {
+      if (value.disables !== 'until-your-next-turn') {
+        throw new RangeError(`${effectPath}.disables only supports until-your-next-turn`);
+      }
+      if (entry !== 'magic' && entry !== 'genesis' && entry !== 'activated') {
+        throw new RangeError(`${effectPath}.disables is supported only for Magic, Genesis and activated programs`);
+      }
+    }
+    if (!hasImpact && queries.some((query) => query.area === 'impact')) {
+      throw new RangeError(`${effectPath} query impact requires the last projectile not to pierce`);
+    }
     if (value.op === 'projectile') {
+      if (value.range !== undefined && (!Number.isInteger(value.range)
+        || (value.range as number) < 1 || (value.range as number) > 255)) {
+        throw new RangeError(`${effectPath}.range must be 1-255`);
+      }
       if (!hasDirectionChoice) {
         throw new RangeError(`${effectPath} requires a preceding choose-direction`);
       }
@@ -2809,18 +2883,21 @@ function validateEffectProgram(
       }
     }
     if (value.op === 'choose-site') {
-      if (entry !== 'activated' && entry !== 'site-activated') {
-        throw new RangeError(`${effectPath} choose-site is supported only for activated programs`);
+      if (entry !== 'activated' && entry !== 'site-activated' && entry !== 'magic' && entry !== 'genesis') {
+        throw new RangeError(`${effectPath} choose-site is supported only for Magic, Genesis and activated programs`);
       }
       if (index < guardedUntil) {
         throw new RangeError(`${effectPath} cannot be guarded by a condition`);
       }
-      if (value.area !== 'adjacent-to-source' && value.area !== 'near-source-body-of-water') {
+      if (!['adjacent-to-source', 'near-source-body-of-water', 'adjacent-rubble', 'allied'].includes(value.area as string)) {
         throw new RangeError(`${effectPath}.area is unsupported`);
       }
       hasSiteChoice = true;
     }
     if (value.op === 'flood-site') {
+      if (entry !== 'activated' && entry !== 'site-activated') {
+        throw new RangeError(`${effectPath} flood-site is supported only for activated programs`);
+      }
       if (!hasSiteChoice) {
         throw new RangeError(`${effectPath} flood-site requires an earlier choose-site`);
       }
@@ -2864,6 +2941,23 @@ function validateEffectProgram(
           throw new RangeError(`${effectPath}.recipients query location requires location selection`);
         }
       }
+    } else if (value.op === 'destroy-cards') {
+      if (entry !== 'magic' && entry !== 'activated') {
+        throw new RangeError(`${effectPath} destroy-cards is supported only for Magic and activated programs`);
+      }
+      if (value.recipients === 'target') {
+        if (selected !== 'minion-or-artifact'
+          && !(selected === 'unit' && record(candidate.selection).unitKind === 'minion')) {
+          throw new RangeError(`${effectPath}.recipients target requires minion or artifact selection`);
+        }
+      } else {
+        const { query, ...unknown } = record(value.recipients);
+        const { area, kind, ...unknownQuery } = record(query);
+        if (Object.keys(unknown).length > 0 || Object.keys(unknownQuery).length > 0
+          || area !== 'near-source' || kind !== 'artifact-or-disabled-minion') {
+          throw new RangeError(`${effectPath}.recipients is unsupported`);
+        }
+      }
     } else if ((selected === 'minion-or-artifact' || selected === 'site')
       && [value.recipients, value.destination].includes('target')) {
       throw new RangeError(`${effectPath} target requires unit selection`);
@@ -2885,6 +2979,17 @@ function validateEffectProgram(
       if (value.anchor === 'impact' && !hasImpact) {
         throw new RangeError(`${effectPath}.anchor impact requires the last projectile not to pierce`);
       }
+      for (const flag of ['atSites', 'excludeCaster'] as const) {
+        if (value[flag] !== undefined && typeof value[flag] !== 'boolean') {
+          throw new RangeError(`${effectPath}.${flag} must be boolean`);
+        }
+      }
+      if (value.atSites === true && value.anchor !== 'shot-origin') {
+        throw new RangeError(`${effectPath}.atSites requires the shot-origin anchor`);
+      }
+      if (value.excludeCaster === true && entry !== 'magic') {
+        throw new RangeError(`${effectPath}.excludeCaster requires a Magic program`);
+      }
       validateDamageGrid(value.squares, value.anchor === 'shot-origin', `${effectPath}.squares`);
     }
     if (value.op === 'choose-unit') {
@@ -2899,7 +3004,7 @@ function validateEffectProgram(
       const relation = value.relation;
       const measured = relation !== null && typeof relation === 'object' && !Array.isArray(relation)
         ? (relation as Record<string, unknown>).measured : undefined;
-      if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
+      if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent' && relation !== 'here'
         && (typeof measured !== 'number' || !Number.isInteger(measured) || measured < 1 || measured > 255
           || Object.keys(relation as object).length !== 1)) {
         throw new RangeError(`${effectPath}.relation is unsupported`);
@@ -2972,6 +3077,7 @@ function validateActivatedProgram(
   value: unknown,
   path: string,
   onSite = false,
+  onMinion = false,
 ): asserts value is ActivatedProgram {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new RangeError(`${path} must be an object`);
@@ -2981,8 +3087,8 @@ function validateActivatedProgram(
     throw new RangeError(`${path} contains an unknown field`);
   }
   const limited = ability.limit !== undefined && ability.limit !== null;
-  if (limited && ability.limit !== 'once-per-turn') {
-    throw new RangeError(`${path}.limit must be once-per-turn`);
+  if (limited && ability.limit !== 'once-per-turn' && ability.limit !== 'once-per-game') {
+    throw new RangeError(`${path}.limit must be once-per-turn or once-per-game`);
   }
   const costs: unknown = ability.cost === undefined ? [] : ability.cost;
   if (!Array.isArray(costs)) throw new RangeError(`${path}.cost must be an array`);
@@ -2994,9 +3100,9 @@ function validateActivatedProgram(
       throw new RangeError(`${at} must be an object`);
     }
     const { cost, ...rest } = entry as Record<string, unknown>;
-    const allowed = cost === 'tap' || cost === 'sacrifice-self' ? [] : cost === 'mana' ? ['amount']
+    const allowed = cost === 'tap' || cost === 'sacrifice-self' || cost === 'break-stealth' ? [] : cost === 'mana' ? ['amount']
       : cost === 'banish-dead' ? ['element', 'kind'] : undefined;
-    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana, sacrifice-self or banish-dead`);
+    if (!allowed) throw new RangeError(`${at}.cost must be tap, mana, break-stealth, sacrifice-self or banish-dead`);
     if (Object.keys(rest).some((field) => !allowed.includes(field))) {
       throw new RangeError(`${at} contains an unknown field`);
     }
@@ -3040,6 +3146,9 @@ function validateActivatedProgram(
       if (named.has(affinity)) throw new RangeError(`${path}.requires must name each element once`);
       named.add(affinity);
     }
+  }
+  if (!onMinion && (paid.has('break-stealth') || ability.limit === 'once-per-game')) {
+    throw new RangeError(`${path} break-stealth and once-per-game are supported only on minions`);
   }
   if (!onSite && paid.has('sacrifice-self')) {
     throw new RangeError(`${path} sacrifice-self is supported only on sites`);
@@ -3140,7 +3249,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   const unknownField = Object.keys(candidate)
     .find((key) => key !== 'effects' && key !== 'condition');
   if (unknownField !== undefined) throw new RangeError(`${path}.${unknownField} is unsupported`);
-  if (candidate.condition != null && candidate.condition !== 'source-has-ward') {
+  if (candidate.condition != null && candidate.condition !== 'source-has-ward'
+    && candidate.condition !== 'source-has-stealth') {
     throw new RangeError(`${path}.condition is unsupported`);
   }
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
@@ -4744,11 +4854,6 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.genesisProgram !== undefined) {
     validateEffectProgram(card.genesisProgram, `${path}.genesisProgram`, undefined, 'genesis');
-    if (card.genesisProgram.selection?.kind === 'location') {
-      throw new RangeError(
-        `${path}.genesisProgram location selection is unsupported for Genesis programs`,
-      );
-    }
     const hasLegacyGenesisField = Object.keys(card)
       .some((field) => field.startsWith('genesis') && field !== 'genesisProgram');
     if (hasLegacyGenesisField) {
@@ -4758,7 +4863,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.activatedProgram !== undefined) {
-    validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
+    validateActivatedProgram(card.activatedProgram, `${path}.activatedProgram`, false, true);
     if (card.activatedProgram.program.effects.some((effect) =>
       effect.op === 'flood-site' && effect.duration === 'until-used-again')) {
       throw new RangeError(
@@ -5011,6 +5116,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       `${path}.atStartOfControllerTurnTeleportToRandomSiteOrVoid requires voidwalk`,
     );
   }
+  if (card.rangedSteps !== undefined) {
+    if (!Number.isSafeInteger(card.rangedSteps) || (card.rangedSteps as number) < 2
+      || (card.rangedSteps as number) > 5) {
+      throw new RangeError(`${path}.rangedSteps must be an integer from 2 to 5`);
+    }
+    if (card.ranged !== true) throw new RangeError(`${path}.rangedSteps requires ranged`);
+  }
   if (card.movementBonus !== undefined
     && (!Number.isSafeInteger(card.movementBonus)
       || card.movementBonus < 1
@@ -5153,6 +5265,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.waterbound !== undefined && typeof card.waterbound !== 'boolean') {
     throw new RangeError(`${path}.waterbound must be boolean`);
+  }
+  if (card.outerbound !== undefined && typeof card.outerbound !== 'boolean') {
+    throw new RangeError(`${path}.outerbound must be boolean`);
+  }
+  if (card.outerbound === true && (card.landbound === true || card.waterbound === true)) {
+    throw new RangeError(`${path} Outerbound with Landbound or Waterbound is unsupported`);
   }
   if (card.landbound === true && card.waterbound === true) {
     throw new RangeError(`${path} Landbound with Waterbound is unsupported`);
@@ -5899,6 +6017,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.immobile === true ? { immobile: true } : {}),
             ...(card.lanceCount !== undefined ? { lanceCount: card.lanceCount } : {}),
             ...(card.landbound === true ? { landbound: true } : {}),
+            ...(card.outerbound === true ? { outerbound: true } : {}),
             ...(card.lethal === true ? { lethal: true } : {}),
             ...(card.healsControllerForStrikeDamage === true ? { healsControllerForStrikeDamage: true } : {}),
             manaCost: card.manaCost,
@@ -5911,6 +6030,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.demon === true ? { demon: true as const } : {}),
             ...(card.mortal === true ? { mortal: true as const } : {}),
             ...(card.undead === true ? { undead: true as const } : {}),
+            ...(card.rangedSteps ? { rangedSteps: card.rangedSteps } : {}),
             ...(card.movementBonus ? { movementBonus: card.movementBonus } : {}),
             ...(card.movesOnlyForward === true ? { movesOnlyForward: true } : {}),
             ...(card.movesOnlySideways === true ? { movesOnlySideways: true } : {}),

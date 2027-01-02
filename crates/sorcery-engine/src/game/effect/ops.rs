@@ -1,11 +1,14 @@
 //! Operation bodies of composed abilities, one file per family.
 
 mod damage_grid;
+mod destroy_cards;
 mod draw_split;
 mod heal_units;
 mod may;
 mod projectile;
 mod pull;
+mod return_to_hand;
+mod sacrifice_site;
 mod step;
 mod strike;
 mod submerge;
@@ -19,7 +22,7 @@ use super::{
     EffectFrame, Game, GameError, IdentityHash, OutcomeLog, ResolutionContinuation, Seat, UnitKind,
     json,
 };
-use crate::ability::DamageElement;
+use crate::ability::{DamageElement, EffectDuration};
 use crate::facts::ElementSet;
 use crate::game::{DamageCasualties, DamageOrigin};
 
@@ -94,6 +97,31 @@ impl Game {
             }
         }
         Ok(casualties)
+    }
+
+    /// Disables the minions a group of damage was meant for, before the group is closed and its
+    /// dead are named.
+    pub(in crate::game) fn disable_with_damage(
+        &mut self,
+        frame: &EffectFrame,
+        recipients: &[(IdentityHash, UnitKind, Seat)],
+        disables: Option<EffectDuration>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if disables.is_none() {
+            return Ok(());
+        }
+        let minions: Vec<_> = recipients
+            .iter()
+            .filter(|(_, kind, _)| *kind == UnitKind::Minion)
+            .cloned()
+            .collect();
+        self.apply_disable_minions_until_next_turn(
+            &minions,
+            frame.source.controller,
+            &frame.source.instance_id,
+            outcomes,
+        )
     }
 
     /// Settles an operation's deaths before the program's next operation.

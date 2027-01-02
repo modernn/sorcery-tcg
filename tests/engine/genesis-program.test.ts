@@ -89,7 +89,7 @@ test('genesis programs are admitted by Rust', async () => {
   }
 });
 
-test('genesis programs reject legacy Genesis fields and location selection', () => {
+test('genesis programs reject legacy Genesis fields', () => {
   const program = { effects: [{ op: 'draw-card' as const }] };
   const candidate = input(program);
   const card = candidate.cards['north-spell-1'];
@@ -100,13 +100,6 @@ test('genesis programs reject legacy Genesis fields and location selection', () 
       cards: { ...candidate.cards, 'north-spell-1': { ...card, genesisDrawSite: false } },
     }),
     /cannot be mixed with legacy Genesis effects/,
-  );
-  assert.throws(
-    () => createGameManifest(input({
-      effects: [{ op: 'draw-card' }],
-      selection: { kind: 'location', relation: 'nearby' },
-    })),
-    /location selection is unsupported for Genesis programs/,
   );
 });
 

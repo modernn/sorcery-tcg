@@ -48,6 +48,35 @@ impl Game {
         Ok(any)
     }
 
+    /// The declared minion or artifact, while it is still a legal target.
+    pub(in crate::game) fn target_cards(
+        &self,
+        frame: &EffectFrame,
+    ) -> Result<(BTreeSet<IdentityHash>, BTreeSet<IdentityHash>), GameError> {
+        let binding = frame.target.as_ref().ok_or(GameError::IllegalAction)?;
+        let mut minions = BTreeSet::new();
+        let mut artifacts = BTreeSet::new();
+        if binding.state == BindingState::Active {
+            let units = self.position.units.iter().map(|unit| &unit.card);
+            minions.extend(
+                units
+                    .filter(|card| binding.reference.matches(card))
+                    .map(|card| card.instance_id.clone()),
+            );
+            let cards = self
+                .position
+                .artifacts
+                .iter()
+                .map(|artifact| &artifact.card);
+            artifacts.extend(
+                cards
+                    .filter(|card| binding.reference.matches(card))
+                    .map(|card| card.instance_id.clone()),
+            );
+        }
+        Ok((minions, artifacts))
+    }
+
     fn submerge_recipients(
         &self,
         frame: &EffectFrame,
@@ -61,34 +90,12 @@ impl Game {
                     .map(|(instance_id, _, _)| instance_id);
                 return Ok((entered.collect(), BTreeSet::new()));
             }
-            CardSet::Target(TargetWord::Target) => {
-                let binding = frame.target.as_ref().ok_or(GameError::IllegalAction)?;
-                let mut minions = BTreeSet::new();
-                let mut artifacts = BTreeSet::new();
-                if binding.state == BindingState::Active {
-                    let units = self.position.units.iter().map(|unit| &unit.card);
-                    minions.extend(
-                        units
-                            .filter(|card| binding.reference.matches(card))
-                            .map(|card| card.instance_id.clone()),
-                    );
-                    let cards = self
-                        .position
-                        .artifacts
-                        .iter()
-                        .map(|artifact| &artifact.card);
-                    artifacts.extend(
-                        cards
-                            .filter(|card| binding.reference.matches(card))
-                            .map(|card| card.instance_id.clone()),
-                    );
-                }
-                return Ok((minions, artifacts));
-            }
+            CardSet::Target(TargetWord::Target) => return self.target_cards(frame),
             CardSet::Query { query } => query.area,
         };
         let cells: Vec<Cell> = match area {
             CardArea::Realm => Cell::ALL.to_vec(),
+            CardArea::NearSource => return Err(GameError::IllegalAction),
             CardArea::Location => {
                 let binding = frame.location.as_ref().ok_or(GameError::IllegalAction)?;
                 if binding.state != BindingState::Active

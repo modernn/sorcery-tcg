@@ -1548,51 +1548,7 @@ impl Game {
                         || json!({ "instanceId": instance_id, "seat": target_seat }),
                     );
                 } else {
-                    if self.position.units[index].death_marked {
-                        return Err(GameError::UnsupportedMechanic(
-                            "return would move a death-marked minion".to_owned(),
-                        ));
-                    }
-                    let unit = self.position.units.remove(index);
-                    let card_id = self.rules.cards[usize::from(unit.card.card_id.0)]
-                        .id
-                        .clone();
-                    let owner = unit.card.owner;
-                    let token = unit.card.source == CardSource::Token;
-                    let fell_at = Location {
-                        cell: unit.location,
-                        region: unit.region,
-                    };
-                    let controller = unit.controller;
-                    self.release_carried_artifacts(
-                        UnitKind::Minion,
-                        controller,
-                        instance_id,
-                        fell_at,
-                        outcomes,
-                    );
-                    if token {
-                        outcomes.push("minion-banished", || {
-                            json!({
-                                "cardId": card_id,
-                                "instanceId": instance_id,
-                                "owner": owner,
-                            })
-                        });
-                    } else {
-                        self.position.players[seat_index(owner)]
-                            .hand_spellbook
-                            .push(unit.card);
-                        outcomes.push("minion-returned-to-hand", || {
-                            json!({
-                                "cardId": card_id,
-                                "instanceId": instance_id,
-                                "owner": owner,
-                                "seat": owner,
-                                "sourceInstanceId": card_instance_id,
-                            })
-                        });
-                    }
+                    self.return_minion_to_hand(index, card_instance_id, outcomes)?;
                     self.revert_source_bound_controls(outcomes)?;
                     self.settle_static_power_deaths(outcomes)?;
                 }

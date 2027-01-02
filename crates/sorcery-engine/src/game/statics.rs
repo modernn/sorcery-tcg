@@ -37,6 +37,7 @@ struct StaticSource<'a> {
     cells: &'a [Cell],
     facts: &'a MinionFacts,
     warded: bool,
+    stealthed: bool,
     abilities_lost: bool,
 }
 
@@ -50,6 +51,7 @@ impl<'a> StaticSource<'a> {
             .filter(|program| match program.condition {
                 None => true,
                 Some(StaticCondition::SourceHasWard) => self.warded,
+                Some(StaticCondition::SourceHasStealth) => self.stealthed,
             })
             .map_or(&[][..], |program| &program.effects);
         authored
@@ -126,6 +128,7 @@ impl Game {
                 cells: Self::unit_occupied_cells(unit),
                 facts,
                 warded: unit.warded,
+                stealthed: unit.stealthed,
                 abilities_lost: self.minion_abilities_lost(unit),
             });
         }
@@ -162,6 +165,7 @@ impl Game {
             }
             let disabled = (facts.waterbound
                 && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
+                || (facts.outerbound && !Self::on_outer_square(subject.cells))
                 || (facts.landbound && !subject.cells.iter().any(|cell| self.is_land_site(*cell)))
                 || (!silenced
                     && view.enters_without_spellcaster(
@@ -177,6 +181,7 @@ impl Game {
                 cells: subject.cells,
                 facts,
                 warded: Self::facts_start_warded(facts) && !silenced && !disabled,
+                stealthed: facts.stealth && !silenced && !disabled,
                 abilities_lost: silenced || disabled,
             });
         }
@@ -314,6 +319,7 @@ impl Game {
             cells: Self::unit_occupied_cells(source),
             facts: source_facts,
             warded: source.warded,
+            stealthed: source.stealthed,
             abilities_lost: false,
         };
         let subject = StaticSubject {

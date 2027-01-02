@@ -546,6 +546,11 @@ impl Game {
         unit.stealthed && !self.minion_is_disabled(unit)
     }
 
+    /// Whether any of `cells` is on the edge of the realm, where a square borders fewer than four.
+    pub(super) fn on_outer_square(cells: &[Cell]) -> bool {
+        cells.iter().any(|cell| cell.bordering(false).count() < 4)
+    }
+
     /// Printed Tower is a characteristic; legacy qualification is an ability.
     pub(super) fn site_qualifies_as_tower(site: &SiteFacts, abilities_lost: bool) -> bool {
         site.subtypes

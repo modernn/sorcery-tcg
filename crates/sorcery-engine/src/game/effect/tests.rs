@@ -220,6 +220,10 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::ChooseSite { .. }
         | Effect::FloodSite { .. }
         | Effect::FloodSites { .. }
+        | Effect::DestroyCards { .. }
+        | Effect::ReturnToHand { .. }
+        | Effect::SacrificeSite { .. }
+        | Effect::PlayTopSite { .. }
         | Effect::Submerge { .. }
         | Effect::Surface { .. }
         | Effect::ReturnSourceToHand {}
@@ -280,6 +284,7 @@ fn run_target_program(
         &mut game,
         vec![
             Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Target,
                 amount: crate::ability::Quantity::Fixed(1),
             },
@@ -602,6 +607,7 @@ fn magic_actor_departure_before_start_cancels_all_effects_and_releases_once() {
         &mut game,
         vec![
             Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Target,
                 amount: crate::ability::Quantity::Fixed(1),
             },
@@ -939,6 +945,7 @@ fn damage_cohort_orders_deathrites_then_resumes_draw_and_magic_cleanup() {
         &mut game,
         vec![
             Effect::Damage {
+                disables: None,
                 recipients: OTHER_UNITS_HERE,
                 amount: crate::ability::Quantity::Fixed(1),
             },
@@ -1220,6 +1227,7 @@ fn bound_cohort_survives_deathrite_pause_source_departure_and_incarnation_change
                 },
             },
             Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Bound(7),
                 amount: crate::ability::Quantity::Fixed(1),
             },
@@ -1417,6 +1425,7 @@ fn departed_source_cannot_anchor_a_query_but_its_new_incarnation_can_join_realm_
     let magic = install(
         &mut game,
         vec![Effect::Damage {
+            disables: None,
             recipients: OTHER_UNITS_HERE,
             amount: crate::ability::Quantity::Fixed(1),
         }],
@@ -1486,6 +1495,7 @@ fn damage_uses_current_source_power_while_its_realm_incarnation_exists() {
     let magic = install(
         &mut game,
         vec![Effect::Damage {
+            disables: None,
             recipients: UnitSet::Target,
             amount: crate::ability::Quantity::Fixed(1),
         }],
@@ -1557,6 +1567,7 @@ fn counted_damage_uses_the_number_of_matching_units_at_execution_and_skips_zero(
         let magic = install(
             &mut game,
             vec![Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Target,
                 amount: crate::ability::Quantity::Count { count: allied },
             }],
@@ -1621,6 +1632,7 @@ fn site_counted_damage_counts_site_cards_by_controller_and_ignores_rubble() {
         let magic = install(
             &mut game,
             vec![Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Target,
                 amount: crate::ability::Quantity::Sites {
                     sites: crate::ability::SiteDestinationQuery {
@@ -1896,10 +1908,12 @@ fn site_ward_protects_the_target_location_but_preserves_an_independent_draw() {
         &mut game,
         vec![
             Effect::Damage {
+                disables: None,
                 recipients: AT_LOCATION,
                 amount: crate::ability::Quantity::Fixed(1),
             },
             Effect::Damage {
+                disables: None,
                 recipients: AT_LOCATION,
                 amount: crate::ability::Quantity::Fixed(1),
             },
@@ -2036,6 +2050,7 @@ fn realm_entry_prevents_rebinding_before_start_but_started_frame_survives_source
         &mut game,
         vec![
             Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Target,
                 amount: crate::ability::Quantity::Fixed(1),
             },
@@ -2486,6 +2501,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
                 then: 1,
             },
             Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Query(cohort(ControllerRelation::Enemy)),
                 amount: crate::ability::Quantity::Count {
                     count: cohort(ControllerRelation::Allied),
@@ -4104,6 +4120,7 @@ fn breaking_a_ward_that_held_up_power_settles_before_the_first_operation() {
                 recipients: UnitSet::Target,
             },
             Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Query(UnitCohort {
                     controller: ControllerRelation::Allied,
                     ..enemies
@@ -4153,7 +4170,8 @@ fn a_program_condition_is_one_exact_word() {
         (json!(null), true),
         (json!({"source-has-ward": null}), false),
         (json!(["source-has-ward"]), false),
-        (json!("source-has-stealth"), false),
+        (json!("source-has-stealth"), true),
+        (json!("source-has-lance"), false),
     ] {
         let parsed = crate::ability::StaticProgram::from_json(&json!({
             "condition": condition.clone(),
@@ -6080,6 +6098,7 @@ mod site_token_proofs {
                 let damage = install(
                     &mut game,
                     vec![Effect::Damage {
+                        disables: None,
                         recipients: UnitSet::Target,
                         amount: crate::ability::Quantity::Fixed(1),
                     }],
@@ -6379,6 +6398,7 @@ fn compiled_damage_wakes_a_power_provider_before_deaths_and_resumes_its_frame_on
             &mut game,
             vec![
                 Effect::Damage {
+                    disables: None,
                     recipients,
                     amount: crate::ability::Quantity::Fixed(3),
                 },

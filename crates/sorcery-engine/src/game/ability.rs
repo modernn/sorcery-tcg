@@ -91,7 +91,8 @@ impl CompiledAbilities {
                             [Effect::Damage {
                                 recipients: UnitSet::Target,
                                 amount: Quantity::Fixed(3),
-                            }],
+disables: None,
+}],
                         ))
                     }
                     _ => None,
@@ -334,6 +335,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
             let damage = Effect::Damage {
                 recipients: UnitSet::Target,
                 amount: Quantity::Fixed(u16::from(*amount)),
+                disables: None,
             };
             let selection = Some(SelectionSpec::Unit {
                 kind: (*untap_target_minion_after_damage).then_some(super::UnitKind::Minion),
@@ -484,6 +486,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 disabled: false,
             }),
             amount: Quantity::Fixed(1),
+            disables: None,
         },
         MagicEffect::DamageEachUnitAtLocationWithinTwoSteps(amount) => Effect::Damage {
             recipients: UnitSet::Query(UnitCohort {
@@ -500,6 +503,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 disabled: false,
             }),
             amount: Quantity::Fixed(u16::from(*amount)),
+            disables: None,
         },
         _ => return None,
     };
@@ -543,6 +547,7 @@ fn compile_end_of_turn(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             amount: Quantity::Fixed(u16::from(
                 facts.at_end_of_controller_turn_damage_each_other_unit_here?,
             )),
+            disables: None,
         }
     };
     Some(Arc::new(AbilityProgram {
@@ -577,6 +582,7 @@ fn compile_minion_activation(facts: &MinionFacts) -> Option<Arc<AbilityProgram>>
                     disabled: false,
                 }),
                 amount: Quantity::Fixed(2),
+                disables: None,
             }],
         )
     })
@@ -634,6 +640,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 disabled: false,
             }),
             amount: Quantity::Fixed(1),
+            disables: None,
         }]));
     }
     if facts.genesis_may_damage_target_adjacent_unit {
@@ -649,6 +656,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
             [Effect::Damage {
                 recipients: UnitSet::Target,
                 amount: Quantity::Fixed(2),
+                disables: None,
             }],
         ));
     }
@@ -693,6 +701,7 @@ fn compile_deathrite(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 disabled: false,
             }),
             amount: Quantity::Fixed(u16::from(amount)),
+            disables: None,
         });
     let draw = |enabled: bool, zone| {
         enabled.then_some(Effect::Draw {
@@ -831,7 +840,8 @@ mod tests {
             &[
                 Effect::Damage {
                     recipients: UnitSet::Target,
-                    amount: crate::ability::Quantity::Fixed(2)
+                    amount: crate::ability::Quantity::Fixed(2),
+                    disables: None,
                 },
                 Effect::Untap {
                     recipients: UnitSet::Target
@@ -973,6 +983,7 @@ mod tests {
             &[Effect::Damage {
                 recipients: UnitSet::Target,
                 amount: crate::ability::Quantity::Fixed(2),
+                disables: None,
             }]
         );
     }

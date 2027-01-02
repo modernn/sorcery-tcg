@@ -571,6 +571,8 @@ pub struct MinionFacts {
     pub immobile: bool,
     pub lance_count: Option<u8>,
     pub landbound: bool,
+    /// Disabled while no part of it is on a square at the edge of the realm.
+    pub outerbound: bool,
     pub lethal: bool,
     pub heals_controller_for_strike_damage: bool,
     /// Printed cost; explicit absence is admitted only for noncastable tokens.
@@ -593,6 +595,8 @@ pub struct MinionFacts {
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub provides: Option<Element>,
     pub ranged: bool,
+    /// How many steps its printed Ranged reaches.
+    pub ranged_steps: Option<u8>,
     pub required_cast_region: Option<RequiredCastRegion>,
     pub shoots_drag_projectile: bool,
     pub site_provides_no_threshold: bool,
@@ -1281,6 +1285,7 @@ const MINION_FIELDS: &[&str] = &[
     "immobile",
     "lanceCount",
     "landbound",
+    "outerbound",
     "lethal",
     "healsControllerForStrikeDamage",
     "manaCost",
@@ -1307,6 +1312,7 @@ const MINION_FIELDS: &[&str] = &[
     "nearbyDamagePrevention",
     "provides",
     "ranged",
+    "rangedSteps",
     "sacrificeMinionAtSummoningLocationForManaDiscount",
     "shootsDragProjectile",
     "siteProvidesNoThreshold",
@@ -1566,6 +1572,7 @@ fn parse_site_genesis_program(
             Effect::Damage {
                 recipients: UnitSet::Query(cohort),
                 amount: Quantity::Fixed(_),
+                disables: None,
             } if cohort.area == UnitArea::Location
                 && cohort.kind == Some(UnitKind::Minion)
                 && cohort.relation.is_none()
@@ -2665,6 +2672,10 @@ pub struct ActivatedAbility {
     pub mana: u8,
     /// Usable once each turn by the same object.
     pub once_per_turn: bool,
+    /// Usable once by the same object while it stays in the realm.
+    pub once_per_game: bool,
+    /// Ends the minion's own Stealth, which it must have.
+    pub breaks_stealth: bool,
     /// Banishes every dead minion of this element from its controller's own cemetery.
     pub banishes_dead: Option<Element>,
     /// Sacrifices the source itself, which stays in the realm until the ability has resolved.
@@ -2690,6 +2701,7 @@ struct RawActivatedAbility {
 #[serde(tag = "cost", rename_all = "kebab-case", deny_unknown_fields)]
 enum RawActivationCost {
     Tap {},
+    BreakStealth {},
     SacrificeSelf {},
     Mana {
         amount: u8,
@@ -2716,6 +2728,7 @@ enum RawBanishedKind {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum RawActivationLimit {
+    OncePerGame,
     OncePerTurn,
 }
 
@@ -2767,7 +2780,9 @@ fn parse_activated_program(
     let mut ability = ActivatedAbility {
         taps: false,
         mana: 0,
-        once_per_turn: raw.limit.is_some(),
+        once_per_turn: matches!(raw.limit, Some(RawActivationLimit::OncePerTurn)),
+        once_per_game: matches!(raw.limit, Some(RawActivationLimit::OncePerGame)),
+        breaks_stealth: false,
         banishes_dead: None,
         sacrifices_self: false,
         requires_affinity: raw
@@ -2779,6 +2794,9 @@ fn parse_activated_program(
     for cost in raw.cost {
         match cost {
             RawActivationCost::Tap {} if !ability.taps => ability.taps = true,
+            RawActivationCost::BreakStealth {} if !ability.breaks_stealth => {
+                ability.breaks_stealth = true;
+            }
             RawActivationCost::SacrificeSelf {} if !ability.sacrifices_self => {
                 ability.sacrifices_self = true;
             }
@@ -2802,9 +2820,16 @@ fn parse_activated_program(
         && ability.mana == 0
         && ability.banishes_dead.is_none()
         && !ability.sacrifices_self
+        && !ability.breaks_stealth
         && !ability.once_per_turn
+        && !ability.once_per_game
     {
         return Err(error("needs a cost or a once-per-turn limit".to_owned()));
+    }
+    if card_type != Some("minion") && (ability.breaks_stealth || ability.once_per_game) {
+        return Err(error(
+            "break-stealth and once-per-game are supported only on minions".to_owned(),
+        ));
     }
     if !on_site && ability.sacrifices_self {
         return Err(error(
@@ -2865,6 +2890,7 @@ fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
             Effect::Damage {
                 recipients: UnitSet::Query(cohort),
                 amount: Quantity::Fixed(_),
+                disables: None,
             } => {
                 cohort.area == UnitArea::SitesNearSource
                     && cohort.subtype.is_none()
@@ -3311,6 +3337,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     }
     let voidwalk = optional_bool(object, "voidwalk", path)?;
     let landbound = optional_bool(object, "landbound", path)?;
+    let outerbound = optional_bool(object, "outerbound", path)?;
     let waterbound = optional_bool(object, "waterbound", path)?;
     if static_program
         .as_ref()
@@ -3339,6 +3366,12 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             "needs a minion whose abilities do not depend on where it is",
         ));
     }
+    if outerbound && (landbound || waterbound) {
+        return Err(FactError::new(
+            path,
+            "Outerbound with Landbound or Waterbound is unsupported",
+        ));
+    }
     if landbound && waterbound {
         return Err(FactError::new(
             path,
@@ -3346,6 +3379,14 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         ));
     }
 
+    let ranged_steps = optional_bounded_integer(object, "rangedSteps", 2, 5, path)?
+        .map(|steps| u8::try_from(steps).expect("bounded"));
+    if ranged_steps.is_some() && !ranged {
+        return Err(FactError::new(
+            format!("{path}.rangedSteps"),
+            "requires ranged",
+        ));
+    }
     if may_ranged_strike_once_during_basic_movement && !ranged {
         return Err(FactError::new(
             format!("{path}.mayRangedStrikeOnceDuringBasicMovement"),
@@ -3468,6 +3509,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         immobile: optional_bool(object, "immobile", path)?,
         lance_count: optional_bounded_integer(object, "lanceCount", 1, 3, path)?.map(compact_u8),
         landbound,
+        outerbound,
         lethal: optional_bool(object, "lethal", path)?,
         heals_controller_for_strike_damage: optional_bool(
             object,
@@ -3519,6 +3561,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         static_program,
         provides: parse_provides(object, path)?,
         ranged,
+        ranged_steps,
         required_cast_region,
         shoots_drag_projectile,
         site_provides_no_threshold,

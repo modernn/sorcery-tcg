@@ -101,6 +101,9 @@ turn while nothing else is waiting. Only a tap cost waits for summoning sickness
 Charge lifts that. The minion's Stealth ends once the whole ability has resolved, or as
 soon as it damages something, even if all of that damage is prevented.
 
+A minion's cost may be `break-stealth`: it needs its Stealth mark, loses it before the program
+runs and is not tapped. `once-per-game` lets that one stay in the realm use the ability once.
+
 `requires` names the affinity its controller must have when the ability is used:
 `{"affinity": "fire", "atLeast": 3}`, or a list of two or more such objects that must all hold at
 once. It is asked once, spends nothing, and works for a minion, an Avatar and a site.
@@ -140,7 +143,7 @@ has `amount` more power. `"recipients": "self"` means the source alone. With `pe
 at that moment; `{"cemetery": {"subtype"?, "cardId"?}}` counts cards in the cemetery of
 the source's controller. `grant-keyword` gives each matching minion `airborne`, `charge`
 or `lethal` as a granted ability: the recipient's Silence leaves it, the source's Silence
-ends it. A program-level `"condition": "source-has-ward"` switches every effect of the
+ends it. A program-level `"condition": "source-has-ward"` (or `source-has-stealth`) switches every effect of the
 program on only while the source holds a Ward mark. Amounts are positive; lowering power
 waits for a rule on when a minion that falls to its damage dies. A minion about to enter is asked as if it already stood there: it is its own source and
 every count includes it. A minion that will arrive disabled or under Silence brings no effects, and
@@ -221,8 +224,8 @@ Site selection is refused everywhere else until each entry point settles it.
 
 `choose-site` lets the controller pick a site as the ability resolves, Rubble included. It is a
 choice, not a target, so Ward does not matter. `area` is `adjacent-to-source` (the source's own
-site and those bordering it) or `near-source-body-of-water` (the body of water the source is in,
-and every site near it). With no legal site the later steps find nothing.
+site and those bordering it), `near-source-body-of-water` (the body of water the source is in,
+and every site near it), `adjacent-rubble` (only Rubble) or `allied` (the controller's sites). With no legal site the later steps find nothing.
 
 Magic can target a site instead: `"selection": {"kind": "site", "relation": "anywhere"}`, with
 `"terrain": "water"` for water sites only, flooded sites and flooded Rubble included. The caster
@@ -242,8 +245,26 @@ ends: `{"op": "flood-sites", "sites": {"query": {"area": "realm", "controller": 
 sharing an edge with one, Rubble included. The sites are read once, before any is flooded, so it
 does not spread. Nothing is targeted, and a site that cannot be modified stays dry.
 
-In a unit query `"area": "chosen-site"` covers every region of that site. `choose-site`,
-`flood-site` and `chosen-site` are admitted only in activated abilities.
+In a unit query `"area": "chosen-site"` covers every region of that site. `flood-site`
+is admitted only in activated abilities; `choose-site` also in Magic and Genesis.
+
+The `if` condition `{"site-chosen": true}` asks whether the last choice found a site.
+`{"op": "sacrifice-site", "site": "chosen"}` (Magic only) buries it. `{"op": "play-top-site",
+"site": "chosen"}` (Genesis only, last step) plays the top atlas card onto chosen Rubble.
+
+## Small steps for single cards
+
+- `{"op": "destroy-cards", "recipients": "target"}` destroys a chosen minion or artifact. With the
+  query `{"area": "near-source", "kind": "artifact-or-disabled-minion"}` it takes them all at once.
+- `{"op": "return-to-hand", "recipients": "chosen"}` (Genesis) returns a minion just chosen.
+- `"disables": "until-your-next-turn"` on `damage` or `damage-grid` disables what was damaged in the
+  same event, before deaths are named.
+- `"range"` on `projectile` limits its flight in steps. `"area": "impact"` in a unit query is where
+  the last shot hit.
+- `"atSites"` on a `damage-grid` with the `shot-origin` anchor strikes every layer of those sites
+  and nothing in the void; `"excludeCaster"` spares the caster.
+- Minion facts: `outerbound` disables it while none of it is on an edge square; `rangedSteps` (2-5)
+  is the printed reach of Ranged.
 
 ## Pulling units
 

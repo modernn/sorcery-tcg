@@ -682,7 +682,7 @@ fn malformed_or_misplaced_projectiles_are_rejected_at_load() {
             "query":{"area":{"realm":{}}}}}}, {"op":"if","then":1,"condition":{"exists":{"atLeast":1,
             "query":{"area":{"realm":{}}}}}}, {"op":"draw","zone":"atlas","count":1}, shot(1)]),
         json!([aim(), {"op":"projectile","amount":256}]),
-        json!([aim(), {"op":"projectile","amount":1,"range":2}]),
+        json!([aim(), {"op":"projectile","amount":1,"range":0}]),
         json!([aim(), {"op":"projectile","amount":[3,2,1]}]),
         json!([aim(), {"op":"projectile","amount":[],"piercing":true}]),
         json!([aim(), {"op":"projectile","amount":[1,0],"piercing":true}]),

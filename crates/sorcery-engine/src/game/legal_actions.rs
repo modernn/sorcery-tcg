@@ -2430,15 +2430,22 @@ impl Game {
             .collect())
     }
 
-    /// One cardinal step, and one more for each range-bonus site the shooter is on.
+    /// One cardinal step or the printed number, and one more for each range-bonus site the shooter is on.
     pub(super) fn ranged_projectile_range(&self, shooter: &UnitPosition) -> usize {
+        let printed = match &self.rules.cards[usize::from(shooter.card.card_id.0)].facts {
+            CardFacts::Minion(facts) if !self.minion_abilities_lost(shooter) => {
+                usize::from(facts.ranged_steps.unwrap_or(1))
+            }
+            _ => 1,
+        };
         if shooter.region != Region::Surface {
-            return 1;
+            return printed;
         }
-        1 + Self::unit_occupied_cells(shooter)
-            .iter()
-            .filter(|cell| {
-                self.position.sites[cell.index()]
+        printed
+            + Self::unit_occupied_cells(shooter)
+                .iter()
+                .filter(|cell| {
+                    self.position.sites[cell.index()]
                     .as_ref()
                     .is_some_and(|site| {
                         matches!(
@@ -2446,8 +2453,8 @@ impl Game {
                             CardFacts::Site(site_facts) if site_facts.ranged_units_here_range_bonus
                         ) && !self.site_abilities_lost(**cell)
                     })
-            })
-            .count()
+                })
+                .count()
     }
 
     pub(super) fn projectile_options(

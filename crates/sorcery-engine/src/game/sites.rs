@@ -994,7 +994,32 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        let top = player.atlas.first().ok_or(GameError::IllegalAction)?;
+        self.position.players[player_index].avatar.tapped = true;
+        let origin_state_version = self.position.state_version;
+        self.position.state_version += 1;
+        self.play_top_site_on_rubble(
+            seat,
+            target_cell,
+            target_rubble_instance_id,
+            origin_state_version,
+            outcomes,
+        )
+    }
+
+    /// Plays `seat`'s top atlas card onto one Rubble and resolves its Genesis.
+    pub(super) fn play_top_site_on_rubble(
+        &mut self,
+        seat: Seat,
+        target_cell: Cell,
+        target_rubble_instance_id: &IdentityHash,
+        origin_state_version: u64,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let player_index = seat_index(seat);
+        let top = self.position.players[player_index]
+            .atlas
+            .first()
+            .ok_or(GameError::IllegalAction)?;
         let definition = &self.rules.cards[usize::from(top.card_id.0)];
         let CardFacts::Site(facts) = &definition.facts else {
             return Err(GameError::IllegalAction);
@@ -1004,12 +1029,10 @@ impl Game {
         let compact_card_id = top.card_id;
         let (genesis_gain_mana, genesis_spell_draw_count) =
             self.site_genesis_gain_and_draws(seat, target_cell, compact_card_id, facts);
-        let origin_state_version = self.position.state_version;
         let card = self.position.players[player_index].atlas.remove(0);
         let card_id = self.rules.cards[usize::from(card.card_id.0)].id.clone();
         let card_instance_id = card.instance_id.clone();
         let player = &mut self.position.players[player_index];
-        player.avatar.tapped = true;
         player.domain_established = true;
         player.gain_mana(1)?;
         self.position.rubble[target_cell.index()] = None;
@@ -1024,7 +1047,6 @@ impl Game {
         self.drop_departed_site_floods();
         self.settle_covered_layers(target_cell, replacing_with_water);
         self.settle_overlay_layers(std::slice::from_ref(&target_cell));
-        self.position.state_version += 1;
         outcomes.push("rubble-replaced", || {
             json!({
                 "cell": target_cell,

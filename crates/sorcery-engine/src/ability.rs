@@ -154,6 +154,11 @@ impl AbilityProgram {
         for (index, effect) in self.effects.iter().enumerate() {
             let path = format!("effects[{index}]");
             check_site_queries(QueryOperation::Effect(effect))?;
+            if !impact_known && Self::queries(effect).any(|query| query.area == UnitArea::Impact) {
+                return Err(format!(
+                    "{path} query impact requires the last projectile not to pierce"
+                ));
+            }
             // The source is only known to be in the realm when the program starts: any
             // earlier operation, or a pause for a choice, may end with it gone, and then it
             // has no footprint to count sites around.
@@ -191,7 +196,12 @@ impl AbilityProgram {
                 ));
             }
             match effect {
-                Effect::Damage { recipients, amount } => {
+                Effect::Damage {
+                    recipients,
+                    amount,
+                    disables,
+                } => {
+                    validate_disabling(*disables, &path)?;
                     match *amount {
                         Quantity::Fixed(amount) => validate_amount(amount, &path, "damage")?,
                         Quantity::Count { count } => self.validate_recipients(
@@ -279,8 +289,12 @@ impl AbilityProgram {
                     amount,
                     piercing,
                     optional_damage,
+                    range,
                     element,
                 } => {
+                    if *range == Some(0) {
+                        return Err(format!("{path}.range must be 1-255"));
+                    }
                     if !direction_chosen {
                         return Err(format!("{path} requires a preceding choose-direction"));
                     }
@@ -335,7 +349,17 @@ impl AbilityProgram {
                         }
                     }
                 }
-                Effect::DamageGrid { anchor, squares } => {
+                Effect::DamageGrid {
+                    anchor,
+                    squares,
+                    disables,
+                    at_sites,
+                    exclude_caster: _,
+                } => {
+                    validate_disabling(*disables, &path)?;
+                    if *at_sites && *anchor != GridAnchor::ShotOrigin {
+                        return Err(format!("{path}.atSites requires the shot-origin anchor"));
+                    }
                     match anchor {
                         GridAnchor::Target
                             if !matches!(self.selection, Some(SelectionSpec::Location { .. })) =>
@@ -386,6 +410,16 @@ impl AbilityProgram {
                             if !self.optional_selection {
                                 return Err(format!(
                                     "{path}.condition target-declared requires optionalSelection"
+                                ));
+                            }
+                        }
+                        Condition::SiteChosen(_) => {
+                            if !self.effects[..index]
+                                .iter()
+                                .any(|effect| matches!(effect, Effect::ChooseSite { .. }))
+                            {
+                                return Err(format!(
+                                    "{path}.condition site-chosen requires an earlier choose-site"
                                 ));
                             }
                         }
@@ -584,7 +618,69 @@ impl AbilityProgram {
                         return Err(format!("{path}.duration must be this-turn"));
                     }
                 }
-                Effect::Submerge { recipients } => self.validate_cards(*recipients, &path)?,
+                Effect::Submerge { recipients } => {
+                    if let CardSet::Query { query } = recipients
+                        && (query.area == CardArea::NearSource
+                            || query.kind != CardKind::MinionOrArtifact)
+                    {
+                        return Err(format!("{path}.recipients is unsupported for submerge"));
+                    }
+                    self.validate_cards(*recipients, &path)?;
+                }
+                Effect::ReturnToHand { recipients } => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if *recipients != UnitSet::Chosen
+                        || !minion_only(*recipients, self.selection, previous_choice, &bound_sets)
+                    {
+                        return Err(format!("{path}.recipients must be a chosen minion"));
+                    }
+                }
+                Effect::SacrificeSite { .. } => {
+                    if !self.effects[..index].iter().any(|effect| {
+                        matches!(
+                            effect,
+                            Effect::ChooseSite {
+                                area: ChoiceSiteArea::Allied
+                            }
+                        )
+                    }) {
+                        return Err(format!(
+                            "{path} requires an earlier choose-site of an allied site"
+                        ));
+                    }
+                }
+                Effect::PlayTopSite { .. } => {
+                    if !matches!(
+                        self.effects[..index].last(),
+                        Some(Effect::ChooseSite {
+                            area: ChoiceSiteArea::AdjacentRubble
+                        })
+                    ) {
+                        return Err(format!("{path} requires a choose-site of Rubble before it"));
+                    }
+                    // What the new site's own Genesis asks would overlap with a later step.
+                    if index + 1 != self.effects.len() {
+                        return Err(format!("{path} must be the last operation"));
+                    }
+                }
+                Effect::DestroyCards { recipients } => {
+                    match recipients {
+                        CardSet::Target(TargetWord::Target) => {}
+                        CardSet::Query {
+                            query:
+                                CardQuery {
+                                    area: CardArea::NearSource,
+                                    kind: CardKind::ArtifactOrDisabledMinion,
+                                },
+                        } => {}
+                        _ => {
+                            return Err(format!(
+                                "{path}.recipients is unsupported for destroy-cards"
+                            ));
+                        }
+                    }
+                    self.validate_cards(*recipients, &path)?;
+                }
                 Effect::Surface { .. } | Effect::ReturnSourceToHand {} => {}
                 Effect::ChooseLocation { relation } => {
                     validate_relation(*relation)?;
@@ -662,7 +758,10 @@ impl AbilityProgram {
         self.check_chosen_site()?;
         self.check_undeclared_target()?;
         self.check_source_location_after(|effect| {
-            matches!(effect, Effect::Destroy { .. } | Effect::Strike { .. })
+            matches!(
+                effect,
+                Effect::Destroy { .. } | Effect::DestroyCards { .. } | Effect::Strike { .. }
+            )
         })?;
         self.check_source_location_after_surface()
     }
@@ -1030,7 +1129,9 @@ impl AbilityProgram {
                     TokenDestination::Source | TokenDestination::EachAdjacentToSource
                 )
             }
-            Effect::Damage { recipients, amount } => anchored(recipients) || measured(amount),
+            Effect::Damage {
+                recipients, amount, ..
+            } => anchored(recipients) || measured(amount),
             Effect::LoseLife { amount, .. } => measured(amount),
             Effect::Untap { recipients }
             | Effect::Tap { recipients }
@@ -1045,7 +1146,10 @@ impl AbilityProgram {
             | Effect::Step { recipients, .. }
             | Effect::Disable { recipients, .. } => anchored(recipients),
             Effect::If {
-                condition: Condition::TargetDeclared(_) | Condition::SourceSurfaced(_),
+                condition:
+                    Condition::TargetDeclared(_)
+                    | Condition::SourceSurfaced(_)
+                    | Condition::SiteChosen(_),
                 ..
             } => false,
             Effect::Teleport { .. } => true,
@@ -1055,6 +1159,10 @@ impl AbilityProgram {
             | Effect::FloodSite { .. }
             | Effect::FloodSites { .. }
             | Effect::Submerge { .. }
+            | Effect::ReturnToHand { .. }
+            | Effect::SacrificeSite { .. }
+            | Effect::PlayTopSite { .. }
+            | Effect::DestroyCards { .. }
             | Effect::Surface { .. }
             | Effect::ReturnSourceToHand {}
             | Effect::Heal { .. }
@@ -1107,6 +1215,10 @@ impl AbilityProgram {
             | Effect::FloodSite { .. }
             | Effect::FloodSites { .. }
             | Effect::Submerge { .. }
+            | Effect::ReturnToHand { .. }
+            | Effect::SacrificeSite { .. }
+            | Effect::PlayTopSite { .. }
+            | Effect::DestroyCards { .. }
             | Effect::Surface { .. }
             | Effect::ReturnSourceToHand {}
             | Effect::ChooseDirection {}
@@ -1249,6 +1361,22 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::Submerge { .. })),
+                Need::DestroyCards => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::DestroyCards { .. })),
+                Need::SacrificeSite => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::SacrificeSite { .. })),
+                Need::PlayTopSite => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::PlayTopSite { .. })),
+                Need::ReturnToHand => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ReturnToHand { .. })),
                 Need::Entered => self.effects.iter().any(|effect| {
                     matches!(
                         effect,
@@ -1280,7 +1408,30 @@ impl AbilityProgram {
                     .iter()
                     .any(|effect| matches!(effect, Effect::Step { .. })),
                 Need::ExcludeSource => self.excludes_source(),
-                Need::ExcludeCaster => self.cohorts().any(|cohort| cohort.exclude_caster),
+                Need::ExcludeCaster => {
+                    self.cohorts().any(|cohort| cohort.exclude_caster)
+                        || self.effects.iter().any(|effect| {
+                            matches!(
+                                effect,
+                                Effect::DamageGrid {
+                                    exclude_caster: true,
+                                    ..
+                                }
+                            )
+                        })
+                }
+                Need::DisablingDamage => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Damage {
+                            disables: Some(_),
+                            ..
+                        } | Effect::DamageGrid {
+                            disables: Some(_),
+                            ..
+                        }
+                    )
+                }),
                 Need::Bearer => self.uses_bearer(),
                 Need::NamedElement => self.effects.iter().any(|effect| {
                     matches!(
@@ -1325,6 +1476,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::ChooseSite { .. })),
+                Need::FloodSite => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::FloodSite { .. })),
                 Need::FloodSites => self
                     .effects
                     .iter()
@@ -1464,6 +1619,16 @@ fn validate_amount(amount: u16, path: &str, name: &str) -> Result<(), String> {
         return Err(format!("{path}.{name} must be 1-255"));
     }
     Ok(())
+}
+
+/// Damage can only disable until the source controller's next turn.
+fn validate_disabling(disables: Option<EffectDuration>, path: &str) -> Result<(), String> {
+    match disables {
+        None | Some(EffectDuration::UntilYourNextTurn) => Ok(()),
+        Some(_) => Err(format!(
+            "{path}.disables only supports until-your-next-turn"
+        )),
+    }
 }
 
 fn validate_relation(relation: SpatialRelation) -> Result<(), String> {
@@ -1687,6 +1852,8 @@ pub enum SpatialRelation {
     Nearby,
     /// An adjacent square.
     Adjacent,
+    /// The anchor's own location.
+    Here,
     /// A bounded measured range.
     Measured(u8),
     /// Every region of the whole body of water the source is in; nowhere when it is in none.
@@ -1720,6 +1887,7 @@ impl TryFrom<RelationSpelling> for SpatialRelation {
                 "anywhere" => Ok(Self::Anywhere),
                 "nearby" => Ok(Self::Nearby),
                 "adjacent" => Ok(Self::Adjacent),
+                "here" => Ok(Self::Here),
                 "source-body-of-water" => Ok(Self::SourceBodyOfWater),
                 _ => Err(format!("unknown relation `{word}`")),
             },
@@ -1738,6 +1906,8 @@ pub enum UnitArea {
     Location,
     /// Every region of the site chosen by a preceding `choose-site`.
     ChosenSite,
+    /// The location where the last projectile hit; nobody when it hit nothing.
+    Impact,
     /// Every region of the whole body of water the source is in; nobody when it is in none.
     SourceBodyOfWater,
     /// Every region of the source's own square and of each site near it.
@@ -1855,7 +2025,7 @@ impl Effect {
             Self::SummonToken { destination, .. } | Self::ConjureToken { destination, .. } => {
                 *destination == TokenDestination::Target
             }
-            Self::Submerge { recipients } => {
+            Self::Submerge { recipients } | Self::DestroyCards { recipients } => {
                 matches!(recipients, CardSet::Target(TargetWord::Target))
             }
             Self::Draw { .. }
@@ -1874,6 +2044,9 @@ impl Effect {
             | Self::FloodSite { .. }
             | Self::FloodSites { .. }
             | Self::ReturnSourceToHand {}
+            | Self::ReturnToHand { .. }
+            | Self::SacrificeSite { .. }
+            | Self::PlayTopSite { .. }
             | Self::Surface { .. } => false,
             Self::ChooseUnit(spec) => spec.from == ChoiceAnchor::Target,
         }
@@ -1883,7 +2056,9 @@ impl Effect {
     fn needs_source_location(&self) -> bool {
         let at_source = |recipients: &UnitSet| matches!(recipients, UnitSet::Query(query) if query.area.is_at_source());
         match self {
-            Self::Damage { recipients, amount } => {
+            Self::Damage {
+                recipients, amount, ..
+            } => {
                 at_source(recipients)
                     || matches!(amount, Quantity::Count { count } if count.area.is_at_source())
             }
@@ -1900,7 +2075,10 @@ impl Effect {
             | Self::Step { recipients, .. }
             | Self::Disable { recipients, .. } => at_source(recipients),
             Self::If {
-                condition: Condition::TargetDeclared(_) | Condition::SourceSurfaced(_),
+                condition:
+                    Condition::TargetDeclared(_)
+                    | Condition::SourceSurfaced(_)
+                    | Condition::SiteChosen(_),
                 ..
             } => false,
             Self::BindUnitSet { query, .. }
@@ -1924,9 +2102,21 @@ impl Effect {
             Self::ChooseSite { .. } | Self::ChooseDirection {} | Self::Projectile { .. } => true,
             Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
             Self::Teleport { .. } => true,
+            Self::DestroyCards { recipients } => matches!(
+                recipients,
+                CardSet::Query {
+                    query: CardQuery {
+                        area: CardArea::NearSource,
+                        ..
+                    }
+                }
+            ),
             Self::FloodSite { .. }
             | Self::FloodSites { .. }
             | Self::Submerge { .. }
+            | Self::ReturnToHand { .. }
+            | Self::SacrificeSite { .. }
+            | Self::PlayTopSite { .. }
             | Self::ReturnSourceToHand {}
             | Self::Surface { .. }
             | Self::May { .. }
@@ -2043,6 +2233,8 @@ pub enum Condition {
     /// Whether the last `surface` step of this program moved its source. What happens to the
     /// source afterwards does not change the answer.
     SourceSurfaced(bool),
+    /// Whether the last `choose-site` of this program found a site to choose.
+    SiteChosen(bool),
 }
 
 /// An amount that is either printed or computed when its operation executes.
@@ -2321,6 +2513,10 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::FloodSite { .. }
             | Effect::FloodSites { .. }
             | Effect::Submerge { .. }
+            | Effect::ReturnToHand { .. }
+            | Effect::SacrificeSite { .. }
+            | Effect::PlayTopSite { .. }
+            | Effect::DestroyCards { .. }
             | Effect::Surface { .. }
             | Effect::ReturnSourceToHand {}
             | Effect::ChooseUnit(_)
@@ -2367,6 +2563,10 @@ pub enum ChoiceSiteArea {
     AdjacentToSource,
     /// The body of water the source is in, and the sites near any part of it.
     NearSourceBodyOfWater,
+    /// Rubble on the source's own square or bordering it.
+    AdjacentRubble,
+    /// Any site the source's controller controls.
+    Allied,
 }
 
 /// The one site an operation can name so far.
@@ -2419,12 +2619,16 @@ pub enum CardArea {
     Realm,
     /// The active declared location or site. A large minion counts if any part of it is there.
     Location,
+    /// The locations nearby the source, its own included, in its region.
+    NearSource,
 }
 
 /// Which cards a [`CardQuery`] finds.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String", into = "&'static str")]
 pub enum CardKind {
+    /// Artifacts, and minions that are disabled now, whoever controls them.
+    ArtifactOrDisabledMinion,
     /// Minions and artifacts, whoever controls them.
     MinionOrArtifact,
 }
@@ -2503,6 +2707,8 @@ macro_rules! strict_words {
 strict_words!(ChoiceSiteArea {
     AdjacentToSource = "adjacent-to-source",
     NearSourceBodyOfWater = "near-source-body-of-water",
+    AdjacentRubble = "adjacent-rubble",
+    Allied = "allied",
 });
 strict_words!(PullToward {
     Source = "source",
@@ -2546,8 +2752,10 @@ strict_words!(TargetWord {
 strict_words!(CardArea {
     Realm = "realm",
     Location = "location",
+    NearSource = "near-source",
 });
 strict_words!(CardKind {
+    ArtifactOrDisabledMinion = "artifact-or-disabled-minion",
     MinionOrArtifact = "minion-or-artifact",
 });
 strict_words!(FloodDuration {
@@ -2706,8 +2914,14 @@ enum Need {
     SitesNearSource,
     AdjacentToSource,
     SiteChoice,
+    FloodSite,
     FloodSites,
     Submerge,
+    DestroyCards,
+    DisablingDamage,
+    SacrificeSite,
+    PlayTopSite,
+    ReturnToHand,
     Entered,
     ReturnSource,
     Surface,
@@ -2806,7 +3020,7 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::LocationSelection,
-            allowed: &[Magic, Activated, Deathrite],
+            allowed: &[Magic, Genesis, Activated, Deathrite],
             refusal: "location selection is unsupported for {entry} programs",
         },
         Admission {
@@ -2846,8 +3060,14 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::SiteChoice,
-            allowed: &[Activated, SiteActivated],
+            allowed: &[Magic, Genesis, Activated, SiteActivated],
             refusal: "choose-site is unsupported for {entry} programs",
+        },
+        // The flood lasts as long as the source that made it, so only a lasting source has one.
+        Admission {
+            need: Need::FloodSite,
+            allowed: &[Activated, SiteActivated],
+            refusal: "flood-site is unsupported for {entry} programs",
         },
         // Only a cast has been worked out; a source of its own could leave or be flooded with them.
         Admission {
@@ -2866,6 +3086,33 @@ const ADMISSION: &[Admission] = {
             need: Need::Submerge,
             allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated, EntersPlace],
             refusal: "submerge is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::DestroyCards,
+            allowed: &[Magic, Activated],
+            refusal: "destroy-cards is unsupported for {entry} programs",
+        },
+        // Whether a minion that dies in one Deathrite keeps its own is not settled.
+        Admission {
+            need: Need::DisablingDamage,
+            allowed: &[Magic, Genesis, Activated],
+            refusal: "damage that disables is unsupported for {entry} programs",
+        },
+        // Each of these has been worked out only where a card needs it.
+        Admission {
+            need: Need::SacrificeSite,
+            allowed: &[Magic],
+            refusal: "sacrifice-site is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::PlayTopSite,
+            allowed: &[Genesis],
+            refusal: "play-top-site is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::ReturnToHand,
+            allowed: &[Genesis],
+            refusal: "return-to-hand is unsupported for {entry} programs",
         },
         Admission {
             need: Need::Entered,
@@ -2904,6 +3151,8 @@ const ADMISSION: &[Admission] = {
 pub enum StaticCondition {
     /// The source currently holds a Ward mark.
     SourceHasWard,
+    /// The source currently holds a Stealth mark.
+    SourceHasStealth,
 }
 
 /// A keyword a continuous effect can give.
@@ -3511,6 +3760,7 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
         }
         (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
         (UnitArea::ChosenSite, _) => return Err("cannot use a chosen site".to_owned()),
+        (UnitArea::Impact, _) => return Err("cannot use an impact".to_owned()),
         (UnitArea::SourceBodyOfWater, _) => {
             return Err("cannot use a body of water".to_owned());
         }
@@ -3747,6 +3997,10 @@ pub enum Effect {
         recipients: UnitSet,
         /// The damage amount.
         amount: Quantity,
+        /// Disables the minions among them in the same event, even those whose damage was
+        /// prevented. One that dies of the damage is already disabled then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disables: Option<EffectDuration>,
     },
     /// Untaps a recipient cohort.
     Untap {
@@ -3809,6 +4063,29 @@ pub enum Effect {
         /// The minions destroyed, in instance order.
         recipients: UnitSet,
     },
+    /// Destroys minions and artifacts as one event, an artifact apart from its bearer. A Ward
+    /// breaks instead for its own minion only.
+    DestroyCards {
+        /// The cards destroyed.
+        recipients: CardSet,
+    },
+    /// Returns each recipient minion to its owner's hand; a token is banished instead. It drops
+    /// what it carries. Nothing here is targeted, so a Ward stays and does not stop it.
+    ReturnToHand {
+        /// The minions returned.
+        recipients: UnitSet,
+    },
+    /// Sacrifices the chosen site, which leaves Rubble. A Ward does not stop a sacrifice.
+    SacrificeSite {
+        /// The site sacrificed.
+        site: ChosenSite,
+    },
+    /// Plays the controller's top atlas card onto the chosen Rubble without tapping the Avatar,
+    /// then resolves that site's own Genesis. Nothing happens without a card or the Rubble.
+    PlayTopSite {
+        /// The Rubble replaced.
+        site: ChosenSite,
+    },
     /// Draws cards from a specific deck.
     Draw {
         /// The deck to draw from.
@@ -3841,6 +4118,13 @@ pub enum Effect {
         /// The controller may leave a unit that was hit undamaged. Requires `piercing`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         optional_damage: bool,
+        /// How many steps it flies at most, or to the end of the region when absent.
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        range: Option<u8>,
         /// The element this damage counts as when its source has none. Magic brings its own.
         #[serde(
             default,
@@ -3885,11 +4169,30 @@ pub enum Effect {
     /// Damages every unit on the numbered squares around an anchor, all at once. A unit on
     /// several of them takes the sum. Only the anchor's region is reached; squares outside the
     /// realm are ignored and gaps between squares do not matter.
+    #[serde(rename_all = "camelCase")]
     DamageGrid {
         /// The square the offsets are measured from.
         anchor: GridAnchor,
         /// The numbered squares. A square that is not listed deals nothing.
         squares: Box<[GridSquare]>,
+        /// Disables the minions on those squares in the same event, as for `damage`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disables: Option<EffectDuration>,
+        /// Reaches units atop, under and in the water of each square's site instead of the
+        /// anchor's region. Squares in the void are passed, and a grid from the void does nothing.
+        #[serde(
+            default,
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        at_sites: bool,
+        /// Spares the unit that cast the Magic.
+        #[serde(
+            default,
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        exclude_caster: bool,
     },
     /// Performs an ordinary location choice, independent of declared targets.
     ChooseLocation {
@@ -4406,6 +4709,7 @@ mod tests {
             selection: None,
             optional_selection: false,
             effects: vec![Effect::Damage {
+                disables: None,
                 recipients: UnitSet::Target,
                 amount: Quantity::Fixed(1),
             }]
@@ -4575,6 +4879,7 @@ mod tests {
             disabled: false,
         };
         let damage = |id| Effect::Damage {
+            disables: None,
             recipients: UnitSet::Bound(id),
             amount: Quantity::Fixed(1),
         };

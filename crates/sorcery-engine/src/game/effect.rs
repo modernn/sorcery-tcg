@@ -754,6 +754,7 @@ impl Game {
                 .then(|| self.effect_anchor(&frame.source))
                 .transpose()?;
                 let chosen_site_cell;
+                let impact_cell;
                 let water;
                 let nearby;
                 let (region, cells) = match cohort.area {
@@ -785,6 +786,13 @@ impl Game {
                         };
                         chosen_site_cell = [cell];
                         (None, Some(chosen_site_cell.as_slice()))
+                    }
+                    super::ability::UnitArea::Impact => {
+                        let Some(impact) = frame.impact else {
+                            return Ok(Vec::new());
+                        };
+                        impact_cell = [impact.cell];
+                        (Some(impact.region), Some(impact_cell.as_slice()))
                     }
                     super::ability::UnitArea::Location => {
                         let binding = frame.location.as_ref().ok_or(GameError::IllegalAction)?;
@@ -1460,7 +1468,11 @@ impl Game {
                         .collect::<Result<Vec<_>, _>>()?;
                     frame.bound_sets.push((id, references));
                 }
-                Effect::Damage { recipients, amount } => {
+                Effect::Damage {
+                    recipients,
+                    amount,
+                    disables,
+                } => {
                     // A disabled minion deals no damage, even through an ability it had already
                     // started. What the players or the game do in later operations goes on.
                     if frame.source.realm.as_ref().is_some_and(|reference| {
@@ -1502,6 +1514,7 @@ impl Game {
                         AbilityEntry::Deathrite => "deathrite-damage-allocated",
                     };
                     let any_recipient = !targets.is_empty();
+                    let disabled = targets.clone();
                     let casualties = self.apply_area_damage(
                         targets,
                         amount,
@@ -1512,6 +1525,7 @@ impl Game {
                     // Damage is an interaction of its source, even when all of it is prevented:
                     // it ends Stealth before any Deathrite, and the source cannot drop artifacts
                     // this turn. A dying source is not marked.
+                    self.disable_with_damage(&frame, &disabled, disables, outcomes)?;
                     if any_recipient && frame.entry != AbilityEntry::Deathrite {
                         self.end_stealth_after_damage(&mut frame, outcomes)?;
                     }
@@ -1590,8 +1604,17 @@ impl Game {
                 Effect::DamageGrid {
                     anchor,
                     ref squares,
+                    disables,
+                    at_sites,
+                    exclude_caster,
                 } => {
-                    let casualties = self.op_damage_grid(&mut frame, anchor, squares, outcomes)?;
+                    let casualties = self.op_damage_grid(
+                        &mut frame,
+                        anchor,
+                        squares,
+                        (disables, at_sites, exclude_caster),
+                        outcomes,
+                    )?;
                     if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
                         return self.settle_operation_deaths(frame, &casualties, outcomes);
                     }
@@ -1710,6 +1733,49 @@ impl Game {
                         );
                     }
                 }
+                Effect::ReturnToHand { recipients } => {
+                    let recipients = self.effect_recipients(&frame, recipients)?;
+                    self.op_return_to_hand(&recipients, &frame.source.instance_id, outcomes)?;
+                    frame.pending_settlement = Some(EffectSettlement::Consequences);
+                }
+                Effect::SacrificeSite { .. } => {
+                    if let Some(cell) = self.chosen_site_cell(&frame)
+                        && self.op_sacrifice_site(&frame, cell, outcomes)?
+                    {
+                        frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    }
+                }
+                Effect::PlayTopSite { .. } => {
+                    let seat = frame.source.controller;
+                    if let Some(cell) = self.chosen_site_cell(&frame)
+                        && let Some(rubble) = self.position.rubble[cell.index()].clone()
+                        && !self.position.players[super::seat_index(seat)]
+                            .atlas
+                            .is_empty()
+                    {
+                        // Always the last operation, so nothing of this program waits for it.
+                        self.finish_effect_frame(frame, outcomes);
+                        let version = self.position.state_version;
+                        return self
+                            .play_top_site_on_rubble(seat, cell, &rubble, version, outcomes);
+                    }
+                }
+                Effect::DestroyCards { recipients } => {
+                    let destroyed = self.op_destroy_cards(&frame, recipients, outcomes)?;
+                    // A lost artifact can also take power, control or terrain with it.
+                    frame.pending_settlement = Some(EffectSettlement::Consequences);
+                    if !destroyed.is_empty() {
+                        return self.begin_minion_deaths_with_continuation(
+                            &destroyed,
+                            &[],
+                            self.position.phase,
+                            self.position.active_seat,
+                            Some(ResolutionContinuation::Effect(Box::new(frame))),
+                            outcomes,
+                            None,
+                        );
+                    }
+                }
                 Effect::GiveStealth { recipients } => {
                     for (id, kind, seat) in self.effect_recipients(&frame, recipients)? {
                         if kind != UnitKind::Minion {
@@ -1763,6 +1829,9 @@ impl Game {
                         }
                         crate::ability::Condition::SourceSurfaced(surfaced) => {
                             frame.surfaced == surfaced
+                        }
+                        crate::ability::Condition::SiteChosen(chosen) => {
+                            frame.chosen_site.is_some() == chosen
                         }
                     };
                     if !met {

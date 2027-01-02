@@ -1,9 +1,9 @@
 //! Damage printed as a grid of numbered squares around one anchor.
 
 use super::super::{
-    BindingState, EffectFrame, Game, GameError, Location, OutcomeLog, UnitKind, UnitQuery,
+    BindingState, EffectFrame, Game, GameError, Location, OutcomeLog, Region, UnitKind, UnitQuery,
 };
-use crate::ability::{GridAnchor, GridSquare};
+use crate::ability::{EffectDuration, GridAnchor, GridSquare};
 use crate::action::ProjectileDirection;
 use crate::board::Cell;
 use crate::game::{DamageCasualties, seat_index};
@@ -28,19 +28,27 @@ impl Game {
         frame: &mut EffectFrame,
         anchor: GridAnchor,
         squares: &[GridSquare],
+        (disables, at_sites, exclude_caster): (Option<EffectDuration>, bool, bool),
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageCasualties, GameError> {
         let Some((location, facing)) = self.damage_grid_anchor(frame, anchor)? else {
             return Ok(DamageCasualties::default());
         };
+        if at_sites && location.region == Region::Void {
+            return Ok(DamageCasualties::default());
+        }
+        let spared = frame.source.actor.as_ref().filter(|_| exclude_caster);
         let mut hits = Vec::new();
         for (instance_id, kind, seat) in self.query_units(UnitQuery {
-            region: Some(location.region),
+            region: (!at_sites).then_some(location.region),
             cells: None,
             kind: None,
             controller: None,
             exclude: None,
         }) {
+            if spared.is_some_and(|caster| *caster.instance_id() == instance_id) {
+                continue;
+            }
             let cells = match kind {
                 UnitKind::Avatar => {
                     std::slice::from_ref(&self.position.players[seat_index(seat)].avatar.location)
@@ -58,6 +66,7 @@ impl Game {
             // only prevention can tell apart.
             let amounts: Vec<_> = cells
                 .iter()
+                .filter(|cell| !at_sites || self.surface_location_exists(**cell))
                 .filter_map(|cell| {
                     let place = offset(location.cell, facing, *cell);
                     squares
@@ -72,8 +81,13 @@ impl Game {
         }
         hits.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         let any_recipient = !hits.is_empty();
+        let disabled: Vec<_> = hits
+            .iter()
+            .map(|(id, kind, seat, _)| (id.clone(), *kind, *seat))
+            .collect();
         let casualties =
             self.deal_damage_group(frame, hits, None, "grid-damage-allocated", outcomes)?;
+        self.disable_with_damage(frame, &disabled, disables, outcomes)?;
         // Dealing damage is an interaction, and so was the hit that left this impact.
         if any_recipient || anchor == GridAnchor::Impact {
             self.end_stealth_after_damage(frame, outcomes)?;

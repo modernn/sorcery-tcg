@@ -208,7 +208,12 @@ impl Game {
         let (_, anchor) = self.effect_anchor(source)?;
         let mut cells = BTreeSet::new();
         match area {
-            ChoiceSiteArea::AdjacentToSource => {
+            ChoiceSiteArea::Allied => cells.extend(Cell::ALL.into_iter().filter(|cell| {
+                self.position.sites[cell.index()]
+                    .as_ref()
+                    .is_some_and(|site| site.controller == source.controller)
+            })),
+            ChoiceSiteArea::AdjacentToSource | ChoiceSiteArea::AdjacentRubble => {
                 for cell in anchor {
                     cells.insert(cell);
                     cells.extend(cell.bordering(false));
@@ -227,6 +232,9 @@ impl Game {
             }
         }
         cells.retain(|cell| self.surface_location_exists(*cell));
+        if area == ChoiceSiteArea::AdjacentRubble {
+            cells.retain(|cell| self.position.rubble[cell.index()].is_some());
+        }
         Ok(cells.into_iter().collect())
     }
 

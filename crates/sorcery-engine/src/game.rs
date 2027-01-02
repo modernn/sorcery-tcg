@@ -1999,6 +1999,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         immobile: _,
         lance_count: _,
         landbound: _,
+        outerbound: _,
         lethal: _,
         heals_controller_for_strike_damage: _,
         mana_cost: _,
@@ -2020,6 +2021,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         nearby_damage_prevention: _,
         provides: _,
         ranged: _,
+        ranged_steps: _,
         required_cast_region: _,
         shoots_drag_projectile: _,
         site_provides_no_threshold: _,
@@ -3163,9 +3165,9 @@ fn referenced_manifest_cards<'a>(
         if finished {
             visiting.remove(card_id);
             let destroys = |effect: &crate::ability::Effect| match effect {
-                crate::ability::Effect::Destroy { .. } | crate::ability::Effect::Strike { .. } => {
-                    true
-                }
+                crate::ability::Effect::Destroy { .. }
+                | crate::ability::Effect::DestroyCards { .. }
+                | crate::ability::Effect::Strike { .. } => true,
                 crate::ability::Effect::SummonToken { token, .. } => {
                     genesis_destroys.contains(token.as_str())
                 }

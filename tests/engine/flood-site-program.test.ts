@@ -81,7 +81,7 @@ test('site choices and floods are refused as strictly as in Rust', () => {
   }
   const program = { effects: [choice, { ...flood, duration: 'this-turn' }] };
   for (const field of ['genesisProgram', 'atEndOfControllerTurnProgram', 'atStartOfControllerTurnProgram', 'deathriteProgram']) {
-    assert.throws(() => createGameManifest(input({}, { [field]: program })), /choose-site/, field);
+    assert.throws(() => createGameManifest(input({}, { [field]: program })), /choose-site|flood-site/, field);
   }
   assert.throws(() => createGameManifest(input({}, ability([choice, flood]))), /avatar source/);
 });
