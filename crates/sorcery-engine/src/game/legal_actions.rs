@@ -643,7 +643,7 @@ impl Game {
                     airborne: false,
                     cause: MovementCause::BasicMovement,
                     joined_edges: JoinedEdges::default(),
-                    maximum_cost: Some(Self::avatar_basic_movement_steps(&player.avatar)?),
+                    maximum_cost: Some(self.avatar_basic_movement_steps(seat, &player.avatar)?),
                     moving_minion: false,
                     occupied_cells: None,
                     power: self.avatar_entry_power(seat),
@@ -2494,6 +2494,11 @@ impl Game {
             }
             _ => 1,
         };
+        // Ranged values don't add up.
+        let printed = self
+            .static_ranged_steps(shooter)
+            .filter(|_| !self.minion_is_disabled(shooter))
+            .map_or(printed, |steps| printed.max(usize::from(steps)));
         if shooter.region != Region::Surface {
             return printed;
         }

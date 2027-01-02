@@ -503,7 +503,13 @@ impl Game {
             moving_minion: true,
             occupied_cells: unit_occupied_cells,
             power: self.minion_entry_power(unit)?,
-            regions: RegionAbilities::of_unit(facts, unit_planar_gate_voidwalk),
+            regions: {
+                let mut regions = RegionAbilities::of_unit(facts, unit_planar_gate_voidwalk);
+                regions.voidwalk |= self
+                    .static_grants_keyword(unit, crate::ability::StaticKeyword::Voidwalk)
+                    .unwrap_or(false);
+                regions
+            },
             restriction: None,
             seat: unit_controller,
         };
@@ -1062,6 +1068,7 @@ impl Game {
             | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
+        | AuraEffect::Continuous
             | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
             | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
             | AuraEffect::ShelterAffectedSitesUntilControllerTurn

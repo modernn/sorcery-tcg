@@ -167,6 +167,9 @@ impl<'a> EffectiveView<'a> {
         if tower || (own && facts.spellcaster && facts.spellcaster_elements.is_none()) {
             return Some(None);
         }
+        if self.game.standing_card_makes_spellcaster(unit) {
+            return Some(None);
+        }
         let mut elements = (own && facts.spellcaster)
             .then_some(facts.spellcaster_elements)
             .flatten();

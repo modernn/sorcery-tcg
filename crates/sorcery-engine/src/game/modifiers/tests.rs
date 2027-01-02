@@ -112,8 +112,11 @@ fn duplicate_power_and_movement_survive_clone_and_authoritative_state() {
         Ok(4)
     );
     assert_eq!(
-        Game::avatar_basic_movement_steps(&game.position.players[seat_index(Seat::North)].avatar)
-            .expect("movement steps"),
+        game.avatar_basic_movement_steps(
+            Seat::North,
+            &game.position.players[seat_index(Seat::North)].avatar
+        )
+        .expect("movement steps"),
         3
     );
     let modifiers = &game.authoritative_state()["players"]["north"]["avatar"]["temporaryModifiers"];

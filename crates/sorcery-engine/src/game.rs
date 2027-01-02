@@ -1794,12 +1794,13 @@ fn unsupported_selfplay_fact(facts: &CardFacts) -> Option<&'static str> {
     }
 }
 
-const fn unsupported_selfplay_aura(facts: &AuraFacts) -> Option<&'static str> {
+fn unsupported_selfplay_aura(facts: &AuraFacts) -> Option<&'static str> {
     match facts.effect {
         AuraEffect::SilenceMinionsAtAffectedSites
         | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
+        | AuraEffect::Continuous
         | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
         | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
         | AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns
@@ -2004,6 +2005,7 @@ fn unsupported_selfplay_site(facts: &SiteFacts) -> Option<&'static str> {
 
 fn account_for_selfplay_avatar_fields(facts: &AvatarFacts) {
     let AvatarFacts {
+        static_program: _,
         activated_program: _,
         damage_prevention: _,
         attack: _,
@@ -2018,6 +2020,7 @@ fn account_for_selfplay_avatar_fields(facts: &AvatarFacts) {
 
 fn account_for_selfplay_site_fields(facts: &SiteFacts) {
     let SiteFacts {
+        static_program: _,
         activated_program: _,
         subtypes: _,
         affinity: _,
@@ -3217,10 +3220,15 @@ fn static_programs_answerable<'a>(
         ));
     }
     for id in cards.clone() {
-        let CardFacts::Minion(minion) = &facts[id] else {
-            continue;
+        let program = match &facts[id] {
+            CardFacts::Minion(minion) => &minion.static_program,
+            CardFacts::Avatar(avatar) => &avatar.static_program,
+            CardFacts::Site(site) => &site.static_program,
+            CardFacts::Artifact(artifact) => &artifact.static_program,
+            CardFacts::Aura(aura) => &aura.static_program,
+            CardFacts::Magic(_) => continue,
         };
-        let Some(program) = minion.static_program.as_deref() else {
+        let Some(program) = program.as_deref() else {
             continue;
         };
         // An unlisted site subtype is unknown, never absent.

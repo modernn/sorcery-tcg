@@ -408,7 +408,7 @@ impl Game {
                     airborne: false,
                     cause: MovementCause::BasicMovement,
                     joined_edges: JoinedEdges::default(),
-                    maximum_cost: Some(Self::avatar_basic_movement_steps(avatar)?),
+                    maximum_cost: Some(self.avatar_basic_movement_steps(seat, avatar)?),
                     moving_minion: false,
                     occupied_cells: None,
                     power: self.avatar_entry_power(seat),

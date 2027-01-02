@@ -122,6 +122,7 @@ impl Game {
             | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
+        | AuraEffect::Continuous
                     | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
                     | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
                     | AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns
@@ -460,7 +461,7 @@ impl Game {
         if required.is_none() {
             destinations.push(destination(None));
         }
-        if minion.burrowing
+        if (minion.burrowing || self.summoned_with_burrowing(minion, &cells))
             && required != Some(RequiredCastRegion::Underwater)
             && cells
                 .into_iter()
@@ -572,7 +573,7 @@ impl Game {
         if required.is_none() {
             offer(None);
         }
-        if minion.burrowing
+        if (minion.burrowing || self.summoned_with_burrowing(minion, &[cell]))
             && required != Some(RequiredCastRegion::Underwater)
             && self.underground_location_exists(cell)
         {

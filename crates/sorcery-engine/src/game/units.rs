@@ -454,6 +454,7 @@ impl Game {
             | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
+        | AuraEffect::Continuous
                     | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
                     | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
                     | AuraEffect::ShelterAffectedSitesUntilControllerTurn
@@ -600,6 +601,19 @@ impl Game {
             || (granted && !unit.rings_realm && !self.minion_is_disabled(unit))
     }
 
+    /// Whether the minion has a region keyword, printed or given by a continuous effect.
+    pub(super) fn minion_has_region_keyword(
+        &self,
+        unit: &UnitPosition,
+        printed: bool,
+        keyword: crate::ability::StaticKeyword,
+    ) -> bool {
+        // Manifest validation rules out an unanswerable recipient query.
+        let granted = || self.static_grants_keyword(unit, keyword).unwrap_or(false);
+        self.minion_has_keyword(unit, printed, false)
+            || self.minion_has_keyword(unit, false, granted())
+    }
+
     /// A minion entering where Silence or Disable already applies has no printed ability to
     /// give it a Ward or Stealth mark or a Lance. What a minion already holds is not
     /// affected by a later Silence.
@@ -666,7 +680,8 @@ impl Game {
         self.minion_has_keyword(
             unit,
             facts.ranged || self.minion_atop_tower(unit),
-            unit.temporary_modifiers.has(TemporaryModifierKind::Ranged),
+            unit.temporary_modifiers.has(TemporaryModifierKind::Ranged)
+                || self.static_ranged_steps(unit).is_some(),
         )
     }
 
@@ -1378,6 +1393,12 @@ impl Game {
         if unit.rings_realm {
             return Ok((facts.attack.into(), facts.defense.into(), false));
         }
+        let no_power = self.static_no_power(Self::minion_subject(unit, facts))?;
+        let (attack, defense) = if no_power {
+            (0, 0)
+        } else {
+            (facts.attack, facts.defense)
+        };
         let mut bonus = unit
             .temporary_modifiers
             .amount(TemporaryModifierKind::Power)
@@ -1415,23 +1436,37 @@ impl Game {
                 )?,
         );
         Ok((
-            u16::from(facts.attack)
+            u16::from(attack)
                 .checked_add(bonus)
                 .ok_or(GameError::IllegalAction)?,
-            u16::from(facts.defense)
+            u16::from(defense)
                 .checked_add(bonus)
                 .ok_or(GameError::IllegalAction)?,
             lethal,
         ))
     }
 
-    pub(super) fn avatar_basic_movement_steps(avatar: &AvatarPosition) -> Result<usize, GameError> {
-        Ok(1 + usize::from(
-            avatar
-                .temporary_modifiers
-                .amount(TemporaryModifierKind::Movement)
-                .map_err(|_| GameError::IllegalAction)?,
-        ))
+    pub(super) fn avatar_basic_movement_steps(
+        &self,
+        seat: Seat,
+        avatar: &AvatarPosition,
+    ) -> Result<usize, GameError> {
+        let granted = self.static_movement_bonus(super::statics::StaticSubject {
+            instance_id: Some(&avatar.card.instance_id),
+            kind: UnitKind::Avatar,
+            controller: seat,
+            region: Region::Surface,
+            cells: std::slice::from_ref(&avatar.location),
+            minion: None,
+            incoming_site: None,
+        })?;
+        Ok(1 + usize::from(granted)
+            + usize::from(
+                avatar
+                    .temporary_modifiers
+                    .amount(TemporaryModifierKind::Movement)
+                    .map_err(|_| GameError::IllegalAction)?,
+            ))
     }
 
     pub(super) fn minion_basic_movement_steps(
@@ -1456,7 +1491,8 @@ impl Game {
                 unit.temporary_modifiers
                     .amount(TemporaryModifierKind::Movement)
                     .map_err(|_| GameError::IllegalAction)?,
-            ))
+            )
+            + usize::from(self.static_movement_bonus(Self::minion_subject(unit, facts))?))
     }
 
     pub(super) fn minion_caster_suffix(&self, seat: Seat, instance_id: &IdentityHash) -> String {

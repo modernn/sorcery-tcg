@@ -139,6 +139,8 @@ pub enum CardFacts {
     reason = "named normalized rule facts avoid invalid Option<bool> states"
 )]
 pub struct AvatarFacts {
+    /// What it does all the time.
+    pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub activated_program: Option<ActivatedAbility>,
     pub damage_prevention: Option<DamagePrevention>,
     pub attack: u8,
@@ -205,6 +207,8 @@ pub enum SiteEntryUsage {
     reason = "named rule facts are clearer and safer than positional bits"
 )]
 pub struct SiteFacts {
+    /// What it does all the time.
+    pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     /// The printed activated ability of this site.
     pub activated_program: Option<ActivatedAbility>,
     /// Complete printed subtype characteristics when supplied by a binding.
@@ -303,6 +307,8 @@ pub struct TurnsFromHand {
 /// Artifact facts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ArtifactFacts {
+    /// What it does all the time.
+    pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     /// Total power this Artifact adds to each unit that carries it.
     pub bearer_power_bonus: Option<u8>,
     /// Restricted casting permission supplied to the current bearer.
@@ -325,6 +331,8 @@ pub struct ArtifactFacts {
 /// The single supported effect carried by an Aura.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuraEffect {
+    /// Only its `staticProgram`.
+    Continuous,
     SilenceMinionsAtAffectedSites,
     /// Minions and artifacts on the surface of an affected site, Rubble included.
     DisableMinionsAndArtifactsAtopAffectedSites,
@@ -353,8 +361,10 @@ pub enum AuraEffect {
 }
 
 /// Aura facts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuraFacts {
+    /// What it does all the time.
+    pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub effect: AuraEffect,
     /// The card's own elements, when listed; a threshold of an element also gives it.
     pub elements: Option<ElementSet>,
@@ -1138,6 +1148,7 @@ fn one_effect<T>(effects: impl IntoIterator<Item = Option<T>>, path: &str) -> Re
 
 const AVATAR_FIELDS: &[&str] = &[
     "activatedProgram",
+    "staticProgram",
     "attack",
     "cardType",
     "defense",
@@ -1151,6 +1162,7 @@ const AVATAR_FIELDS: &[&str] = &[
 
 const SITE_FIELDS: &[&str] = &[
     "atEndOfControllerTurnProgram",
+    "staticProgram",
     "atStartOfControllerTurnProgram",
     "activatedProgram",
     "airborneMinionsAtopMoveFreelyAway",
@@ -1195,6 +1207,7 @@ const SITE_FIELDS: &[&str] = &[
 
 const ARTIFACT_FIELDS: &[&str] = &[
     "atEndOfControllerTurnUntapNearbyAllies",
+    "staticProgram",
     "atEndOfEachTurnSiteControllerLosesLife",
     "atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn",
     "bearerControllerChoosesExtraRandomOutcome",
@@ -1225,6 +1238,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
 
 const AURA_FIELDS: &[&str] = &[
     "ordinary",
+    "staticProgram",
     "atEntersPlaceProgram",
     "disableMinionsAndArtifactsAtopAffectedSites",
     "silenceMinionsAtAffectedSites",
@@ -1531,6 +1545,7 @@ pub fn parse_card_definition(card_id: &str, value: &Value) -> Result<CardFacts, 
 fn parse_avatar(object: &Map<String, Value>, path: &str) -> Result<AvatarFacts, FactError> {
     reject_unknown(object, AVATAR_FIELDS, path)?;
     Ok(AvatarFacts {
+        static_program: parse_static_program(object, crate::ability::StaticHost::Avatar, path)?,
         activated_program: parse_activated_program(object, path)?,
         damage_prevention: parse_damage_prevention(object, path)?,
         attack: compact_u8(required_nonnegative_integer(
@@ -1987,6 +2002,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
         ranged_units_here_range_bonus: fixed_integer(object, "rangedUnitsHereRangeBonus", 1, path)?,
         sacrifice_to_destroy_nearby_site: true_only(object, "sacrificeToDestroyNearbySite", path)?,
         ward: true_only(object, "ward", path)?,
+        static_program: parse_static_program(object, crate::ability::StaticHost::Site, path)?,
         site_entry_effect,
         site_entry_usage,
         unique_or_legendary: true_only(object, "uniqueOrLegendary", path)?,
@@ -2050,6 +2066,7 @@ fn parse_cast_entry(
 
 fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFacts, FactError> {
     reject_unknown(object, ARTIFACT_FIELDS, path)?;
+    let static_program = parse_static_program(object, crate::ability::StaticHost::Artifact, path)?;
     let token = true_only(object, "token", path)?;
     let nearby_must_attack = true_only(object, "nearbyMinionsMustAttackIfAble", path)?;
     let nearby_double = true_only(object, "nearbyStrikesAgainstUnitsDealDoubleDamage", path)?;
@@ -2172,6 +2189,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
         && !nearby_must_attack
         && !nearby_double
         && bearer_unit_strike.is_none()
+        && static_program.is_none()
         && bearer_power_bonus.is_none()
         && bearer_spellcaster_elements.is_none()
         && cast_entry.is_none()
@@ -2191,6 +2209,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
         ArtifactEffect::PassiveModifiers
     };
     Ok(ArtifactFacts {
+        static_program,
         bearer_power_bonus: bearer_power_bonus.or(legacy_bearer_power.then_some(2)),
         bearer_spellcaster_elements,
         bearer_unit_strike,
@@ -2261,8 +2280,27 @@ fn parse_evened_elements(
         })
 }
 
+/// What the card does all the time it is in the realm.
+fn parse_static_program(
+    object: &Map<String, Value>,
+    host: crate::ability::StaticHost,
+    path: &str,
+) -> Result<Option<std::sync::Arc<crate::ability::StaticProgram>>, FactError> {
+    let Some(value) = object.get("staticProgram") else {
+        return Ok(None);
+    };
+    crate::ability::StaticProgram::from_json(value)
+        .and_then(|program| {
+            program
+                .admit(host)
+                .map(|()| Some(std::sync::Arc::new(program)))
+        })
+        .map_err(|error| FactError::new(format!("{path}.staticProgram"), error))
+}
+
 fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, FactError> {
     reject_unknown(object, AURA_FIELDS, path)?;
+    let static_program = parse_static_program(object, crate::ability::StaticHost::Aura, path)?;
     let effect = one_effect(
         [
             true_only(object, "disableMinionsAndArtifactsAtopAffectedSites", path)?
@@ -2322,10 +2360,12 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
                 .then_some(AuraEffect::ShelterAffectedSitesUntilControllerTurn),
             parse_eruption(object, path)?,
             parse_scorch(object, path)?,
+            static_program.as_ref().map(|_| AuraEffect::Continuous),
         ],
         path,
     )?;
     Ok(AuraFacts {
+        static_program,
         ordinary: true_only(object, "ordinary", path)?,
         elements: object
             .contains_key("elements")
@@ -3662,7 +3702,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let demon = subtype_predicate(object, subtypes.as_deref(), "demon", "Demon", path)?;
     let mortal = subtype_predicate(object, subtypes.as_deref(), "mortal", "Mortal", path)?;
     let undead = subtype_predicate(object, subtypes.as_deref(), "undead", "Undead", path)?;
-    let static_program = if let Some(value) = object.get("staticProgram") {
+    let static_program = if object.contains_key("staticProgram") {
         // One representation per card: the legacy continuous power facts lower into the
         // same effects, so a card that authors a program must author all of them there.
         if [
@@ -3677,9 +3717,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
                 "cannot be mixed with legacy continuous power effects",
             ));
         }
-        let program = crate::ability::StaticProgram::from_json(value)
-            .map_err(|error| FactError::new(format!("{path}.staticProgram"), error))?;
-        Some(std::sync::Arc::new(program))
+        parse_static_program(object, crate::ability::StaticHost::Minion, path)?
     } else {
         None
     };

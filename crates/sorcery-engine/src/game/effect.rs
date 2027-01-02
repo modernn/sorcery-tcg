@@ -961,7 +961,11 @@ impl Game {
                 && matches!(
                     (&self.rules.cards[usize::from(unit.card.card_id.0)].facts, keyword),
                     (CardFacts::Minion(facts), crate::ability::QueryKeyword::Submerge)
-                        if self.minion_has_keyword(unit, facts.submerge, false)
+                        if self.minion_has_region_keyword(
+                            unit,
+                            facts.submerge,
+                            crate::ability::StaticKeyword::Submerge,
+                        )
                 )
         })
     }

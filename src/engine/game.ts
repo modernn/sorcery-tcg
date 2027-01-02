@@ -161,19 +161,37 @@ type EffectProgramRecipients = 'target' | 'chosen' | 'bearer'
   | Readonly<{ query: EffectProgramUnitCohort }>
   | Readonly<{ bound: number }>;
 type EffectDuration = 'this-turn' | 'until-your-next-turn';
+/** `bearer` is whoever carries the source, an artifact. */
+type StaticRecipients = 'self' | 'bearer' | EffectProgramUnitCohort;
 type StaticEffect = Readonly<{
   amount: number;
   op: 'mod-power';
   per?: Readonly<{ bodyOfWater: 'source' }>
     | Readonly<{ connectedLand: 'source' }>
+    | Readonly<{ sourceSites: Readonly<{ element?: GameElement; relation: 'adjacent' | 'nearby' }> }>
+    | Readonly<{ wards: 'realm' }>
+    | Readonly<{ voids: 'source-row' }>
     | Readonly<{ count: EffectProgramUnitCohort }>
     | Readonly<{ sites: EffectProgramSiteQuery }>
     | Readonly<{ cemetery: Readonly<{ cardId?: string; subtype?: string }> }>;
-  recipients: 'self' | EffectProgramUnitCohort;
+  recipients: StaticRecipients;
 }> | Readonly<{
-  keyword: 'airborne' | 'charge' | 'lethal';
+  keyword: 'airborne' | 'charge' | 'lethal' | 'burrowing' | 'submerge' | 'voidwalk' | 'spellcaster';
   op: 'grant-keyword';
-  recipients: 'self' | EffectProgramUnitCohort;
+  recipients: StaticRecipients;
+  /** Burrowing only: a minion may already be summoned underground there. */
+  whileSummoned?: true;
+}> | Readonly<{
+  op: 'no-power';
+  recipients: StaticRecipients;
+}> | Readonly<{
+  op: 'grant-ranged';
+  recipients: StaticRecipients;
+  steps: number;
+}> | Readonly<{
+  amount: number;
+  op: 'mod-movement';
+  recipients: StaticRecipients;
 }> | Readonly<{
   op: 'gain-control';
   recipients: EffectProgramUnitCohort;
@@ -455,6 +473,7 @@ type ArtifactCharacteristics = Readonly<{
   surfacedSacrificeToDraw?: number;
   bearerSpellcasterElements?: readonly GameElement[];
   bearerPowerBonus?: number;
+  staticProgram?: StaticProgram;
   elements?: readonly GameElement[];
   rarity?: 'ordinary' | 'exceptional' | 'elite' | 'unique';
   subtypes?: readonly string[];
@@ -652,6 +671,7 @@ export type GameCardDefinition =
     earthSitePlayCreatesAdjacentRubble?: true;
     life: number;
     replaceAdjacentRubbleWithTopAtlasSite?: true;
+    staticProgram?: StaticProgram;
     tapDamageRandomOtherUnitAtNearbyLocationPerAirThresholdCastThisTurn?: true;
     takesLessDamage?: number;
   }>
@@ -983,6 +1003,7 @@ export type GameCardDefinition =
     evensAffinity?: readonly [GameElement, GameElement];
     rangedUnitsHereRangeBonus?: 1;
     sacrificeToDestroyNearbySite?: true;
+    staticProgram?: StaticProgram;
     /** It enters with a Ward. */
     ward?: true;
     siteEntryEffect?: 'grantStealthToEnteringMinion';
@@ -997,7 +1018,8 @@ export type GameCardDefinition =
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent?: never;
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     /** Nothing atop the sites can be attacked or intercepted; destroys itself as its controller's turn starts. */
-    shelterAffectedSitesUntilControllerTurn: true;
+    shelterAffectedSitesUntilControllerTurn?: true;
+    staticProgram?: StaticProgram;
     cardType: 'aura';
     elements?: readonly GameElement[];
     disableMinionsAndArtifactsAtopAffectedSites?: never;
@@ -2380,7 +2402,7 @@ const SUPPORTED_CARD_FIELDS = {
     sacrificeToCastOrdinaryFromCollection surfacedSacrificeToDraw
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps
-    tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity subtypes
+    tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity staticProgram subtypes
   `.trim().split(/\s+/)),
   aura: new Set(`
     ordinary
@@ -2392,12 +2414,12 @@ const SUPPORTED_CARD_FIELDS = {
     atEntersPlaceProgram
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf atStartOfControllerTurnErupt
     atEndOfEachTurnScorchThenMoveWest cardType elements
-    shelterAffectedSitesUntilControllerTurn
+    shelterAffectedSitesUntilControllerTurn staticProgram
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns disableMinionsAndArtifactsAtopAffectedSites silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
   `.trim().split(/\s+/)),
   avatar: new Set(`
     activatedProgram attack cardType defense drawSpell earthSitePlayCreatesAdjacentRubble life
-    replaceAdjacentRubbleWithTopAtlasSite
+    replaceAdjacentRubbleWithTopAtlasSite staticProgram
     tapDamageRandomOtherUnitAtNearbyLocationPerAirThresholdCastThisTurn
     takesLessDamage
   `.trim().split(/\s+/)),
@@ -2456,7 +2478,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
     genesisProgram genesisReorderNextSpells
-    isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite ward subtypes
+    isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite staticProgram ward subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid disabledHereUntilLeaving
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
@@ -2703,7 +2725,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'flood-site': case 'flood-sites': case 'destroy-cards': case 'return-to-hand':
     case 'sacrifice-site': case 'play-top-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
-    case 'disable': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
+    case 'disable': case 'no-power': case 'grant-ranged': case 'mod-movement': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'step':
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
@@ -3790,7 +3812,7 @@ function validateListedElements(cards: readonly GameCardDefinition[]): void {
         }
       }
     }
-    if (card.cardType !== 'minion') continue;
+    if (!('staticProgram' in card)) continue;
     for (const effect of card.staticProgram?.effects ?? []) {
       if (effect.op === 'replace-damage' && cards.some((other) => !listed(other, effect.from.element))) {
         throw new RangeError('replacing damage of an element requires every minion, Magic, artifact and Aura to list its elements');
@@ -3858,7 +3880,11 @@ function validateSiteForms(cards: Readonly<Record<string, GameCardDefinition>>):
 }
 
 /** Mirrors the Rust `StaticProgram::validate`: continuous effects read near the source or across the realm. */
-function validateStaticProgram(program: unknown, path: string): asserts program is StaticProgram {
+function validateStaticProgram(
+  program: unknown,
+  path: string,
+  host: GameCardDefinition['cardType'],
+): asserts program is StaticProgram {
   if (program === null || typeof program !== 'object' || Array.isArray(program)) {
     throw new RangeError(`${path} must be an object`);
   }
@@ -3870,6 +3896,9 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     && candidate.condition !== 'source-has-stealth' && candidate.condition !== 'source-attacking'
     && candidate.condition !== 'cemetery-has-site-or-bear') {
     throw new RangeError(`${path}.condition is unsupported`);
+  }
+  if (candidate.condition != null && host !== 'minion') {
+    throw new RangeError(`${path}.condition needs a minion source`);
   }
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
     throw new RangeError(`${path}.effects must contain 1-8 continuous effects`);
@@ -3888,8 +3917,20 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     const value = effect as Record<string, unknown>;
     if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
       && value.op !== 'prevent-damage' && value.op !== 'replace-damage'
-      && value.op !== 'cannot' && value.op !== 'flood') {
+      && value.op !== 'cannot' && value.op !== 'flood' && value.op !== 'no-power'
+      && value.op !== 'grant-ranged' && value.op !== 'mod-movement') {
       throw new RangeError(`${effectPath}.op is unsupported`);
+    }
+    const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement'].includes(value.op);
+    if (!lasting && host !== 'minion') throw new RangeError(`${effectPath} needs a minion source`);
+    if (lasting && ((value.recipients === 'self' && host !== 'minion'
+      && !(host === 'avatar' && (value.op === 'mod-power' || value.op === 'mod-movement')))
+      || (value.recipients === 'bearer' && host !== 'artifact'))) {
+      throw new RangeError(`${effectPath}.recipients is unsupported for this card`);
+    }
+    if (lasting && host === 'artifact'
+      && ((value.recipients as Record<string, unknown> | null)?.controller ?? 'any') !== 'any') {
+      throw new RangeError(`${effectPath}.recipients controller needs a controlled source`);
     }
     checkSiteQueries(value as StaticEffect, effectPath);
     const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
@@ -3911,7 +3952,10 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       validateCasterExclusion(query, cohortPath, false, [query]);
       onlyKeys(query, ['area', 'relation', 'kind', 'controller', 'excludeSource', 'excludeCaster', 'subtype',
         'orSubtype'], cohortPath);
-      const nearSource = query.area === 'source' && query.relation === 'nearby';
+      const nearSource = (query.area === 'source'
+        && ['nearby', 'adjacent', 'here', 'source-site'].includes(query.relation as string))
+        || ((query.area === 'sites-near-source' || query.area === 'source-body-of-water')
+          && query.relation == null);
       let acrossRealm = false;
       if (isRecord(query.area)) {
         onlyKeys(query.area, ['realm'], `${cohortPath}.area`);
@@ -4024,15 +4068,35 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       }
       return;
     }
-    if (value.op === 'grant-keyword') {
-      const extra = Object.keys(value).find((key) => !['op', 'recipients', 'keyword'].includes(key));
-      if (extra !== undefined) throw new RangeError(`${effectPath}.${extra} is unsupported`);
-      if (!['airborne', 'charge', 'lethal'].includes(value.keyword as string)) {
-        throw new RangeError(`${effectPath}.keyword is unsupported`);
+    if (value.op !== 'mod-power') {
+      const own = { 'grant-keyword': ['keyword', 'whileSummoned'], 'grant-ranged': ['steps'],
+        'mod-movement': ['amount'], 'no-power': [] as string[] }[value.op as 'no-power'];
+      onlyKeys(value, ['op', 'recipients', ...own], effectPath);
+      if (value.op === 'grant-keyword') {
+        if (!['airborne', 'charge', 'lethal', 'burrowing', 'submerge', 'voidwalk', 'spellcaster']
+          .includes(value.keyword as string)) {
+          throw new RangeError(`${effectPath}.keyword is unsupported`);
+        }
+        if (value.keyword === 'spellcaster' && host === 'minion') {
+          throw new RangeError(`${effectPath}.keyword spellcaster cannot come from a minion`);
+        }
+        if (value.whileSummoned !== undefined && (value.whileSummoned !== true || host === 'minion'
+          || value.keyword !== 'burrowing' || !isRecord(value.recipients)
+          || (value.recipients.controller ?? 'any') !== 'any')) {
+          throw new RangeError(`${effectPath}.whileSummoned is unsupported here`);
+        }
       }
-      if (value.recipients !== 'self') {
+      if (value.op === 'grant-ranged' && (!Number.isInteger(value.steps)
+        || (value.steps as number) < 1 || (value.steps as number) > 255)) {
+        throw new RangeError(`${effectPath}.steps must be 1-255`);
+      }
+      if (value.op === 'mod-movement' && (!Number.isInteger(value.amount)
+        || (value.amount as number) < 1 || (value.amount as number) > 100)) {
+        throw new RangeError(`${effectPath}.amount must be 1-100`);
+      }
+      if (value.recipients !== 'self' && value.recipients !== 'bearer') {
         validateCohort(value.recipients, `${effectPath}.recipients`);
-        if ((value.recipients as Record<string, unknown>).kind !== 'minion') {
+        if (value.op !== 'mod-movement' && (value.recipients as Record<string, unknown>).kind !== 'minion') {
           throw new RangeError(`${effectPath}.recipients must be kind minion`);
         }
       }
@@ -4045,7 +4109,9 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
       || value.amount < 1 || value.amount > 100) {
       throw new RangeError(`${effectPath}.amount must be 1-100`);
     }
-    if (value.recipients !== 'self') validateCohort(value.recipients, `${effectPath}.recipients`);
+    if (value.recipients !== 'self' && value.recipients !== 'bearer') {
+      validateCohort(value.recipients, `${effectPath}.recipients`);
+    }
     if (value.per != null) {
       const per = value.per;
       const keys = isRecord(per) ? Object.keys(per) : [];
@@ -4065,7 +4131,14 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
           && (typeof cemetery.cardId !== 'string' || cemetery.cardId.length === 0)) {
           throw new RangeError(`${effectPath}.per.cemetery.cardId must be a card id`);
         }
-      } else if (keys[0] !== 'sites' && !((keys[0] === 'bodyOfWater' || keys[0] === 'connectedLand') && per[keys[0]] === 'source')) {
+      } else if (keys[0] === 'sourceSites') {
+        const query = per.sourceSites;
+        if (!isRecord(query) || !['adjacent', 'nearby'].includes(query.relation as string)
+          || (query.element !== undefined && !['air', 'earth', 'fire', 'water'].includes(query.element as string))) {
+          throw new RangeError(`${effectPath}.per.sourceSites is unsupported`);
+        }
+        onlyKeys(query, ['relation', 'element'], `${effectPath}.per.sourceSites`);
+      } else if (per.wards !== 'realm' && per.voids !== 'source-row' && keys[0] !== 'sites' && !((keys[0] === 'bodyOfWater' || keys[0] === 'connectedLand') && per[keys[0]] === 'source')) {
         throw new RangeError(`${effectPath}.per must count units, sites, cemetery cards, a body of water or connected land`);
       }
     }
@@ -4394,6 +4467,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   rejectUnknownCardFields(card, path);
   if (card.cardType === 'avatar') {
+    if (card.staticProgram !== undefined) {
+      validateStaticProgram(card.staticProgram, `${path}.staticProgram`, card.cardType);
+    }
     if (typeof card.drawSpell !== 'boolean') throw new RangeError(`${path}.drawSpell must be boolean`);
     if (card.earthSitePlayCreatesAdjacentRubble !== undefined
       && card.earthSitePlayCreatesAdjacentRubble !== true) {
@@ -4436,6 +4512,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.cardType === 'site') {
     validateCardCharacteristics(card, path, elements);
+    if (card.staticProgram !== undefined) {
+      validateStaticProgram(card.staticProgram, `${path}.staticProgram`, card.cardType);
+    }
     if (card.genesisCastMinionsUpToPowerTwoToAnySiteThisTurn !== undefined
       && typeof card.genesisCastMinionsUpToPowerTwoToAnySiteThisTurn !== 'boolean') {
       throw new RangeError(`${path}.genesisCastMinionsUpToPowerTwoToAnySiteThisTurn must be boolean`);
@@ -4631,6 +4710,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.cardType === 'artifact') {
     validateArtifactMetadata(card, path, elements);
+    if (card.staticProgram !== undefined) {
+      validateStaticProgram(card.staticProgram, `${path}.staticProgram`, card.cardType);
+    }
     const returnsToOwnerHand = returnToOwnerHandAfterEachTurn(card);
     if (card.bearerUnitStrike !== undefined) {
       const modifier = card.bearerUnitStrike;
@@ -4788,6 +4870,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       || (exclusiveArtifactEffects === 1 && maskArtifactEffects > 0)
       || (exclusiveArtifactEffects === 0 && maskArtifactEffects === 0
         && card.bearerUnitStrike === undefined
+        && card.staticProgram === undefined
         && card.bearerPowerBonus === undefined
         && card.bearerSpellcasterElements === undefined
         && card.grantsBearerPower === undefined
@@ -4813,6 +4896,8 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.cardType === 'aura') {
     validateCardCharacteristics(card, path, elements);
+    const lasting = 'staticProgram' in card ? card.staticProgram : undefined;
+    if (lasting !== undefined) validateStaticProgram(lasting, `${path}.staticProgram`, 'aura');
     for (const field of ['disableMinionsAndArtifactsAtopAffectedSites', 'silenceMinionsAtAffectedSites', 'silenceAffectedSitesAndArtifactsThere'] as const) {
       if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
     }
@@ -4878,6 +4963,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       throw new RangeError(`${path}.atEndOfEachTurnScorchThenMoveWest must be two amounts of 1-255`);
     }
     if (Number(entry !== undefined)
+      + Number(lasting !== undefined)
       + Number(scorch !== undefined)
       + Number(shelter !== undefined)
       + Number(eruption !== undefined)
@@ -5632,7 +5718,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
   }
   if (card.staticProgram !== undefined) {
-    validateStaticProgram(card.staticProgram, `${path}.staticProgram`);
+    validateStaticProgram(card.staticProgram, `${path}.staticProgram`, 'minion');
     if (card.occupiesSquareArea !== undefined && card.staticProgram.effects.some((effect) =>
       effect.op === 'mod-power' && effect.per != null && ('bodyOfWater' in effect.per || 'connectedLand' in effect.per))) {
       throw new RangeError(`${path}.staticProgram connected sites need a source that occupies one site`);
@@ -6270,6 +6356,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ? { earthSitePlayCreatesAdjacentRubble: true as const }
             : {}),
           life: card.life,
+          ...(card.staticProgram !== undefined
+            ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
           ...(card.activatedProgram !== undefined
             ? { activatedProgram: cloneEffectProgram(card.activatedProgram) }
             : {}),
@@ -6284,6 +6372,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
         : card.cardType === 'artifact'
           ? {
             cardType: 'artifact' as const,
+          ...(card.staticProgram !== undefined
+            ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
             ...(card.elements !== undefined ? { elements: [...card.elements] } : {}),
             ...(card.bearerUnitStrike !== undefined
               ? { bearerUnitStrike: { ...card.bearerUnitStrike } }
@@ -6380,6 +6470,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               ? { blocksGroundMinionEntryWhileMinionAtop: true as const }
               : {}),
             cardType: 'site' as const,
+          ...(card.staticProgram !== undefined
+            ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
             ...(card.subtypes !== undefined ? { subtypes: [...card.subtypes] } : {}),
             ...(card.connectsBurrowedAllies === true ? { connectsBurrowedAllies: true } : {}),
             elements: [...card.elements],
@@ -6466,6 +6558,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ? {
               ...('atEntersPlaceProgram' in card && card.atEntersPlaceProgram !== undefined
                 ? { atEntersPlaceProgram: AURA_ENTERS_PLACE }
+                : 'staticProgram' in card && card.staticProgram !== undefined
+                ? { staticProgram: cloneEffectProgram(card.staticProgram) }
                 : 'shelterAffectedSitesUntilControllerTurn' in card
                   && card.shelterAffectedSitesUntilControllerTurn !== undefined
                 ? { shelterAffectedSitesUntilControllerTurn: true as const }

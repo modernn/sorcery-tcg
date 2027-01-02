@@ -160,6 +160,7 @@ const fn aura_respects_shields(effect: AuraEffect) -> bool {
         effect,
         AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
             | AuraEffect::AffectedSitesAreFlooded
+            | AuraEffect::Continuous
             | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
             | AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
             | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf

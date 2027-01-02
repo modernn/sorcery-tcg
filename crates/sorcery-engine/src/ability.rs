@@ -3276,9 +3276,17 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
                     | StaticCount::BodyOfWater { .. }
                     | StaticCount::ConnectedLand { .. },
                 )
+                | Some(
+                    StaticCount::SourceSites { .. }
+                    | StaticCount::Wards { .. }
+                    | StaticCount::Voids { .. },
+                )
                 | None => None,
             },
             StaticEffect::GrantKeyword { .. }
+            | StaticEffect::NoPower { .. }
+            | StaticEffect::GrantRanged { .. }
+            | StaticEffect::ModMovement { .. }
             | StaticEffect::GainControl { .. }
             | StaticEffect::PreventDamage { .. }
             | StaticEffect::Flood { .. }
@@ -3525,6 +3533,13 @@ strict_words!(StepLayer {
     Any = "any",
 });
 strict_words!(SiteTerrain { Water = "water" });
+strict_words!(SourceSitesRelation {
+    Adjacent = "adjacent",
+    Nearby = "nearby",
+});
+strict_words!(WardsWhere { Realm = "realm" });
+strict_words!(VoidsWhere { SourceRow = "source-row" });
+strict_words!(StaticBearer { Bearer = "bearer" });
 strict_words!(TargetController { Enemy = "enemy", Allied = "allied" });
 strict_words!(TargetPower {
     LessThanSource = "less-than-source",
@@ -4148,6 +4163,15 @@ pub enum StaticKeyword {
     Charge,
     /// Lethal.
     Lethal,
+    /// Burrowing.
+    Burrowing,
+    /// Submerge.
+    Submerge,
+    /// Voidwalk.
+    Voidwalk,
+    /// Spellcaster of every element. Never given by a minion, whose own abilities could depend
+    /// on who is a Spellcaster.
+    Spellcaster,
 }
 
 /// Something a continuous effect can forbid.
@@ -4192,6 +4216,59 @@ pub enum StaticCount {
         /// Whose land, written `"source"`.
         connected_land: SourceWord,
     },
+    /// Sites around the source, its own included, whoever controls them; never Rubble.
+    #[serde(rename_all = "camelCase")]
+    SourceSites {
+        /// Which of those sites.
+        source_sites: SourceSitesQuery,
+    },
+    /// Ward marks on units and sites anywhere, written `"realm"`.
+    Wards {
+        /// Where.
+        wards: WardsWhere,
+    },
+    /// Squares without a site or Rubble in the rows the source is in, written `"source-row"`.
+    Voids {
+        /// Where.
+        voids: VoidsWhere,
+    },
+}
+
+/// Which sites around a source to count.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceSitesQuery {
+    /// How far they reach.
+    pub relation: SourceSitesRelation,
+    /// Only sites that provide this element now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<DamageElement>,
+}
+
+/// How far a count of sites around the source reaches.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum SourceSitesRelation {
+    /// Its own sites and those bordering them.
+    Adjacent,
+    /// Its own sites and those near them.
+    Nearby,
+}
+
+/// Where Ward marks are counted.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum WardsWhere {
+    /// Everywhere.
+    Realm,
+}
+
+/// Where squares without a site are counted.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum VoidsWhere {
+    /// The rows the source is in.
+    SourceRow,
 }
 
 /// A filter over the cards in one cemetery. With no filter every card counts.
@@ -4226,6 +4303,32 @@ pub enum StaticEffect {
         recipients: StaticRecipients,
         /// The keyword given.
         keyword: StaticKeyword,
+        /// Burrowing only: a minion may already be summoned underground where it would have it.
+        #[serde(
+            default,
+            rename = "whileSummoned",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        while_summoned: bool,
+    },
+    /// Each matching minion has 0 printed power. What adds power still does.
+    NoPower {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+    },
+    /// Each matching minion has Ranged of this many steps; the longest of several counts.
+    GrantRanged {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// How far it shoots.
+        steps: u8,
+    },
+    /// Each matching unit has this much more Movement.
+    ModMovement {
+        /// The units affected, relative to the source.
+        recipients: StaticRecipients,
+        /// The steps added.
+        amount: u8,
     },
     /// The source's controller controls each matching minion. Applies before power.
     GainControl {
@@ -4382,8 +4485,33 @@ impl From<PreventionLimit> for String {
 pub enum StaticRecipients {
     /// The source itself, written `"self"`.
     Source(StaticSelf),
+    /// Whoever carries the source, an artifact, written `"bearer"`.
+    Bearer(StaticBearer),
     /// The units matching a query relative to the source.
     Query(UnitCohort),
+}
+
+/// The spelling of [`StaticRecipients::Bearer`].
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum StaticBearer {
+    /// Whoever carries the source.
+    Bearer,
+}
+
+/// What kind of card a continuous program is written on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StaticHost {
+    /// A minion.
+    Minion,
+    /// An avatar.
+    Avatar,
+    /// A site.
+    Site,
+    /// An artifact.
+    Artifact,
+    /// An Aura.
+    Aura,
 }
 
 /// Exactly the string `"source"`.
@@ -4465,6 +4593,7 @@ impl StaticProgram {
                                 | "recipients"
                                 | "site"
                                 | "sites"
+                                | "sourceSites"
                                 | "with"
                         )
                     }) =>
@@ -4523,12 +4652,18 @@ impl StaticProgram {
                         Some(
                             StaticCount::Sites { .. }
                             | StaticCount::BodyOfWater { .. }
+                            | StaticCount::SourceSites { .. }
+                            | StaticCount::Wards { .. }
+                            | StaticCount::Voids { .. }
                             | StaticCount::ConnectedLand { .. },
                         )
                         | None => false,
                     }
             }
-            StaticEffect::GrantKeyword { recipients, .. } => cohort(recipients),
+            StaticEffect::GrantKeyword { recipients, .. }
+            | StaticEffect::NoPower { recipients }
+            | StaticEffect::GrantRanged { recipients, .. }
+            | StaticEffect::ModMovement { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
             StaticEffect::Flood { .. } | StaticEffect::Cannot { .. } => false,
             StaticEffect::PreventDamage { .. } | StaticEffect::ReplaceDamage { .. } => false,
@@ -4612,6 +4747,81 @@ impl StaticProgram {
         })
     }
 
+    /// Checks what this kind of card can be the source of.
+    ///
+    /// # Errors
+    /// Returns the first effect that is not settled for it.
+    pub fn admit(&self, host: StaticHost) -> Result<(), String> {
+        if host != StaticHost::Minion && self.condition.is_some() {
+            return Err("condition needs a minion source".to_owned());
+        }
+        for (index, effect) in self.effects.iter().enumerate() {
+            let path = format!("effects[{index}]");
+            let recipients = match effect {
+                StaticEffect::ModPower { recipients, .. }
+                | StaticEffect::GrantKeyword { recipients, .. }
+                | StaticEffect::NoPower { recipients }
+                | StaticEffect::GrantRanged { recipients, .. }
+                | StaticEffect::ModMovement { recipients, .. } => recipients,
+                StaticEffect::GainControl { .. }
+                | StaticEffect::PreventDamage { .. }
+                | StaticEffect::Flood { .. }
+                | StaticEffect::ReplaceDamage { .. }
+                | StaticEffect::Cannot { .. } => {
+                    if host == StaticHost::Minion {
+                        continue;
+                    }
+                    return Err(format!("{path} needs a minion source"));
+                }
+            };
+            match (recipients, host) {
+                (StaticRecipients::Source(_), StaticHost::Minion)
+                | (StaticRecipients::Bearer(_), StaticHost::Artifact) => {}
+                (StaticRecipients::Source(_), StaticHost::Avatar)
+                    if matches!(
+                        effect,
+                        StaticEffect::ModPower { .. } | StaticEffect::ModMovement { .. }
+                    ) => {}
+                // Nobody controls an artifact that lies loose.
+                (StaticRecipients::Query(cohort), StaticHost::Artifact)
+                    if cohort.controller != ControllerRelation::Any =>
+                {
+                    return Err(format!(
+                        "{path}.recipients controller needs a controlled source"
+                    ));
+                }
+                (StaticRecipients::Query(_), _) => {}
+                _ => return Err(format!("{path}.recipients is unsupported for this card")),
+            }
+            if let StaticEffect::GrantKeyword {
+                recipients,
+                keyword,
+                while_summoned: true,
+            } = effect
+                && !(host != StaticHost::Minion
+                    && *keyword == StaticKeyword::Burrowing
+                    && matches!(recipients, StaticRecipients::Query(cohort)
+                        if cohort.controller == ControllerRelation::Any))
+            {
+                return Err(format!("{path}.whileSummoned is unsupported here"));
+            }
+            if host == StaticHost::Minion
+                && matches!(
+                    effect,
+                    StaticEffect::GrantKeyword {
+                        keyword: StaticKeyword::Spellcaster,
+                        ..
+                    }
+                )
+            {
+                return Err(format!(
+                    "{path}.keyword spellcaster cannot come from a minion"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Checks the bounds and the selector shapes a continuous effect can evaluate.
     ///
     /// # Errors
@@ -4650,11 +4860,28 @@ impl StaticProgram {
                             StaticCount::Sites { .. }
                             | StaticCount::Cemetery { .. }
                             | StaticCount::BodyOfWater { .. }
+                            | StaticCount::SourceSites { .. }
+                            | StaticCount::Wards { .. }
+                            | StaticCount::Voids { .. }
                             | StaticCount::ConnectedLand { .. },
                         ) => {}
                     }
                 }
-                StaticEffect::GrantKeyword { recipients, .. } => {
+                StaticEffect::ModMovement { recipients, amount } => {
+                    if *amount == 0 || *amount > 100 {
+                        return Err(format!("{path}.amount must be 1-100"));
+                    }
+                    if let StaticRecipients::Query(cohort) = recipients {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                    }
+                }
+                StaticEffect::GrantRanged { steps: 0, .. } => {
+                    return Err(format!("{path}.steps must be 1-255"));
+                }
+                StaticEffect::GrantKeyword { recipients, .. }
+                | StaticEffect::NoPower { recipients }
+                | StaticEffect::GrantRanged { recipients, .. } => {
                     if let StaticRecipients::Query(cohort) = recipients {
                         validate_static_cohort(cohort)
                             .map_err(|error| format!("{path}.recipients {error}"))?;
@@ -4740,22 +4967,36 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
         return Err("excludeCaster requires a Magic spellcaster".to_owned());
     }
     match (cohort.area, cohort.relation) {
-        (UnitArea::Source, Some(SpatialRelation::Nearby)) | (UnitArea::Realm { .. }, None) => {}
-        (UnitArea::Source, _) => return Err("near the source must use relation nearby".to_owned()),
+        (
+            UnitArea::Source,
+            Some(
+                SpatialRelation::Nearby
+                | SpatialRelation::Adjacent
+                | SpatialRelation::Here
+                | SpatialRelation::SourceSite,
+            ),
+        )
+        | (
+            UnitArea::Realm { .. } | UnitArea::SitesNearSource | UnitArea::SourceBodyOfWater,
+            None,
+        ) => {}
+        (UnitArea::Source, _) => {
+            return Err(
+                "near the source must use relation nearby, adjacent, here or source-site"
+                    .to_owned(),
+            );
+        }
         (UnitArea::Realm { .. }, Some(_)) => {
             return Err("across the realm cannot use a relation".to_owned());
         }
         (UnitArea::Location, _) => return Err("cannot use a declared location".to_owned()),
         (UnitArea::ChosenSite, _) => return Err("cannot use a chosen site".to_owned()),
         (UnitArea::Impact, _) => return Err("cannot use an impact".to_owned()),
-        (UnitArea::SourceBodyOfWater, _) => {
-            return Err("cannot use a body of water".to_owned());
+        (UnitArea::SourceBodyOfWater | UnitArea::SitesNearSource, _) => {
+            return Err("sites around the source cannot use a relation".to_owned());
         }
         (UnitArea::OthersNearChosen, _) => {
             return Err("cannot use a chosen unit".to_owned());
-        }
-        (UnitArea::SitesNearSource, _) => {
-            return Err("cannot use the sites near the source".to_owned());
         }
     }
     if cohort.or_subtype.is_some() && cohort.subtype.is_none() {

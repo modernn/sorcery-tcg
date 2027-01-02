@@ -1094,8 +1094,16 @@ impl Game {
         };
         let sustained = match unit.region {
             Region::Surface => true,
-            Region::Underground => !self.minion_abilities_lost(unit) && facts.burrowing,
-            Region::Underwater => !self.minion_abilities_lost(unit) && facts.submerge,
+            Region::Underground => self.minion_has_region_keyword(
+                unit,
+                facts.burrowing,
+                crate::ability::StaticKeyword::Burrowing,
+            ),
+            Region::Underwater => self.minion_has_region_keyword(
+                unit,
+                facts.submerge,
+                crate::ability::StaticKeyword::Submerge,
+            ),
             Region::Void => self.minion_can_voidwalk(unit),
         };
         if sustained {

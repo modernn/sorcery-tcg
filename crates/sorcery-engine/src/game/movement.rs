@@ -135,11 +135,23 @@ impl Game {
             occupied_cells: unit.occupied_cells,
             power: self.minion_entry_power(unit)?,
             regions: RegionAbilities {
-                burrowing: regions.burrowing && !lost,
+                burrowing: self.minion_has_region_keyword(
+                    unit,
+                    regions.burrowing,
+                    crate::ability::StaticKeyword::Burrowing,
+                ),
                 changes_own_terrain: regions.changes_own_terrain && !lost,
                 planar_gate_voidwalk: regions.planar_gate_voidwalk,
-                submerge: regions.submerge && !lost,
-                voidwalk: regions.voidwalk && !lost,
+                submerge: self.minion_has_region_keyword(
+                    unit,
+                    regions.submerge,
+                    crate::ability::StaticKeyword::Submerge,
+                ),
+                voidwalk: self.minion_has_region_keyword(
+                    unit,
+                    regions.voidwalk,
+                    crate::ability::StaticKeyword::Voidwalk,
+                ),
             },
             restriction: facts.movement_restriction.filter(|_| !lost),
             seat: unit.controller,
@@ -478,9 +490,21 @@ impl Game {
     ) -> u8 {
         let bonus =
             self.prospective_minion_entry_bonus(seat, facts, cells, Region::Surface, incoming_site);
+        let powerless = self
+            .static_no_power(super::statics::StaticSubject {
+                instance_id: None,
+                kind: super::UnitKind::Minion,
+                controller: seat,
+                region: Region::Surface,
+                cells,
+                minion: Some(facts),
+                incoming_site: incoming_site.map(|(cell, _)| cell),
+            })
+            .unwrap_or(false);
+        let printed = |power: u8| if powerless { 0 } else { u16::from(power) };
         average_entry_power(
-            u16::from(facts.attack).saturating_add(bonus),
-            u16::from(facts.defense).saturating_add(bonus),
+            printed(facts.attack).saturating_add(bonus),
+            printed(facts.defense).saturating_add(bonus),
         )
     }
 
@@ -903,7 +927,10 @@ impl Game {
         !self.minion_is_disabled(unit)
             && (self.minion_has_printed_voidwalk(unit)
                 || unit.planar_gate_voidwalk
-                || self.minion_at_planar_gate(unit))
+                || self.minion_at_planar_gate(unit)
+                || self
+                    .static_grants_keyword(unit, crate::ability::StaticKeyword::Voidwalk)
+                    .unwrap_or(false))
     }
 
     /// Whether a mover keeps its borrowed Voidwalk after landing on `location`.
@@ -1071,6 +1098,7 @@ impl Game {
                 AuraEffect::AffectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
                 | AuraEffect::AtEndOfControllerTurnDamageRandomUnitAtAffectedSitesThenMayMoveOneStepThree
                 | AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
+                | AuraEffect::Continuous
                 | AuraEffect::ShelterAffectedSitesUntilControllerTurn
  | AuraEffect::AtStartOfControllerTurnErupt(_)
 | AuraEffect::AtEndOfEachTurnScorchThenMoveWest(_)
