@@ -194,6 +194,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             }),
             UnitSet::Query(UnitCohort {
                 area: UnitArea::Location,
@@ -494,6 +495,7 @@ fn selection_is_revalidated_before_protection_but_not_after_an_effect_starts() {
         power: None,
         exclude_source: false,
         disabled: false,
+        or_immobile: false,
     });
     let frame = game
         .effect_frame(
@@ -564,6 +566,7 @@ fn a_target_must_still_be_disabled_when_the_ability_starts() {
         power: None,
         exclude_source: false,
         disabled: true,
+        or_immobile: false,
     });
     for (awake_at_start, started_first, tapped) in [
         (true, false, true),
@@ -799,6 +802,7 @@ fn magic_moved_caster_with_spatial_selection_returns_explicit_unsupported_error(
         power: None,
         exclude_source: false,
         disabled: false,
+        or_immobile: false,
     });
     let mut effect_source = source("moved-source", Seat::North, 0, None);
     effect_source.instance_id = magic_id.clone();
@@ -2278,6 +2282,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             })
         )
         .is_empty()

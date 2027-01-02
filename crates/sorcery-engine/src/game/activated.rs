@@ -181,6 +181,7 @@ impl Game {
             .position
             .site_activations
             .iter()
+            .chain(&self.position.sprung_traps)
             .any(|used| used.matches(&site.card));
         ActivationSource {
             card: &site.card,
@@ -346,6 +347,7 @@ impl Game {
             .ok_or(GameError::IllegalAction)?;
         let (taps, mana, banishes) = (ability.taps, ability.mana, ability.banishes_dead);
         let breaks_stealth = ability.breaks_stealth;
+        let springs = ability.once_per_game;
         let sacrificed = site
             .filter(|_| ability.sacrifices_self)
             .map(|(cell, site)| (*cell, site.card.owner));
@@ -354,7 +356,15 @@ impl Game {
         let player = &mut self.position.players[seat_index(seat)];
         player.mana -= u16::from(mana);
         let source = if let Some(source) = site_source {
-            self.position.site_activations.extend(source.realm.clone());
+            if springs {
+                self.position.sprung_traps.extend(source.realm.clone());
+                outcomes.push(
+                    "trap-sprung",
+                    || json!({"instanceId": source_instance_id, "seat": seat}),
+                );
+            } else {
+                self.position.site_activations.extend(source.realm.clone());
+            }
             source
         } else if let Some(index) = index {
             let unit = &mut self.position.units[index];

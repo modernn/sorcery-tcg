@@ -244,6 +244,9 @@ pub struct SiteFacts {
     pub site_entry_effect: Option<SiteEntryEffect>,
     pub site_entry_usage: SiteEntryUsage,
     pub unique_or_legendary: bool,
+    /// It enters face down and passes for an Ordinary site of its element without abilities until
+    /// its controller springs it, which is its activated ability.
+    pub trap: bool,
 }
 
 /// The single supported effect carried by an Artifact.
@@ -1100,6 +1103,7 @@ const SITE_FIELDS: &[&str] = &[
     "preventsUnitsWithPowerAtLeastFromEntering",
     "rangedUnitsHereRangeBonus",
     "sacrificeToDestroyNearbySite",
+    "trap",
     "siteEntryEffect",
     "siteEntryUsage",
     "uniqueOrLegendary",
@@ -1566,6 +1570,35 @@ fn parse_play_program(card: &Map<String, Value>, path: &str) -> Result<bool, Fac
     Ok(true)
 }
 
+/// Everything else a Trap could print would show what it is while it lies face down.
+fn parse_trap(
+    object: &Map<String, Value>,
+    path: &str,
+    elements: ElementSet,
+) -> Result<bool, FactError> {
+    if !true_only(object, "trap", path)? {
+        return Ok(false);
+    }
+    let plain = [
+        "activatedProgram",
+        "cardType",
+        "elements",
+        "subtypes",
+        "trap",
+        "uniqueOrLegendary",
+    ];
+    if elements.iter().count() != 1
+        || !object.contains_key("activatedProgram")
+        || object.keys().any(|field| !plain.contains(&field.as_str()))
+    {
+        return Err(FactError::new(
+            format!("{path}.trap"),
+            "requires one element, an activated program and nothing else",
+        ));
+    }
+    Ok(true)
+}
+
 /// Admits only the operations whose behaviour with a site as the source is settled.
 fn parse_site_genesis_program(
     object: &Map<String, Value>,
@@ -1759,6 +1792,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
         site_entry_effect,
         site_entry_usage,
         unique_or_legendary: true_only(object, "uniqueOrLegendary", path)?,
+        trap: parse_trap(object, path, elements)?,
     })
 }
 
@@ -2925,8 +2959,12 @@ fn parse_activated_program(
     {
         return Err(error("needs a cost or a once-per-turn limit".to_owned()));
     }
+    let trap = on_site && object.contains_key("trap");
+    if trap != (on_site && ability.once_per_game) {
+        return Err(error("once-per-game goes with a Trap".to_owned()));
+    }
     if card_type != Some("minion")
-        && (ability.breaks_stealth || ability.once_per_game || ability.banishes_one_dead)
+        && (ability.breaks_stealth || (ability.once_per_game && !trap) || ability.banishes_one_dead)
     {
         return Err(error(
             "break-stealth, banish-one-dead and once-per-game are supported only on minions"
@@ -2950,7 +2988,9 @@ fn parse_activated_program(
             crate::ability::EntryContext::Activated
         })
         .map_err(error)?;
-    if on_site {
+    if trap {
+        check_trap(&ability).map_err(error)?;
+    } else if on_site {
         check_site_activation(&ability).map_err(error)?;
     }
     // An Avatar has life, not damage, so all of its damage is no amount.
@@ -2978,6 +3018,34 @@ fn parse_activated_program(
     Ok(Some(ability))
 }
 
+/// A Trap costs mana at most. Its operations have to work with a site as their source.
+fn check_trap(ability: &ActivatedAbility) -> Result<(), String> {
+    use crate::ability::{Effect, Quantity};
+
+    if ability.taps || ability.banishes_dead.is_some() || ability.sacrifices_self {
+        return Err("a Trap costs mana only".to_owned());
+    }
+    for (index, effect) in ability.program.effects.iter().enumerate() {
+        let settled = matches!(
+            effect,
+            Effect::ChooseSite { .. }
+                | Effect::ChooseUnit(_)
+                | Effect::Damage {
+                    amount: Quantity::Fixed(_),
+                    disables: None,
+                    ..
+                }
+                | Effect::Destroy { .. }
+                | Effect::Tap { .. }
+                | Effect::SkipNextUntap { .. }
+        );
+        if !settled {
+            return Err(format!("effects[{index}] is unsupported for a Trap"));
+        }
+    }
+    Ok(())
+}
+
 /// A site is no unit: it has nothing to tap. It may choose and flood a site for free, or damage
 /// the units at the sites near it, and only for that may it sacrifice itself.
 fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
@@ -2985,6 +3053,9 @@ fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
 
     if ability.taps || ability.mana > 0 || ability.banishes_dead.is_some() {
         return Err("cost is unsupported for site activated programs".to_owned());
+    }
+    if ability.program.selection.is_some() {
+        return Err("declared selection is unsupported for site activated programs".to_owned());
     }
     for (index, effect) in ability.program.effects.iter().enumerate() {
         let settled = match effect {

@@ -87,7 +87,7 @@ controller: None,
                                 relation: SpatialRelation::Measured(2),
                                 power: None,
                                 exclude_source: false,
-                                disabled: false,
+                                disabled: false, or_immobile: false,
                             }),
                             [Effect::Damage {
                                 recipients: UnitSet::Target,
@@ -275,6 +275,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     power: None,
                     exclude_source: false,
                     disabled: false,
+                    or_immobile: false,
                 }),
                 [Effect::Destroy {
                     recipients: UnitSet::Target,
@@ -350,6 +351,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             });
             return Some(if *untap_target_minion_after_damage {
                 ability_with_selection(
@@ -374,6 +376,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     power: None,
                     exclude_source: false,
                     disabled: false,
+                    or_immobile: false,
                 }),
                 [Effect::GiveStealth {
                     recipients: UnitSet::Target,
@@ -413,6 +416,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     power: None,
                     exclude_source: false,
                     disabled: false,
+                    or_immobile: false,
                 }),
                 [Effect::Tap {
                     recipients: UnitSet::Target,
@@ -440,6 +444,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     power: None,
                     exclude_source: false,
                     disabled: false,
+                    or_immobile: false,
                 }),
                 [Effect::Untap {
                     recipients: UnitSet::Target,
@@ -455,6 +460,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     power: None,
                     exclude_source: false,
                     disabled: false,
+                    or_immobile: false,
                 }),
                 [Effect::Disable {
                     recipients: UnitSet::Target,
@@ -659,6 +665,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             }),
             true,
             [Effect::Damage {
@@ -865,6 +872,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             })
         );
     }
@@ -887,6 +895,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             })
         );
 
@@ -927,6 +936,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             })
         );
 
@@ -988,6 +998,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             })
         );
         assert_eq!(

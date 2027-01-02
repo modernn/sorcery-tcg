@@ -71,6 +71,13 @@ impl Game {
             "turnNumber": self.position.turn_number,
         });
         if let Value::Object(object) = &mut value {
+            if !self.position.sprung_traps.is_empty() {
+                let sprung = self.position.sprung_traps.iter();
+                object.insert(
+                    "sprungTraps".to_owned(),
+                    sprung.map(RealmReference::value).collect(),
+                );
+            }
             if !self.position.site_activations.is_empty() {
                 object.insert(
                     "siteActivations".to_owned(),

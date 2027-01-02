@@ -182,7 +182,7 @@ impl Game {
             return false;
         };
         // Rarity is not an ability, so a site that lost its abilities keeps it.
-        !facts.unique_or_legendary
+        (!facts.unique_or_legendary || self.trap_is_face_down(site, facts))
             && (!facts.cannot_be_moved_destroyed_or_modified || self.site_abilities_lost(cell))
     }
 

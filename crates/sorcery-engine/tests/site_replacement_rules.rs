@@ -5,7 +5,7 @@
 mod common;
 
 use common::{act, checkpoint, minion, pass, play_site, scenario, spell, state, summon, unit};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const LAND: [&str; 6] = ["land"; 6];
 

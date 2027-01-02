@@ -469,3 +469,22 @@ filter yet; token destinations, counted amounts and continuous counts all refuse
 at load. A later operation will be its first user. Omitting it preserves existing
 query bytes and identities. Only the word `water` is valid; null and unknown fields
 are refused.
+
+### Traps
+
+`trap: true` on a site, with one element and an `activatedProgram` whose limit is `once-per-game`,
+makes a Trap. It enters face down. Until it is sprung it passes for an Ordinary site of its element
+with no ability: it is neither Unique nor silenced by what silences other than Ordinary sites. The
+other player's view shows `cardId: "trap"` and `faceDown: true`; the event log and the replay keep
+the real name, so neither may be shown to that player as it is. Springing is the activation itself.
+It costs mana at most, may need affinity, and the site lies face up from then on with the ability
+used up.
+
+A site has a surface and a level below it, and a Trap reaches both. Three relations say so, and only
+a site's own ability may use them: `adjacent-sites` (its own site and those bordering it),
+`bordering-sites` (without its own, only for a declared location) and `source-site` (only its own).
+None of them reaches the void. A `unit` selection with `disabled: true` may add `orImmobile: true`,
+for a minion held by its own Immobile or by an area.
+
+A Trap's program may choose a site or a unit, deal a fixed amount of damage, destroy, tap and skip
+the next untap. Every other step stays refused until it has been worked out with a site as its source.

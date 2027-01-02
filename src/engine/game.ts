@@ -65,13 +65,17 @@ const AURA_ENTERS_PLACE: AuraEntersPlaceAbility = {
 export type GameRegion = 'surface' | 'underground' | 'underwater' | 'void';
 export type TwoByTwoArea = readonly [RealmCell, RealmCell, RealmCell, RealmCell];
 
-type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | 'here' | Readonly<{ measured: number }>;
+/** `adjacent-sites`, `bordering-sites` and `source-site` reach every level, and are only for a Trap. */
+type EffectProgramRelation = 'anywhere' | 'nearby' | 'adjacent' | 'here'
+  | 'adjacent-sites' | 'bordering-sites' | 'source-site' | Readonly<{ measured: number }>;
 type EffectProgramUnitSelection = Readonly<{
   kind: 'unit';
   /** Only the other player's units. */
   controller?: 'enemy';
   /** Only a minion that is disabled now. */
   disabled?: true;
+  /** Also a minion that is Immobile now; goes with `disabled`. */
+  orImmobile?: true;
   /** Leaves the source itself out, for "another" unit; needs a source in the realm. */
   excludeSource?: boolean;
   /** Only for a minion target of a minion's own ability. */
@@ -805,6 +809,8 @@ export type GameCardDefinition =
   }> & ArtifactCharacteristics
   | Readonly<{
     activatedProgram?: ActivatedProgram;
+    /** Enters face down; its activated ability, usable once, springs it. */
+    trap?: true;
     airborneMinionsAtopMoveFreelyAway?: true;
     blocksGroundMinionEntryWhileMinionAtop?: true;
     cannotBeMovedDestroyedOrModified?: true;
@@ -2203,7 +2209,7 @@ const SUPPORTED_CARD_FIELDS = {
     doesNotUntapDuringControllersStartPhase untapsAtEndOfControllerTurn voidwalk ward waterbound
   `.trim().split(/\s+/)),
   site: new Set(`
-    activatedProgram
+    activatedProgram trap
     airborneMinionsAtopMoveFreelyAway blocksGroundMinionEntryWhileMinionAtop
     cannotBeMovedDestroyedOrModified cardType connectsBurrowedAllies elements siteAffinity
     flyToNearbyVoidOncePerTurnAtAirThreshold
@@ -2362,7 +2368,7 @@ function validateUnitQuery(value: unknown, path: string): void {
   }
   if (excludeSource !== undefined && typeof excludeSource !== 'boolean') refuse('excludeSource');
   if (query.disabled !== undefined && (query.disabled !== true || kind !== 'minion')) refuse('disabled');
-  if (relation != null && !['anywhere', 'nearby', 'adjacent'].includes(relation as string)
+  if (relation != null && !['anywhere', 'nearby', 'adjacent', 'adjacent-sites', 'source-site'].includes(relation as string)
     && !(onlyField(relation, 'measured') && Number.isInteger(relation.measured)
       && (relation.measured as number) >= 1 && (relation.measured as number) <= 255)) {
     refuse('relation');
@@ -2505,6 +2511,7 @@ function validateEffectProgram(
     const unknownSelectionField = Object.keys(value).find((key) =>
       key !== 'kind' && key !== 'relation'
       && !((key === 'unitKind' || key === 'controller' || key === 'power' || key === 'excludeSource') && value.kind === 'unit')
+      && !(key === 'orImmobile' && value.kind === 'unit')
       && !(key === 'disabled' && (value.kind === 'unit' || value.kind === 'minion-or-artifact'))
       && !(key === 'terrain' && value.kind === 'site')
       && !(key === 'orNear' && value.kind === 'location'));
@@ -2524,6 +2531,9 @@ function validateEffectProgram(
       if (value.kind === 'unit' && value.unitKind !== 'minion') {
         throw new RangeError(`${path}.selection.disabled requires unitKind minion`);
       }
+    }
+    if (value.orImmobile !== undefined && (value.orImmobile !== true || value.disabled !== true)) {
+      throw new RangeError(`${path}.selection.orImmobile must be true and requires disabled`);
     }
     if (value.controller !== undefined && value.controller !== 'enemy') {
       throw new RangeError(`${path}.selection.controller must be enemy when defined`);
@@ -2558,7 +2568,10 @@ function validateEffectProgram(
         `${path}.selection source-body-of-water is supported only for site Genesis programs`,
       );
     }
-    if (!throughWater && relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
+    const everyLevel = entry === 'site-activated' && (value.kind === 'location'
+      ? relation === 'adjacent-sites' || relation === 'bordering-sites' || relation === 'source-site'
+      : relation === 'adjacent-sites' || relation === 'source-site');
+    if (!throughWater && !everyLevel && relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
       && (relation === null
         || typeof relation !== 'object'
         || Array.isArray(relation)
@@ -2944,6 +2957,9 @@ function validateEffectProgram(
       }
     }
     for (const query of queries) {
+      if (entry !== 'site-activated' && (query.relation === 'adjacent-sites' || query.relation === 'source-site')) {
+        throw new RangeError(`${effectPath} query relation is supported only for site activated programs`);
+      }
       if (query.area === 'source-body-of-water' && query.relation != null) {
         throw new RangeError(`${effectPath} query source-body-of-water cannot use a relation`);
       }
@@ -3090,6 +3106,7 @@ function validateEffectProgram(
       const measured = relation !== null && typeof relation === 'object' && !Array.isArray(relation)
         ? (relation as Record<string, unknown>).measured : undefined;
       if (relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent' && relation !== 'here'
+        && !(entry === 'site-activated' && (relation === 'adjacent-sites' || relation === 'source-site'))
         && (typeof measured !== 'number' || !Number.isInteger(measured) || measured < 1 || measured > 255
           || Object.keys(relation as object).length !== 1)) {
         throw new RangeError(`${effectPath}.relation is unsupported`);
@@ -3260,7 +3277,8 @@ function validateActivatedProgram(
       named.add(affinity);
     }
   }
-  if (!onMinion && (paid.has('break-stealth') || paid.has('banish-one-dead') || ability.limit === 'once-per-game')) {
+  if (!onMinion && (paid.has('break-stealth') || paid.has('banish-one-dead')
+    || (ability.limit === 'once-per-game' && !onSite))) {
     throw new RangeError(`${path} break-stealth, banish-one-dead and once-per-game are supported only on minions`);
   }
   if (!onSite && paid.has('sacrifice-self')) {
@@ -3567,10 +3585,26 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
   });
 }
 
+/** Mirrors the Rust `check_trap`: mana at most, one use, and steps that work from a site. */
+function validateTrapProgram(value: unknown, path: string): void {
+  validateActivatedProgram(value, path, true);
+  if (value.limit !== 'once-per-game') throw new RangeError(`${path}.limit must be once-per-game for a Trap`);
+  if ((value.cost ?? []).some(({ cost }) => cost !== 'mana')) {
+    throw new RangeError(`${path}.cost must be mana for a Trap`);
+  }
+  value.program.effects.forEach((effect, index) => {
+    const settled = effect.op === 'damage'
+      ? typeof effect.amount === 'number' && !('disables' in effect)
+      : ['choose-site', 'choose-unit', 'destroy', 'skip-next-untap', 'tap'].includes(effect.op);
+    if (!settled) throw new RangeError(`${path}.effects[${index}] is unsupported for a Trap`);
+  });
+}
+
 /** Mirrors the Rust `check_site_activation`: what a site may pay, and what it may do for that. */
 function validateSiteActivatedProgram(value: unknown, path: string): void {
   validateActivatedProgram(value, path, true);
   const costs = value.cost ?? [];
+  if (value.limit === 'once-per-game') throw new RangeError(`${path}.limit once-per-game goes with a Trap`);
   const sacrifices = costs.some(({ cost }) => cost === 'sacrifice-self');
   if (costs.some(({ cost }) => cost !== 'sacrifice-self')) {
     throw new RangeError(`${path}.cost is unsupported for site activated programs`);
@@ -3994,7 +4028,15 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       && card.genesisReorderNextSpells !== 3) {
       throw new RangeError(`${path}.genesisReorderNextSpells must be 3`);
     }
-    if (card.activatedProgram !== undefined) {
+    if (card.trap !== undefined) {
+      if (card.trap !== true) throw new RangeError(`${path}.trap must be true when defined`);
+      const plain = ['activatedProgram', 'cardType', 'elements', 'subtypes', 'trap', 'uniqueOrLegendary'];
+      if (new Set(card.elements).size !== 1 || card.activatedProgram === undefined
+        || Object.entries(card).some(([field, value]) => value !== undefined && !plain.includes(field))) {
+        throw new RangeError(`${path}.trap requires one element, an activated program and nothing else`);
+      }
+      validateTrapProgram(card.activatedProgram, `${path}.activatedProgram`);
+    } else if (card.activatedProgram !== undefined) {
       validateSiteActivatedProgram(card.activatedProgram, `${path}.activatedProgram`);
     }
     if (card.genesisProgram !== undefined) {
@@ -5694,6 +5736,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.activatedProgram !== undefined
               ? { activatedProgram: structuredClone(card.activatedProgram) }
               : {}),
+            ...(card.trap === true ? { trap: true as const } : {}),
             ...(card.airborneMinionsAtopMoveFreelyAway === true
               ? { airborneMinionsAtopMoveFreelyAway: true as const }
               : {}),

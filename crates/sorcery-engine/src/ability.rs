@@ -127,6 +127,19 @@ impl AbilityProgram {
             {
                 return Err("selection.disabled requires unitKind minion".to_owned());
             }
+            if let SelectionSpec::Unit {
+                disabled: false,
+                or_immobile: true,
+                ..
+            } = selection
+            {
+                return Err("selection.orImmobile requires disabled".to_owned());
+            }
+            if selection.relation() == SpatialRelation::BorderingSites
+                && !matches!(selection, SelectionSpec::Location { .. })
+            {
+                return Err("bordering-sites is only for a declared location".to_owned());
+            }
             if let SelectionSpec::Location {
                 relation,
                 or_near: Some(filter),
@@ -1588,6 +1601,19 @@ impl AbilityProgram {
                 Need::UnitsAtNearbySites => self
                     .cohorts()
                     .any(|cohort| cohort.area == UnitArea::SitesNearSource),
+                Need::EveryLevel => {
+                    self.selection
+                        .is_some_and(|selection| selection.relation().reaches_every_level())
+                        || self
+                            .cohorts()
+                            .filter_map(|cohort| cohort.relation)
+                            .any(SpatialRelation::reaches_every_level)
+                        || self.effects.iter().any(|effect| match effect {
+                            Effect::ChooseUnit(spec) => spec.relation.reaches_every_level(),
+                            Effect::ChooseLocation { relation } => relation.reaches_every_level(),
+                            _ => false,
+                        })
+                }
                 Need::ChoiceNearTarget => self.effects.iter().any(|effect| {
                     matches!(effect, Effect::ChooseUnit(spec) if spec.from == ChoiceAnchor::Target)
                 }),
@@ -1794,6 +1820,14 @@ pub enum SelectionSpec {
             skip_serializing_if = "std::ops::Not::not"
         )]
         disabled: bool,
+        /// Also accepts a minion that is Immobile now; goes with `disabled`.
+        #[serde(
+            default,
+            rename = "orImmobile",
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        or_immobile: bool,
     },
     /// A location target.
     Location {
@@ -1987,6 +2021,22 @@ pub enum SpatialRelation {
     Measured(u8),
     /// Every region of the whole body of water the source is in; nowhere when it is in none.
     SourceBodyOfWater,
+    /// The source's own site and those bordering it, at every level; never the void.
+    AdjacentSites,
+    /// The sites bordering the source's own, at every level; only for a declared location.
+    BorderingSites,
+    /// The source's own site, at every level.
+    SourceSite,
+}
+
+impl SpatialRelation {
+    /// Whether it reaches above and below each site alike, wherever the source is.
+    pub(crate) const fn reaches_every_level(self) -> bool {
+        matches!(
+            self,
+            Self::AdjacentSites | Self::BorderingSites | Self::SourceSite
+        )
+    }
 }
 
 /// The only spellings of a relation: a word, or `{"measured": n}`. The derived enum reader
@@ -2018,6 +2068,9 @@ impl TryFrom<RelationSpelling> for SpatialRelation {
                 "adjacent" => Ok(Self::Adjacent),
                 "here" => Ok(Self::Here),
                 "source-body-of-water" => Ok(Self::SourceBodyOfWater),
+                "adjacent-sites" => Ok(Self::AdjacentSites),
+                "bordering-sites" => Ok(Self::BorderingSites),
+                "source-site" => Ok(Self::SourceSite),
                 _ => Err(format!("unknown relation `{word}`")),
             },
             RelationSpelling::Measured(range) => Ok(Self::Measured(range.measured)),
@@ -3140,6 +3193,7 @@ enum Need {
     ReturnSource,
     Surface,
     UnitsAtNearbySites,
+    EveryLevel,
     ChoiceNearTarget,
 }
 
@@ -3173,7 +3227,15 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::DeclaredSelection,
-            allowed: &[Magic, Genesis, SiteGenesis, TurnStart, TurnEnd, Activated],
+            allowed: &[
+                Magic,
+                Genesis,
+                SiteGenesis,
+                TurnStart,
+                TurnEnd,
+                Activated,
+                SiteActivated,
+            ],
             refusal: "declared selection is unsupported for {entry} programs",
         },
         Admission {
@@ -3234,7 +3296,7 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::LocationSelection,
-            allowed: &[Magic, Genesis, Activated, Deathrite],
+            allowed: &[Magic, Genesis, Activated, SiteActivated, Deathrite],
             refusal: "location selection is unsupported for {entry} programs",
         },
         Admission {
@@ -3396,6 +3458,12 @@ const ADMISSION: &[Admission] = {
             need: Need::UnitsAtNearbySites,
             allowed: &[SiteActivated],
             refusal: "sites-near-source is unsupported for {entry} programs",
+        },
+        // Only a site's own ability names both levels of a site.
+        Admission {
+            need: Need::EveryLevel,
+            allowed: &[SiteActivated],
+            refusal: "a relation through every level is unsupported for {entry} programs",
         },
         // A trigger can go on without its target, and what is near it then is not settled.
         Admission {
@@ -5060,6 +5128,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -5096,6 +5165,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -5116,6 +5186,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Grant {
@@ -5345,6 +5416,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             }),
             optional_selection: false,
             effects: vec![Effect::GiveStealth {
@@ -5389,6 +5461,7 @@ mod tests {
                 power: None,
                 exclude_source: false,
                 disabled: false,
+                or_immobile: false,
             }),
             optional_selection: false,
             effects: vec![Effect::Disable {
@@ -5417,6 +5490,7 @@ mod tests {
             power: None,
             exclude_source: false,
             disabled: false,
+            or_immobile: false,
         });
         program.effects[0] = Effect::Disable {
             recipients: UnitSet::Target,

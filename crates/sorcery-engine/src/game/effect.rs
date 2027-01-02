@@ -534,6 +534,7 @@ impl Game {
                     controller,
                     exclude_source,
                     disabled,
+                    or_immobile,
                 }) => self
                     .selected_units(
                         UnitQuery {
@@ -555,7 +556,11 @@ impl Game {
                                 power,
                                 Some(&frame.source.instance_id),
                             )
-                            && (!disabled || self.is_disabled_minion(target.instance_id()))
+                            && self.target_condition_matches(
+                                target.instance_id(),
+                                disabled,
+                                or_immobile,
+                            )
                     }),
                 Some(SelectionSpec::MinionOrArtifact { .. }) => self
                     .selection_choices(
@@ -824,6 +829,12 @@ impl Game {
                     (Some(_), _, _) => return Err(GameError::IllegalAction),
                     (None, _, _) => None,
                 };
+                // The levels of a site are one place to what reaches adjacent sites.
+                let region = region.filter(|_| {
+                    !cohort
+                        .relation
+                        .is_some_and(crate::ability::SpatialRelation::reaches_every_level)
+                });
                 let units = self.query_units(UnitQuery {
                     region,
                     cells: if cohort.relation.is_some() {

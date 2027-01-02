@@ -36,6 +36,18 @@ impl Game {
                     .collect(),
             ),
             SpatialRelation::Here => Some(anchor.to_vec()),
+            SpatialRelation::AdjacentSites | SpatialRelation::BorderingSites => Some(
+                Cell::ALL
+                    .into_iter()
+                    .filter(|cell| {
+                        Self::footprints_here_or_bordering(anchor, std::slice::from_ref(cell))
+                            && self.surface_location_exists(*cell)
+                            && !(relation == SpatialRelation::BorderingSites
+                                && anchor.contains(cell))
+                    })
+                    .collect(),
+            ),
+            SpatialRelation::SourceSite => Some(anchor.to_vec()),
             SpatialRelation::Measured(steps) => Some(
                 self.locations_within_measured_steps_from_cells(anchor, region, steps)
                     .into_iter()
@@ -57,8 +69,20 @@ impl Game {
         anchor: &[Cell],
         relation: SpatialRelation,
     ) -> Vec<Location> {
-        self.selection_cells(region, anchor, relation)
-            .unwrap_or_else(|| Cell::ALL.to_vec())
+        let cells = self
+            .selection_cells(region, anchor, relation)
+            .unwrap_or_else(|| Cell::ALL.to_vec());
+        if relation.reaches_every_level() {
+            return cells
+                .into_iter()
+                .flat_map(|cell| {
+                    [Region::Surface, Region::Underground, Region::Underwater]
+                        .map(|region| Location { cell, region })
+                })
+                .filter(|location| self.location_exists_in_region(location.cell, location.region))
+                .collect();
+        }
+        cells
             .into_iter()
             .filter(|cell| self.location_exists_in_region(*cell, region))
             .map(|cell| Location { cell, region })
@@ -121,8 +145,9 @@ impl Game {
         targeted_by: Option<Seat>,
     ) -> Vec<UnitTarget> {
         // A body of water is one whole: its surface and everything underwater.
-        let through_water = relation == SpatialRelation::SourceBodyOfWater;
-        let region = query.region.filter(|_| !through_water);
+        let through_levels =
+            relation == SpatialRelation::SourceBodyOfWater || relation.reaches_every_level();
+        let region = query.region.filter(|_| !through_levels);
         let cells = match query.region {
             Some(region) => self.selection_cells(region, query.cells.unwrap_or(&[]), relation),
             None if relation == SpatialRelation::Anywhere => None,
@@ -208,6 +233,38 @@ impl Game {
             .any(|unit| unit.card.instance_id == *instance_id && self.minion_is_disabled(unit))
     }
 
+    /// Whether a declared target fits a selection for disabled, or disabled or Immobile, minions.
+    pub(super) fn target_condition_matches(
+        &self,
+        instance_id: &IdentityHash,
+        disabled: bool,
+        or_immobile: bool,
+    ) -> bool {
+        !disabled
+            || self.is_disabled_minion(instance_id)
+            || (or_immobile && self.is_immobile_minion(instance_id))
+    }
+
+    /// Whether this is a minion that cannot move now, by its own Immobile or by an area's.
+    fn is_immobile_minion(&self, instance_id: &IdentityHash) -> bool {
+        self.position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .is_some_and(|unit| {
+                self.minion_has_keyword(unit, self.minion_facts_of(unit).immobile, false)
+                    || Self::unit_occupied_cells(unit).iter().any(|cell| {
+                        self.location_is_immobilized(
+                            Location {
+                                cell: *cell,
+                                region: unit.region,
+                            },
+                            true,
+                        )
+                    })
+            })
+    }
+
     /// Every way to declare the selection for an ability whose source stands on `anchor`.
     pub(super) fn selection_choices(
         &self,
@@ -225,6 +282,7 @@ impl Game {
                 controller,
                 exclude_source,
                 disabled,
+                or_immobile,
             }) => self
                 .selected_units(
                     UnitQuery {
@@ -240,7 +298,11 @@ impl Game {
                 .into_iter()
                 .filter(|target| {
                     self.target_power_matches(target, power, source)
-                        && (!disabled || self.is_disabled_minion(target.instance_id()))
+                        && self.target_condition_matches(
+                            target.instance_id(),
+                            disabled,
+                            or_immobile,
+                        )
                 })
                 .map(|target| MagicChoice {
                     target: Some(target),
@@ -259,6 +321,7 @@ impl Game {
                         power: None,
                         exclude_source: false,
                         disabled: false,
+                        or_immobile: false,
                     }),
                 );
                 // A minion that is an artifact too needs no disabling.

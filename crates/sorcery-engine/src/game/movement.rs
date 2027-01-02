@@ -1027,7 +1027,7 @@ impl Game {
             Some(site) => match &self.rules.cards[usize::from(site.card.card_id.0)].facts {
                 CardFacts::Site(facts) => (
                     SiteWaterOverlay::Printed,
-                    facts.ordinary,
+                    facts.ordinary || self.trap_is_face_down(site, facts),
                     facts.cannot_be_moved_destroyed_or_modified,
                 ),
                 _ => (SiteWaterOverlay::None, false, true),
@@ -1079,14 +1079,30 @@ impl Game {
             .as_ref()
             .is_some_and(|site| {
                 matches!(&self.rules.cards[usize::from(site.card.card_id.0)].facts,
-                CardFacts::Site(facts) if self.site_facts_abilities_lost(cell, facts))
+                CardFacts::Site(facts) if self.abilities_lost_at(
+                    cell, facts, facts.ordinary || self.trap_is_face_down(site, facts)))
             })
     }
 
     // Prospective site entry uses the incoming definition, before its placement exists.
     pub(super) fn site_facts_abilities_lost(&self, cell: Cell, facts: &SiteFacts) -> bool {
+        // A Trap enters face down.
+        self.abilities_lost_at(cell, facts, facts.ordinary || facts.trap)
+    }
+
+    /// Whether the site lies face down and passes for an Ordinary one.
+    pub(super) fn trap_is_face_down(&self, site: &SitePosition, facts: &SiteFacts) -> bool {
+        facts.trap
+            && !self
+                .position
+                .sprung_traps
+                .iter()
+                .any(|sprung| sprung.matches(&site.card))
+    }
+
+    fn abilities_lost_at(&self, cell: Cell, facts: &SiteFacts, ordinary: bool) -> bool {
         !facts.cannot_be_moved_destroyed_or_modified
-            && ((!facts.ordinary && self.fate_covers_cell(cell))
+            && ((!ordinary && self.fate_covers_cell(cell))
                 || continuous::EffectiveView::new(self)
                     .aura_covers_cell(cell, AuraEffect::SilenceAffectedSitesAndArtifactsThere))
     }

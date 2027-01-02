@@ -195,6 +195,8 @@ pub struct Position {
     rubble: [Option<IdentityHash>; 20],
     /// Sites that used their once-per-turn ability this turn.
     site_activations: Vec<RealmReference>,
+    /// Traps that were sprung and lie face up since.
+    sprung_traps: Vec<RealmReference>,
     site_entry_uses: Vec<RealmReference>,
     site_floods: Vec<floods::SiteFlood>,
     /// Squares near which units are dealt more damage this turn.
@@ -1956,6 +1958,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         site_entry_effect: _,
         site_entry_usage: _,
         unique_or_legendary: _,
+        trap: _,
     } = facts;
 }
 
@@ -2242,6 +2245,7 @@ impl Game {
                 prng,
                 rubble: std::array::from_fn(|_| None),
                 site_activations: Vec::new(),
+                sprung_traps: Vec::new(),
                 site_entry_uses: Vec::new(),
                 place_entries: Vec::new(),
                 waiting_entries: Vec::new(),
@@ -2490,6 +2494,13 @@ impl Game {
                     });
                     if let Some(subtypes) = &facts.subtypes {
                         site_value["subtypes"] = json!(subtypes);
+                    }
+                    if self.trap_is_face_down(site, facts) {
+                        site_value["faceDown"] = json!(true);
+                        // Everyone knows that a Trap lies there, but not which one.
+                        if site.controller != viewer {
+                            site_value["cardId"] = json!("trap");
+                        }
                     }
                     if self
                         .position
