@@ -209,6 +209,8 @@ pub enum SiteEntryUsage {
     reason = "named rule facts are clearer and safer than positional bits"
 )]
 pub struct SiteFacts {
+    /// Printed rarity, when given.
+    pub rarity: Option<Rarity>,
     /// An ability that triggers when something happens.
     pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
     /// What it does all the time.
@@ -1318,6 +1320,7 @@ const SITE_FIELDS: &[&str] = &[
     "minionsHereGainVoidwalkUntilLeavingVoid",
     "disabledHereUntilLeaving",
     "ordinary",
+    "rarity",
     "ordinaryMinionManaDiscount",
     "playProgram",
     "preventsUnitsWithPowerAtLeastFromEntering",
@@ -1880,6 +1883,7 @@ fn parse_trap(
         "cardType",
         "elements",
         "ordinary",
+        "rarity",
         "subtypes",
         "trap",
         "uniqueOrLegendary",
@@ -1984,6 +1988,23 @@ fn parse_site_genesis_program(
             }
         ]
     ) && program.selection.is_none()
+    {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
+    // Cards outside the realm are picked and moved, or arms nearby are destroyed.
+    if program.selection.is_none()
+        && program.effects.iter().all(|effect| {
+            use crate::ability::Special;
+            matches!(
+                effect,
+                Effect::ChooseCard { .. }
+                    | Effect::MoveCard { .. }
+                    | Effect::May { .. }
+                    | Effect::Special {
+                        what: Special::HoldCard | Special::RaiseBoth | Special::DestroyArmsNear
+                    }
+            )
+        })
     {
         return Ok(Some(std::sync::Arc::new(program)));
     }
@@ -2199,6 +2220,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
             path,
         )?,
         ordinary: true_only(object, "ordinary", path)?,
+        rarity: parse_listed_rarity(object, path)?,
         ordinary_minion_mana_discount: fixed_integer(
             object,
             "ordinaryMinionManaDiscount",
@@ -3796,6 +3818,14 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
     if matches!(
         program.effects[..],
         [Effect::May { then: 1 }, Effect::WardSourceSite {}]
+    ) {
+        return Ok(());
+    }
+    if matches!(
+        program.effects[..],
+        [Effect::Special {
+            what: crate::ability::Special::OpponentDiscardsRandom
+        }]
     ) {
         return Ok(());
     }

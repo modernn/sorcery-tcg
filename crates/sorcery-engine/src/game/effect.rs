@@ -272,6 +272,10 @@ pub(super) struct EffectFrame {
     site_sacrificed: bool,
     /// Kept by `hold-site` for a later exchange.
     held_site: Option<SiteDestinationReference>,
+    /// Kept by `hold-card` until both cards enter.
+    held_card: Option<IdentityHash>,
+    /// Whose cemetery the last card was picked from.
+    pub(super) card_cemetery: Option<Seat>,
     /// The squares an enemy entered while the source watched them.
     pub(super) entered_cells: Vec<Cell>,
     /// The pull whose landing squares are being chosen.
@@ -545,6 +549,8 @@ impl Game {
             rift: None,
             site_sacrificed: false,
             held_site: None,
+            held_card: None,
+            card_cemetery: None,
             flight: None,
             impact: None,
             surfaced: false,
@@ -1602,7 +1608,32 @@ impl Game {
                         return Ok(());
                     }
                 }
-                Effect::Special { what } => self.op_special(&mut frame, what, outcomes)?,
+                Effect::Special { what } => {
+                    let destroyed = self.op_special(&mut frame, what, outcomes)?;
+                    if !destroyed.is_empty() {
+                        return self.begin_minion_deaths_with_continuation(
+                            &destroyed,
+                            &[],
+                            self.position.phase,
+                            self.position.active_seat,
+                            Some(ResolutionContinuation::Effect(Box::new(frame))),
+                            outcomes,
+                            None,
+                        );
+                    }
+                    if what == crate::ability::Special::RaiseBoth
+                        && (self.position.terminal.is_some()
+                            || self.position.pending_deathrites.is_some()
+                            || self.position.pending_damage_order.is_some()
+                            || self.position.pending_trigger_order.is_some()
+                            || self.position.pending_ability_choice.is_some())
+                    {
+                        return self.continue_resolution(
+                            ResolutionContinuation::Effect(Box::new(frame)),
+                            outcomes,
+                        );
+                    }
+                }
                 Effect::BreakWardsNearby {} => self.op_break_wards_nearby(&frame, outcomes)?,
                 Effect::SuppressSites {
                     sites,
@@ -2956,6 +2987,12 @@ impl Game {
         }
         if let Some(site) = &frame.held_site {
             value["heldSite"] = site.value();
+        }
+        if let Some(card) = &frame.held_card {
+            value["heldCard"] = json!(card);
+        }
+        if let Some(seat) = frame.card_cemetery {
+            value["cardCemetery"] = json!(seat);
         }
         if let Some(plan) = &frame.site_tokens {
             value["siteTokens"] = json!({"sites": plan.sites.iter().map(SiteDestinationReference::value).collect::<Vec<_>>(),

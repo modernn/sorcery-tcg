@@ -101,6 +101,22 @@ impl Game {
             }
             artifacts.sort_unstable();
         }
+        let sites = if here { vec![cell[0]] } else { Vec::new() };
+        self.raze(source, (minions, artifacts, auras, sites), outcomes)
+    }
+
+    /// Destroys all of these together. Returns the minions that die, for the caller to bury.
+    pub(in crate::game) fn raze(
+        &mut self,
+        source: &IdentityHash,
+        (minions, artifacts, auras, sites): (
+            Vec<IdentityHash>,
+            Vec<IdentityHash>,
+            Vec<IdentityHash>,
+            Vec<Cell>,
+        ),
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<Vec<IdentityHash>, GameError> {
         let mut dead = self.destroy_minions(minions, source, outcomes)?;
         let mut drained: BTreeSet<Cell> = BTreeSet::new();
         for instance_id in &auras {
@@ -117,8 +133,8 @@ impl Game {
                 self.destroy_artifact_without_settlement(instance_id, source, outcomes)?;
             }
         }
-        if here {
-            self.destroy_site_here(cell[0], source, outcomes)?;
+        for cell in sites {
+            self.destroy_site_here(cell, source, outcomes)?;
         }
         if !drained.is_empty() {
             self.settle_overlay_layers(&drained.into_iter().collect::<Vec<_>>());

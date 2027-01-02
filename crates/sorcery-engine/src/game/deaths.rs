@@ -486,6 +486,7 @@ impl Game {
             };
             let controller = corpse.controller;
             if !token {
+                self.note_fallen(&instance_id);
                 self.position.players[seat_index(owner)]
                     .cemetery
                     .push(self.printed_card(corpse.card.clone()));

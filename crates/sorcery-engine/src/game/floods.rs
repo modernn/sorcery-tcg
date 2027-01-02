@@ -262,7 +262,9 @@ impl Game {
                     .flat_map(|cell| cell.bordering(crate::board::JoinedEdges::default()))
                     .filter(|cell| !anchor.contains(cell)),
             ),
-            ChoiceSiteArea::AdjacentToSource | ChoiceSiteArea::AdjacentRubble => {
+            ChoiceSiteArea::AdjacentToSource
+            | ChoiceSiteArea::AdjacentRubble
+            | ChoiceSiteArea::AdjacentWithoutAvatar => {
                 for cell in anchor {
                     cells.insert(cell);
                     cells.extend(cell.bordering(crate::board::JoinedEdges::default()));
@@ -287,6 +289,16 @@ impl Game {
         ) {
             cells.retain(|cell| {
                 self.position.sites[cell.index()].is_some() && self.nothing_at(*cell)
+            });
+        }
+        if area == ChoiceSiteArea::AdjacentWithoutAvatar {
+            cells.retain(|cell| {
+                self.position.sites[cell.index()].is_some()
+                    && self
+                        .position
+                        .players
+                        .iter()
+                        .all(|player| player.avatar.location != *cell)
             });
         }
         if area == ChoiceSiteArea::AdjacentRubble {

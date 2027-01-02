@@ -25,6 +25,10 @@ pub(super) struct Suppressors {
     pub opens: bool,
     /// Something asks whether a player lost life or a minion on some turn.
     pub moments: bool,
+    /// A continuous rule that only a card or two have.
+    pub specials: bool,
+    /// Something asks which minions died this turn.
+    pub fallen: bool,
 }
 
 fn program(facts: &CardFacts) -> Option<&StaticProgram> {
@@ -36,6 +40,38 @@ fn program(facts: &CardFacts) -> Option<&StaticProgram> {
         CardFacts::Avatar(facts) => facts.static_program.as_deref(),
         CardFacts::Magic(_) => None,
     }
+}
+
+/// An effect that reaches cards of every kind by rarity needs to know it for all of them.
+fn ensure_rarities_known(cards: &[CardDefinition]) -> Result<(), GameError> {
+    use crate::ability::{Effect, Special};
+    let asks = cards.iter().find(|card| {
+        authored_programs(&card.facts).iter().any(|program| {
+            program.effects.iter().any(|effect| match effect {
+                Effect::Special {
+                    what: Special::DestroyNoble,
+                } => true,
+                Effect::ChooseCard { cards, .. } => cards.rarity.is_some() && cards.kind.is_none(),
+                _ => false,
+            })
+        })
+    });
+    if let Some(source) = asks
+        && let Some(unknown) = cards.iter().find(|card| match &card.facts {
+            CardFacts::Avatar(_) => false,
+            CardFacts::Minion(facts) => facts.rarity.is_none() && !facts.token,
+            CardFacts::Magic(facts) => facts.rarity.is_none(),
+            CardFacts::Aura(facts) => facts.rarity.is_none(),
+            CardFacts::Artifact(facts) => facts.rarity.is_none() && facts.mana_cost.is_some(),
+            CardFacts::Site(facts) => facts.rarity.is_none(),
+        })
+    {
+        return Err(GameError::UnsupportedMechanic(format!(
+            "{} asks for rarities and {} lists none",
+            source.id, unknown.id
+        )));
+    }
+    Ok(())
 }
 
 impl Suppressors {
@@ -77,10 +113,25 @@ impl Suppressors {
                     StaticEffect::LoseKeyword { .. } => found.keywords = true,
                     StaticEffect::ChangeCosts { .. } => found.costs = true,
                     StaticEffect::OpenSites { .. } => found.opens = true,
+                    StaticEffect::Special { .. } => found.specials = true,
                     _ => {}
                 }
             }
         }
+        found.fallen = cards.iter().any(|card| {
+            authored_programs(&card.facts).iter().any(|program| {
+                program.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        crate::ability::Effect::ChooseCard {
+                            from: crate::ability::CardZone::OwnDeadThisTurn,
+                            ..
+                        }
+                    )
+                })
+            })
+        });
+        ensure_rarities_known(cards)?;
         // A card whose rarity nobody gave would quietly cost the wrong amount.
         let names_rarity = |wanted: Option<CostedKind>| {
             move |effect: &StaticEffect| {

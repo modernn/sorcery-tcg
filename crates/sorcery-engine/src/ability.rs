@@ -786,7 +786,32 @@ impl AbilityProgram {
                     return Err(format!("{path} is not authorable"));
                 }
                 Effect::Emerge {} => {}
-                Effect::ChooseCard { cards, .. } => cards.validate(&path)?,
+                Effect::ChooseCard { cards, from, .. } => {
+                    cards.validate(&path)?;
+                    if *from == CardZone::SameCemetery
+                        && !matches!(
+                            self.effects.first(),
+                            Some(Effect::ChooseCard {
+                                from: CardZone::AnyCemetery,
+                                ..
+                            })
+                        )
+                    {
+                        return Err(format!(
+                            "{path}.from same-cemetery follows a choice from any-cemetery"
+                        ));
+                    }
+                    if *from == CardZone::OwnRealm
+                        && !matches!(
+                            self.effects.get(index + 1),
+                            Some(Effect::Special {
+                                what: Special::SacrificeCard | Special::SacrificeCardOrSkip
+                            })
+                        )
+                    {
+                        return Err(format!("{path}.from own-realm is only for a sacrifice"));
+                    }
+                }
                 Effect::BringInCard { at } => {
                     let picked =
                         self.effects[..index]
@@ -835,7 +860,13 @@ impl AbilityProgram {
                     if *then_banished && cards.kind != Some(FilterKind::Magic) {
                         return Err(format!("{path} banishes only Magic once it is spent"));
                     }
-                    if matches!(from, CardZone::Hand | CardZone::Spellbook | CardZone::Atlas) {
+                    if !matches!(
+                        from,
+                        CardZone::Collection
+                            | CardZone::OwnCemetery
+                            | CardZone::AnyCemetery
+                            | CardZone::OpponentCemetery
+                    ) {
                         return Err(format!("{path}.from must be a collection or cemetery"));
                     }
                 }
@@ -3178,6 +3209,23 @@ impl<'de> Deserialize<'de> for SubtypeName {
     }
 }
 
+/// Continuous rules that only a card or two have.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticSpecial {
+    /// Minions below the sites near the source die.
+    KillBelowNear,
+}
+
+impl StaticSpecial {
+    /// The cards it has been worked out for.
+    const fn hosts(self) -> &'static [StaticHost] {
+        match self {
+            Self::KillBelowNear => &[StaticHost::Site],
+        }
+    }
+}
+
 /// Operations that only a card or two ask for.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -3202,13 +3250,53 @@ pub enum Special {
     HoldSite,
     /// Exchanges the held site with the one chosen since.
     SwapHeldSite,
+    /// The opponent discards one random card.
+    OpponentDiscardsRandom,
+    /// The player of each Avatar near the source discards one random card.
+    NearAvatarsDiscardRandom,
+    /// Takes one random spell from the opponent's hand. The source keeps it until it leaves the
+    /// realm, and then its owner has it back.
+    StealRandomSpell,
+    /// Destroys one random artifact in the realm.
+    DestroyRandomArtifact,
+    /// Destroys every minion, artifact, Aura and site.
+    DestroyEverything,
+    /// Destroys every minion, artifact, Aura and site that is Unique or Elite.
+    DestroyNoble,
+    /// Destroys every minion and artifact below a site.
+    DestroyBelow,
+    /// Destroys every Weapon and Armor near the source, on its level.
+    DestroyArmsNear,
+    /// Banishes the chosen site. What was there is in the void then.
+    BanishSite,
+    /// Shuffles the chosen card into its owner's deck, and then asks for the next one.
+    ShuffleInCard,
+    /// Keeps the card the opponent chose in mind for `raise-both`.
+    HoldCard,
+    /// The held card enters at the source under the opponent, and the one chosen since under the
+    /// controller, together.
+    RaiseBoth,
+    /// Whoever chose the card in the realm sacrifices it.
+    SacrificeCard,
+    /// The same; but if none was chosen, the next two operations are skipped.
+    SacrificeCardOrSkip,
 }
 
 impl Special {
     /// Where it has been worked out.
     const fn allowed(self) -> &'static [EntryContext] {
-        use EntryContext::{Activated, Genesis, Magic, SiteGenesis, TurnEnd};
+        use EntryContext::{Activated, Deathrite, Genesis, Magic, SiteGenesis, TurnEnd};
         match self {
+            Self::OpponentDiscardsRandom => &[Deathrite],
+            Self::NearAvatarsDiscardRandom | Self::BanishSite => &[TurnEnd],
+            Self::StealRandomSpell | Self::DestroyRandomArtifact => &[Genesis],
+            Self::DestroyEverything
+            | Self::DestroyNoble
+            | Self::DestroyBelow
+            | Self::ShuffleInCard
+            | Self::SacrificeCard
+            | Self::SacrificeCardOrSkip => &[Magic],
+            Self::DestroyArmsNear | Self::HoldCard | Self::RaiseBoth => &[SiteGenesis],
             Self::PushAll | Self::RecallChosen => &[Magic],
             Self::SlideColumn => &[SiteGenesis],
             Self::HaulTarget => &[Genesis],
@@ -3231,7 +3319,45 @@ impl Special {
                 )
             })
         };
+        let card = || match earlier.last() {
+            Some(Effect::ChooseCard {
+                from,
+                cards,
+                optional,
+                by_opponent,
+            }) => Some((*from, cards.kind, *optional, *by_opponent)),
+            _ => None,
+        };
         match self {
+            Self::OpponentDiscardsRandom
+            | Self::NearAvatarsDiscardRandom
+            | Self::StealRandomSpell
+            | Self::DestroyRandomArtifact
+            | Self::DestroyEverything
+            | Self::DestroyNoble
+            | Self::DestroyBelow
+            | Self::DestroyArmsNear => true,
+            Self::BanishSite => earlier
+                .iter()
+                .any(|effect| matches!(effect, Effect::ChooseSite { .. })),
+            Self::ShuffleInCard => {
+                matches!(card(), Some((from, _, true, false)) if from != CardZone::OwnRealm)
+            }
+            Self::HoldCard => matches!(card(), Some((_, Some(FilterKind::Minion), _, true))),
+            Self::RaiseBoth => {
+                matches!(card(), Some((_, Some(FilterKind::Minion), _, false)))
+                    && earlier.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            Effect::Special {
+                                what: Self::HoldCard
+                            }
+                        )
+                    })
+            }
+            Self::SacrificeCard | Self::SacrificeCardOrSkip => {
+                matches!(card(), Some((CardZone::OwnRealm, ..)))
+            }
             Self::PushAll | Self::SlideColumn | Self::Advance => directed(),
             Self::RecallChosen => matches!(
                 earlier,
@@ -3707,6 +3833,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | StaticEffect::Cannot { .. }
             | StaticEffect::SitesCannot { .. }
             | StaticEffect::OpenSites { .. }
+            | StaticEffect::Special { .. }
             | StaticEffect::FreeSteps { .. }
             | StaticEffect::JoinedEdges { .. }
             | StaticEffect::LinkedToVoid {}
@@ -3740,6 +3867,8 @@ pub enum ChoiceSiteArea {
     NearSourceBodyOfWater,
     /// Rubble on the source's own square or bordering it.
     AdjacentRubble,
+    /// A site next to the source, or its own, that no Avatar is at.
+    AdjacentWithoutAvatar,
     /// Any site the source's controller controls.
     Allied,
     /// Any site but the declared one.
@@ -3958,6 +4087,7 @@ strict_words!(ChoiceSiteArea {
     EmptyInOwnBackRow = "empty-in-own-back-row",
     EmptyNearSource = "empty-near-source",
     AdjacentRubble = "adjacent-rubble",
+    AdjacentWithoutAvatar = "adjacent-without-avatar",
     Allied = "allied",
     OtherThanTarget = "other-than-target",
 });
@@ -4438,6 +4568,7 @@ const ADMISSION: &[Admission] = {
         Admission {
             need: Need::May,
             allowed: &[
+                SiteGenesis,
                 Deathrite,
                 SiteTurnStart,
                 Genesis,
@@ -4592,7 +4723,7 @@ const ADMISSION: &[Admission] = {
         },
         Admission {
             need: Need::SiteChoice,
-            allowed: &[Magic, Genesis, Activated, SiteActivated],
+            allowed: &[Magic, Genesis, Activated, SiteActivated, TurnEnd],
             refusal: "choose-site is unsupported for {entry} programs",
         },
         // The flood lasts as long as the source that made it, so only a lasting source has one.
@@ -5130,6 +5261,11 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         per: Option<StaticCount>,
     },
+    /// A rule that only a card or two have.
+    Special {
+        /// Which one.
+        what: StaticSpecial,
+    },
     /// Minions may be cast to the sites the source is on, whoever controls those.
     OpenSites {
         /// Always the source's own sites, written `"source"`.
@@ -5234,6 +5370,12 @@ pub enum CardZone {
     AnyCemetery,
     /// The opponent's cemetery.
     OpponentCemetery,
+    /// The cemetery the last card was picked from.
+    SameCemetery,
+    /// The controller's cemetery, only minions that died this turn.
+    OwnDeadThisTurn,
+    /// What the controller has in the realm, sites aside.
+    OwnRealm,
     /// The controller's spellbook.
     Spellbook,
     /// The controller's atlas.
@@ -5337,7 +5479,9 @@ impl CardFilter {
             CardFacts::Avatar(_) => return false,
             CardFacts::Site(facts) => (
                 FilterKind::Site,
-                facts.ordinary.then_some(crate::deck::Rarity::Ordinary),
+                facts
+                    .rarity
+                    .or(facts.ordinary.then_some(crate::deck::Rarity::Ordinary)),
                 facts.subtypes.as_deref().unwrap_or_default(),
             ),
             CardFacts::Aura(facts) => (
@@ -5846,6 +5990,7 @@ impl StaticProgram {
             StaticEffect::Flood { .. }
             | StaticEffect::SitesCannot { .. }
             | StaticEffect::OpenSites { .. }
+            | StaticEffect::Special { .. }
             | StaticEffect::LinkedToVoid {}
             | StaticEffect::SuppressSite { .. }
             | StaticEffect::Provide { .. }
@@ -5997,6 +6142,12 @@ impl StaticProgram {
                 StaticEffect::SuppressSite { .. } => {
                     if !matches!(host, StaticHost::Site | StaticHost::Artifact) {
                         return Err(format!("{path} needs a site or artifact source"));
+                    }
+                    continue;
+                }
+                StaticEffect::Special { what } => {
+                    if !what.hosts().contains(&host) || self.condition.is_some() {
+                        return Err(format!("{path} is unsupported for this card"));
                     }
                     continue;
                 }
@@ -6285,6 +6436,7 @@ impl StaticProgram {
                         return Err(format!("{path} must provide 1-20 mana or 1-8 thresholds"));
                     }
                 }
+                StaticEffect::Special { .. } => {}
                 StaticEffect::OpenSites {
                     cards,
                     no_threshold,
@@ -7122,6 +7274,14 @@ pub enum Effect {
         /// Whether the controller may pick none.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         optional: bool,
+        /// The opponent picks instead, and the zones are seen from there.
+        #[serde(
+            default,
+            rename = "byOpponent",
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        by_opponent: bool,
     },
     /// The card picked last enters the realm under the controller, without being cast.
     BringInCard {

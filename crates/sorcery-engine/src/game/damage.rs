@@ -1105,6 +1105,16 @@ impl Game {
         else {
             return RegionDisposition::Dies;
         };
+        if !banishes
+            && self
+                .static_special(crate::ability::StaticSpecial::KillBelowNear)
+                .iter()
+                .any(|source| {
+                    Self::footprints_nearby(source.cells, Self::unit_occupied_cells(unit))
+                })
+        {
+            return RegionDisposition::Dies;
+        }
         let sustained = match unit.region {
             Region::Surface => true,
             Region::Underground => self.minion_has_region_keyword(

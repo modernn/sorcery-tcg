@@ -224,7 +224,11 @@ impl Game {
             if !self.position.held_spells.is_empty() {
                 let held = self.position.held_spells.iter().map(|held| {
                     let card = self.cards_value(std::slice::from_ref(&held.card));
-                    json!({"card": card[0], "holder": held.holder.value()})
+                    let mut value = json!({"card": card[0], "holder": held.holder.value()});
+                    if held.stolen {
+                        value["stolen"] = json!(true);
+                    }
+                    value
                 });
                 object.insert("heldSpells".to_owned(), held.collect());
             }

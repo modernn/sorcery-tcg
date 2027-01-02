@@ -23,12 +23,20 @@ pub(super) struct Moments {
     pub(super) life_lost: [Option<u64>; 2],
     /// The last two turns on which a minion of theirs died.
     pub(super) ally_died: [Vec<u64>; 2],
+    /// The minions that died on that turn, when some card asks.
+    pub(super) fallen: Option<(u64, Vec<IdentityHash>)>,
 }
 
 impl Moments {
     pub(super) fn value(&self) -> Option<serde_json::Value> {
-        (*self != Self::default())
-            .then(|| serde_json::json!({"allyDied": self.ally_died, "lifeLost": self.life_lost}))
+        (*self != Self::default()).then(|| {
+            let mut value =
+                serde_json::json!({"allyDied": self.ally_died, "lifeLost": self.life_lost});
+            if let Some(fallen) = &self.fallen {
+                value["fallen"] = serde_json::json!(fallen);
+            }
+            value
+        })
     }
 }
 
@@ -167,6 +175,58 @@ impl Game {
             self.position.moments.life_lost[super::seat_index(seat)] =
                 Some(self.position.turn_number);
         }
+    }
+
+    /// Notes which minion went to its owner's cemetery, when some card asks.
+    pub(super) fn note_fallen(&mut self, instance_id: &IdentityHash) {
+        if !self.rules.suppressors.fallen {
+            return;
+        }
+        let turn = self.position.turn_number;
+        match &mut self.position.moments.fallen {
+            Some((when, fallen)) if *when == turn => fallen.push(instance_id.clone()),
+            other => *other = Some((turn, vec![instance_id.clone()])),
+        }
+    }
+
+    pub(super) fn died_this_turn(&self, instance_id: &IdentityHash) -> bool {
+        self.position
+            .moments
+            .fallen
+            .as_ref()
+            .is_some_and(|(turn, fallen)| {
+                *turn == self.position.turn_number && fallen.contains(instance_id)
+            })
+    }
+
+    /// The working sources of a rule that only a card or two have.
+    pub(super) fn static_special(
+        &self,
+        wanted: crate::ability::StaticSpecial,
+    ) -> Vec<StaticSource<'_>> {
+        if !self.rules.suppressors.specials {
+            return Vec::new();
+        }
+        let units = self
+            .position
+            .units
+            .iter()
+            .filter(|unit| {
+                self.minion_facts_of(unit).static_program.is_some()
+                    && !self.minion_abilities_lost(unit)
+            })
+            .map(|unit| self.suppressing_source(unit));
+        self.standing_sources()
+            .into_iter()
+            .chain(units)
+            .filter(|source| {
+                source.program.is_some_and(|program| {
+                    program.effects.iter().any(
+                        |effect| matches!(effect, StaticEffect::Special { what } if *what == wanted),
+                    )
+                })
+            })
+            .collect()
     }
 
     /// Notes that a minion of this player died, when some card asks.

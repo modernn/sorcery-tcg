@@ -9,6 +9,8 @@ pub(super) struct HeldSpell {
     pub(super) card: CardInstance,
     /// The exact minion in the realm that may cast it.
     pub(super) holder: RealmReference,
+    /// Taken from the other player's hand, which gets it back.
+    pub(super) stolen: bool,
 }
 
 /// The card and the caster of a cast. A chained Magic stays in the hand while its targets are
@@ -57,7 +59,11 @@ impl Game {
             return Ok(());
         }
         let card = deck.remove(0);
-        self.position.held_spells.push(HeldSpell { card, holder });
+        self.position.held_spells.push(HeldSpell {
+            card,
+            holder,
+            stolen: false,
+        });
         self.note_draw(seat);
         outcomes.push("spell-drawn", || {
             json!({
@@ -101,7 +107,7 @@ impl Game {
             }));
         }
         let held: Vec<_> = self.held_spells_of(seat).cloned().collect();
-        for HeldSpell { card, holder } in held {
+        for HeldSpell { card, holder, .. } in held {
             let mut projected = self.clone();
             projected.position.held_spells.clear();
             projected.position.players[seat_index(seat)]
@@ -199,10 +205,15 @@ impl Game {
                 continue;
             }
             let (instance_id, owner) = (held.card.instance_id.clone(), held.card.owner);
-            self.position.players[seat_index(owner)]
-                .cemetery
-                .push(held.card);
-            outcomes.push("held-spell-buried", || {
+            let player = &mut self.position.players[seat_index(owner)];
+            let kind = if held.stolen {
+                player.hand_spellbook.push(held.card);
+                "stolen-spell-returned"
+            } else {
+                player.cemetery.push(held.card);
+                "held-spell-buried"
+            };
+            outcomes.push(kind, || {
                 json!({
                     "instanceId": instance_id,
                     "owner": owner,

@@ -61,6 +61,9 @@ impl Game {
                     recipients,
                     die: _,
                 } => self.program_strike(frame, *striker, *recipients)?.is_some(),
+                Effect::Special {
+                    what: crate::ability::Special::BanishSite,
+                } => frame.chosen_site.is_some(),
                 Effect::Emerge {} => !self.emerging_places(frame)?.is_empty(),
                 Effect::Teleport { .. } => match self.teleport_moves_target(frame) {
                     Err(GameError::UnsupportedMechanic(_)) => true,

@@ -75,7 +75,7 @@ test('reviewed artifact supplements fill absent rarity while preserving retained
   assert.equal(presetCardCatalog(artifactAuthority, pool).cards[0]?.rarity, 'ordinary');
   assert.throws(() => assertPrintedCardFacts(artifactSource, artifactFacts as GameCardDefinition, 'preset binding'));
   const retainedFacts = { ...artifactFacts, rarity: undefined, elements: ['air'], subtypes: ['Device'] };
-  assertPrintedCardFacts(artifactSource, retainedFacts as GameCardDefinition, 'preset binding');
+  assertPrintedCardFacts(artifactSource, retainedFacts as unknown as GameCardDefinition, 'preset binding');
 });
 
 test('artifact supplements cannot overwrite rarity, invent unreviewed characteristics, or bypass printed scalars', () => {

@@ -2114,6 +2114,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         site_entry_effect: _,
         site_entry_usage: _,
         unique_or_legendary: _,
+        rarity: _,
         trap: _,
         ward: _,
     } = facts;

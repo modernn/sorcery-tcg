@@ -24,6 +24,36 @@ impl Game {
             CardZone::OpponentCemetery => other.cemetery.iter().collect(),
             CardZone::Spellbook => own.spellbook.iter().collect(),
             CardZone::Atlas => own.atlas.iter().collect(),
+            // Whose it is, is known only while a program runs.
+            CardZone::SameCemetery => Vec::new(),
+            CardZone::OwnDeadThisTurn => own
+                .cemetery
+                .iter()
+                .filter(|card| self.died_this_turn(&card.instance_id))
+                .collect(),
+            CardZone::OwnRealm => {
+                let units = self.position.units.iter();
+                let artifacts = self.position.artifacts.iter();
+                let auras = self.position.auras.iter();
+                units
+                    .filter(|unit| unit.controller == seat)
+                    .map(|unit| &unit.card)
+                    .chain(
+                        artifacts
+                            .filter(|artifact| {
+                                artifact
+                                    .bearer()
+                                    .is_some_and(|bearer| bearer.seat() == seat)
+                            })
+                            .map(|artifact| &artifact.card),
+                    )
+                    .chain(
+                        auras
+                            .filter(|aura| aura.controller == seat)
+                            .map(|aura| &aura.card),
+                    )
+                    .collect()
+            }
         }
     }
 
@@ -69,6 +99,28 @@ impl Game {
         None
     }
 
+    /// Who picks the card of the `choose-card` the frame has just read.
+    fn card_chooser(&self, frame: &EffectFrame) -> Seat {
+        let by_opponent = self
+            .compiled_ability(frame.card_id, frame.entry)
+            .zip(frame.cursor.checked_sub(1))
+            .and_then(|(program, index)| program.effects.get(index))
+            .is_some_and(|effect| {
+                matches!(
+                    effect,
+                    crate::ability::Effect::ChooseCard {
+                        by_opponent: true,
+                        ..
+                    }
+                )
+            });
+        if by_opponent {
+            other_seat(frame.source.controller)
+        } else {
+            frame.source.controller
+        }
+    }
+
     fn card_choices(
         &self,
         frame: &EffectFrame,
@@ -80,6 +132,7 @@ impl Game {
             from,
             cards,
             optional,
+            ..
         }) = frame
             .cursor
             .checked_sub(1)
@@ -90,7 +143,15 @@ impl Game {
         // Copies of one card in a place are the same choice.
         let mut seen = Vec::new();
         let mut found = Vec::new();
-        for card in self.cards_in_zone(frame.source.controller, *from, cards) {
+        let (seat, zone) = match (from, frame.card_cemetery) {
+            (CardZone::SameCemetery, Some(seat)) => (seat, CardZone::OwnCemetery),
+            _ => (self.card_chooser(frame), *from),
+        };
+        for card in self.cards_in_zone(seat, zone, cards) {
+            if zone == CardZone::OwnRealm {
+                found.push(card.instance_id.clone());
+                continue;
+            }
             if frame
                 .magic
                 .as_ref()
@@ -104,6 +165,15 @@ impl Game {
         }
         found.sort_unstable();
         Ok((found, *optional, *from))
+    }
+
+    fn note_card_cemetery(&self, frame: &mut EffectFrame) {
+        frame.card_cemetery = [Seat::North, Seat::South].into_iter().find(|seat| {
+            self.position.players[seat_index(*seat)]
+                .cemetery
+                .iter()
+                .any(|card| Some(&card.instance_id) == frame.chosen_card.as_ref())
+        });
     }
 
     /// Asks for the card. A single one that must be taken needs no question. Returns the frame
@@ -120,9 +190,10 @@ impl Game {
         }
         if let ([only], false) = (&found[..], optional) {
             frame.chosen_card = Some(only.clone());
+            self.note_card_cemetery(&mut frame);
             return Ok(Some(frame));
         }
-        let controller = frame.source.controller;
+        let controller = self.card_chooser(&frame);
         self.position.pending_ability_choice = Some(Box::new(PendingAbilityChoice {
             frame: Box::new(frame),
             spec: AbilityChoiceSpec::Card,
@@ -157,6 +228,14 @@ impl Game {
                             .chain(&player.spellbook)
                             .chain(&player.atlas)
                     })
+                    .chain(self.position.units.iter().map(|unit| &unit.card))
+                    .chain(
+                        self.position
+                            .artifacts
+                            .iter()
+                            .map(|artifact| &artifact.card),
+                    )
+                    .chain(self.position.auras.iter().map(|aura| &aura.card))
                     .find(|card| card.instance_id == *id)
                     .map(|card| self.rules.cards[usize::from(card.card_id.0)].id.clone())
             });
@@ -198,7 +277,7 @@ impl Game {
             .filter(|pending| {
                 self.position.phase == Phase::AbilityChoice
                     && pending.spec == AbilityChoiceSpec::Card
-                    && seat == pending.frame.source.controller
+                    && seat == self.card_chooser(&pending.frame)
                     && *source == pending.frame.source.instance_id
             })
         else {
@@ -214,12 +293,18 @@ impl Game {
             .take()
             .expect("pending card choice");
         pending.frame.chosen_card = card.cloned();
+        self.note_card_cemetery(&mut pending.frame);
         outcomes.push("ability-card-choice-committed", || {
             // What someone found in their own deck or hand is nobody else's business.
             let shown = card.filter(|_| {
                 matches!(
                     from,
-                    CardZone::OwnCemetery | CardZone::AnyCemetery | CardZone::OpponentCemetery
+                    CardZone::OwnCemetery
+                        | CardZone::AnyCemetery
+                        | CardZone::OpponentCemetery
+                        | CardZone::SameCemetery
+                        | CardZone::OwnDeadThisTurn
+                        | CardZone::OwnRealm
                 )
             });
             json!({"cardInstanceId": shown, "chosen": card.is_some(), "seat": seat,
@@ -335,8 +420,8 @@ impl Game {
             return Ok(true);
         };
         let seat = frame.source.controller;
-        let facts = match &self.rules.cards[usize::from(card.card_id.0)].facts {
-            CardFacts::Minion(facts) => facts,
+        match &self.rules.cards[usize::from(card.card_id.0)].facts {
+            CardFacts::Minion(_) => {}
             _ => {
                 card.enter_realm()?;
                 outcomes.push("artifact-brought-in", || {
@@ -359,6 +444,56 @@ impl Game {
                 frame.pending_settlement = Some(EffectSettlement::Region);
                 return Ok(true);
             }
+        }
+        let entry = self.card_entry(frame, seat, card, place)?;
+        if frame.entry == AbilityEntry::Deathrite {
+            self.enter_deathrite_tokens(frame, vec![entry], outcomes)?;
+        } else {
+            self.finish_token_entries(vec![entry], outcomes)?;
+        }
+        Ok(true)
+    }
+
+    /// The opponent's pick and the controller's enter together, each under its own player.
+    pub(in crate::game) fn raise_both(
+        &mut self,
+        frame: &mut EffectFrame,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let own = frame.source.controller;
+        let mut entries = Vec::new();
+        for (seat, card) in [
+            (other_seat(own), frame.held_card.take()),
+            (own, frame.chosen_card.take()),
+        ] {
+            let mut theirs = frame.clone();
+            theirs.source.controller = seat;
+            theirs.chosen_card = card;
+            let places = self.chosen_card_places(&theirs, ChosenCardPlace::Source)?;
+            if let Some(place) = places.first()
+                && let Some(card) = theirs
+                    .chosen_card
+                    .and_then(|card| self.take_from_zones(&card))
+            {
+                entries.push(self.card_entry(frame, seat, card, *place)?);
+            }
+        }
+        if !entries.is_empty() {
+            self.finish_token_entries(entries, outcomes)?;
+        }
+        Ok(())
+    }
+
+    /// The minion `card` as it enters under `seat`.
+    fn card_entry(
+        &self,
+        frame: &EffectFrame,
+        seat: Seat,
+        card: CardInstance,
+        place: Location,
+    ) -> Result<TokenEntryContinuation, GameError> {
+        let CardFacts::Minion(facts) = &self.rules.cards[usize::from(card.card_id.0)].facts else {
+            return Err(GameError::IllegalAction);
         };
         let unit = SummonPlacement {
             controller: seat,
@@ -371,18 +506,12 @@ impl Game {
             card,
         }
         .into_unit();
-        let entry = TokenEntryContinuation {
+        Ok(TokenEntryContinuation {
             seat,
             token: self.without_silenced_entry_marks(unit),
             source_instance_id: frame.source.instance_id.clone(),
             mana_paid: 0,
-        };
-        if frame.entry == AbilityEntry::Deathrite {
-            self.enter_deathrite_tokens(frame, vec![entry], outcomes)?;
-        } else {
-            self.finish_token_entries(vec![entry], outcomes)?;
-        }
-        Ok(true)
+        })
     }
 
     /// Puts the chosen card somewhere outside the realm.

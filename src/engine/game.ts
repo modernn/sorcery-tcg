@@ -107,7 +107,10 @@ type EffectProgramSiteSelection = Readonly<{
   terrain?: 'water' | null;
 }>;
 /** A carried artifact is a target of its own. Only `submerge` and `destroy-cards` can act on such a target. */
-type SpecialOperation = 'push-all' | 'slide-column' | 'recall-chosen' | 'haul-target' | 'face-forward' | 'advance'
+type SpecialOperation = 'opponent-discards-random' | 'near-avatars-discard-random' | 'steal-random-spell'
+  | 'destroy-random-artifact' | 'destroy-everything' | 'destroy-noble' | 'destroy-below' | 'destroy-arms-near'
+  | 'banish-site' | 'shuffle-in-card' | 'hold-card' | 'raise-both' | 'sacrifice-card' | 'sacrifice-card-or-skip'
+  | 'push-all' | 'slide-column' | 'recall-chosen' | 'haul-target' | 'face-forward' | 'advance'
   | 'burrow-source' | 'hold-site' | 'swap-held-site';
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
@@ -169,7 +172,9 @@ const STATIC_ACTS = ['strike-back', 'be-attacked', 'be-defended', 'targets-be-de
 type StaticAct = (typeof STATIC_ACTS)[number];
 /** `bearer` is whoever carries the source, an artifact. */
 type StaticRecipients = 'self' | 'bearer' | EffectProgramUnitCohort;
-type StaticEffect = Readonly<{
+/** Continuous rules that only a card or two have. */
+type StaticSpecial = 'kill-below-near';
+type StaticEffect = Readonly<{ op: 'special'; what: StaticSpecial }> | Readonly<{
   amount: number;
   op: 'mod-power';
   per?: Readonly<{ bodyOfWater: 'source' }>
@@ -277,7 +282,8 @@ type StaticEffect = Readonly<{
 }>;
 const POSITION_CONDITIONS = ['enemy-turn', 'lost-life-this-turn', 'ally-died-last-enemy-turn', 'alone-furthest-forward',
   'no-enemy-here', 'no-allied-ward-adjacent', 'bearer-is-minion'] as const;
-const CARD_ZONES = ['collection', 'hand', 'own-cemetery', 'any-cemetery', 'opponent-cemetery', 'spellbook', 'atlas'] as const;
+const CARD_ZONES = ['collection', 'hand', 'own-cemetery', 'any-cemetery', 'opponent-cemetery', 'spellbook', 'atlas',
+  'same-cemetery', 'own-dead-this-turn', 'own-realm'] as const;
 type CardZone = (typeof CARD_ZONES)[number];
 /** Cards outside the realm; each field given must hold. */
 type CardFilter = Readonly<{
@@ -486,7 +492,7 @@ type EffectProgramEffect =
   | Readonly<{ op: 'choose-site';
     area: 'adjacent-to-source' | 'bordering-source' | 'near-source' | 'near-source-body-of-water' | 'adjacent-rubble' | 'allied' | 'other-than-target'
       /** With nothing at it at all. */
-      | 'empty-in-own-back-row' | 'empty-near-source';
+      | 'empty-in-own-back-row' | 'empty-near-source' | 'adjacent-without-avatar';
   }>
   /** `source` is only for Genesis: the site the minion is at. */
   | Readonly<{ op: 'sacrifice-site'; site: 'chosen' | 'source' }>
@@ -551,7 +557,7 @@ type EffectProgramEffect =
   /** An operation that only a card or two ask for. */
   | Readonly<{ op: 'special'; what: SpecialOperation }>
   /** One card outside the realm, for later operations; the only one there is taken unasked. */
-  | Readonly<{ cards: CardFilter; from: CardZone; op: 'choose-card'; optional?: true }>
+  | Readonly<{ byOpponent?: true; cards: CardFilter; from: CardZone; op: 'choose-card'; optional?: true }>
   | Readonly<{ at: 'source' | 'near-source' | 'chosen' | 'chosen-site'; op: 'bring-in-card' }>
   | Readonly<{ op: 'move-card'; to: 'hand' | 'cemetery' | 'banished' | 'deck-top' | 'deck-bottom' }>
   /** Its player may cast one of these at its usual cost once everything else has settled. */
@@ -1158,6 +1164,7 @@ export type GameCardDefinition =
     siteEntryEffect?: 'grantStealthToEnteringMinion';
     siteEntryUsage?: 'firstEntry';
     uniqueOrLegendary?: true;
+    rarity?: CardRarity;
   }>
   | Readonly<{
     affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities?: never;
@@ -2663,7 +2670,7 @@ const SUPPORTED_CARD_FIELDS = {
     isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite staticProgram whenProgram ward subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid disabledHereUntilLeaving
-    preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
+    preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary rarity
   `.trim().split(/\s+/)),
 } satisfies Readonly<Record<GameCardDefinition['cardType'], ReadonlySet<string>>>;
 
@@ -2730,7 +2737,7 @@ const EFFECT_FIELDS = {
   'special': ['what'],
   'bring-in-card': ['at'],
   'cast-card': ['atSource', 'bySource', 'cards', 'from', 'thenBanished'],
-  'choose-card': ['cards', 'from', 'optional'],
+  'choose-card': ['byOpponent', 'cards', 'from', 'optional'],
   'move-card': ['to'],
   'damage-source-site': ['amount'],
   'raise-costs-next-turn': ['amount'],
@@ -3253,9 +3260,6 @@ function validateEffectProgram(
       guardedUntil = Math.max(guardedUntil, index + 1 + value.then);
       guardIsIf = value.op === 'if';
     }
-    if (value.op === 'may' && entry === 'site-genesis') {
-      throw new RangeError(`${effectPath} may is unsupported for site Genesis programs`);
-    }
     if (value.op === 'if' || value.op === 'may') {
       if (typeof value.then !== 'number' || !Number.isInteger(value.then) || value.then < 1
         || index + value.then >= effects.length) {
@@ -3615,14 +3619,14 @@ function validateEffectProgram(
       }
     }
     if (value.op === 'choose-site') {
-      if (entry !== 'activated' && entry !== 'site-activated' && entry !== 'magic' && entry !== 'genesis') {
-        throw new RangeError(`${effectPath} choose-site is supported only for Magic, Genesis and activated programs`);
+      if (!['activated', 'site-activated', 'magic', 'genesis', 'turn-end'].includes(entry as string)) {
+        throw new RangeError(`${effectPath} choose-site is supported only for Magic, Genesis, activated and end-of-turn programs`);
       }
       if (index < guardedUntil) {
         throw new RangeError(`${effectPath} cannot be guarded by a condition`);
       }
       if (!['adjacent-to-source', 'bordering-source', 'near-source', 'near-source-body-of-water', 'adjacent-rubble', 'allied', 'other-than-target',
-        'empty-in-own-back-row', 'empty-near-source'].includes(value.area as string)
+        'empty-in-own-back-row', 'empty-near-source', 'adjacent-without-avatar'].includes(value.area as string)
         || (value.area === 'other-than-target' && record(candidate.selection).kind !== 'site')) {
         throw new RangeError(`${effectPath}.area is unsupported`);
       }
@@ -3839,7 +3843,7 @@ function validateEffectProgram(
     if (value.op === 'choose-card' || value.op === 'cast-card') {
       validateCardFilter(value.cards, `${effectPath}.cards`);
       const cards = value.cards as CardFilter;
-      for (const key of ['optional', 'atSource', 'bySource', 'thenBanished']) {
+      for (const key of ['optional', 'atSource', 'byOpponent', 'bySource', 'thenBanished']) {
         if (value[key] !== undefined && value[key] !== true) throw new RangeError(`${effectPath}.${key} must be true when defined`);
       }
       if (!CARD_ZONES.includes(value.from as CardZone)) throw new RangeError(`${effectPath}.from is unsupported`);
@@ -3849,9 +3853,15 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath} is unsupported`);
       }
       if (value.op === 'cast-card' && (effects.length !== 1 || candidate.selection != null
-        || ['hand', 'spellbook', 'atlas'].includes(value.from as string)
+        || !['collection', 'own-cemetery', 'any-cemetery', 'opponent-cemetery'].includes(value.from as string)
         || (value.thenBanished === true && cards.kind !== 'magic'))) {
         throw new RangeError(`${effectPath} must stand alone, from a collection or cemetery, and banishes only Magic`);
+      }
+      if (value.from === 'same-cemetery' && !(record(effects[0]).op === 'choose-card' && record(effects[0]).from === 'any-cemetery')) {
+        throw new RangeError(`${effectPath}.from same-cemetery follows a choice from any-cemetery`);
+      }
+      if (value.from === 'own-realm' && !['sacrifice-card', 'sacrifice-card-or-skip'].includes(record(effects[index + 1]).what as string)) {
+        throw new RangeError(`${effectPath}.from own-realm is only for a sacrifice`);
       }
     }
     if (value.op === 'bring-in-card' || value.op === 'move-card') {
@@ -3871,6 +3881,23 @@ function validateEffectProgram(
       const last = earlier.at(-1);
       const directed = earlier.some(({ op, what }) => op === 'choose-direction' || (op === 'special' && what === 'face-forward'));
       const where: Readonly<Record<SpecialOperation, readonly [entries: readonly string[], prepared: boolean]>> = {
+        'opponent-discards-random': [['deathrite'], true],
+        'near-avatars-discard-random': [['turn-end'], true],
+        'steal-random-spell': [['genesis'], true],
+        'destroy-random-artifact': [['genesis'], true],
+        'destroy-everything': [['magic'], true],
+        'destroy-noble': [['magic'], true],
+        'destroy-below': [['magic'], true],
+        'destroy-arms-near': [['site-genesis'], true],
+        'banish-site': [['turn-end'], earlier.some(({ op }) => op === 'choose-site')],
+        'shuffle-in-card': [['magic'], last?.op === 'choose-card' && last.optional === true
+          && last.byOpponent !== true && last.from !== 'own-realm'],
+        'hold-card': [['site-genesis'], last?.op === 'choose-card' && last.byOpponent === true
+          && record(last.cards).kind === 'minion'],
+        'raise-both': [['site-genesis'], last?.op === 'choose-card' && last.byOpponent !== true
+          && record(last.cards).kind === 'minion' && earlier.some(({ op, what }) => op === 'special' && what === 'hold-card')],
+        'sacrifice-card': [['magic'], last?.op === 'choose-card' && last.from === 'own-realm'],
+        'sacrifice-card-or-skip': [['magic'], last?.op === 'choose-card' && last.from === 'own-realm'],
         'push-all': [['magic'], directed],
         'slide-column': [['site-genesis'], directed],
         'recall-chosen': [['magic'], last?.op === 'choose-unit' && last.optional === true && last.only === 'elsewhere'],
@@ -4260,7 +4287,7 @@ function validateStaticProgram(
       && value.op !== 'grant-ranged' && value.op !== 'mod-movement'
       && value.op !== 'sites-cannot' && value.op !== 'no-crossing' && value.op !== 'free-steps'
       && value.op !== 'joined-edges' && value.op !== 'linked-to-void'
-      && !['open-sites', 'provide', 'change-costs', 'lose-power', 'lose-keyword', 'strip-mark', 'suppress', 'suppress-site'].includes(value.op as string)) {
+      && !['open-sites', 'special', 'provide', 'change-costs', 'lose-power', 'lose-keyword', 'strip-mark', 'suppress', 'suppress-site'].includes(value.op as string)) {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement', 'free-steps',
@@ -4269,6 +4296,7 @@ function validateStaticProgram(
     if (value.op === 'no-crossing' || value.op === 'linked-to-void'
       ? host !== 'site' && !(value.op === 'no-crossing' && value.border === 'into-source' && host === 'artifact')
       : value.op === 'provide' ? host !== 'minion' && host !== 'artifact' && host !== 'site'
+      : value.op === 'special' ? false
       : value.op === 'open-sites' ? host === 'artifact' || host === 'avatar'
       : value.op === 'change-costs' ? value.to !== undefined && host !== 'site'
       : value.op === 'suppress-site' ? host !== 'site' && host !== 'artifact'
@@ -4369,6 +4397,17 @@ function validateStaticProgram(
       if (value.act !== 'be-attacked') throw new RangeError(`${effectPath}.act is unsupported`);
       if (value.sites !== 'source' && value.sites !== 'near-source') {
         throw new RangeError(`${effectPath}.sites is unsupported`);
+      }
+      return;
+    }
+    if (value.op === 'special') {
+      onlyKeys(value, ['op', 'what'], effectPath);
+      const hosts: Readonly<Record<StaticSpecial, readonly string[]>> = {
+        'kill-below-near': ['site'],
+      };
+      if (typeof value.what !== 'string' || !Object.hasOwn(hosts, value.what)
+        || !hosts[value.what as StaticSpecial].includes(host) || candidate.condition != null) {
+        throw new RangeError(`${effectPath} is unsupported for this card`);
       }
       return;
     }
@@ -4716,6 +4755,11 @@ function validateSiteGenesisProgram(
   }
   if (program.selection == null && program.effects.length === 2 && program.effects[0]!.op === 'choose-direction'
     && program.effects[0]!.sideways === true && program.effects[1]!.op === 'special') {
+    return;
+  }
+  if (program.selection == null && program.effects.length >= 1 && program.effects.every((effect) =>
+    effect.op === 'choose-card' || effect.op === 'move-card' || effect.op === 'may'
+    || (effect.op === 'special' && ['hold-card', 'raise-both', 'destroy-arms-near'].includes(effect.what)))) {
     return;
   }
   if (program.selection == null && program.effects.length === 2 && program.effects[0]!.op === 'choose-card'
@@ -5214,7 +5258,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
     if (card.trap !== undefined) {
       if (card.trap !== true) throw new RangeError(`${path}.trap must be true when defined`);
-      const plain = ['activatedProgram', 'cardType', 'elements', 'ordinary', 'subtypes', 'trap', 'uniqueOrLegendary'];
+      const plain = ['activatedProgram', 'cardType', 'elements', 'ordinary', 'rarity', 'subtypes', 'trap', 'uniqueOrLegendary'];
       if (new Set(card.elements).size !== 1 || card.activatedProgram === undefined
         || Object.entries(card).some(([field, value]) => value !== undefined && !plain.includes(field))) {
         throw new RangeError(`${path}.trap requires one element, an activated program and nothing else`);
@@ -5266,6 +5310,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.rangedUnitsHereRangeBonus !== undefined
       && card.rangedUnitsHereRangeBonus !== 1) {
       throw new RangeError(`${path}.rangedUnitsHereRangeBonus must be 1`);
+    }
+    if (card.rarity !== undefined && (!RARITIES.includes(card.rarity)
+      || (card.rarity === 'ordinary') !== (card.ordinary === true))) {
+      throw new RangeError(`${path}.rarity is unsupported or disagrees with ordinary`);
     }
     if (card.uniqueOrLegendary !== undefined && card.uniqueOrLegendary !== true) {
       throw new RangeError(`${path}.uniqueOrLegendary must be true when defined`);
@@ -7161,6 +7209,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.siteEntryUsage === 'firstEntry'
               ? { siteEntryUsage: card.siteEntryUsage }
               : {}),
+            ...(card.rarity !== undefined ? { rarity: card.rarity } : {}),
             ...(card.uniqueOrLegendary === true
               ? { uniqueOrLegendary: true as const }
               : {}),
