@@ -11,7 +11,7 @@ import { validateCardDefinition, type GameCardDefinition } from '../engine/game.
 import { RustSessionClient } from '../engine/rust-engine.ts';
 import { assertPrintedCardFacts, buildPresetCardPool, type PresetCardBinding } from '../ingestion/preset-card-pool.ts';
 import { loadReviewedCardBindings } from '../ingestion/reviewed-card-bindings.ts';
-import { convertCard, type Extensions, type NoteMeaning } from './card-checks/convert.ts';
+import { convertCard, nameKey, type Extensions, type NoteMeaning } from './card-checks/convert.ts';
 import type { VerifiedCard } from './card-checks/generate.ts';
 import { scenarioManifest } from './card-checks/table.ts';
 import { pinned } from './run-card-checks.ts';
@@ -89,8 +89,10 @@ export async function convertCards(
 ): Promise<Pick<ConvertedCards, 'cards' | 'refused'>> {
   const cards: ConvertedCard[] = [];
   const refused: { cardId: string; name: string; reasons: readonly string[] }[] = [];
+  const ids = Object.fromEntries(rows.map((row) => [nameKey(row.name), row.cardId]));
+  if (Object.keys(ids).length !== rows.length) throw new Error('two rows are of the same card');
   for (const row of rows) {
-    const result = convertCard(row, extensions, notes(row));
+    const result = convertCard(row, extensions, notes(row), ids);
     const reasons = result.status === 'refused' ? result.reasons
       : held.has(row.name) ? ['on hold: a rules point or a check is still open']
       : [await engineRefusal(client, result.facts)].filter((reason) => reason !== undefined);

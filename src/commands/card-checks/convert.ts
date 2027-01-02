@@ -80,7 +80,7 @@ function characteristics(card: VerifiedCard, fail: (reason: string) => void): Js
       return {
         attack: number('attack'), cardType: type, defense: number('defense'), drawSpell: false, life: number('life'),
       };
-    case 'magic': case 'aura': return { cardType: type, elements: inOrder, manaCost: number('cost'), thresholds: threshold };
+    case 'magic': case 'aura': return { cardType: type, elements: inOrder, manaCost: number('cost'), ...ordinary, thresholds: threshold };
     case 'artifact': {
       if (stats.subtypes === undefined) fail('its subtypes are not listed');
       const rarity = String(stats.rarity).toLowerCase();
@@ -741,6 +741,12 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
     && is([{ op: 'cant', act: 'enter', at: [{ term: 'here' }], recipients: [{ term: 'grounded' }, { term: 'minion' }] }], list)) {
     return { blocksGroundMinionEntryWhileMinionAtop: true };
   }
+  const holder = [{ term: 'bearer' }];
+  const offered = [{ term: 'n', n: 1 }, { term: 'rarity', r: 'ordinary' }, { term: 'mine' }, { term: 'spell' }, { term: 'zone', z: 'collection' }];
+  if (card.type === 'artifact' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'sacrifice' }] }, shell)
+    && is([{ control: 'may', of: holder, effects: [{ op: 'cast', by: holder, free: false, recipients: offered }] }], list)) {
+    return { sacrificeToCastOrdinaryFromCollection: true };
+  }
   if (card.type === 'site' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'sacrifice' }] }, shell)
     && is([{ op: 'destroy', recipients: [{ term: 'n', n: 1 }, { term: 'nearby' }, { term: 'site' }] }], list)) return { sacrificeToDestroyNearbySite: true };
   const burnt: Record<string, JsonValue> = {};
@@ -846,6 +852,14 @@ const WHOLE: readonly Readonly<{ type: string; abilities: readonly JsonValue[]; 
 
 const TRAP = { keyword: 'trap' };
 
+/** Card names, as the rows write them in an ability, to the ids the engine knows the cards by. */
+export type CardIds = Readonly<Record<string, string>>;
+export const nameKey = (name: string): string => name.toLowerCase().replaceAll(/[^a-z0-9]/gu, '');
+const cardId = (name: JsonValue | undefined, ids: CardIds): string =>
+  typeof name === 'string' && Object.hasOwn(ids, name) ? ids[name]! : no(`a card by name that has no row, ${String(name)}`);
+/** One card of a name from its player's collection. */
+const KEPT = [{ term: 'n', n: 1 }, { term: 'name', name: '$name' }, { term: 'mine' }, { term: 'zone', z: 'collection' }];
+
 /** One unit on top of the site is flown to a site nearby, which may be the same one. Both are picked, not targeted. */
 function flung(effects: readonly JsonValue[]): Json | undefined {
   const kind = ['unit', 'minion'].find((term) => is([{
@@ -874,7 +888,7 @@ function volley(effects: readonly JsonValue[]): Json | undefined {
 }
 
 /** What a Trap does when it is sprung, which counts both levels of a site. Only effects known from end to end. */
-function sprung(effects: readonly JsonValue[], target: JsonValue | undefined): Json {
+function sprung(effects: readonly JsonValue[], target: JsonValue | undefined, ids: CardIds): Json {
   const found: Record<string, JsonValue> = {};
   const fits = (...pattern: readonly JsonValue[]): boolean => {
     for (const key of Object.keys(found)) delete found[key];
@@ -887,6 +901,12 @@ function sprung(effects: readonly JsonValue[], target: JsonValue | undefined): J
   if (target === undefined) {
     const moved = flung(effects) ?? volley(effects);
     if (moved) return moved;
+    // The engine knows the one rolling artifact by its own ability, and how hard that hits.
+    const it = [{ term: 'it' }];
+    if (fits(
+      { op: 'deploy', to: [{ term: 'here' }], recipients: KEPT }, { op: 'push', n: 99, dir: 'cardinal', recipients: it },
+      { op: 'damage', n: 4, by: it, recipients: [{ term: 'path', of: it }, { term: 'unit' }] },
+    )) return { effects: [{ op: 'choose-direction' }, { op: 'roll-from-collection', card: cardId(found.name, ids) }] };
     if (fits({ op: 'swap', with: [{ term: 'n', n: 1 }, { term: 'adjacent' }, { term: 'other' }, { term: 'site' }] })) {
       return { effects: [{ op: 'choose-site', area: 'bordering-source' }, { op: 'swap-sites', site: 'chosen' }] };
     }
@@ -926,7 +946,7 @@ function sprung(effects: readonly JsonValue[], target: JsonValue | undefined): J
 }
 
 /** The whole of a Trap: one ability, sprung once for mana. Once is what the keyword says, so no limit is written. */
-function trap(card: VerifiedCard): Json {
+function trap(card: VerifiedCard, ids: CardIds): Json {
   const [ability] = card.abilities;
   if (card.keywords.length !== 1 || card.abilities.length !== 1 || !isObject(ability)) return no('a Trap with more or less than its one ability');
   if (!Array.isArray(card.stats.elements) || card.stats.elements.length !== 1) no('a Trap without exactly one element');
@@ -940,7 +960,7 @@ function trap(card: VerifiedCard): Json {
   return { activatedProgram: {
     limit: 'once-per-game', cost: [{ cost: 'mana', amount: amount(found.n, 'mana') }],
     ...(needy ? { requires: { affinity: found.e!, atLeast: amount(found.least, 'affinity') } } : {}),
-    program: sprung(Array.isArray(effects) ? effects : [], target),
+    program: sprung(Array.isArray(effects) ? effects : [], target, ids),
   } };
 }
 
@@ -1314,7 +1334,7 @@ const CORNER = {
   limit: { limit: 'nth', n: 1, period: 'game', per: 'corner' },
 };
 
-function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions, atOnce: boolean): Json {
+function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extensions, atOnce: boolean, ids: CardIds): Json {
   if (!isObject(ability)) return no('unreadable ability');
   if (ability.kind === 'extension') {
     only(ability, 'extension', 'kind', 'shape', 'file');
@@ -1333,6 +1353,15 @@ function abilityFacts(card: VerifiedCard, ability: JsonValue, extensions: Extens
     const before: Before = {};
     const program = { effects: list.flatMap((effect) => operations(effect, undefined, before, false)) };
     return { atEntersPlaceProgram: { who: 'self', place: 'corner', limit: 'first-per-place', program } };
+  }
+  const called: Record<string, JsonValue> = {};
+  if (card.type === 'site' && target === undefined
+    && matches({ kind: 'triggered', trigger: [{ event: 'genesis' }], condition: { cond: 'threshold', e: '$e', n: '$n' } }, shell, called)
+    && matches([{ control: 'may', effects: [{ op: 'cast', free: false, to: [{ term: 'here' }], recipients: KEPT }] }], list, called)
+    && ELEMENTS.includes(String(called.e))) {
+    return { genesisProgram: { effects: [{
+      op: 'cast-from-collection', card: cardId(called.name, ids), requires: { affinity: called.e!, atLeast: amount(called.n, 'affinity') },
+    }] } };
   }
   // From below it comes up where an enemy steps onto one of its controller's sites.
   const below = { cond: 'exists', of: [{ term: 'region', r: 'underground' }, { term: 'self' }] };
@@ -1382,7 +1411,7 @@ export type Extensions = Readonly<Record<string, Json>>;
  * Turns one checked translation into engine data. It works part by part and knows no card names.
  * A part with no engine form refuses the whole card: it is never loaded with that part missing.
  */
-export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, note?: NoteMeaning): Conversion {
+export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, note?: NoteMeaning, ids: CardIds = {}): Conversion {
   // An Automaton is an artifact that is a minion, and the rules of a minion come first.
   const both = printed.type === 'artifact' && Array.isArray(printed.stats.subtypes) && printed.stats.subtypes.includes('Automaton');
   const card: VerifiedCard = both ? { ...printed, type: 'minion' } : printed;
@@ -1417,11 +1446,9 @@ export function convertCard(printed: VerifiedCard, extensions: Extensions = {}, 
   card.keywords.forEach((keyword, index) => { add(`keyword ${index + 1}`, () => keywordFacts(card, keyword)); });
   const together = whole(card);
   if (facts.trap === true) {
-    add('its abilities', () => trap(card));
+    add('its abilities', () => trap(card, ids));
   } else if (together) add('its abilities', () => together);
-  else card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once')); });
-  // The engine takes no elements beside this fact. Leaving them out says they are unknown, and it refuses a game that asks for them.
-  if (facts.occupiesOuterSquares === true) delete facts.elements;
+  else card.abilities.forEach((ability, index) => { add(`ability ${index + 1}`, () => abilityFacts(card, ability, extensions, note === 'squares-at-once', ids)); });
   if (note === 'squares-at-once' && !JSON.stringify(facts).includes('"damage-grid"')) fail('its note is about damage squares it does not have');
   return reasons.length > 0 ? { card: card.name, reasons, status: 'refused' } : { card: card.name, facts, status: 'converted' };
 }

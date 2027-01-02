@@ -715,6 +715,12 @@ const lurk = (r: string): Json => ({
   condition: { cond: 'exists', of: [{ term: 'self' }, { term: 'region', r }] },
   effects: [{ control: 'may', effects: [{ op: 'move', to: [{ term: 'evObject' }] }] }],
 });
+const kept = (...which: readonly Json[]): Json[] => [{ term: 'zone', z: 'collection' }, { term: 'mine' }, ...which, { term: 'n', n: 1 }];
+const chest = (rarity: string): Json => {
+  const bearer = [{ term: 'bearer' }];
+  const recipients = kept({ term: 'spell' }, { term: 'rarity', r: rarity });
+  return { kind: 'activated', cost: [{ cost: 'sacrifice' }], effects: [{ control: 'may', of: bearer, effects: [{ op: 'cast', by: bearer, free: false, recipients }] }] };
+};
 const hitThere = damage(3, [{ term: 'unit' }, { term: 'at', of: [{ term: 'target' }] }]);
 
 /** Shapes the engine got for one card at a time. */
@@ -936,10 +942,16 @@ const single: readonly (readonly [Row, Json])[] = [
     { op: 'grant', amount: 1, modifier: 'cannot-be-intercepted', recipients: 'chosen', duration: 'this-turn' },
     { op: 'fire-trail', recipients: 'chosen', amount: 4 }] } }],
   [row('side slip', 'magic', [skew('diagonal')]), { ...MAGIC, teleportTargetMinionArtifactOrAuraOneDiagonal: true }],
-  [row('long ring', 'minion', ring('modified'), { stats: RING }), { attack: 4, cardType: 'minion', defense: 4, manaCost: 2,
+  [row('long ring', 'minion', ring('modified'), { stats: RING }), { attack: 4, cardType: 'minion', defense: 4, elements: ['water'], manaCost: 2,
     occupiesOuterSquares: true, subtypes: ['Monster'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 } }],
   [row('deep lurker', 'minion', [lurk('underground')], { keywords: [{ keyword: 'burrowing' }] }), { ...MINION, burrowing: true, atEntersPlaceProgram: {
     who: 'enemy', place: 'own-site-nearby', limit: 'every-time', program: { effects: [{ op: 'may', then: 1 }, { op: 'emerge' }] } } }],
+  [row('full chest', 'artifact', [chest('ordinary')]), { cardType: 'artifact', elements: [], manaCost: 2, rarity: 'elite',
+    sacrificeToCastOrdinaryFromCollection: true, subtypes: [], thresholds: { air: 0, earth: 0, fire: 0, water: 0 } }],
+  [row('plain flood', 'aura', [{ kind: 'static', effects: [{ op: 'setTerrain', t: 'flooded', recipients: [{ term: 'affected' }, { term: 'site' }] }] }], {
+    stats: { cost: 2, elements: ['Water'], rarity: 'Ordinary', threshold: { water: 1 } } }), { ...WET_AURA, affectedSitesAreFlooded: true, ordinary: true }],
+  [row('plain shuffle', 'magic', [shuffle(2)], { stats: { cost: 2, elements: ['Fire'], rarity: 'Ordinary', threshold: { fire: 1 } } }), {
+    ...MAGIC, ordinary: true, effectProgram: { effects: [{ op: 'rearrange-area' }, { op: 'burrow-area' }] } }],
   [row('gusty hill', 'site', [{ ...everyTurn, effects: [toss('minion')] }]), {
     cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
       { op: 'choose-unit', relation: 'here', kind: 'minion' }, { op: 'choose-site', area: 'near-source' },
@@ -995,6 +1007,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a slip straight ahead', row('x', 'magic', [skew('cardinal')]), /"if"/u],
   ['a ring that can be changed', row('x', 'minion', ring('disabled')), /"extendFootprint"/u],
   ['a lurker in the water', row('x', 'minion', [lurk('underwater')], { keywords: [{ keyword: 'burrowing' }] }), /starts/u],
+  ['a chest of rare spells', row('x', 'artifact', [chest('unique')]), /starts/u],
   ['a Trap that walks a unit away', snare([toss('unit', 'forced')]), /another effect/u],
   ['a Trap with one shot unlike the others', snare([burst(2, 5)]), /another effect/u],
   ['a Trap with more shots than directions', snare([burst(5)]), /more directions/u],
@@ -1144,6 +1157,28 @@ void describe('converting checked translations to engine data', () => {
       }
     });
   }
+  void it('finds a card that is called by name, and refuses one that has no row', async () => {
+    const called = kept({ term: 'name', name: 'inventedhound' });
+    const pit = row('pit', 'site', [{ ...when('genesis'), condition: { cond: 'threshold', e: 'water', n: 3 }, effects: [
+      { control: 'may', effects: [{ op: 'cast', free: false, to: [{ term: 'here' }], recipients: called }] }] }]);
+    const maw = (n: number): Row => snare([{ op: 'deploy', to: [{ term: 'here' }], recipients: called }, { op: 'push', n: 99, dir: 'cardinal', recipients: it1 },
+      { op: 'damage', n, by: it1, recipients: [{ term: 'unit' }, { term: 'path', of: it1 }] }]);
+    const hound = row('Invented Hound', 'minion', []);
+    const { cards, refused } = await convertCards(client, [pit, maw(4), hound], {});
+    assert.deepEqual(refused, []);
+    assert.deepEqual(cards.slice(0, 2).map(({ facts }) => facts), [
+      { cardType: 'site', elements: ['water'], subtypes: [], genesisProgram: { effects: [
+        { op: 'cast-from-collection', card: hound.cardId, requires: { affinity: 'water', atLeast: 3 } }] } },
+      sprung({ effects: [{ op: 'choose-direction' }, { op: 'roll-from-collection', card: hound.cardId }] }),
+    ]);
+    for (const card of [pit, maw(4)]) {
+      const result = convertCard(card);
+      assert.ok(result.status === 'refused');
+      assert.match(result.reasons.join(), /has no row/u);
+    }
+    assert.equal((await convertCards(client, [maw(3), hound], {})).refused.length, 1);
+    await assert.rejects(convertCards(client, [hound, hound], {}), /same card/u);
+  });
   for (const [what, card, reason] of bad) {
     void it(`refuses ${what}`, () => {
       const result = convertCard(card);
