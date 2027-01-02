@@ -120,10 +120,9 @@ impl Game {
         if self.answer_collection_cast(action)? || self.answer_trap_reuse(action)? {
             return Ok(());
         }
-        let taken = if self.position.held_spells.is_empty() {
-            None
-        } else {
-            self.take_held_spell(action)?
+        let taken = match self.take_cemetery_spell(action)? {
+            None if !self.position.held_spells.is_empty() => self.take_held_spell(action)?,
+            taken => taken,
         };
         self.end_rest_of_actor(&action.descriptor);
         self.dispatch_action(
@@ -153,6 +152,7 @@ impl Game {
         self.bury_abandoned_spells(outcomes);
         self.settle_trap_reuse()?;
         self.settle_collection_cast()?;
+        self.banish_spent_spells(outcomes);
         self.settle_provided_mana()?;
         self.settle_riders();
         self.rest_minions(outcomes)
@@ -473,6 +473,16 @@ impl Game {
                 action.seat,
                 source_instance_id,
                 *location,
+                outcomes,
+                random_draws,
+            ),
+            ActionDescriptor::ChooseAbilityCard {
+                card_instance_id,
+                source_instance_id,
+            } => self.apply_ability_card_choice_action(
+                action.seat,
+                source_instance_id,
+                card_instance_id.as_ref(),
                 outcomes,
                 random_draws,
             ),

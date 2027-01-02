@@ -234,6 +234,8 @@ pub struct Position {
     riders: Vec<riders::Rider>,
     /// Spells that wait for the one minion that may cast them.
     held_spells: Vec<held_spells::HeldSpell>,
+    /// Magic that is banished as soon as it reaches a cemetery.
+    banished_when_spent: Vec<IdentityHash>,
     /// The cast from the collection offered now, or on its way.
     collection_cast: Option<collection::CollectionCast>,
     trap_reuse: Option<trap_reuse::TrapReuse>,
@@ -2173,6 +2175,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         cast_place: _,
         may_carry: _,
         name_words: _,
+        cast_from_cemetery: _,
         also_artifact: _,
         cannot_be_disabled: _,
         turns_from_hand: _,
@@ -2434,6 +2437,7 @@ impl Game {
                 riders: Vec::new(),
                 held_spells: Vec::new(),
                 collection_cast: None,
+                banished_when_spent: Vec::new(),
                 trap_reuse: None,
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,

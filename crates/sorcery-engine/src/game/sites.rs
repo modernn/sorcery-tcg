@@ -950,9 +950,10 @@ impl Game {
         let region = token.region;
         let occupied_cells = token.occupied_cells;
         let lance_count = token.carried_lance_count;
-        let CardFacts::Minion(_) = &self.rules.cards[usize::from(card_id.0)].facts else {
+        let CardFacts::Minion(facts) = &self.rules.cards[usize::from(card_id.0)].facts else {
             return Err(GameError::IllegalAction);
         };
+        let is_token = facts.token;
         let token_card_id = self.rules.cards[usize::from(card_id.0)].id.clone();
         let mut token = token;
         token.card.enter_realm()?;
@@ -969,7 +970,7 @@ impl Game {
                 "owner": token_owner,
                 "seat": seat,
                 "sourceInstanceId": source_instance_id,
-                "token": true,
+                "token": is_token,
             });
             if region != Region::Surface {
                 payload["region"] = json!(region);

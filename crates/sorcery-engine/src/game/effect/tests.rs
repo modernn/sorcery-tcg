@@ -254,6 +254,10 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::RaiseDamageNearby { .. }
         | Effect::TeleportSource { .. }
         | Effect::BreakWardsNearby {}
+        | Effect::ChooseCard { .. }
+        | Effect::BringInCard { .. }
+        | Effect::MoveCard { .. }
+        | Effect::CastCard { .. }
         | Effect::DamageSourceSite { .. }
         | Effect::RaiseCostsNextTurn { .. }
         | Effect::ProvideAffinity { .. }

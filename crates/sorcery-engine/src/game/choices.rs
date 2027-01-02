@@ -39,6 +39,10 @@ pub(super) enum AbilityChoiceSpec {
     /// Where the chosen unit is pushed.
     PushLanding,
     EmergePlace,
+    /// One card outside the realm, or none.
+    Card,
+    /// Where the chosen card enters.
+    CardPlace(crate::ability::ChosenCardPlace),
     /// Where the target's own step leads, when there is more than one way.
     StepLanding(super::effect::StepRule),
     DrawCard,
@@ -181,6 +185,7 @@ impl Game {
             AbilityChoiceSpec::SnowStart => self.snow_choices(frame),
             AbilityChoiceSpec::RiftPlace => self.rift_choices(frame.rift),
             AbilityChoiceSpec::EmergePlace => self.emerging_places(frame)?,
+            AbilityChoiceSpec::CardPlace(at) => self.chosen_card_places(frame, *at)?,
             AbilityChoiceSpec::Rearrange => self.rearrangement_choices(frame),
             AbilityChoiceSpec::StepLanding(rule) => self.step_destinations(frame, *rule)?,
             AbilityChoiceSpec::Site(area) => self
@@ -239,6 +244,7 @@ impl Game {
             | AbilityChoiceSpec::SnowStart
             | AbilityChoiceSpec::RiftPlace
             | AbilityChoiceSpec::EmergePlace
+            | AbilityChoiceSpec::CardPlace(_)
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_) => {}
             _ => return Err(GameError::IllegalAction),
@@ -319,6 +325,7 @@ impl Game {
             AbilityChoiceSpec::EmergePlace => {
                 self.emerge_at(&mut pending.frame, location, outcomes)?;
             }
+            AbilityChoiceSpec::CardPlace(_) => pending.frame.chosen_card_place = Some(location),
             AbilityChoiceSpec::PushLanding => {
                 self.answer_push(&mut pending.frame, location, outcomes)?;
             }
@@ -445,6 +452,7 @@ impl Game {
             | AbilityChoiceSpec::SnowStart
             | AbilityChoiceSpec::RiftPlace
             | AbilityChoiceSpec::EmergePlace
+            | AbilityChoiceSpec::CardPlace(_)
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_)
             | AbilityChoiceSpec::SiteTokenLocation => {
@@ -460,6 +468,7 @@ impl Game {
                 }
             }
             AbilityChoiceSpec::May => self.append_may_actions(actions, &pending.frame, true),
+            AbilityChoiceSpec::Card => self.append_card_choice_actions(actions, &pending.frame)?,
             AbilityChoiceSpec::DrawSplit(count) => {
                 self.append_draw_split_actions(actions, &pending.frame, *count);
             }
@@ -683,6 +692,7 @@ impl Game {
             | AbilityChoiceSpec::SnowStart
             | AbilityChoiceSpec::RiftPlace
             | AbilityChoiceSpec::EmergePlace
+            | AbilityChoiceSpec::CardPlace(_)
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_)
             | AbilityChoiceSpec::SiteTokenLocation => self
@@ -692,6 +702,7 @@ impl Game {
                 self.projectile_hit_choices(&pending.frame)?.is_empty()
             }
             AbilityChoiceSpec::May => !self.may_has_effect(&pending.frame)?,
+            AbilityChoiceSpec::Card => self.card_choice_is_empty(&pending.frame)?,
             AbilityChoiceSpec::DrawOrPlaySite => {
                 !self.can_draw_or_play_site(pending.frame.source.controller)?
             }
@@ -723,12 +734,14 @@ impl Game {
                 | AbilityChoiceSpec::DrawSplit(_)
                 | AbilityChoiceSpec::Direction(_)
                 | AbilityChoiceSpec::DrawOrPlaySite
+                | AbilityChoiceSpec::Card
                 | AbilityChoiceSpec::TeleportPlace
                 | AbilityChoiceSpec::TeleportSource(_)
                 | AbilityChoiceSpec::PushLanding
                 | AbilityChoiceSpec::SnowStart
                 | AbilityChoiceSpec::RiftPlace
                 | AbilityChoiceSpec::EmergePlace
+                | AbilityChoiceSpec::CardPlace(_)
                 | AbilityChoiceSpec::Rearrange
                 | AbilityChoiceSpec::StepLanding(_) => {}
             }
@@ -772,6 +785,8 @@ impl Game {
                 AbilityChoiceSpec::SnowStart => "snow-start",
                 AbilityChoiceSpec::RiftPlace => "rift-place",
                 AbilityChoiceSpec::EmergePlace => "emerge-place",
+                AbilityChoiceSpec::Card => "card",
+                AbilityChoiceSpec::CardPlace(_) => "card-place",
                 AbilityChoiceSpec::Rearrange => "rearrange",
                 AbilityChoiceSpec::StepLanding(_) => "step-landing",
             },

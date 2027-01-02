@@ -769,6 +769,59 @@ impl AbilityProgram {
                     return Err(format!("{path} is not authorable"));
                 }
                 Effect::Emerge {} => {}
+                Effect::ChooseCard { cards, .. } => cards.validate(&path)?,
+                Effect::BringInCard { at } => {
+                    let picked =
+                        self.effects[..index]
+                            .iter()
+                            .rev()
+                            .find_map(|earlier| match earlier {
+                                Effect::ChooseCard { cards, .. } => Some(cards),
+                                _ => None,
+                            });
+                    if !picked.is_some_and(|cards| {
+                        matches!(cards.kind, Some(FilterKind::Minion | FilterKind::Artifact))
+                    }) {
+                        return Err(format!(
+                            "{path} requires a preceding choose-card of minions or artifacts"
+                        ));
+                    }
+                    let placed = match at {
+                        ChosenCardPlace::Source | ChosenCardPlace::NearSource => true,
+                        ChosenCardPlace::Chosen => previous_choice.is_some(),
+                        ChosenCardPlace::ChosenSite => self.effects[..index]
+                            .iter()
+                            .any(|earlier| matches!(earlier, Effect::ChooseSite { .. })),
+                    };
+                    if !placed {
+                        return Err(format!("{path}.at requires a preceding choice"));
+                    }
+                }
+                Effect::MoveCard { .. } => {
+                    if !self.effects[..index]
+                        .iter()
+                        .any(|earlier| matches!(earlier, Effect::ChooseCard { .. }))
+                    {
+                        return Err(format!("{path} requires a preceding choose-card"));
+                    }
+                }
+                Effect::CastCard {
+                    from,
+                    cards,
+                    then_banished,
+                    ..
+                } => {
+                    cards.validate(&path)?;
+                    if self.effects.len() != 1 || self.selection.is_some() {
+                        return Err(format!("{path} must stand alone"));
+                    }
+                    if *then_banished && cards.kind != Some(FilterKind::Magic) {
+                        return Err(format!("{path} banishes only Magic once it is spent"));
+                    }
+                    if matches!(from, CardZone::Hand | CardZone::Spellbook | CardZone::Atlas) {
+                        return Err(format!("{path}.from must be a collection or cemetery"));
+                    }
+                }
                 Effect::CastFromCollection { card, requires } => {
                     if card.is_empty() || requires.is_some_and(|needed| needed.at_least == 0) {
                         return Err(format!("{path} needs a card and a positive affinity"));
@@ -1521,6 +1574,10 @@ impl AbilityProgram {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::ChooseCard { .. }
+            | Effect::BringInCard { .. }
+            | Effect::MoveCard { .. }
+            | Effect::CastCard { .. }
             | Effect::DamageSourceSite { .. }
             | Effect::RaiseCostsNextTurn { .. }
             | Effect::ProvideAffinity { .. }
@@ -1617,6 +1674,10 @@ impl AbilityProgram {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::ChooseCard { .. }
+            | Effect::BringInCard { .. }
+            | Effect::MoveCard { .. }
+            | Effect::CastCard { .. }
             | Effect::DamageSourceSite { .. }
             | Effect::RaiseCostsNextTurn { .. }
             | Effect::ProvideAffinity { .. }
@@ -2011,6 +2072,14 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::CastFromCollection { .. })),
+                Need::OutsideCards => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ChooseCard { .. })),
+                Need::CastCard => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::CastCard { .. })),
                 Need::CastMarkedFromCollection => self
                     .effects
                     .iter()
@@ -2780,6 +2849,10 @@ impl Effect {
             | Self::RaiseDamageNearby { .. }
             | Self::TeleportSource { .. }
             | Self::BreakWardsNearby {}
+            | Self::ChooseCard { .. }
+            | Self::BringInCard { .. }
+            | Self::MoveCard { .. }
+            | Self::CastCard { .. }
             | Self::DamageSourceSite { .. }
             | Self::RaiseCostsNextTurn { .. }
             | Self::ProvideAffinity { .. }
@@ -2861,6 +2934,10 @@ impl Effect {
             Self::RaiseDamageNearby { .. }
             | Self::TeleportSource { .. }
             | Self::BreakWardsNearby {}
+            | Self::ChooseCard { .. }
+            | Self::BringInCard { .. }
+            | Self::MoveCard { .. }
+            | Self::CastCard { .. }
             | Self::DamageSourceSite { .. }
             | Self::RaiseCostsNextTurn { .. }
             | Self::ProvideAffinity { .. }
@@ -3383,6 +3460,10 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::RaiseDamageNearby { .. }
             | Effect::TeleportSource { .. }
             | Effect::BreakWardsNearby {}
+            | Effect::ChooseCard { .. }
+            | Effect::BringInCard { .. }
+            | Effect::MoveCard { .. }
+            | Effect::CastCard { .. }
             | Effect::DamageSourceSite { .. }
             | Effect::RaiseCostsNextTurn { .. }
             | Effect::ProvideAffinity { .. }
@@ -3941,6 +4022,8 @@ enum Need {
     RaiseDamage,
     CastFromCollection,
     CastMarkedFromCollection,
+    OutsideCards,
+    CastCard,
     PullApart,
     ReactivateGenesis,
     UseTrapAgain,
@@ -4229,6 +4312,24 @@ const ADMISSION: &[Admission] = {
             need: Need::CastFromCollection,
             allowed: &[SiteGenesis],
             refusal: "cast-from-collection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::OutsideCards,
+            allowed: &[
+                Magic,
+                Genesis,
+                SiteGenesis,
+                Activated,
+                TurnStart,
+                TurnEnd,
+                Deathrite,
+            ],
+            refusal: "choose-card is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::CastCard,
+            allowed: &[Genesis, SiteGenesis],
+            refusal: "cast-card is unsupported for {entry} programs",
         },
         Admission {
             need: Need::CastMarkedFromCollection,
@@ -4780,6 +4881,170 @@ pub enum StaticEffect {
         #[serde(default)]
         controller: ControllerRelation,
     },
+}
+
+/// Somewhere outside the realm where a player's cards are.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CardZone {
+    /// The controller's collection.
+    Collection,
+    /// The controller's hand.
+    Hand,
+    /// The controller's cemetery.
+    OwnCemetery,
+    /// Either cemetery.
+    AnyCemetery,
+    /// The opponent's cemetery.
+    OpponentCemetery,
+    /// The controller's spellbook.
+    Spellbook,
+    /// The controller's atlas.
+    Atlas,
+}
+
+/// Where `bring-in-card` puts the card.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChosenCardPlace {
+    /// Where the source is or was.
+    Source,
+    /// Somewhere near the source, its own place included.
+    NearSource,
+    /// Where the unit picked last is.
+    Chosen,
+    /// Atop the site picked last.
+    ChosenSite,
+}
+
+/// Where `move-card` puts the card, always with its owner.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CardDestination {
+    /// The hand.
+    Hand,
+    /// The cemetery.
+    Cemetery,
+    /// Out of the game.
+    Banished,
+    /// The top of its deck.
+    DeckTop,
+    /// The bottom of its deck.
+    DeckBottom,
+}
+
+/// The kinds of card outside the realm a filter can name.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilterKind {
+    /// Artifacts.
+    Artifact,
+    /// Auras.
+    Aura,
+    /// Magic.
+    Magic,
+    /// Minions.
+    Minion,
+    /// Sites.
+    Site,
+    /// Anything but a site.
+    Spell,
+}
+
+/// Which cards outside the realm something is about. Each field given must hold.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CardFilter {
+    /// One named card, by its identity in the manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Box<str>>,
+    /// Of this kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<FilterKind>,
+    /// Of this rarity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rarity: Option<crate::deck::Rarity>,
+    /// With one of these subtypes.
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub subtypes: Box<[SubtypeName]>,
+    /// Or, for a minion, with one of these `nameWords`.
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub or_name_words: Box<[SubtypeName]>,
+}
+
+impl CardFilter {
+    fn validate(&self, path: &str) -> Result<(), String> {
+        if self.card.as_deref().is_some_and(str::is_empty)
+            || self.subtypes.len() > 8
+            || self.or_name_words.len() > 8
+        {
+            return Err(format!("{path}.cards needs 1-8 words in each list"));
+        }
+        if !self.subtypes.is_empty()
+            && !matches!(self.kind, Some(FilterKind::Minion | FilterKind::Artifact))
+        {
+            return Err(format!("{path}.cards.subtypes needs minions or artifacts"));
+        }
+        if !self.or_name_words.is_empty() && self.kind != Some(FilterKind::Minion) {
+            return Err(format!("{path}.cards.orNameWords needs minions"));
+        }
+        Ok(())
+    }
+
+    /// Whether this card is one of them. A token is never outside the realm.
+    #[must_use]
+    pub fn accepts(&self, id: &str, facts: &crate::facts::CardFacts) -> bool {
+        use crate::facts::CardFacts;
+
+        let (kind, rarity, subtypes): (_, _, &[String]) = match facts {
+            CardFacts::Avatar(_) => return false,
+            CardFacts::Site(facts) => (
+                FilterKind::Site,
+                facts.ordinary.then_some(crate::deck::Rarity::Ordinary),
+                facts.subtypes.as_deref().unwrap_or_default(),
+            ),
+            CardFacts::Aura(facts) => (
+                FilterKind::Aura,
+                facts
+                    .rarity
+                    .or(facts.ordinary.then_some(crate::deck::Rarity::Ordinary)),
+                &[],
+            ),
+            CardFacts::Magic(facts) => (
+                FilterKind::Magic,
+                facts
+                    .rarity
+                    .or(facts.ordinary.then_some(crate::deck::Rarity::Ordinary)),
+                &[],
+            ),
+            CardFacts::Artifact(facts) => (
+                FilterKind::Artifact,
+                facts.rarity,
+                facts.subtypes.as_deref().unwrap_or_default(),
+            ),
+            CardFacts::Minion(facts) => (
+                FilterKind::Minion,
+                facts
+                    .rarity
+                    .or(facts.ordinary.then_some(crate::deck::Rarity::Ordinary)),
+                facts.subtypes.as_deref().unwrap_or_default(),
+            ),
+        };
+        let named = |words: &[SubtypeName], own: &[String]| {
+            words
+                .iter()
+                .any(|word| own.iter().any(|own| own == word.as_str()))
+        };
+        let words_hold = (self.subtypes.is_empty() && self.or_name_words.is_empty())
+            || named(&self.subtypes, subtypes)
+            || matches!(facts, CardFacts::Minion(facts) if named(&self.or_name_words, &facts.name_words));
+        self.card.as_deref().is_none_or(|only| only == id)
+            && self.kind.is_none_or(|only| {
+                only == kind || (only == FilterKind::Spell && kind != FilterKind::Site)
+            })
+            && self.rarity.is_none_or(|only| rarity == Some(only))
+            && words_hold
+    }
 }
 
 /// Minions with a subtype, or with a word in their name. They must list their subtypes.
@@ -6496,6 +6761,56 @@ pub enum Effect {
     },
     /// Breaks the Ward of everything near the source, units and sites, whoever controls them.
     BreakWardsNearby {},
+    /// The controller picks one card somewhere outside the realm for later operations. The only
+    /// card there is picked without asking, unless none may be.
+    ChooseCard {
+        /// Where the card is.
+        from: CardZone,
+        /// Which cards can be picked.
+        cards: CardFilter,
+        /// Whether the controller may pick none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
+    },
+    /// The card picked last enters the realm under the controller, without being cast.
+    BringInCard {
+        /// Where it enters.
+        at: ChosenCardPlace,
+    },
+    /// The card picked last goes to another place outside the realm.
+    MoveCard {
+        /// Where it goes.
+        to: CardDestination,
+    },
+    /// Lets the controller cast one card from a collection or cemetery at its usual cost, as soon
+    /// as everything before it has settled.
+    CastCard {
+        /// Where the card is.
+        from: CardZone,
+        /// Which cards may be cast.
+        cards: CardFilter,
+        /// Only the source may cast it.
+        #[serde(
+            default,
+            rename = "bySource",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        by_source: bool,
+        /// A minion only onto the source's own square.
+        #[serde(
+            default,
+            rename = "atSource",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        at_source: bool,
+        /// The Magic is banished instead of staying in a cemetery.
+        #[serde(
+            default,
+            rename = "thenBanished",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        then_banished: bool,
+    },
     /// Captures the current identities matching a query for later operations.
     BindUnitSet {
         /// Small program-local identifier referenced by `UnitSet::Bound`.

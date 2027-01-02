@@ -88,6 +88,21 @@ impl Game {
         seat: Seat,
         actions: &mut Vec<IssuedAction>,
     ) -> Result<(), GameError> {
+        for card in &self.position.players[seat_index(seat)].cemetery {
+            if !self.castable_from_cemetery(card) {
+                continue;
+            }
+            let mut projected = self.clone();
+            projected.take_from_zones(&card.instance_id);
+            projected.position.players[seat_index(seat)]
+                .hand_spellbook
+                .push(card.clone());
+            let mut offered = Vec::new();
+            projected.append_main_actions(&mut offered)?;
+            actions.extend(offered.into_iter().filter(|action| {
+                cast_parts(&action.descriptor).is_some_and(|(spell, _)| *spell == card.instance_id)
+            }));
+        }
         let held: Vec<_> = self.held_spells_of(seat).cloned().collect();
         for HeldSpell { card, holder } in held {
             let mut projected = self.clone();
@@ -104,6 +119,49 @@ impl Game {
             }));
         }
         Ok(())
+    }
+
+    fn castable_from_cemetery(&self, card: &CardInstance) -> bool {
+        match &self.rules.cards[usize::from(card.card_id.0)].facts {
+            CardFacts::Minion(facts) => facts.cast_from_cemetery,
+            CardFacts::Magic(facts) => facts.cast_from_cemetery_then_banished,
+            _ => false,
+        }
+    }
+
+    /// Hands a card its player casts from their own cemetery to that cast.
+    pub(super) fn take_cemetery_spell(
+        &mut self,
+        action: &IssuedAction,
+    ) -> Result<Option<IdentityHash>, GameError> {
+        let Some((spell, _)) = cast_parts(&action.descriptor) else {
+            return Ok(None);
+        };
+        let player = &self.position.players[seat_index(action.seat)];
+        let Some(card) = player
+            .cemetery
+            .iter()
+            .find(|card| card.instance_id == *spell)
+        else {
+            return Ok(None);
+        };
+        if !self.castable_from_cemetery(card) {
+            return Err(GameError::IllegalAction);
+        }
+        let magic = matches!(
+            self.rules.cards[usize::from(card.card_id.0)].facts,
+            CardFacts::Magic(_)
+        );
+        let card = self
+            .take_from_zones(spell)
+            .ok_or(GameError::IllegalAction)?;
+        self.position.players[seat_index(action.seat)]
+            .hand_spellbook
+            .push(card);
+        if magic {
+            self.position.banished_when_spent.push(spell.clone());
+        }
+        Ok(Some(spell.clone()))
     }
 
     /// Hands a held spell to the cast that is about to use it. Returns its identity.

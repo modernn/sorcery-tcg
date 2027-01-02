@@ -684,6 +684,14 @@ pub enum ActionDescriptor {
         /// Existing realm location selected.
         location: Location,
     },
+    /// Pick one card outside the realm during ability resolution, or none.
+    ChooseAbilityCard {
+        /// The card picked; none only where the ability lets its player pick none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_instance_id: Option<IdentityHash>,
+        /// Authoritative ability source identity.
+        source_instance_id: IdentityHash,
+    },
     /// Choose where an ability's projectiles go, and which shooter location they leave from.
     ChooseAbilityDirection {
         /// The shooter's location the projectiles leave from.
@@ -1226,6 +1234,19 @@ impl ActionDescriptor {
                 "Choose {} for ability from {}…",
                 location_label(*location),
                 short_identity(source_instance_id)
+            )),
+            Self::ChooseAbilityCard {
+                card_instance_id,
+                source_instance_id,
+            } => Some(card_instance_id.as_ref().map_or_else(
+                || "Choose no card".to_owned(),
+                |card| {
+                    format!(
+                        "Choose card {}… for ability from {}…",
+                        short_identity(card),
+                        short_identity(source_instance_id)
+                    )
+                },
             )),
             Self::ChooseAbilityDirection {
                 origin,
@@ -2005,6 +2026,8 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                                 right_target.as_ref(),
                             )
                         }),
+                    (ActionDescriptor::ChooseAbilityCard { source_instance_id: left, card_instance_id: left_card },
+                     ActionDescriptor::ChooseAbilityCard { source_instance_id: right, card_instance_id: right_card }) => left_card.cmp(right_card).then_with(|| left.cmp(right)),
                     (ActionDescriptor::ChooseAbilityLocation { source_instance_id: left, location: left_location },
                      ActionDescriptor::ChooseAbilityLocation { source_instance_id: right, location: right_location }) => left_location.cmp(right_location).then_with(|| left.cmp(right)),
                     (
@@ -2538,6 +2561,7 @@ const fn action_kind(action: &ActionDescriptor) -> u8 {
         ActionDescriptor::ChooseAbilityMay { .. } => 55,
         ActionDescriptor::ChooseAbilityDrawSplit { .. } => 56,
         ActionDescriptor::ChooseArtifactEntry { .. } => 57,
+        ActionDescriptor::ChooseAbilityCard { .. } => 58,
         ActionDescriptor::ActivateArtifactDamage { .. } => 1,
         ActionDescriptor::ActivateArtifactDiscardAreaDamage { .. } => 2,
         ActionDescriptor::ActivateArtifactRollDamage { .. } => 3,

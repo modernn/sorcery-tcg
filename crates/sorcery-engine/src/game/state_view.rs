@@ -234,6 +234,12 @@ impl Game {
                     self.collection_cast_value(cast),
                 );
             }
+            if !self.position.banished_when_spent.is_empty() {
+                object.insert(
+                    "banishedWhenSpent".to_owned(),
+                    json!(self.position.banished_when_spent),
+                );
+            }
             if let Some(offer) = &self.position.trap_reuse {
                 object.insert("trapReuse".to_owned(), offer.value());
             }

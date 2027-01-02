@@ -8,7 +8,7 @@ use super::{
     IssuedAction, Location, OutcomeLog, Phase, Region, Seat, UnitDamageSource, UnitKind,
     UnitTarget, Value, held_spells, json, seat_index,
 };
-use crate::ability::CollectionRequirement;
+use crate::ability::{CardFilter, CardZone, CollectionRequirement};
 use crate::deck::Rarity;
 
 /// Which cards of the collection may be cast.
@@ -18,6 +18,8 @@ enum Wanted {
     Named(CardId),
     /// A marked minion of this subtype, which arrives disabled.
     Marked(String),
+    /// Whatever a card's own ability names.
+    Filter(CardFilter),
 }
 
 /// One cast from the collection, offered before anything else the player could do.
@@ -30,6 +32,9 @@ pub(super) struct CollectionCast {
     /// The only square the minion may be summoned to.
     cell: Option<Cell>,
     wanted: Wanted,
+    from: CardZone,
+    /// The Magic is banished once it is spent.
+    banished: bool,
     /// The spell on its way, when its cast waits for another answer.
     casting: Option<IdentityHash>,
 }
@@ -44,6 +49,9 @@ impl Game {
             "card": match &cast.wanted {
                 Wanted::Ordinary => Value::Null,
                 Wanted::Marked(subtype) => json!({"marked": subtype}),
+                Wanted::Filter(cards) => {
+                    json!({"banished": cast.banished, "cards": cards, "from": cast.from})
+                }
                 Wanted::Named(card_id) => json!(self.rules.cards[usize::from(card_id.0)].id),
             },
             "casterInstanceId": cast.caster,
@@ -78,6 +86,7 @@ impl Game {
     fn is_wanted(&self, card: &CardInstance, wanted: &Wanted) -> bool {
         match wanted {
             Wanted::Named(card_id) => card.card_id == *card_id,
+            Wanted::Filter(cards) => self.card_passes(card, cards),
             Wanted::Marked(subtype) => {
                 matches!(&self.rules.cards[usize::from(card.card_id.0)].facts,
                     CardFacts::Minion(facts)
@@ -96,11 +105,12 @@ impl Game {
     /// The casts of the open offer. Each card is looked at as if it were in the hand.
     fn collection_casts(&self, cast: &CollectionCast) -> Result<Vec<IssuedAction>, GameError> {
         let mut actions = Vec::new();
-        for card in &self.position.players[seat_index(cast.seat)].collection {
+        for card in self.zone_cards(cast.seat, cast.from) {
             if !self.is_wanted(card, &cast.wanted) {
                 continue;
             }
             let mut projected = self.clone();
+            projected.take_from_zones(&card.instance_id);
             projected.position.players[seat_index(cast.seat)]
                 .hand_spellbook
                 .push(card.clone());
@@ -175,14 +185,12 @@ impl Game {
         }
         let (spell, _) =
             held_spells::cast_parts(&action.descriptor).ok_or(GameError::IllegalAction)?;
-        let player = &mut self.position.players[seat_index(cast.seat)];
-        let index = player
-            .collection
-            .iter()
-            .position(|card| card.instance_id == *spell)
+        let card = self
+            .take_from_zones(spell)
             .ok_or(GameError::IllegalAction)?;
-        let card = player.collection.remove(index);
-        player.hand_spellbook.push(card);
+        self.position.players[seat_index(cast.seat)]
+            .hand_spellbook
+            .push(card);
         if let Some(open) = &mut self.position.collection_cast {
             open.casting = Some(spell.clone());
         }
@@ -200,6 +208,9 @@ impl Game {
                 .iter()
                 .any(|card| card.instance_id == *spell)
             {
+                if cast.banished {
+                    self.position.banished_when_spent.push(spell.clone());
+                }
                 self.position.collection_cast = None;
             } else if self.position.phase == Phase::Main {
                 return Err(unresolved("a cast from the collection that was given up"));
@@ -244,6 +255,40 @@ impl Game {
             caster: None,
             cell: Some(cell),
             wanted: Wanted::Named(card_id),
+            from: CardZone::Collection,
+            banished: false,
+            casting: None,
+        })
+    }
+
+    /// Lets the controller cast one card a filter names from a collection or cemetery.
+    pub(super) fn op_cast_card(
+        &mut self,
+        frame: &EffectFrame,
+        (from, cards): (CardZone, &CardFilter),
+        (by_source, at_source, banished): (bool, bool, bool),
+    ) -> Result<(), GameError> {
+        let seat = frame.source.controller;
+        if self.cards_in_zone(seat, from, cards).is_empty() {
+            return Ok(());
+        }
+        let cell = if at_source {
+            let (_, cells) = self.effect_anchor(&frame.source)?;
+            let [cell] = cells[..] else {
+                return Err(unresolved("a cast onto the squares of a large unit"));
+            };
+            Some(cell)
+        } else {
+            None
+        };
+        self.begin_collection_cast(CollectionCast {
+            seat,
+            source: frame.source.instance_id.clone(),
+            caster: by_source.then(|| frame.source.instance_id.clone()),
+            cell,
+            wanted: Wanted::Filter(cards.clone()),
+            from,
+            banished,
             casting: None,
         })
     }
@@ -264,6 +309,8 @@ impl Game {
             caster: None,
             cell: Some(cell),
             wanted: Wanted::Marked(subtype.to_owned()),
+            from: CardZone::Collection,
+            banished: false,
             casting: None,
         })
     }
@@ -426,6 +473,8 @@ impl Game {
                 caster: Some(bearer.instance_id().clone()),
                 cell: None,
                 wanted: Wanted::Ordinary,
+                from: CardZone::Collection,
+                banished: false,
                 casting: None,
             };
             let mut after = self.clone();
@@ -497,6 +546,8 @@ impl Game {
             caster: Some(bearer),
             cell: None,
             wanted: Wanted::Ordinary,
+            from: CardZone::Collection,
+            banished: false,
             casting: None,
         })?;
         self.position.state_version += 1;

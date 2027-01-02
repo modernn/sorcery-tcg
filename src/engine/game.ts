@@ -272,7 +272,17 @@ type StaticEffect = Readonly<{
   op: 'flood';
   site: 'source';
 }>;
-const CAST_PLACES = ['site-without-enemies', 'under-any-site', 'own-site-with-enemy'] as const;
+const CARD_ZONES = ['collection', 'hand', 'own-cemetery', 'any-cemetery', 'opponent-cemetery', 'spellbook', 'atlas'] as const;
+type CardZone = (typeof CARD_ZONES)[number];
+/** Cards outside the realm; each field given must hold. */
+type CardFilter = Readonly<{
+  card?: string;
+  kind?: 'artifact' | 'aura' | 'magic' | 'minion' | 'site' | 'spell';
+  orNameWords?: readonly string[];
+  rarity?: CardRarity;
+  subtypes?: readonly string[];
+}>;
+const CAST_PLACES = ['site-without-enemies', 'under-any-site', 'own-site-with-enemy', 'burrowed'] as const;
 type CastPlace = (typeof CAST_PLACES)[number];
 type CardRarity = 'ordinary' | 'exceptional' | 'elite' | 'unique';
 type StaticProgram = Readonly<{
@@ -510,6 +520,19 @@ type EffectProgramEffect =
   | Readonly<{ amount: number; op: 'raise-damage-nearby' }>
   /** Until the turn ends, units move between these sites as if they were adjacent. */
   | Readonly<{ op: 'break-wards-nearby' }>
+  /** One card outside the realm, for later operations; the only one there is taken unasked. */
+  | Readonly<{ cards: CardFilter; from: CardZone; op: 'choose-card'; optional?: true }>
+  | Readonly<{ at: 'source' | 'near-source' | 'chosen' | 'chosen-site'; op: 'bring-in-card' }>
+  | Readonly<{ op: 'move-card'; to: 'hand' | 'cemetery' | 'banished' | 'deck-top' | 'deck-bottom' }>
+  /** Its player may cast one of these at its usual cost once everything else has settled. */
+  | Readonly<{
+    atSource?: true;
+    bySource?: true;
+    cards: CardFilter;
+    from: CardZone;
+    op: 'cast-card';
+    thenBanished?: true;
+  }>
   | Readonly<{ amount: number; op: 'damage-source-site' }>
   | Readonly<{ amount: number; op: 'raise-costs-next-turn' }>
   | Readonly<{ elements: readonly GameElement[]; op: 'provide-affinity' }>
@@ -1379,6 +1402,8 @@ export type GameCardDefinition =
     payLifeAsAdditionalCost?: number;
     /** Minions with one of these subtypes may cast it too; listed once each, in order. */
     alsoCastBy?: readonly string[];
+    /** Also castable from its owner's cemetery, and then it is banished. */
+    castFromCemeteryThenBanished?: true;
     targetPlayerDiscardsCards?: number;
     targetPlayerDrawsSites?: number;
     targetPlayerDrawsSpells?: number;
@@ -1443,6 +1468,7 @@ export type GameCardDefinition =
     mayCarry?: Readonly<{ any?: true; weaker?: true; who: 'ally' | 'allied-minion' | 'minion' }>;
     /** Where it may or must be cast, besides what the other fields say. */
     castPlace?: CastPlace;
+    castFromCemetery?: true;
     /** Words of its name that other cards ask about, unique and sorted. */
     nameWords?: readonly string[];
     cannotBeDisabled?: true;
@@ -2437,6 +2463,11 @@ type GameActionDescriptor =
     location: GameLocation;
   }>
   | Readonly<{
+    cardInstanceId?: StateHash;
+    kind: 'choose-ability-card';
+    sourceInstanceId: StateHash;
+  }>
+  | Readonly<{
     kind: 'choose-ability-direction';
     origin: RealmCell;
     shotDirection: 'east' | 'north' | 'south' | 'west';
@@ -2551,7 +2582,7 @@ const SUPPORTED_CARD_FIELDS = {
     grantAirborneToAllyThisTurnThenDrawSpell grantChargeToAllyThisTurn grantDoubleDamageToAllyNextStrikeThisTurn grantFirstStrikeToAllyThisTurn grantLethalToAllyThisTurn
     grantLethalToAllyThisTurnThenDrawSpell grantMovementOneToAllyThisTurnThenDrawSpell grantRangedToAllyThisTurn
     grantPowerToAllyThisTurn grantPowerTwoToAllyThisTurnThenDrawSpell grantStealthToAlliedMinionsThenDrawSpell grantStealthToAlliedMinionOccupyingEnemySiteThenDrawSpell grantStealthToTargetMinion grantWardToTargetMinion wardEachAlliedMinionAtTargetWaterSite wardNearbyMinionOrSite healController healTargetMinion banishDemonAndUndeadMinionsAtLocationWithinTwoSteps killMortalMinionsAtLocationWithinTwoSteps killTargetMinion killTargetWoundedMinion leapAttackAlly drawSites drawSiteThenMayPlayLandSite drawSiteThenMayPlayWaterSite drawSpells
-    alsoCastBy lureEnemyMinionOneStepCloser manaCost millSites millSpells payLifeAsAdditionalCost returnMinionFromOwnCemetery returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
+    alsoCastBy castFromCemeteryThenBanished lureEnemyMinionOneStepCloser manaCost millSites millSpells payLifeAsAdditionalCost returnMinionFromOwnCemetery returnUpToThreeCemeteryCardsToDeckBottomThenDrawSpell
     returnTargetArtifactFromOwnCemetery returnTargetAuraFromOwnCemetery returnTargetMagicFromOwnCemetery
     returnTargetArtifactToOwnerHand
     returnTargetAuraToOwnerHand
@@ -2564,7 +2595,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear mayCarry castPlace nameWords alsoArtifact occupiesOuterSquares cannotBeDisabled cannotBeImmobilized sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear mayCarry castPlace castFromCemetery nameWords alsoArtifact occupiesOuterSquares cannotBeDisabled cannotBeImmobilized sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2657,6 +2688,10 @@ const EFFECT_FIELDS = {
   'raise-damage-nearby': ['amount'],
   'link-sites': ['controller', 'sites'],
   'break-wards-nearby': [],
+  'bring-in-card': ['at'],
+  'cast-card': ['atSource', 'bySource', 'cards', 'from', 'thenBanished'],
+  'choose-card': ['cards', 'from', 'optional'],
+  'move-card': ['to'],
   'damage-source-site': ['amount'],
   'raise-costs-next-turn': ['amount'],
   'provide-affinity': ['elements'],
@@ -2861,7 +2896,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
     case 'disable': case 'no-power': case 'grant-ranged': case 'mod-movement': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
     case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'open-sites': case 'no-crossing': case 'free-steps': case 'joined-edges': case 'linked-to-void': case 'step':
-    case 'lose-power': case 'lose-keyword': case 'strip-mark': case 'suppress': case 'suppress-site': case 'break-wards-nearby': case 'damage-source-site': case 'provide-affinity': case 'provide': case 'change-costs': case 'raise-costs-next-turn':
+    case 'lose-power': case 'lose-keyword': case 'strip-mark': case 'suppress': case 'suppress-site': case 'break-wards-nearby': case 'bring-in-card': case 'cast-card': case 'choose-card': case 'move-card': case 'damage-source-site': case 'provide-affinity': case 'provide': case 'change-costs': case 'raise-costs-next-turn':
     case 'suppress-sites': case 'raise-damage-nearby': case 'link-sites': case 'teleport-source': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
@@ -3746,6 +3781,36 @@ function validateEffectProgram(
     if (value.op === 'provide-affinity' && (entry !== 'site-genesis' || !elementList(value.elements))) {
       throw new RangeError(`${effectPath} is unsupported`);
     }
+    if (value.op === 'choose-card' || value.op === 'cast-card') {
+      validateCardFilter(value.cards, `${effectPath}.cards`);
+      const cards = value.cards as CardFilter;
+      for (const key of ['optional', 'atSource', 'bySource', 'thenBanished']) {
+        if (value[key] !== undefined && value[key] !== true) throw new RangeError(`${effectPath}.${key} must be true when defined`);
+      }
+      if (!CARD_ZONES.includes(value.from as CardZone)) throw new RangeError(`${effectPath}.from is unsupported`);
+      if (!(value.op === 'cast-card' ? ['genesis', 'site-genesis']
+        : ['magic', 'genesis', 'site-genesis', 'activated', 'turn-start', 'turn-end', 'deathrite'])
+        .includes(entry as string)) {
+        throw new RangeError(`${effectPath} is unsupported`);
+      }
+      if (value.op === 'cast-card' && (effects.length !== 1 || candidate.selection != null
+        || ['hand', 'spellbook', 'atlas'].includes(value.from as string)
+        || (value.thenBanished === true && cards.kind !== 'magic'))) {
+        throw new RangeError(`${effectPath} must stand alone, from a collection or cemetery, and banishes only Magic`);
+      }
+    }
+    if (value.op === 'bring-in-card' || value.op === 'move-card') {
+      const picked = effects.slice(0, index).map(record).filter(({ op }) => op === 'choose-card').at(-1);
+      const earlier = (op: string) => effects.slice(0, index).some((step) => record(step).op === op);
+      if (!picked || (value.op === 'move-card'
+        ? !['hand', 'cemetery', 'banished', 'deck-top', 'deck-bottom'].includes(value.to as string)
+        : !['minion', 'artifact'].includes(record(picked.cards).kind as string)
+          || !['source', 'near-source', 'chosen', 'chosen-site'].includes(value.at as string)
+          || (value.at === 'chosen' && !earlier('choose-unit'))
+          || (value.at === 'chosen-site' && !earlier('choose-site')))) {
+        throw new RangeError(`${effectPath} requires a preceding choice`);
+      }
+    }
     if (value.op === 'break-wards-nearby'
       && !['genesis', 'site-genesis', 'activated', 'turn-start', 'turn-end'].includes(entry as string)) {
       throw new RangeError(`${effectPath} is unsupported`);
@@ -4533,6 +4598,24 @@ function validateSiteActivatedProgram(value: unknown, path: string): void {
   }
 }
 
+function validateCardFilter(value: unknown, path: string): void {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new RangeError(`${path} must be an object`);
+  const cards = value as Record<string, unknown>;
+  if (Object.keys(cards).some((key) => !['card', 'kind', 'orNameWords', 'rarity', 'subtypes'].includes(key))) {
+    throw new RangeError(`${path} has an unknown field`);
+  }
+  const words = (list: unknown) => list === undefined || (Array.isArray(list) && list.length >= 1 && list.length <= 8
+    && list.every((word) => typeof word === 'string' && word.length >= 1 && new TextEncoder().encode(word).length <= 32));
+  if ((cards.card !== undefined && (typeof cards.card !== 'string' || !cards.card))
+    || (cards.kind !== undefined && !['artifact', 'aura', 'magic', 'minion', 'site', 'spell'].includes(cards.kind as string))
+    || (cards.rarity !== undefined && !['ordinary', 'exceptional', 'elite', 'unique'].includes(cards.rarity as string))
+    || !words(cards.subtypes) || !words(cards.orNameWords)
+    || (cards.subtypes !== undefined && !['minion', 'artifact'].includes(cards.kind as string))
+    || (cards.orNameWords !== undefined && cards.kind !== 'minion')) {
+    throw new RangeError(`${path} is unsupported`);
+  }
+}
+
 /** A site targets a site and damages the minions atop it; every other step stays refused. */
 function validateSiteGenesisProgram(
   program: unknown,
@@ -4543,8 +4626,12 @@ function validateSiteGenesisProgram(
     && !program.optionalSelection && program.effects.length === 1 && program.effects[0]?.op === 'step') {
     return;
   }
+  if (program.selection == null && program.effects.length === 2 && program.effects[0]!.op === 'choose-card'
+    && program.effects[1]!.op === 'bring-in-card' && program.effects[1]!.at === 'source') {
+    return;
+  }
   if (program.selection == null && program.effects.length === 1
-    && ['break-wards-nearby', 'provide-affinity', 'raise-damage-nearby', 'cast-from-collection', 'cast-marked-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
+    && ['break-wards-nearby', 'cast-card', 'provide-affinity', 'raise-damage-nearby', 'cast-from-collection', 'cast-marked-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
     return;
   }
   if (program.selection == null && program.effects.length >= 1 && program.effects.every((effect) =>
@@ -5593,6 +5680,9 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card.discardCardAsAdditionalCost === true && card.discardSiteAsAdditionalCost === true) {
       throw new RangeError(`${path} competing additional discard costs are unsupported`);
     }
+    if (card.castFromCemeteryThenBanished !== undefined && card.castFromCemeteryThenBanished !== true) {
+      throw new RangeError(`${path}.castFromCemeteryThenBanished must be true when defined`);
+    }
     if (card.alsoCastBy !== undefined && (!Array.isArray(card.alsoCastBy)
       || card.alsoCastBy.length < 1 || card.alsoCastBy.length > 4
       || (card.alsoCastBy as readonly unknown[]).some((name, index, names) => typeof name !== 'string'
@@ -5908,6 +5998,12 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       }
     }
     rejectUnknownThresholds(card.turnsFromHand.thresholds, `${path}.turnsFromHand`, elements);
+  }
+  if (card.castFromCemetery !== undefined && card.castFromCemetery !== true) {
+    throw new RangeError(`${path}.castFromCemetery must be true when defined`);
+  }
+  if (card.castPlace === 'burrowed' && card.burrowing !== true) {
+    throw new RangeError(`${path}.castPlace burrowed needs Burrowing`);
   }
   if (card.castPlace !== undefined && (!CAST_PLACES.includes(card.castPlace) || card.voidwalk !== undefined
     || card.occupiesSquareArea !== undefined || card.occupiesOuterSquares !== undefined)) {
@@ -7158,6 +7254,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               ...(card.discardCardAsAdditionalCost === true
                 ? { discardCardAsAdditionalCost: true as const }
                 : {}),
+              ...(card.castFromCemeteryThenBanished === true ? { castFromCemeteryThenBanished: true as const } : {}),
               ...(card.alsoCastBy !== undefined ? { alsoCastBy: [...card.alsoCastBy] } : {}),
               ...(card.payLifeAsAdditionalCost !== undefined
                 ? { payLifeAsAdditionalCost: card.payLifeAsAdditionalCost }
@@ -7275,6 +7372,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.untapsAtFirstDamageEachTurn === true ? { untapsAtFirstDamageEachTurn: true as const } : {}),
             ...(card.isBear === true ? { isBear: true as const } : {}),
             ...(card.mayCarry !== undefined ? { mayCarry: { ...card.mayCarry } } : {}),
+            ...(card.castFromCemetery === true ? { castFromCemetery: true as const } : {}),
             ...(card.castPlace !== undefined ? { castPlace: card.castPlace } : {}),
             ...(card.nameWords !== undefined ? { nameWords: [...card.nameWords] } : {}),
             ...(card.alsoArtifact === true ? { alsoArtifact: true as const } : {}),

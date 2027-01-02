@@ -553,7 +553,7 @@ impl Game {
                 && match minion.cast_place {
                     Some(CastPlace::UnderAnySite) => false,
                     Some(CastPlace::SiteWithoutEnemies) => self.has_surface_enemy_on(seat, cell),
-                    Some(CastPlace::OwnSiteWithEnemy) | None => true,
+                    Some(CastPlace::OwnSiteWithEnemy | CastPlace::Burrowed) | None => true,
                 }
                 && !(self.temporary_low_power_cast_permission_active(seat)
                     && minion_cast_power(minion) <= 2)
@@ -639,6 +639,10 @@ impl Game {
                         .unwrap_or_default()
                 })
                 .filter(|destination| destination.region.is_some() || !only_below(destination.cell))
+                .filter(|destination| {
+                    minion.cast_place != Some(CastPlace::Burrowed)
+                        || destination.region == Some(LowerRegion::Underground)
+                })
                 .collect::<Vec<_>>();
             destinations.extend(self.void_summon_destinations(minion, printed_cost, false));
             destinations

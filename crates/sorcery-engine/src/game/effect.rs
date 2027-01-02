@@ -245,6 +245,10 @@ pub(super) struct EffectFrame {
     pub(super) chosen: Option<RealmReference>,
     bound_sets: Vec<(u8, Vec<RealmReference>)>,
     pub(super) chosen_location: Option<Location>,
+    /// Picked by `choose-card`, outside the realm until something brings it in.
+    pub(super) chosen_card: Option<IdentityHash>,
+    /// Where that card is about to enter, when there was more than one place.
+    pub(super) chosen_card_place: Option<Location>,
     /// Chosen by `choose-site`; that exact site or Rubble, wherever it is now.
     pub(super) chosen_site: Option<SiteDestinationReference>,
     pub(super) token_location: Option<ResolvedTokenLocation>,
@@ -513,6 +517,8 @@ impl Game {
             source,
             chosen: None,
             chosen_location: None,
+            chosen_card: None,
+            chosen_card_place: None,
             chosen_site: None,
             token_location: None,
             site_tokens: None,
@@ -1861,6 +1867,43 @@ impl Game {
                 Effect::CastFromCollection { ref card, requires } => {
                     self.op_cast_from_collection(&frame, card, requires)?;
                 }
+                Effect::ChooseCard { .. } => match self.begin_card_choice(frame)? {
+                    Some(back) => frame = back,
+                    None => return Ok(()),
+                },
+                Effect::BringInCard { at } => {
+                    if !self.op_bring_in_card(&mut frame, at, outcomes)? {
+                        frame.cursor -= 1;
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::CardPlace(at),
+                            outcomes,
+                        );
+                    }
+                    if self.position.terminal.is_some()
+                        || self.position.pending_deathrites.is_some()
+                            && frame.entry != AbilityEntry::Deathrite
+                        || self.position.pending_damage_order.is_some()
+                        || self.position.pending_trigger_order.is_some()
+                        || self.position.pending_ability_choice.is_some()
+                            && frame.entry != AbilityEntry::Deathrite
+                    {
+                        return self.continue_resolution(
+                            ResolutionContinuation::Effect(Box::new(frame)),
+                            outcomes,
+                        );
+                    }
+                }
+                Effect::MoveCard { to } => self.op_move_card(&mut frame, to, outcomes),
+                Effect::CastCard {
+                    from,
+                    ref cards,
+                    by_source,
+                    at_source,
+                    then_banished,
+                } => {
+                    self.op_cast_card(&frame, (from, cards), (by_source, at_source, then_banished))?
+                }
                 Effect::CastMarkedFromCollection { ref subtype } => {
                     self.op_cast_marked_from_collection(&frame, subtype)?;
                 }
@@ -2854,6 +2897,9 @@ impl Game {
         });
         if let Some(thresholds) = frame.banished_thresholds {
             value["banishedThresholds"] = json!(thresholds);
+        }
+        if let Some(card) = &frame.chosen_card {
+            value["chosenCard"] = json!(card);
         }
         if let Some(site) = &frame.chosen_site {
             value["chosenSite"] = site.value();

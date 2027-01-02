@@ -471,6 +471,8 @@ pub enum MagicEffect {
 pub struct MagicFacts {
     /// Minions with one of these subtypes may cast it too, whatever else they can do.
     pub also_cast_by: Vec<String>,
+    /// Its owner may cast it from their cemetery, and then it is banished.
+    pub cast_from_cemetery_then_banished: bool,
     pub discard_card_as_additional_cost: bool,
     pub effect: MagicEffect,
     /// The card's own elements, when listed; a threshold of an element also gives it.
@@ -647,6 +649,8 @@ pub struct MinionFacts {
     pub may_carry: Option<UnitCarrying>,
     /// Where it may or must be cast, besides what the other fields say.
     pub cast_place: Option<CastPlace>,
+    /// Its owner may also cast it from their cemetery.
+    pub cast_from_cemetery: bool,
     /// Words of its name that other cards ask about, unique and sorted.
     pub name_words: Box<[String]>,
     /// Nothing disables it while it has its abilities.
@@ -1082,6 +1086,8 @@ pub enum CastPlace {
     UnderAnySite,
     /// Only to its caster's own site with an enemy on it.
     OwnSiteWithEnemy,
+    /// Only underground at a site where it could be cast.
+    Burrowed,
 }
 
 /// The words of a card's name that other cards ask about.
@@ -1379,6 +1385,7 @@ const MAGIC_FIELDS: &[&str] = &[
     "disableTargetMinionWithinTwoStepsUntilDamaged",
     "disableTargetNearbyMinionUntilNextTurn",
     "alsoCastBy",
+    "castFromCemeteryThenBanished",
     "discardCardAsAdditionalCost",
     "drawSites",
     "drawSiteThenMayPlayLandSite",
@@ -1536,6 +1543,7 @@ const MINION_FIELDS: &[&str] = &[
     "alsoArtifact",
     "isBear",
     "castPlace",
+    "castFromCemetery",
     "mayCarry",
     "nameWords",
     "cannotBeDisabled",
@@ -1908,11 +1916,25 @@ fn parse_site_genesis_program(
         [Effect::RaiseDamageNearby { .. }
             | Effect::CastFromCollection { .. }
             | Effect::CastMarkedFromCollection { .. }
+            | Effect::CastCard { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::BreakWardsNearby {}
             | Effect::ProvideAffinity { .. }
             | Effect::ShieldNearby {}]
+    ) && program.selection.is_none()
+    {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
+    // A card from elsewhere enters here.
+    if matches!(
+        program.effects[..],
+        [
+            Effect::ChooseCard { .. },
+            Effect::BringInCard {
+                at: crate::ability::ChosenCardPlace::Source
+            }
+        ]
     ) && program.selection.is_none()
     {
         return Ok(Some(std::sync::Arc::new(program)));
@@ -2637,6 +2659,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 "rarity",
                 "ordinary",
                 "alsoCastBy",
+                "castFromCemeteryThenBanished",
                 "discardCardAsAdditionalCost",
                 "payLifeAsAdditionalCost",
             ],
@@ -2922,6 +2945,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
             .contains_key("elements")
             .then(|| parse_elements(object, path))
             .transpose()?,
+        cast_from_cemetery_then_banished: true_only(object, "castFromCemeteryThenBanished", path)?,
         discard_card_as_additional_cost: discard_card,
         effect,
         mana_cost: required_nonnegative_integer(object, "manaCost", MAX_SAFE_INTEGER, path)?,
@@ -3741,6 +3765,9 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
             effect,
             Effect::BindUnitSet { .. }
                 | Effect::ChooseUnit(_)
+                | Effect::ChooseCard { .. }
+                | Effect::BringInCard { .. }
+                | Effect::MoveCard { .. }
                 | Effect::Damage { .. }
                 | Effect::Draw { .. }
                 | Effect::DrawCard { .. }
@@ -4422,6 +4449,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         also_artifact,
         is_bear,
         cast_place,
+        cast_from_cemetery: true_only(object, "castFromCemetery", path)?,
         may_carry,
         name_words,
         cannot_be_disabled,

@@ -91,6 +91,7 @@ fn descriptor_kind(descriptor: &ActionDescriptor) -> &'static str {
         ActionDescriptor::ChooseAbilityDirection { .. } => "choose-ability-direction",
         ActionDescriptor::ChooseAbilityDraw { .. } => "choose-ability-draw",
         ActionDescriptor::ChooseAbilityLocation { .. } => "choose-ability-location",
+        ActionDescriptor::ChooseAbilityCard { .. } => "choose-ability-card",
         ActionDescriptor::ChooseAbilityMay { .. } => "choose-ability-may",
         ActionDescriptor::ChooseAbilityDrawSplit { .. } => "choose-ability-draw-split",
         ActionDescriptor::ShootProjectile { .. } => "shoot-projectile",
