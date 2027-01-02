@@ -2133,6 +2133,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         cannot_be_disabled: _,
         turns_from_hand: _,
         seals_realm_edges: _,
+        collection_mark: _,
         excess_attack_damage_hits_site: _,
         disables_resting_minions_ahead: _,
         nearby_allies_unaffected_by_sites: _,

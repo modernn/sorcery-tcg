@@ -713,6 +713,11 @@ impl AbilityProgram {
                         return Err(format!("{path} must stand alone"));
                     }
                 }
+                Effect::CastMarkedFromCollection { subtype } => {
+                    if subtype.is_empty() || self.effects.len() != 1 || self.selection.is_some() {
+                        return Err(format!("{path} needs a subtype and must stand alone"));
+                    }
+                }
                 Effect::ShieldNearby {} | Effect::UseTrapAgain { .. } => {
                     if self.effects.len() != 1 || self.selection.is_some() {
                         return Err(format!("{path} must stand alone"));
@@ -1396,6 +1401,7 @@ impl AbilityProgram {
             | Effect::ScorchSurface { .. }
             | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
+            | Effect::CastMarkedFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::ShieldNearby {}
@@ -1482,6 +1488,7 @@ impl AbilityProgram {
             | Effect::ScorchSurface { .. }
             | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
+            | Effect::CastMarkedFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::ShieldNearby {}
@@ -1829,6 +1836,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::CastFromCollection { .. })),
+                Need::CastMarkedFromCollection => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::CastMarkedFromCollection { .. })),
                 Need::ShieldNearby => self
                     .effects
                     .iter()
@@ -2550,6 +2561,7 @@ impl Effect {
             | Self::ScorchSurface { .. }
             | Self::MoveSourceWest {}
             | Self::CastFromCollection { .. }
+            | Self::CastMarkedFromCollection { .. }
             | Self::ReactivateGenesis { .. }
             | Self::UseTrapAgain { .. }
             | Self::ShieldNearby {}
@@ -2658,6 +2670,7 @@ impl Effect {
             | Self::ScorchSurface { .. }
             | Self::MoveSourceWest {}
             | Self::CastFromCollection { .. }
+            | Self::CastMarkedFromCollection { .. }
             | Self::ReactivateGenesis { .. }
             | Self::UseTrapAgain { .. }
             | Self::ShieldNearby {}
@@ -3128,6 +3141,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ScorchSurface { .. }
             | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
+            | Effect::CastMarkedFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::ShieldNearby {}
@@ -3630,6 +3644,7 @@ enum Need {
     SuppressTarget,
     RaiseDamage,
     CastFromCollection,
+    CastMarkedFromCollection,
     ReactivateGenesis,
     UseTrapAgain,
     ShieldNearby,
@@ -3852,6 +3867,11 @@ const ADMISSION: &[Admission] = {
             need: Need::CastFromCollection,
             allowed: &[SiteGenesis],
             refusal: "cast-from-collection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::CastMarkedFromCollection,
+            allowed: &[SiteGenesis],
+            refusal: "cast-marked-from-collection is unsupported for {entry} programs",
         },
         Admission {
             need: Need::ShieldNearby,
@@ -5174,6 +5194,12 @@ pub enum Effect {
         /// The affinity the controller needs as this resolves.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         requires: Option<CollectionRequirement>,
+    },
+    /// Lets the controller cast one minion of a subtype whose card carries the collection mark from
+    /// their collection onto the source site. It arrives disabled until their next turn.
+    CastMarkedFromCollection {
+        /// The subtype the minion needs.
+        subtype: String,
     },
     /// Until the controller's next turn their units near the source are affected only by units.
     ShieldNearby {},

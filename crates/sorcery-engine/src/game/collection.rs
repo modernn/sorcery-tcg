@@ -12,10 +12,12 @@ use crate::ability::CollectionRequirement;
 use crate::deck::Rarity;
 
 /// Which cards of the collection may be cast.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum Wanted {
     Ordinary,
     Named(CardId),
+    /// A marked minion of this subtype, which arrives disabled.
+    Marked(String),
 }
 
 /// One cast from the collection, offered before anything else the player could do.
@@ -39,8 +41,9 @@ fn unresolved(what: &str) -> GameError {
 impl Game {
     pub(super) fn collection_cast_value(&self, cast: &CollectionCast) -> Value {
         json!({
-            "card": match cast.wanted {
+            "card": match &cast.wanted {
                 Wanted::Ordinary => Value::Null,
+                Wanted::Marked(subtype) => json!({"marked": subtype}),
                 Wanted::Named(card_id) => json!(self.rules.cards[usize::from(card_id.0)].id),
             },
             "casterInstanceId": cast.caster,
@@ -72,9 +75,14 @@ impl Game {
             .is_some_and(|cast| cast.caster.as_ref() == Some(instance_id))
     }
 
-    fn is_wanted(&self, card: &CardInstance, wanted: Wanted) -> bool {
+    fn is_wanted(&self, card: &CardInstance, wanted: &Wanted) -> bool {
         match wanted {
-            Wanted::Named(card_id) => card.card_id == card_id,
+            Wanted::Named(card_id) => card.card_id == *card_id,
+            Wanted::Marked(subtype) => {
+                matches!(&self.rules.cards[usize::from(card.card_id.0)].facts,
+                    CardFacts::Minion(facts)
+                        if facts.collection_mark && facts.subtypes.as_ref().is_some_and(|own| own.contains(subtype)))
+            }
             Wanted::Ordinary => match &self.rules.cards[usize::from(card.card_id.0)].facts {
                 CardFacts::Minion(facts) => facts.ordinary,
                 CardFacts::Magic(facts) => facts.ordinary,
@@ -89,7 +97,7 @@ impl Game {
     fn collection_casts(&self, cast: &CollectionCast) -> Result<Vec<IssuedAction>, GameError> {
         let mut actions = Vec::new();
         for card in &self.position.players[seat_index(cast.seat)].collection {
-            if !self.is_wanted(card, cast.wanted) {
+            if !self.is_wanted(card, &cast.wanted) {
                 continue;
             }
             let mut projected = self.clone();
@@ -238,6 +246,47 @@ impl Game {
             wanted: Wanted::Named(card_id),
             casting: None,
         })
+    }
+
+    /// The same for any marked minion of a subtype, which arrives disabled.
+    pub(super) fn op_cast_marked_from_collection(
+        &mut self,
+        frame: &EffectFrame,
+        subtype: &str,
+    ) -> Result<(), GameError> {
+        let (_, cells) = self.effect_anchor(&frame.source)?;
+        let [cell] = cells[..] else {
+            return Err(GameError::IllegalAction);
+        };
+        self.begin_collection_cast(CollectionCast {
+            seat: frame.source.controller,
+            source: frame.source.instance_id.clone(),
+            caster: None,
+            cell: Some(cell),
+            wanted: Wanted::Marked(subtype.to_owned()),
+            casting: None,
+        })
+    }
+
+    /// Disables a minion that the open offer lets in disabled, before anything else sees it.
+    pub(super) fn disable_marked_arrival(
+        &mut self,
+        instance_id: &IdentityHash,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let Some(cast) = &self.position.collection_cast else {
+            return Ok(());
+        };
+        if !matches!(cast.wanted, Wanted::Marked(_)) || cast.casting.as_ref() != Some(instance_id) {
+            return Ok(());
+        }
+        let (seat, source) = (cast.seat, cast.source.clone());
+        self.apply_disable_minions_until_next_turn(
+            &[(instance_id.clone(), UnitKind::Minion, seat)],
+            seat,
+            &source,
+            outcomes,
+        )
     }
 
     fn named_in_collection(&self, seat: Seat, name: &str) -> Option<CardId> {

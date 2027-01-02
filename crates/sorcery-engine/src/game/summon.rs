@@ -363,6 +363,7 @@ impl Game {
             }
             payload
         });
+        self.disable_marked_arrival(&card_instance_id, outcomes)?;
         self.record_arrival(&card_instance_id)?;
         self.settle_continuous_control(outcomes)?;
         self.apply_summoned_minion_site_entry_effects(&card_instance_id, outcomes)?;

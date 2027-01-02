@@ -296,6 +296,10 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
   whole site Genesis program. Once the site has settled and nothing else waits, its controller may
   cast one such minion from their collection onto this site at its usual cost, or refuse. Without
   the card, the affinity or a legal cast, nothing is asked. `requires` is optional.
+- `{"op":"cast-marked-from-collection","subtype":"Beast"}` is a whole site Genesis program: the same
+  offer for one minion of that subtype whose card has the fact `collectionMark`. Its cost and
+  thresholds are met as usual. It arrives disabled until its caster's next turn, so its Genesis does
+  not happen.
 - `{"op":"roll-from-collection","card":"<id>"}` is the last step of a Trap and needs a
   `choose-direction` before it. It puts that rolling artifact from the collection on the site and
   rolls it as far as it goes, damaging every unit it passes. Without the card nothing happens.

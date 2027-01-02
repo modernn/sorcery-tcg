@@ -1786,6 +1786,9 @@ impl Game {
                 Effect::CastFromCollection { ref card, requires } => {
                     self.op_cast_from_collection(&frame, card, requires)?;
                 }
+                Effect::CastMarkedFromCollection { ref subtype } => {
+                    self.op_cast_marked_from_collection(&frame, subtype)?;
+                }
                 Effect::RollFromCollection { ref card } => {
                     let casualties = self.op_roll_from_collection(&frame, card, outcomes)?;
                     if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {

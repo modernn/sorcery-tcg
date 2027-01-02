@@ -231,6 +231,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Snowfall { .. }
         | Effect::Snowball {}
         | Effect::CastFromCollection { .. }
+        | Effect::CastMarkedFromCollection { .. }
         | Effect::ReactivateGenesis { .. }
         | Effect::UseTrapAgain { .. }
         | Effect::ShieldNearby {}

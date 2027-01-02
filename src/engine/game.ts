@@ -273,6 +273,7 @@ type EffectProgramEffect =
   | Readonly<{ op: 'roll-from-collection'; card: string }>
   /** The controller may use one face-up Trap beside the source again, whoever has it, for less. */
   | Readonly<{ op: 'use-trap-again'; discount: number }>
+  | Readonly<{ op: 'cast-marked-from-collection'; subtype: string }>
   | Readonly<{ op: 'shield-nearby' }>
   /** The Genesis of the controller's other nearby sites of this subtype happens again. */
   | Readonly<{ op: 'reactivate-genesis'; subtype: string }>
@@ -1305,6 +1306,7 @@ export type GameCardDefinition =
     isBear?: true;
     cannotBeDisabled?: true;
     sealsRealmEdges?: true;
+    collectionMark?: true;
     excessAttackDamageHitsSite?: true;
     disablesRestingMinionsHereAndAhead?: true;
     turnsFromHand?: Readonly<{ subtypes: readonly string[]; thresholds: GameThresholds }>;
@@ -2416,7 +2418,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled sealsRealmEdges excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2507,6 +2509,7 @@ const EFFECT_FIELDS = {
   'raise-damage-nearby': ['amount'],
   'reactivate-genesis': ['subtype'],
   'use-trap-again': ['discount'],
+  'cast-marked-from-collection': ['subtype'],
   'shield-nearby': [],
   'roll-from-collection': ['card'],
   'replace-sites': ['sites'],
@@ -2687,7 +2690,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
     case 'shift-rows': case 'snowball': case 'snowfall':
     case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area':
-    case 'shield-nearby': case 'use-trap-again': case 'reactivate-genesis': case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
+    case 'cast-marked-from-collection': case 'shield-nearby': case 'use-trap-again': case 'reactivate-genesis': case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -3536,6 +3539,10 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath} needs a site Genesis of its own, a card and a positive affinity`);
       }
     }
+    if (value.op === 'cast-marked-from-collection' && (entry !== 'site-genesis' || steps.length !== 1
+      || candidate.selection != null || typeof value.subtype !== 'string' || !value.subtype)) {
+      throw new RangeError(`${effectPath} needs a site Genesis of its own and a subtype`);
+    }
     if (value.op === 'shield-nearby' && (entry !== 'site-genesis' || steps.length !== 1)) {
       throw new RangeError(`${effectPath} shield-nearby is a whole site Genesis program`);
     }
@@ -4099,7 +4106,7 @@ function validateSiteGenesisProgram(
     return;
   }
   if (program.selection == null && program.effects.length === 1
-    && ['raise-damage-nearby', 'cast-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
+    && ['raise-damage-nearby', 'cast-from-collection', 'cast-marked-from-collection', 'reactivate-genesis', 'shield-nearby', 'use-trap-again'].includes(program.effects[0]!.op)) {
     return;
   }
   if (program.selection?.kind !== 'site') {
@@ -5433,7 +5440,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     rejectUnknownThresholds(card.turnsFromHand.thresholds, `${path}.turnsFromHand`, elements);
   }
   for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'isBear', 'alsoArtifact',
-    'cannotBeDisabled', 'sealsRealmEdges', 'excessAttackDamageHitsSite', 'disablesRestingMinionsHereAndAhead', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
+    'cannotBeDisabled', 'sealsRealmEdges', 'collectionMark', 'excessAttackDamageHitsSite', 'disablesRestingMinionsHereAndAhead', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
   }
   if (card.occupiesOuterSquares === true) {
@@ -6775,6 +6782,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.cannotBeDisabled === true ? { cannotBeDisabled: true as const } : {}),
             ...(card.disablesRestingMinionsHereAndAhead === true ? { disablesRestingMinionsHereAndAhead: true as const } : {}),
             ...(card.excessAttackDamageHitsSite === true ? { excessAttackDamageHitsSite: true as const } : {}),
+            ...(card.collectionMark === true ? { collectionMark: true as const } : {}),
             ...(card.sealsRealmEdges === true ? { sealsRealmEdges: true as const } : {}),
             ...(card.turnsFromHand !== undefined ? { turnsFromHand: {
               subtypes: [...card.turnsFromHand.subtypes], thresholds: { ...card.turnsFromHand.thresholds },

@@ -665,6 +665,8 @@ pub struct MinionFacts {
     pub disables_resting_minions_ahead: bool,
     /// While it attacks, damage beyond what kills a minion it strikes goes to the site it is on.
     pub excess_attack_damage_hits_site: bool,
+    /// The card carries the mark that lets some cards cast it from the collection.
+    pub collection_mark: bool,
     /// The realm's edges can't be joined, crossed or shifted while it has its abilities.
     pub seals_realm_edges: bool,
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
@@ -1423,6 +1425,7 @@ const MINION_FIELDS: &[&str] = &[
     "cannotBeDisabled",
     "disablesRestingMinionsHereAndAhead",
     "excessAttackDamageHitsSite",
+    "collectionMark",
     "sealsRealmEdges",
     "turnsFromHand",
     "nearbyAlliesUnaffectedBySites",
@@ -1785,6 +1788,7 @@ fn parse_site_genesis_program(
         program.effects[..],
         [Effect::RaiseDamageNearby { .. }
             | Effect::CastFromCollection { .. }
+            | Effect::CastMarkedFromCollection { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::ShieldNearby {}]
@@ -4234,6 +4238,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
             path,
         )?,
         excess_attack_damage_hits_site: true_only(object, "excessAttackDamageHitsSite", path)?,
+        collection_mark: true_only(object, "collectionMark", path)?,
         seals_realm_edges: true_only(object, "sealsRealmEdges", path)?,
         static_program,
         provides: parse_provides(object, path)?,

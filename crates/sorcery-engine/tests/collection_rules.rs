@@ -249,3 +249,61 @@ fn a_collection_holds_at_most_ten_spells() {
     assert!(build(&["helper"; 11]).is_err());
     assert!(build(&["helper", "land"]).is_err());
 }
+
+#[test]
+fn a_site_thaws_one_marked_minion_that_arrives_disabled() {
+    let thaw = json!({"cardType":"site","elements":[],"genesisProgram":{"effects":[
+        {"op":"cast-marked-from-collection","subtype":"Beast"}]}});
+    let beast = |marked: bool, subtype: &str| {
+        let mut card = minion(&json!({"subtypes":[subtype],"genesisDrawSpells":1,"charge":true}));
+        if marked {
+            card["collectionMark"] = json!(true);
+        }
+        card
+    };
+    scenario_with_collection(
+        &json!({"thaw":thaw,"old":beast(true, "Beast"),"young":beast(false, "Beast"),
+            "knight":beast(true, "Mortal")}),
+        &["land", "thaw", "land", "thaw", "land", "thaw"],
+        &PLAIN,
+        &["old", "young", "knight"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "thaw", "C3")?;
+            checkpoint(session);
+            for offer in offers(session) {
+                assert!(
+                    offer["kind"] == "choose-ability-may"
+                        || offer["cardId"] == "old" && offer["cell"] == "C3",
+                    "{offer}"
+                );
+            }
+            let hand = |session: &Session| {
+                session.public_view(Seat::North).unwrap()["players"]["north"]["hand"].clone()
+            };
+            let before = hand(session);
+            let old = summon(session, "old", "C3", None)?;
+            assert_eq!(hand(session), before, "its Genesis doesn't happen");
+            assert_eq!(left(session), 2);
+            let disabled = |session: &Session| {
+                session.public_view(Seat::North).unwrap()["realm"]["units"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|unit| unit["instanceId"] == old)
+                    .unwrap()["disabled"]
+                    == true
+            };
+            assert!(disabled(session));
+            checkpoint(session);
+            pass(session, "atlas")?;
+            assert!(disabled(session));
+            pass(session, "atlas")?;
+            assert!(!disabled(session));
+            Some(())
+        },
+    );
+}
