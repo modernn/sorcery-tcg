@@ -1710,6 +1710,13 @@ impl Game {
                         return self.settle_operation_deaths(frame, &casualties, outcomes);
                     }
                 }
+                Effect::SacrificeSource {} => {
+                    if !self.op_sacrifice_source(&frame, outcomes)? {
+                        frame.cursor = program.effects.len();
+                        continue;
+                    }
+                    frame.pending_settlement = Some(EffectSettlement::Consequences);
+                }
                 Effect::CastFromCollection { ref card, requires } => {
                     self.op_cast_from_collection(&frame, card, requires)?;
                 }

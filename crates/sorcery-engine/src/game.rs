@@ -1815,6 +1815,7 @@ const fn unsupported_artifact_effect(effect: ArtifactEffect) -> Option<&'static 
         | ArtifactEffect::NearbyStrikesAgainstUnitsDealDoubleDamage
         | ArtifactEffect::SacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves
             | ArtifactEffect::SacrificeToCastOrdinaryFromCollection
+            | ArtifactEffect::SurfacedSacrificeToDraw(_)
         | ArtifactEffect::TapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
         | ArtifactEffect::TapBearerAndAnotherAllyHereToDamageTargetWithinTwoStepsThree
         | ArtifactEffect::TapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPathFour
@@ -1837,6 +1838,7 @@ const fn artifact_effect_supported(effect: ArtifactEffect) -> bool {
             | ArtifactEffect::NearbyStrikesAgainstUnitsDealDoubleDamage
             | ArtifactEffect::SacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves
             | ArtifactEffect::SacrificeToCastOrdinaryFromCollection
+            | ArtifactEffect::SurfacedSacrificeToDraw(_)
             | ArtifactEffect::TapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
             | ArtifactEffect::TapBearerAndAnotherAllyHereToDamageTargetWithinTwoStepsThree
             | ArtifactEffect::TapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPathFour
@@ -2228,7 +2230,8 @@ impl Game {
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
             has_place_entry: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.at_enters_place.is_some()
                     || facts.at_leaves_site_damage_each_unit_there.is_some())
-                    || matches!(&card.facts, CardFacts::Aura(facts) if facts.effect == AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)),
+                    || matches!(&card.facts, CardFacts::Aura(facts) if facts.effect == AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)
+                    || matches!(&card.facts, CardFacts::Artifact(facts) if matches!(facts.effect, ArtifactEffect::SurfacedSacrificeToDraw(_)))),
             has_site_entry_effects: cards.iter().any(|card| matches!(&card.facts, CardFacts::Site(facts) if facts.site_entry_effect.is_some())),
             cards: cards.into_boxed_slice(),
             canonical_cards_json,

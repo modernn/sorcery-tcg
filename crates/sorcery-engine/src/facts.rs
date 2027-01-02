@@ -272,6 +272,8 @@ pub enum ArtifactEffect {
     SacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves,
     /// Once carried, its bearer may sacrifice it to cast one Ordinary spell of the collection.
     SacrificeToCastOrdinaryFromCollection,
+    /// When its bearer comes up to the surface, it is sacrificed for that many cards.
+    SurfacedSacrificeToDraw(u8),
     TapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps,
     TapBearerAndAnotherAllyHereToDamageTargetWithinTwoStepsThree,
     TapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPathFour,
@@ -1158,6 +1160,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
     "rarity",
     "sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves",
     "sacrificeToCastOrdinaryFromCollection",
+    "surfacedSacrificeToDraw",
     "tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps",
     "tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps",
     "tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath",
@@ -2036,6 +2039,8 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
         ),
         true_only(object, "sacrificeToCastOrdinaryFromCollection", path)?
             .then_some(ArtifactEffect::SacrificeToCastOrdinaryFromCollection),
+        optional_bounded_integer(object, "surfacedSacrificeToDraw", 1, 10, path)?
+            .map(|value| ArtifactEffect::SurfacedSacrificeToDraw(compact_u8(value))),
         true_only(
             object,
             "tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps",

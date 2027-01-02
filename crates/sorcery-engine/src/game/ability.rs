@@ -101,7 +101,13 @@ disables: None,
                 end_of_controller_turn: None,
                 start_of_controller_turn: None,
                 deathrite: None,
-                enters_place: None,
+                enters_place: match facts.effect {
+                    ArtifactEffect::SurfacedSacrificeToDraw(count) => Some(ability([
+                        Effect::SacrificeSource {},
+                        Effect::DrawCard { count },
+                    ])),
+                    _ => None,
+                },
             },
             CardFacts::Avatar(facts) => Self {
                 magic: None,

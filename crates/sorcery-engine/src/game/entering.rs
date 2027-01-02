@@ -7,9 +7,9 @@
 use super::effect::{EffectFrame, EffectSource, RealmReference};
 use super::triggers::GenesisTrigger;
 use super::{
-    AbilityEntry, AuraEffect, AuraPosition, CardFacts, Cell, DamageOrigin, Game, GameError,
-    IdentityHash, Location, OutcomeLog, Region, UnitDamageSource, UnitPosition, UnitTarget, Value,
-    json,
+    AbilityEntry, ArtifactEffect, AuraEffect, AuraPosition, CardFacts, Cell, DamageOrigin, Game,
+    GameError, IdentityHash, Location, OutcomeLog, Region, UnitDamageSource, UnitPosition,
+    UnitTarget, Value, json,
 };
 
 /// One corner a minion has entered.
@@ -218,6 +218,64 @@ impl Game {
                     .waiting_entries
                     .push(GenesisTrigger::Compiled(frame));
             }
+        }
+        Ok(())
+    }
+
+    /// Notes the carried artifacts that answer being brought up to the surface by this minion.
+    pub(super) fn record_surfaced_artifacts(
+        &mut self,
+        instance_id: &IdentityHash,
+    ) -> Result<(), GameError> {
+        let Some(unit) = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .filter(|unit| unit.region == Region::Surface)
+        else {
+            return Ok(());
+        };
+        let mut found = Vec::new();
+        for artifact in &self.position.artifacts {
+            if artifact
+                .bearer()
+                .is_none_or(|bearer| bearer.instance_id() != instance_id)
+                || !matches!(&self.rules.cards[usize::from(artifact.card.card_id.0)].facts,
+                    CardFacts::Artifact(facts)
+                        if matches!(facts.effect, ArtifactEffect::SurfacedSacrificeToDraw(_)))
+                || !self.artifact_source_active(artifact)
+            {
+                continue;
+            }
+            found.push(EffectSource {
+                instance_id: artifact.card.instance_id.clone(),
+                owner: artifact.card.owner,
+                controller: unit.controller,
+                realm: Some(RealmReference::from_card(&artifact.card)),
+                actor: None,
+                region: Region::Surface,
+                cells: vec![self.artifact_location(artifact)?.cell],
+                damage: UnitDamageSource {
+                    card: artifact.card.card_id,
+                    origin: DamageOrigin::Other,
+                    current_power: 0,
+                    lethal: false,
+                },
+            });
+        }
+        for source in found {
+            let frame = self.effect_frame(
+                source.damage.card,
+                AbilityEntry::EntersPlace,
+                source,
+                None,
+                None,
+                None,
+            )?;
+            self.position
+                .waiting_entries
+                .push(GenesisTrigger::Compiled(frame));
         }
         Ok(())
     }

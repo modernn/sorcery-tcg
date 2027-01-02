@@ -224,3 +224,60 @@ fn a_hidden_caster_waits_with_the_opponent_and_each_caster_is_offered() {
         },
     );
 }
+
+#[test]
+fn carried_up_to_the_surface_it_is_given_up_for_cards_before_the_attack() {
+    let mut definitions = cards(0);
+    definitions["chest"]["surfacedSacrificeToDraw"] = json!(2);
+    definitions["diver"] = minion(&json!({"submerge":true}));
+    scenario(
+        &definitions,
+        &["lake", "lake", "lake", "land", "land", "land"],
+        &["chest", "diver", "plain", "diver", "plain", "plain"],
+        |session| {
+            play_site(session, "lake", "C4")?;
+            pass(session, "spellbook")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "lake", "C3")?;
+            let chest = cast(session)?["cardInstanceId"].clone();
+            act(session, |d| d["cell"] == "C3")?;
+            let diver = summon(session, "diver", "C3", Some("underwater"))?;
+            act(session, |d| {
+                d["kind"] == "pick-up-artifacts" && d["artifactInstanceIds"] == json!([chest])
+            })?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C2")?;
+            let enemy = summon(session, "plain", "C3", None)?;
+            pass(session, "spellbook")?;
+            act(session, |d| {
+                d["kind"] == "move-and-attack"
+                    && d["unitInstanceId"] == diver
+                    && d["to"] == json!({"cell":"C3","region":"surface"})
+            })?;
+            checkpoint(session);
+            let now = state(session);
+            assert!(
+                now["realm"]["artifacts"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
+            );
+            let hand = |session: &Session| {
+                let hand = state(session)["players"]["north"]["hand"].clone();
+                hand["atlas"].as_array().unwrap().len()
+                    + hand["spellbook"].as_array().unwrap().len()
+            };
+            let before = hand(session);
+            act(session, |d| d["kind"] == "choose-ability-draw-split")?;
+            assert_eq!(hand(session), before + 2);
+            act(session, |d| d["kind"] == "continue-basic-movement")?;
+            assert!(
+                act(session, |d| {
+                    d["kind"] == "declare-attack" && d["target"]["instanceId"] == enemy
+                })
+                .is_some()
+            );
+            Some(())
+        },
+    );
+}

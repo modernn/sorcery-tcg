@@ -431,6 +431,8 @@ type BearerUnitStrike = Readonly<{
   firstStrike?: true;
 }>;
 type ArtifactCharacteristics = Readonly<{
+  /** Carried from below up to the surface, it is sacrificed and its bearer's controller draws that many cards. */
+  surfacedSacrificeToDraw?: number;
   bearerSpellcasterElements?: readonly GameElement[];
   bearerPowerBonus?: number;
   elements?: readonly GameElement[];
@@ -683,6 +685,7 @@ export type GameCardDefinition =
     atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
     bearerControllerChoosesExtraRandomOutcome?: never;
     cannotBeCarried?: true;
+    castEntry?: ArtifactCastEntry;
     cardType: 'artifact';
     token?: true;
     bearerUnitStrike?: BearerUnitStrike;
@@ -2323,7 +2326,7 @@ const SUPPORTED_CARD_FIELDS = {
     nearbyStrikesAgainstUnitsDealDoubleDamage
     returnToOwnerHandAfterEachTurn
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves
-    sacrificeToCastOrdinaryFromCollection
+    sacrificeToCastOrdinaryFromCollection surfacedSacrificeToDraw
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity subtypes
@@ -2639,7 +2642,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
     case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area':
-    case 'cast-from-collection': case 'roll-from-collection': return;
+    case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -4582,6 +4585,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (returnsToOwnerHand !== undefined && returnsToOwnerHand !== true) {
       throw new RangeError(`${path}.returnToOwnerHandAfterEachTurn must be true`);
     }
+    if (card.surfacedSacrificeToDraw !== undefined && (!Number.isInteger(card.surfacedSacrificeToDraw)
+      || card.surfacedSacrificeToDraw < 1 || card.surfacedSacrificeToDraw > 10)) {
+      throw new RangeError(`${path}.surfacedSacrificeToDraw must be 1-10`);
+    }
     if (card.sacrificeToCastOrdinaryFromCollection !== undefined
       && card.sacrificeToCastOrdinaryFromCollection !== true) {
       throw new RangeError(`${path}.sacrificeToCastOrdinaryFromCollection must be true`);
@@ -4640,6 +4647,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(returnsToOwnerHand === true)
       + Number(card.sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves === true)
       + Number(card.sacrificeToCastOrdinaryFromCollection === true)
+      + Number(card.surfacedSacrificeToDraw !== undefined)
       + Number(card.tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps === 3)
       + Number(card
         .tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
@@ -6133,6 +6141,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               ? { bearerPowerBonus: card.bearerPowerBonus }
               : {}),
             ...(card.cannotBeCarried === true ? { cannotBeCarried: true as const } : {}),
+            ...(card.surfacedSacrificeToDraw !== undefined
+              ? { surfacedSacrificeToDraw: card.surfacedSacrificeToDraw } : {}),
             ...(card.castEntry !== undefined ? { castEntry: { ...card.castEntry } } : {}),
             ...(card.atEndOfControllerTurnUntapNearbyAllies === true
               ? { atEndOfControllerTurnUntapNearbyAllies: true as const }

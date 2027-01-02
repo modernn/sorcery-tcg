@@ -687,7 +687,9 @@ impl AbilityProgram {
                     }
                 }
                 // No card data can name it: an Aura's fact stands for its whole program.
-                Effect::DestroySource { .. } => return Err(format!("{path} is not authorable")),
+                Effect::DestroySource { .. } | Effect::SacrificeSource {} => {
+                    return Err(format!("{path} is not authorable"));
+                }
                 Effect::Emerge {} => {}
                 Effect::CastFromCollection { card, requires } => {
                     if card.is_empty() || requires.is_some_and(|needed| needed.at_least == 0) {
@@ -1346,6 +1348,7 @@ impl AbilityProgram {
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
             | Effect::Emerge {}
+            | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
@@ -1423,6 +1426,7 @@ impl AbilityProgram {
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
             | Effect::Emerge {}
+            | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
@@ -2464,6 +2468,7 @@ impl Effect {
             | Self::FloodSite { .. }
             | Self::DestroySource { .. }
             | Self::Emerge {}
+            | Self::SacrificeSource {}
             | Self::CastFromCollection { .. }
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
@@ -2563,6 +2568,7 @@ impl Effect {
             Self::FloodSite { .. }
             | Self::DestroySource { .. }
             | Self::Emerge {}
+            | Self::SacrificeSource {}
             | Self::CastFromCollection { .. }
             | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
@@ -3021,7 +3027,10 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::TransformSelf { .. }
+            | Effect::PlaceRubble { .. }
             | Effect::Emerge {}
+            | Effect::SacrificeSource {}
             | Effect::CastFromCollection { .. }
             | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
@@ -5017,6 +5026,9 @@ pub enum Effect {
     },
     /// The source, which is underground, comes up at a place the entering unit just entered.
     Emerge {},
+    /// Sacrifices the carried artifact this program belongs to. Without it the program ends. Only
+    /// an artifact's own fixed ability uses it.
+    SacrificeSource {},
     /// Lets the controller cast one named minion from their collection onto the source site, at
     /// its usual cost. Nothing happens without the card or the affinity.
     CastFromCollection {
