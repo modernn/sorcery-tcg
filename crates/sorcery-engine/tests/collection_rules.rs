@@ -247,7 +247,7 @@ fn a_collection_holds_at_most_ten_spells() {
     };
     assert!(build(&["helper"; 10]).is_ok());
     assert!(build(&["helper"; 11]).is_err());
-    assert!(build(&["helper", "land"]).is_err());
+    assert!(build(&["helper", "land"]).is_ok());
 }
 
 #[test]

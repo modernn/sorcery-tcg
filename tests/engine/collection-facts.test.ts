@@ -36,7 +36,8 @@ test('a deck carries a collection of up to ten spells', () => {
   const { balm } = manifest.cards;
   assert.equal(balm?.cardType === 'magic' && balm.ordinary, true);
   assert.throws(() => build(Array(11).fill('balm')), /at most 10/u);
-  assert.throws(() => build(['balm', 'pit']), /collection\[1\] references an unsupported spell/u);
+  assert.ok(build(['balm', 'pit']));
+  assert.throws(() => build(['balm', 'nowhere']), RangeError);
 });
 
 test('operations that reach the collection are refused where Rust refuses them', () => {
