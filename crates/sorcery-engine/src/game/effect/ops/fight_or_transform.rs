@@ -99,15 +99,19 @@ impl Game {
         self.begin_fight(vec![opponent], outcomes)
     }
 
-    /// The target minion is this token from now on.
+    /// The target minion, or the one chosen, is this token from now on.
     pub(in crate::game) fn turn_target_into(
         &mut self,
         frame: &mut EffectFrame,
         token: &str,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
-        let Some((id, UnitKind::Minion, _)) = self.effect_recipients(frame, UnitSet::Target)?.pop()
-        else {
+        let set = if frame.chosen.is_some() {
+            UnitSet::Chosen
+        } else {
+            UnitSet::Target
+        };
+        let Some((id, UnitKind::Minion, _)) = self.effect_recipients(frame, set)?.pop() else {
             return Ok(());
         };
         let form = self

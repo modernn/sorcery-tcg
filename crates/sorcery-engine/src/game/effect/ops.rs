@@ -1,5 +1,6 @@
 //! Operation bodies of composed abilities, one file per family.
 
+mod boons;
 mod chosen_card;
 mod counted;
 mod damage_grid;

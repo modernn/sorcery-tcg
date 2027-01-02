@@ -148,12 +148,13 @@ impl Game {
         let reaches = |source: usize, target: usize| {
             source != target
                 && found[target].1
-                && Self::gaze_reaches(found[source].0, found[target].0)
+                && self.gaze_reaches(found[source].0, found[target].0)
         };
         let mut open: Vec<usize> = (0..found.len())
             .filter(|index| {
                 let unit = found[*index].0;
-                self.minion_facts_of(unit).disables_resting_minions_ahead
+                let facts = self.minion_facts_of(unit);
+                (facts.disables_resting_minions_ahead || gazes_beside(facts))
                     && !unit.death_marked
                     && !self.minion_abilities_lost(unit)
             })
@@ -214,7 +215,15 @@ impl Game {
     }
 
     /// The source's own location, and the next one forward as its controller looks at the realm.
-    fn gaze_reaches(source: &UnitPosition, target: &UnitPosition) -> bool {
+    /// For some, every location beside its own instead.
+    fn gaze_reaches(&self, source: &UnitPosition, target: &UnitPosition) -> bool {
+        if gazes_beside(self.minion_facts_of(source)) {
+            return source.region == target.region
+                && Self::footprints_here_or_bordering(
+                    Self::unit_occupied_cells(source),
+                    Self::unit_occupied_cells(target),
+                );
+        }
         source.region == target.region
             && Self::unit_occupied_cells(source).iter().any(|from| {
                 Self::unit_occupied_cells(target).iter().any(|cell| {
@@ -261,9 +270,17 @@ impl Game {
     }
 }
 
+fn gazes_beside(facts: &crate::facts::MinionFacts) -> bool {
+    facts
+        .static_program
+        .as_deref()
+        .is_some_and(|program| program.has_special(crate::ability::StaticSpecial::GazeBeside))
+}
+
 pub(super) fn has_gazes(cards: &[CardDefinition]) -> bool {
     cards.iter().any(|card| {
-        matches!(&card.facts, CardFacts::Minion(facts) if facts.disables_resting_minions_ahead)
+        matches!(&card.facts, CardFacts::Minion(facts) if facts.disables_resting_minions_ahead
+            || gazes_beside(facts))
     })
 }
 
@@ -275,7 +292,7 @@ pub(super) fn ensure_gazes_supported(cards: &[CardDefinition]) -> Result<(), Gam
     for card in cards {
         if matches!(&card.facts, CardFacts::Minion(facts)
             if facts.disabled_unless_adjacent_allied_spellcaster
-                || facts.disables_resting_minions_ahead
+                || (facts.disables_resting_minions_ahead || gazes_beside(facts))
                     && (facts.occupies_square_area_two || facts.occupies_outer_squares))
         {
             return Err(GameError::UnsupportedMechanic(format!(

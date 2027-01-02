@@ -244,6 +244,20 @@ impl Game {
             .map(|raise| u16::from(raise.amount))
             .sum();
         let mut sources = std::borrow::Cow::Borrowed(sources);
+        if self.rules.suppressors.specials
+            && kind == UnitKind::Minion
+            && self
+                .position
+                .units
+                .iter()
+                .any(|unit| unit.card.instance_id == *instance_id && self.minion_is_evil(unit))
+        {
+            for index in 0..sources.len() {
+                if self.slays_evil(sources[index].1.card)? {
+                    sources.to_mut()[index].1.lethal = true;
+                }
+            }
+        }
         if more > 0 {
             for (amount, _) in sources.to_mut() {
                 if *amount > 0 {
@@ -277,7 +291,13 @@ impl Game {
         status: UnitDamageStatus,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageResult, GameError> {
-        let sources = &*self.raised_damage(kind, seat, instance_id, sources)?;
+        let mut sources = self.raised_damage(kind, seat, instance_id, sources)?;
+        if self.stopped_at_barricade((kind, seat, instance_id), &sources, outcomes) {
+            for (amount, _) in sources.to_mut() {
+                *amount = 0;
+            }
+        }
+        let sources = &*sources;
         let amount = sources
             .iter()
             .try_fold(0_u16, |total, (amount, _)| total.checked_add(*amount))
@@ -749,12 +769,14 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<DamageCasualties, GameError> {
         self.settle_marks_and_controls(outcomes)?;
+        self.break_barricades(outcomes)?;
         let mut minions = self.static_power_death_ids()?;
         for instance_id in lethal_recipients {
-            if !minions.contains(&instance_id) {
+            if !minions.contains(&instance_id) && !self.minion_endures(&instance_id) {
                 minions.push(instance_id);
             }
         }
+        self.spare_bearers(&mut minions, outcomes)?;
         self.recover_from_damage(&minions, outcomes)?;
         Ok(DamageCasualties { minions, avatars })
     }
@@ -827,8 +849,11 @@ impl Game {
             .iter()
             .map(|unit| {
                 self.minion_current_stats(unit).map(|(_, defense, _)| {
-                    (!unit.death_marked && unit.damage > 0 && unit.damage >= defense)
-                        .then(|| unit.card.instance_id.clone())
+                    (!unit.death_marked
+                        && unit.damage > 0
+                        && unit.damage >= defense
+                        && !self.prints_enduring(unit))
+                    .then(|| unit.card.instance_id.clone())
                 })
             })
             .collect::<Result<Vec<_>, _>>()?
@@ -915,6 +940,7 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<Vec<IdentityHash>, GameError> {
+        instance_ids.retain(|id| !self.minion_endures(id));
         instance_ids.sort_unstable();
         let mut destroyed = Vec::new();
         for instance_id in instance_ids {
@@ -1144,12 +1170,9 @@ impl Game {
             self.reject_late_turn_triggers()?;
         }
         for instance_id in instance_ids {
-            let Some(index) = self
-                .position
-                .units
-                .iter()
-                .position(|unit| unit.card.instance_id == *instance_id)
-            else {
+            let Some(index) = self.position.units.iter().position(|unit| {
+                unit.card.instance_id == *instance_id && !self.prints_enduring(unit)
+            }) else {
                 continue;
             };
             if self.position.units[index].death_marked {

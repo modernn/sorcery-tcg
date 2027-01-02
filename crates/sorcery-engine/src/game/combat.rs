@@ -1951,6 +1951,7 @@ impl Game {
         }
         let (attack, _) =
             self.combatant_damage_stats(attacker_kind, attacking_seat, &attacker_id)?;
+        let attack = attack.saturating_add(self.site_attack_bonus(&attacker_id, attacking_seat));
         let lost_stealth =
             self.mark_unit_interaction(attacker_kind, attacking_seat, &attacker_id)?;
 

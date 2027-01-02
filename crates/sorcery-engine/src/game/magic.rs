@@ -2306,6 +2306,10 @@ impl Game {
                 .zip(arrival.iter())
                 .all(|(left, right)| left == right);
         if stays
+            || from.region == Region::Void
+                && destination.region != Region::Void
+                && matches!(ally, UnitTarget::Minion { .. })
+                && arrival.iter().any(|cell| self.void_exit_closed(*cell))
             || self.minion_resists_teleport(ally.instance_id())
             || self.forced_move_barred(ally, destination.cell, source_instance_id)
         {

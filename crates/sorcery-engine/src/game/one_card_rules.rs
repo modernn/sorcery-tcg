@@ -3,8 +3,8 @@
 
 use super::statics::StaticSource;
 use super::{
-    CardFacts, CardId, Cell, Element, Game, IdentityHash, Region, Seat, Thresholds, UnitPosition,
-    UnitTarget, seat_index,
+    CardFacts, CardId, Cell, Element, Game, GameError, IdentityHash, OutcomeLog, Region, Seat,
+    Thresholds, UnitDamageSource, UnitKind, UnitPosition, UnitTarget, json, seat_index,
 };
 use crate::ability::StaticSpecial;
 use crate::deck::Rarity;
@@ -341,5 +341,182 @@ impl Game {
                 sphere.cells.contains(&at)
                     && !self.shielded_from_all_but_units((Region::Surface, &[at], seat))
             })
+    }
+
+    /// Whether nothing but a sacrifice makes the minion leave the realm.
+    pub(super) fn prints_enduring(&self, unit: &UnitPosition) -> bool {
+        self.prints_special(unit, StaticSpecial::Enduring)
+    }
+
+    pub(super) fn minion_endures(&self, instance_id: &IdentityHash) -> bool {
+        self.rules.suppressors.specials
+            && self
+                .position
+                .units
+                .iter()
+                .any(|unit| unit.card.instance_id == *instance_id && self.prints_enduring(unit))
+    }
+
+    /// Whether a minion with this card is Lethal to Evil. Of several copies all must agree.
+    pub(super) fn slays_evil(&self, card: CardId) -> Result<bool, GameError> {
+        let mut copies = self
+            .position
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.card.card_id == card && self.prints_special(unit, StaticSpecial::LethalToEvil)
+            })
+            .map(|unit| !self.minion_abilities_lost(unit));
+        let first = copies.next().unwrap_or(false);
+        if copies.any(|other| other != first) {
+            return Err(GameError::UnsupportedMechanic(
+                "two copies of which only one is Lethal to Evil".to_owned(),
+            ));
+        }
+        Ok(first)
+    }
+
+    /// What allies add to an attack on an undefended site.
+    pub(super) fn site_attack_bonus(&self, attacker: &IdentityHash, seat: Seat) -> u16 {
+        let allies = self.static_special(StaticSpecial::AlliesBreakSites);
+        let allies = allies
+            .iter()
+            .filter(|ally| ally.controller == seat && ally.instance_id() != Some(attacker));
+        u16::try_from(allies.count() * 3).unwrap_or(u16::MAX)
+    }
+
+    /// At the end of a player's turn, what their sites with an Evil minion on them cost.
+    pub(super) fn charge_for_evil(&mut self, seat: Seat, outcomes: &mut OutcomeLog<'_>) {
+        let spires: Vec<IdentityHash> = self
+            .static_special(StaticSpecial::EvilCostsLife)
+            .iter()
+            .filter_map(|source| source.instance_id().cloned())
+            .collect();
+        if spires.is_empty() {
+            return;
+        }
+        let stained = Cell::ALL.into_iter().filter(|cell| {
+            self.position.sites[cell.index()]
+                .as_ref()
+                .is_some_and(|site| site.controller == seat)
+                && self.position.units.iter().any(|unit| {
+                    unit.region == Region::Surface
+                        && Self::unit_occupied_cells(unit).contains(cell)
+                        && self.minion_is_evil(unit)
+                })
+        });
+        let stained = stained.count();
+        for spire in spires {
+            for _ in 0..stained {
+                self.apply_avatar_life_loss(seat, 1, &spire, outcomes);
+            }
+        }
+    }
+
+    /// Takes those off the list whose bearer's armour goes in their place.
+    pub(super) fn spare_bearers(
+        &mut self,
+        dying: &mut Vec<IdentityHash>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        if dying.is_empty() || !self.rules.suppressors.specials {
+            return Ok(());
+        }
+        for dead in std::mem::take(dying) {
+            let armour = self
+                .static_special(StaticSpecial::DiesForBearer)
+                .iter()
+                .find(|source| source.bearer() == Some(&dead))
+                .and_then(|source| source.instance_id().cloned());
+            let Some(armour) = armour else {
+                dying.push(dead);
+                continue;
+            };
+            let artifact = self.take_targeted_artifact(&armour)?;
+            outcomes.push("artifact-banished", || {
+                json!({"cardId": self.rules.cards[usize::from(artifact.card.card_id.0)].id,
+                    "instanceId": armour, "owner": artifact.card.owner})
+            });
+            if let Some(unit) = self
+                .position
+                .units
+                .iter_mut()
+                .find(|unit| unit.card.instance_id == dead)
+            {
+                unit.damage = 0;
+                outcomes.push(
+                    "minion-spared",
+                    || json!({"instanceId": dead, "sourceInstanceId": armour}),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a Barricade takes this hit for the unit. One of three or more breaks it.
+    pub(super) fn stopped_at_barricade(
+        &mut self,
+        (kind, seat, instance_id): (UnitKind, Seat, &IdentityHash),
+        sources: &[(u16, UnitDamageSource)],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> bool {
+        let amount = sources
+            .iter()
+            .fold(0_u16, |total, (amount, _)| total.saturating_add(*amount));
+        if amount == 0 || !self.rules.suppressors.specials {
+            return false;
+        }
+        let avatar = &self.position.players[seat_index(seat)].avatar.location;
+        let (region, cells) = match kind {
+            UnitKind::Avatar => (Region::Surface, std::slice::from_ref(avatar)),
+            UnitKind::Minion => {
+                let Some(unit) = self
+                    .position
+                    .units
+                    .iter()
+                    .find(|unit| unit.card.instance_id == *instance_id)
+                else {
+                    return false;
+                };
+                (unit.region, Self::unit_occupied_cells(unit))
+            }
+        };
+        let wall = self
+            .static_special(StaticSpecial::Barricade)
+            .iter()
+            .find(|wall| {
+                wall.controller == seat
+                    && wall.region == region
+                    && wall.cells.iter().any(|cell| cells.contains(cell))
+            })
+            .and_then(|wall| wall.instance_id().cloned());
+        let Some(wall) = wall else {
+            return false;
+        };
+        outcomes.push(
+            "damage-stopped",
+            || json!({"amount": amount, "instanceId": instance_id, "sourceInstanceId": wall}),
+        );
+        if amount >= 3 && !self.position.moments.breaking.contains(&wall) {
+            self.position.moments.breaking.push(wall);
+        }
+        true
+    }
+
+    pub(super) fn break_barricades(
+        &mut self,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        for wall in std::mem::take(&mut self.position.moments.breaking) {
+            if self
+                .position
+                .artifacts
+                .iter()
+                .any(|artifact| artifact.card.instance_id == wall)
+            {
+                self.destroy_artifact_without_settlement(&wall, &wall, outcomes)?;
+            }
+        }
+        Ok(())
     }
 }

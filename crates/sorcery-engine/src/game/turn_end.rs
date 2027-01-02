@@ -26,6 +26,7 @@ impl Game {
             return Ok(());
         }
         self.resolve_end_of_each_turn_site_controller_life_loss(seat, outcomes)?;
+        self.charge_for_evil(seat, outcomes);
         let dying = self.end_turn_death_ids(seat);
         self.continue_end_turn_deaths(seat, &dying, outcomes, random_draws)?;
         self.position.state_version += 1;

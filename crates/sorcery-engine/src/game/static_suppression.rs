@@ -62,7 +62,7 @@ fn ensure_rarities_known(cards: &[CardDefinition]) -> Result<(), GameError> {
     if let Some(source) = asks
         && let Some(unknown) = cards.iter().find(|card| match &card.facts {
             CardFacts::Avatar(_) => false,
-            CardFacts::Minion(facts) => facts.rarity.is_none() && !facts.token,
+            CardFacts::Minion(facts) => facts.rarity.is_none() && !facts.token && !facts.form,
             CardFacts::Magic(facts) => facts.rarity.is_none(),
             CardFacts::Aura(facts) => facts.rarity.is_none(),
             CardFacts::Artifact(facts) => facts.rarity.is_none() && facts.mana_cost.is_some(),

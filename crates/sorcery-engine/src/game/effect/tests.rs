@@ -2177,6 +2177,7 @@ fn ordinary_unit_choice_resumes_one_effect_and_survives_checkpoint_cloning() {
                 allied_only: true,
                 or_disabled_enemy: false,
                 ordinary: false,
+                targets: false,
                 optional: false,
                 subtype: None,
             }),
@@ -2260,6 +2261,7 @@ fn emptied_choice_after_source_departure_resumes_independent_effects() {
                 allied_only: true,
                 or_disabled_enemy: false,
                 ordinary: false,
+                targets: false,
                 optional: false,
                 subtype: None,
             }),
@@ -2318,6 +2320,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
         allied_only: true,
         or_disabled_enemy: false,
         ordinary: false,
+        targets: false,
         optional: false,
         subtype: None,
     };
@@ -2574,6 +2577,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
                 allied_only: true,
                 or_disabled_enemy: false,
                 ordinary: false,
+                targets: false,
                 optional: false,
                 subtype: None,
             }),
@@ -2764,6 +2768,7 @@ fn empty_second_choice_does_not_reuse_first_chosen_unit() {
         allied_only: true,
         or_disabled_enemy: false,
         ordinary: false,
+        targets: false,
         optional: false,
         subtype: None,
     };
@@ -3338,6 +3343,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
                 allied_only: false,
                 or_disabled_enemy: false,
                 ordinary: false,
+                targets: false,
                 optional: false,
                 subtype: None,
             }),
@@ -3741,6 +3747,7 @@ fn ordinary_choice_excludes_only_the_sources_original_realm_incarnation() {
         allied_only: true,
         or_disabled_enemy: false,
         ordinary: false,
+        targets: false,
         only: None,
         exclude_source: true,
         optional: false,
@@ -5846,7 +5853,9 @@ mod site_token_proofs {
                     }
                     AbilityEntry::EntersPlace => abilities.enters_place = program,
                     AbilityEntry::Moment => abilities.moment = program,
-                    AbilityEntry::Deathrite => unreachable!("runs only inside a death chain"),
+                    AbilityEntry::Deathrite | AbilityEntry::Lent => {
+                        unreachable!("runs elsewhere")
+                    }
                 }
                 let mut f = frame(&game, seat, "syn:single-site");
                 f.entry = entry;

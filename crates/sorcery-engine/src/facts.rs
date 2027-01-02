@@ -3674,7 +3674,16 @@ fn parse_activated_program(
         }
     }
     let transforms = on_site && ability.program.source_form().is_some();
+    let goes = ability.program.effects.iter().any(|effect| {
+        matches!(
+            effect,
+            crate::ability::Effect::Special {
+                what: crate::ability::Special::SacrificeSelf
+            }
+        )
+    });
     if !transforms
+        && !goes
         && !ability.taps
         && ability.mana == 0
         && ability.banishes_dead.is_none()
@@ -3986,6 +3995,10 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
             Effect::BindUnitSet { .. }
                 | Effect::ChooseUnit(_)
                 | Effect::ChooseCard { .. }
+                | Effect::Special {
+                    what: crate::ability::Special::LookNextFive
+                        | crate::ability::Special::LookedToBottomShuffled,
+                }
                 | Effect::BringInCard { .. }
                 | Effect::MoveCard { .. }
                 | Effect::Damage { .. }
@@ -4039,6 +4052,10 @@ fn check_deathrite_steps(program: &crate::ability::AbilityProgram) -> Result<(),
             .effects
             .iter()
             .any(|effect| matches!(effect, Effect::Strike { .. }))
+        && !matches!(
+            &*program.effects,
+            [Effect::ChooseUnit(_), Effect::Strike { .. }]
+        )
     {
         return Err("a Deathrite that strikes does nothing else".to_owned());
     }
@@ -4459,13 +4476,6 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let nearby_allies_unaffected_by_sites =
         true_only(object, "nearbyAlliesUnaffectedBySites", path)?;
     let cannot_be_forcibly_moved = true_only(object, "cannotBeForciblyMoved", path)?;
-    // An artifact that can be moved could be picked up, and no unit is carried yet.
-    if also_artifact && !cannot_be_forcibly_moved {
-        return Err(FactError::new(
-            format!("{path}.alsoArtifact"),
-            "requires a minion that cannot be forcibly moved",
-        ));
-    }
     // One memory of the turn's first damage, and no order between two answers to it.
     if untaps_at_first_damage_each_turn
         && (after_surviving_damage_program.is_some()

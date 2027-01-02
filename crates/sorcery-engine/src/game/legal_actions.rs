@@ -735,6 +735,12 @@ impl Game {
             pending.attacking_seat,
             &pending.attacker_instance_id,
         )?;
+        let attacker_card = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == pending.attacker_instance_id)
+            .map(|unit| unit.card.card_id);
         let mut targets = Vec::new();
         if attacker_region == Region::Surface
             && attacker_cells.contains(&opposing_player.avatar.location)
@@ -756,6 +762,7 @@ impl Game {
                 || unit.region == Region::Surface
                     && self.unit_sheltered(Self::unit_occupied_cells(unit), unit.controller)
                 || self.attack_forbidden(Self::minion_subject(unit, self.minion_facts_of(unit)))
+                || attacker_card.is_some_and(|card| self.minion_shuns(card, &unit.card.instance_id))
             {
                 continue;
             }
@@ -2110,6 +2117,7 @@ impl Game {
                 || enemy.region == Region::Surface
                     && self.unit_sheltered(Self::unit_occupied_cells(enemy), enemy.controller)
                 || self.attack_forbidden(Self::minion_subject(enemy, self.minion_facts_of(enemy)))
+                || self.minion_shuns(unit.card.card_id, &enemy.card.instance_id)
             {
                 return false;
             }
@@ -2146,6 +2154,7 @@ impl Game {
                 || enemy.region == Region::Surface
                     && self.unit_sheltered(Self::unit_occupied_cells(enemy), enemy.controller)
                 || self.attack_forbidden(Self::minion_subject(enemy, self.minion_facts_of(enemy)))
+                || self.minion_shuns(unit.card.card_id, &enemy.card.instance_id)
             {
                 return false;
             }

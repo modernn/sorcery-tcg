@@ -127,6 +127,19 @@ impl Game {
             Special::RollForSpells => self.roll_for_spells(frame, outcomes),
             Special::DestroyChosenCard => self.destroy_chosen_card(frame, outcomes),
             Special::SacrificeAllForPower => self.sacrifice_all_for_power(frame, outcomes),
+            Special::SacrificeSelf => {
+                let Some((id, UnitKind::Minion, _)) =
+                    self.effect_recipients(frame, UnitSet::Source)?.pop()
+                else {
+                    return Ok(Vec::new());
+                };
+                outcomes.push(
+                    "minion-sacrificed",
+                    || json!({"instanceId": id, "sourceInstanceId": id}),
+                );
+                frame.pending_settlement = Some(EffectSettlement::Region);
+                Ok(vec![id])
+            }
             Special::SacrificeCard => self.sacrifice_card(frame, outcomes),
             Special::SacrificeCardThenDone => {
                 if frame.chosen_card.is_some() {

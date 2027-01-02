@@ -128,6 +128,21 @@ impl Game {
         frame: &EffectFrame,
         spec: UnitChoiceSpec,
     ) -> Vec<UnitTarget> {
+        let mut units = self.reached_unit_choices(frame, spec);
+        if spec.targets {
+            units.retain(|unit| {
+                !self.minion_shuns(frame.card_id, unit.instance_id())
+                    && (unit.seat() == frame.source.controller
+                        || !self.position.units.iter().any(|minion| {
+                            minion.card.instance_id == *unit.instance_id()
+                                && self.minion_has_active_stealth(minion)
+                        }))
+            });
+        }
+        units
+    }
+
+    fn reached_unit_choices(&self, frame: &EffectFrame, spec: UnitChoiceSpec) -> Vec<UnitTarget> {
         if spec.from == crate::ability::ChoiceAnchor::Source {
             let mut units = self.ability_unit_choices(&frame.source, spec);
             if let Some(wanted) = spec.only {

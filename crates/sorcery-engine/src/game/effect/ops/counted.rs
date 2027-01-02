@@ -234,6 +234,9 @@ impl Game {
                 }
             }
             Special::BanishChosenArtifact => self.banish_chosen_artifact(frame, outcomes)?,
+            Special::RandomBoon | Special::WitchingHour | Special::TakeWardedNear => {
+                self.boon_or_theft(frame, what, outcomes)?
+            }
             Special::HoldUnit => frame.held_unit.clone_from(&frame.chosen),
             Special::FightHeld | Special::WardChosenSite | Special::TransformChosenSite => {
                 self.fight_or_transform(frame, what, outcomes)?
@@ -300,11 +303,12 @@ impl Game {
                     spellbook.rotate_left(1);
                 }
             }
-            Special::LookTopSeven => {
+            Special::LookTopSeven | Special::LookNextFive => {
+                let count = if what == Special::LookNextFive { 5 } else { 7 };
                 frame.looked = self.position.players[seat_index(seat)]
                     .spellbook
                     .iter()
-                    .take(7)
+                    .take(count)
                     .map(|card| card.instance_id.clone())
                     .collect();
             }
@@ -328,11 +332,19 @@ impl Game {
                     .hand_spellbook
                     .push(card);
             }
-            Special::LookedToBottom => {
+            Special::LookedToBottom | Special::LookedToBottomShuffled => {
                 let spellbook = &mut self.position.players[seat_index(seat)].spellbook;
-                let (looked, kept): (Vec<_>, Vec<_>) = std::mem::take(spellbook)
+                let (mut looked, kept): (Vec<_>, Vec<_>) = std::mem::take(spellbook)
                     .into_iter()
                     .partition(|card| frame.looked.contains(&card.instance_id));
+                if what == Special::LookedToBottomShuffled {
+                    shuffle(
+                        &mut looked,
+                        &mut self.position.prng,
+                        "program_shuffle",
+                        &mut self.program_draws,
+                    )?;
+                }
                 *spellbook = kept;
                 spellbook.extend(looked);
                 frame.looked.clear();

@@ -29,12 +29,19 @@ impl Game {
             | CardZone::Looked
             | CardZone::CollectionLikeHeld
             | CardZone::WallsAndMonumentsBeside => Vec::new(),
-            CardZone::AnyRealm => self
-                .position
-                .artifacts
-                .iter()
-                .map(|artifact| &artifact.card)
-                .collect(),
+            CardZone::AnyRealm => {
+                let units = self.position.units.iter();
+                units
+                    .filter(|unit| self.minion_facts_of(unit).also_artifact)
+                    .map(|unit| &unit.card)
+                    .chain(
+                        self.position
+                            .artifacts
+                            .iter()
+                            .map(|artifact| &artifact.card),
+                    )
+                    .collect()
+            }
             CardZone::HandOrSpellbook => own.hand_spellbook.iter().chain(&own.spellbook).collect(),
             CardZone::HandCemeteryOrSpellbook => own
                 .hand_spellbook
@@ -188,15 +195,20 @@ impl Game {
                 found.push(card.instance_id.clone());
                 continue;
             }
+            let owner = &self.position.players[seat_index(card.owner)];
+            let place = [&owner.hand_spellbook, &owner.hand_atlas, &owner.cemetery]
+                .into_iter()
+                .position(|zone| zone.iter().any(|own| own.instance_id == card.instance_id));
+            let same = (card.card_id, card.owner, place);
             if frame
                 .magic
                 .as_ref()
                 .is_some_and(|magic| magic.instance_id == card.instance_id)
-                || seen.contains(&(card.card_id, card.owner))
+                || seen.contains(&same)
             {
                 continue;
             }
-            seen.push((card.card_id, card.owner));
+            seen.push(same);
             found.push(card.instance_id.clone());
         }
         found.sort_unstable();
@@ -208,6 +220,7 @@ impl Game {
         let card = self.card_outside(card?)?;
         match &self.rules.cards[usize::from(card.card_id.0)].facts {
             CardFacts::Artifact(facts) => facts.rarity,
+            CardFacts::Minion(facts) if facts.also_artifact => facts.rarity,
             _ => None,
         }
     }

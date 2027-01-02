@@ -179,6 +179,10 @@ impl Game {
         let Some(picked) = frame.chosen_card.take() else {
             return Ok(());
         };
+        if self.is_artifact_minion(&picked) {
+            frame.pending_settlement = Some(EffectSettlement::Consequences);
+            return self.banish_units(&[picked], outcomes);
+        }
         let artifact = self.take_targeted_artifact(&picked)?;
         outcomes.push("artifact-banished", || {
             json!({"cardId": self.rules.cards[usize::from(artifact.card.card_id.0)].id,

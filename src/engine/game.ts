@@ -119,7 +119,8 @@ type SpecialOperation = 'opponent-discards-random' | 'near-avatars-discard-rando
   | 'trade-held-card' | 'pay-one' | 'hold-unit' | 'fight-held' | 'ward-chosen-site' | 'transform-chosen-site'
   | 'life-pays-next-spell' | 'host-next-dragon' | 'gain-one-mana' | 'draw-shown-for-pain' | 'throw-lender'
   | 'roll-for-spells' | 'destroy-chosen-card' | 'banish-chosen-artifact' | 'shot-ahead' | 'haul-hit'
-  | 'sacrifice-all-for-power' | 'discard-both' | 'ask-again';
+  | 'sacrifice-all-for-power' | 'discard-both' | 'ask-again' | 'random-boon' | 'witching-hour' | 'take-warded-near'
+  | 'sacrifice-self' | 'look-next-five' | 'looked-to-bottom-shuffled';
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
   /** Limits the minions, but no artifact, to those that are disabled now. */
@@ -189,6 +190,13 @@ type StaticSpecial = 'kill-below-near'
   | 'cast-all-but-ordinary'
   | 'trap-avatars'
   | 'first-knight-cheaper'
+  | 'lethal-to-evil'
+  | 'allies-break-sites'
+  | 'evil-costs-life'
+  | 'gaze-beside'
+  | 'enduring'
+  | 'dies-for-bearer'
+  | 'barricade'
   | 'undefended-first-attack'
   | 'stop-projectiles'
   | 'bar-summons-ahead'
@@ -554,6 +562,8 @@ type EffectProgramEffect =
     /** Only for Magic, with `alliedOnly`: a disabled enemy minion may be chosen too. */
     orDisabledEnemy?: boolean;
     ordinary?: boolean;
+    /** The card says "target": an enemy with Stealth can't be chosen. */
+    targets?: true;
     /** `target` measures from the declared location or site instead of the source. */
     from?: 'source' | 'target';
     op: 'choose-unit';
@@ -1550,7 +1560,7 @@ export type GameCardDefinition =
     connectsSides?: boolean;
     projectilesConnectTopBottom?: true;
     untapsAtFirstDamageEachTurn?: true;
-    /** An artifact as well as a minion; only for one that cannot be forcibly moved. */
+    /** An artifact as well as a minion. Nobody can carry it as an artifact. */
     alsoArtifact?: true;
     isBear?: true;
     /** The units it may carry: one, or any number, and perhaps only weaker ones. */
@@ -2739,7 +2749,7 @@ const EFFECT_FIELDS = {
   'snowfall': ['amount', 'disables'],
   'choose-location': ['relation'],
   'choose-site': ['area'],
-  'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'only', 'optional', 'orDisabledEnemy', 'ordinary', 'relation', 'subtype'],
+  'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'only', 'optional', 'orDisabledEnemy', 'ordinary', 'relation', 'subtype', 'targets'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'disables', 'recipients'],
   'damage-grid': ['anchor', 'atSites', 'disables', 'excludeCaster', 'oneSided', 'squares'],
@@ -3801,6 +3811,7 @@ function validateEffectProgram(
       const flag = ['alliedOnly', 'excludeSource', 'optional', 'orDisabledEnemy', 'ordinary']
         .find((key) => value[key] !== undefined && typeof value[key] !== 'boolean');
       if (flag) throw new RangeError(`${effectPath}.${flag} must be a boolean`);
+      if (value.targets !== undefined && value.targets !== true) throw new RangeError(`${effectPath}.targets must be true`);
       if (value.ordinary === true && value.kind !== 'minion') throw new RangeError(`${effectPath}.ordinary requires kind minion`);
       if (value.orDisabledEnemy === true && (entry !== 'magic' || value.alliedOnly !== true)) {
         throw new RangeError(`${effectPath}.orDisabledEnemy requires alliedOnly in a Magic program`);
@@ -3831,8 +3842,10 @@ function validateEffectProgram(
       }
       if (value.op === 'choose-location') hasLocationChoice = true;
     }
+    const picked = (candidate.effects as readonly Record<string, unknown>[])[index - 1];
+    const pickedJustBefore = picked?.op === 'choose-unit' && picked.kind === 'minion';
     if (value.destination === 'instead-of-target' && (value.op !== 'summon-token' || value.count !== 1
-      || record(candidate.selection).unitKind !== 'minion')) {
+      || (candidate.selection == null ? !pickedJustBefore : record(candidate.selection).unitKind !== 'minion'))) {
       throw new RangeError(`${effectPath}.destination instead-of-target requires one minion target`);
     }
     if (value.op === 'summon-token' && 'placement' in value) {
@@ -3921,7 +3934,7 @@ function validateEffectProgram(
         .includes(record(effects[index + 1]).what as string)) {
         throw new RangeError(`${effectPath}.from own-realm is only for a sacrifice`);
       }
-      const needed = value.from === 'looked' ? 'look-top-seven' : value.from === 'collection-like-held' ? 'hold-card' : undefined;
+      const needed = value.from === 'looked' ? entry === 'deathrite' ? 'look-next-five' : 'look-top-seven' : value.from === 'collection-like-held' ? 'hold-card' : undefined;
       if (needed && !effects.slice(0, index).some((step) => record(step).what === needed)) {
         throw new RangeError(`${effectPath}.from lacks what has to come before it`);
       }
@@ -3988,6 +4001,12 @@ function validateEffectProgram(
           && last.byOpponent === true && earlier.at(-2)?.op === 'special' && earlier.at(-2)?.what === 'hold-card'],
         'ask-again': [['turn-end'], last?.op === 'push' && earlier.at(-2)?.op === 'choose-unit'
           && earlier.at(-2)?.optional === true && earlier.at(-2)?.relation === 'here'],
+        'random-boon': [['turn-start'], true],
+        'witching-hour': [['magic'], true],
+        'sacrifice-self': [['activated'], true],
+        'take-warded-near': [['genesis'], true],
+        'look-next-five': [['deathrite'], true],
+        'looked-to-bottom-shuffled': [['deathrite'], true],
         'hold-unit': [['genesis', 'activated'], earlier.some(({ op }) => op === 'choose-unit')],
         'fight-held': [['genesis', 'activated'], last?.op === 'choose-unit'
           && earlier.some(({ op, what }) => op === 'special' && what === 'hold-unit')],
@@ -4183,7 +4202,8 @@ function validateActivatedProgram(
     paid.add(cost);
   }
   const transforms = onSite && transformsSource(ability.program);
-  if (paid.size === 0 && !limited && !transforms) {
+  const goes = (ability.program as { effects?: readonly { op?: string; what?: string }[] } | undefined)?.effects ?? [];
+  if (paid.size === 0 && !limited && !transforms && !goes.some(({ op, what }) => op === 'special' && what === 'sacrifice-self')) {
     throw new RangeError(`${path} needs a cost or a once-per-turn limit`);
   }
   const { requires } = ability;
@@ -4525,6 +4545,13 @@ function validateStaticProgram(
         'cast-all-but-ordinary': ['minion'],
         'trap-avatars': ['aura'],
         'first-knight-cheaper': ['avatar'],
+        'lethal-to-evil': ['minion'],
+        'allies-break-sites': ['minion'],
+        'evil-costs-life': ['site'],
+        'gaze-beside': ['minion'],
+        'enduring': ['minion'],
+        'dies-for-bearer': ['artifact'],
+        'barricade': ['artifact'],
         'undefended-first-attack': ['site'],
         'stop-projectiles': ['site'],
         'bar-summons-ahead': ['site'],
@@ -6396,9 +6423,6 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     const other = Object.entries(card).find(([field, value]) => value !== false && value !== undefined && !alone.includes(field));
     if (other !== undefined) throw new RangeError(`${path}.occupiesOuterSquares cannot be combined with ${other[0]}`);
   }
-  if (card.alsoArtifact === true && card.cannotBeForciblyMoved !== true) {
-    throw new RangeError(`${path}.alsoArtifact requires a minion that cannot be forcibly moved`);
-  }
   if (card.untapsAtFirstDamageEachTurn === true && (card.afterSurvivingDamageProgram !== undefined
     || card.staticProgram?.effects.some(({ op }) => op === 'prevent-damage'))) {
     throw new RangeError(`${path}.untapsAtFirstDamageEachTurn cannot be combined with another answer to damage`);
@@ -6522,7 +6546,8 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     validateEffectProgram(card.deathriteProgram, `${path}.deathriteProgram`, undefined, 'deathrite');
     if (card.deathriteProgram.effects.some((effect) => effect.op === 'heal-units'
       || (effect.op === 'strike' && (effect.recipients === 'source'
-        || (effect.striker === 'source' && card.deathriteProgram!.effects.length > 1))))) {
+        || (effect.striker === 'source' && card.deathriteProgram!.effects.length > 1
+          && !(card.deathriteProgram!.effects.length === 2 && card.deathriteProgram!.effects[0]!.op === 'choose-unit')))))) {
       throw new RangeError(`${path}.deathriteProgram healing units or striking with the source is unsupported`);
     }
     const [first, second] = card.deathriteProgram.effects;

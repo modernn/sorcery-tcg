@@ -45,7 +45,9 @@ impl Game {
                 "unowned reentrant minion death work".to_owned(),
             ));
         }
-        let (sources, marked) = self.collect_minion_deaths(instance_ids)?;
+        let mut dying = instance_ids.to_vec();
+        self.spare_bearers(&mut dying, outcomes)?;
+        let (sources, marked) = self.collect_minion_deaths(&dying)?;
         let batch = self.make_deathrite_batch(sources);
         let mut unique_defeated = Vec::new();
         for seat in defeated_avatars {

@@ -730,13 +730,20 @@ impl AbilityProgram {
                     if *destination == TokenDestination::InsteadOfTarget
                         && !(matches!(effect, Effect::SummonToken { .. })
                             && *count == 1
-                            && matches!(
+                            && (matches!(
                                 self.selection,
                                 Some(SelectionSpec::Unit {
                                     kind: Some(UnitKind::Minion),
                                     ..
                                 })
-                            ))
+                            ) || self.selection.is_none()
+                                && matches!(
+                                    self.effects.get(index.wrapping_sub(1)),
+                                    Some(Effect::ChooseUnit(UnitChoiceSpec {
+                                        kind: Some(UnitKind::Minion),
+                                        ..
+                                    }))
+                                )))
                     {
                         return Err(format!(
                             "{path}.destination instead-of-target requires one minion target"
@@ -828,7 +835,9 @@ impl AbilityProgram {
                             |earlier| matches!(earlier, Effect::Special { what } if *what == wanted),
                         )
                     };
-                    if *from == CardZone::Looked && !before(Special::LookTopSeven)
+                    if *from == CardZone::Looked
+                        && !before(Special::LookTopSeven)
+                        && !before(Special::LookNextFive)
                         || *from == CardZone::CollectionLikeHeld && !before(Special::HoldCard)
                     {
                         return Err(format!("{path}.from lacks what has to come before it"));
@@ -2701,6 +2710,13 @@ pub struct UnitChoiceSpec {
     /// Restricts the choice further, when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<UnitTrait>,
+    /// The card says "target": an enemy with Stealth can't be chosen.
+    #[serde(
+        default,
+        deserialize_with = "only_true",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub targets: bool,
     /// Allows declining the choice.
     #[serde(default)]
     pub optional: bool,
@@ -3308,6 +3324,20 @@ pub enum StaticSpecial {
     TrapAvatars,
     /// The controller's first spell each turn that is a Knight costs one less.
     FirstKnightCheaper,
+    /// The source is Lethal to Evil minions.
+    LethalToEvil,
+    /// The source's other allies hit an undefended site they attack for three more.
+    AlliesBreakSites,
+    /// Each site with an Evil minion on it costs its controller one life at the end of their turn.
+    EvilCostsLife,
+    /// Other minions at rest at the source's place and those beside it are disabled.
+    GazeBeside,
+    /// Nothing but a sacrifice makes the source leave the realm.
+    Enduring,
+    /// When its bearer would die, it is fully healed and the source is banished instead.
+    DiesForBearer,
+    /// Prevents all damage to allies at its place. One hit of three or more destroys the source.
+    Barricade,
 }
 
 impl StaticSpecial {
@@ -3318,7 +3348,9 @@ impl StaticSpecial {
             | Self::UndefendedFirstAttack
             | Self::StopProjectiles
             | Self::BarSummonsAhead
+            | Self::EvilCostsLife
             | Self::BarVoidExit => &[StaticHost::Site],
+            Self::DiesForBearer | Self::Barricade => &[StaticHost::Artifact],
             Self::FixOwnSite
             | Self::SpareNearSites
             | Self::StopEnemyProjectiles
@@ -3328,6 +3360,10 @@ impl StaticSpecial {
             | Self::Unchangeable
             | Self::ShunOrdinary
             | Self::CastAllButFire
+            | Self::LethalToEvil
+            | Self::AlliesBreakSites
+            | Self::GazeBeside
+            | Self::Enduring
             | Self::CastAllButOrdinary => &[StaticHost::Minion],
             Self::TrapAvatars => &[StaticHost::Aura],
             Self::FirstKnightCheaper => &[StaticHost::Avatar],
@@ -3469,6 +3505,19 @@ pub enum Special {
     /// Asks the last optional `choose-unit` again, as long as the unit chosen has gone from
     /// where the source is.
     AskAgain,
+    /// The source has one random thing this turn: Airborne, Ranged, Lethal or three more power.
+    RandomBoon,
+    /// The controller's Evil, Spirit and Spellcaster units have Airborne and one more power
+    /// this turn.
+    WitchingHour,
+    /// The controller takes control of every enemy minion near the source that has a Ward.
+    TakeWardedNear,
+    /// The source, a minion, is sacrificed. This can be all its ability costs.
+    SacrificeSelf,
+    /// The controller looks at their next five spells.
+    LookNextFive,
+    /// What is left of them goes to the bottom in random order.
+    LookedToBottomShuffled,
 }
 
 impl Special {
@@ -3521,6 +3570,11 @@ impl Special {
             | Self::ShotAhead => &[Activated],
             Self::SacrificeAllForPower | Self::DiscardBoth => &[Magic],
             Self::AskAgain => &[TurnEnd],
+            Self::RandomBoon => &[TurnStart],
+            Self::WitchingHour => &[Magic],
+            Self::SacrificeSelf => &[Activated],
+            Self::TakeWardedNear => &[Genesis],
+            Self::LookNextFive | Self::LookedToBottomShuffled => &[Deathrite],
             Self::HoldUnit | Self::FightHeld => &[Genesis, Activated],
             Self::SacrificeCardThenDone
             | Self::DoneIfChosen
@@ -3593,6 +3647,12 @@ impl Special {
             | Self::DrawShownForPain
             | Self::RollForSpells
             | Self::SacrificeAllForPower
+            | Self::RandomBoon
+            | Self::WitchingHour
+            | Self::SacrificeSelf
+            | Self::TakeWardedNear
+            | Self::LookNextFive
+            | Self::LookedToBottomShuffled
             | Self::LookedToBottom => true,
             Self::ThrowLender => matches!(
                 selection,
@@ -4705,6 +4765,7 @@ impl MomentAbility {
                 allied_only: true,
                 or_disabled_enemy: false,
                 ordinary: false,
+                targets: false,
                 only: None,
                 exclude_source: false,
                 optional: false,
@@ -5982,7 +6043,8 @@ impl CardFilter {
                     // An Automaton is an artifact as well.
                     || (only == FilterKind::Artifact
                         && kind == FilterKind::Minion
-                        && subtypes.iter().any(|own| own == "Automaton"))
+                        && (subtypes.iter().any(|own| own == "Automaton")
+                            || matches!(facts, CardFacts::Minion(facts) if facts.also_artifact)))
             })
             && self.rarity.is_none_or(|only| rarity == Some(only))
             && words_hold

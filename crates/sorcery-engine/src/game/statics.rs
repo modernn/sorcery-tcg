@@ -31,6 +31,8 @@ pub(super) struct Moments {
     pub(super) attacked_from: Option<(u64, Vec<IdentityHash>)>,
     /// What changes the price of a player's spells this turn.
     pub(super) deals: [super::spell_deals::SpellDeals; 2],
+    /// The Barricades that break once the damage of this moment is dealt.
+    pub(super) breaking: Vec<IdentityHash>,
 }
 
 impl Moments {
@@ -40,6 +42,9 @@ impl Moments {
                 serde_json::json!({"allyDied": self.ally_died, "lifeLost": self.life_lost});
             if let Some(fallen) = &self.fallen {
                 value["fallen"] = serde_json::json!(fallen);
+            }
+            if !self.breaking.is_empty() {
+                value["breaking"] = serde_json::json!(self.breaking);
             }
             if let Some(start) = &self.attack_start {
                 value["attackStart"] = serde_json::json!(start);
@@ -73,6 +78,16 @@ pub(super) struct StaticSubject<'a> {
     pub(super) minion: Option<&'a MinionFacts>,
     /// The cell of a site entering together with a minion that is about to enter.
     pub(super) incoming_site: Option<Cell>,
+}
+
+impl StaticSource<'_> {
+    pub(super) fn instance_id(&self) -> Option<&IdentityHash> {
+        self.instance_id
+    }
+
+    pub(super) fn bearer(&self) -> Option<&IdentityHash> {
+        self.bearer
+    }
 }
 
 /// A source of continuous effects: a card in the realm, or the minion about to enter.
