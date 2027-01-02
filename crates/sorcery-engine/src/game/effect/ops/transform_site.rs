@@ -70,6 +70,7 @@ impl Game {
         self.position.units.push(unit);
         // It is no arrival, but every minion needs a place in that order while one is kept.
         self.record_arrival(&instance_id)?;
+        self.record_entry(&instance_id, &[])?;
         self.drop_departed_site_floods();
         outcomes.push("site-transformed", || {
             json!({

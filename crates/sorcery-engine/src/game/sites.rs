@@ -957,6 +957,7 @@ impl Game {
         token.card.enter_realm()?;
         self.position.units.push(token);
         self.record_arrival(&card_instance_id)?;
+        self.record_entry(&card_instance_id, &[])?;
         self.reject_late_turn_triggers()?;
         outcomes.push("minion-summoned", || {
             let mut payload = json!({

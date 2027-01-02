@@ -364,3 +364,38 @@ fn an_entry_ability_loads_only_as_worked_out() {
         assert!(load(card).is_err(), "{field}");
     }
 }
+
+#[test]
+fn whoever_controls_it_as_soon_as_it_enters_draws() {
+    let mortals = json!({"area":{"realm":{}},"kind":"minion","subtype":"Mortal"});
+    let king = minion(&json!({"subtypes":["Mortal"],"staticProgram":{"effects":[
+        {"op":"gain-control","recipients":mortals}]}}));
+    scenario(
+        &json!({
+            "walker":walker(&json!({"subtypes":["Mortal"],"summonToAnySite":true})),
+            "king":king, "plain":minion(&json!({"subtypes":["Beast"]})),
+        }),
+        &["land"; 6],
+        &["walker", "king", "walker", "king", "plain", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "B4")?;
+            pass(session, "atlas")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "A4")?;
+            summon(session, "king", "A4", None)?;
+            pass(session, "atlas")?;
+            let walker = summon(session, "walker", "A4", None)?;
+            assert_eq!(unit(session, &walker)?["controller"], "north");
+            checkpoint(session);
+            let (north, south) = (hand(session, "north"), hand(session, "south"));
+            draw(session)?;
+            assert_eq!(hand(session, "north"), north + 1);
+            assert_eq!(hand(session, "south"), south);
+            Some(())
+        },
+    );
+}
