@@ -125,6 +125,7 @@ impl Game {
             taken => taken,
         };
         self.end_rest_of_actor(&action.descriptor);
+        self.note_magic_on_ally(action)?;
         self.dispatch_action(
             action,
             outcomes,
@@ -149,6 +150,7 @@ impl Game {
             random_draws.append(&mut self.program_draws);
             random_draws.sort_by_key(EngineRandomDraw::sequence);
         }
+        self.release_moments(outcomes)?;
         self.bury_abandoned_spells(outcomes);
         self.settle_trap_reuse()?;
         self.settle_collection_cast()?;

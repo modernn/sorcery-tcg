@@ -380,6 +380,9 @@ impl Game {
                         || json!({ "instanceId": instance_id, "seat": seat }),
                     );
                 }
+                if dealt > 0 {
+                    self.note_minion_damaged(instance_id)?;
+                }
                 Ok(DamageResult {
                     lethal_damage_dealt: lethal_dealt && dealt > 0,
                     avatar_defeated: false,

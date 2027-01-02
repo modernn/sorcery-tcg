@@ -5819,6 +5819,7 @@ mod site_token_proofs {
                         abilities.start_of_controller_turn = program;
                     }
                     AbilityEntry::EntersPlace => abilities.enters_place = program,
+                    AbilityEntry::Moment => abilities.moment = program,
                     AbilityEntry::Deathrite => unreachable!("runs only inside a death chain"),
                 }
                 let mut f = frame(&game, seat, "syn:single-site");

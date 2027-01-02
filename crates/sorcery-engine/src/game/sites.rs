@@ -73,6 +73,7 @@ impl Game {
             DeckZone::Atlas => player.hand_atlas.push(card),
             DeckZone::Spellbook => player.hand_spellbook.push(card),
         }
+        self.note_draw(seat);
         true
     }
 

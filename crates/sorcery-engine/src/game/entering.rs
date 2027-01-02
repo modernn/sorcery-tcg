@@ -591,7 +591,7 @@ impl Game {
         Ok(self.resolution_is_paused())
     }
 
-    fn resolution_is_paused(&self) -> bool {
+    pub(super) fn resolution_is_paused(&self) -> bool {
         self.position.pending_damage_order.is_some()
             || self.position.pending_deathrites.is_some()
             || self.position.pending_trigger_order.is_some()

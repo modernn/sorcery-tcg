@@ -64,6 +64,7 @@ mod legal_actions;
 mod magic;
 mod magic_choices;
 mod modifiers;
+mod moments;
 mod movement;
 mod outcome_log;
 #[cfg(test)]
@@ -154,6 +155,8 @@ pub struct RulesContext {
     has_continuous_flood: bool,
     has_nearby_damage_prevention: bool,
     has_place_entry: bool,
+    /// Whether any card has an ability that triggers when something happens.
+    has_moments: bool,
     has_site_entry_effects: bool,
     first_seat: Seat,
     manifest_id: IdentityHash,
@@ -234,6 +237,10 @@ pub struct Position {
     riders: Vec<riders::Rider>,
     /// Spells that wait for the one minion that may cast them.
     held_spells: Vec<held_spells::HeldSpell>,
+    /// Triggers that go once the action that set them off is over.
+    waiting_moments: Vec<effect::EffectFrame>,
+    /// Who drew cards since the triggers were last collected.
+    drawn_by: Vec<Seat>,
     /// What happened on which turn, kept only while some card asks.
     moments: statics::Moments,
     /// Magic that is banished as soon as it reaches a cemetery.
@@ -1751,6 +1758,12 @@ const fn card_kind(facts: &CardFacts) -> CardKind {
 
 /// Every program a card's data carries, in a fixed order.
 fn authored_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> {
+    let mut programs = printed_programs(facts);
+    programs.extend(facts.moment().map(|ability| &ability.program));
+    programs
+}
+
+fn printed_programs(facts: &CardFacts) -> Vec<&crate::ability::AbilityProgram> {
     match facts {
         CardFacts::Magic(magic) => match &magic.effect {
             MagicEffect::Program(program) => vec![program],
@@ -2045,6 +2058,7 @@ fn unsupported_selfplay_site(facts: &SiteFacts) -> Option<&'static str> {
 
 fn account_for_selfplay_avatar_fields(facts: &AvatarFacts) {
     let AvatarFacts {
+        moment: _,
         static_program: _,
         activated_program: _,
         damage_prevention: _,
@@ -2060,6 +2074,7 @@ fn account_for_selfplay_avatar_fields(facts: &AvatarFacts) {
 
 fn account_for_selfplay_site_fields(facts: &SiteFacts) {
     let SiteFacts {
+        moment: _,
         static_program: _,
         activated_program: _,
         subtypes: _,
@@ -2106,6 +2121,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
 
 fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
     let MinionFacts {
+        moment: _,
         rarity: _,
         disabled_unless_adjacent_allied_spellcaster: _,
         airborne: _,
@@ -2351,6 +2367,7 @@ impl Game {
             suppressors,
             has_continuous_flood: cards.iter().any(|card| floods::floods_own_site(&card.facts)),
             has_nearby_damage_prevention: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.nearby_damage_prevention.is_some())),
+            has_moments: cards.iter().any(|card| card.facts.moment().is_some()),
             has_place_entry: cards.iter().any(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.at_enters_place.is_some()
                     || facts.at_leaves_site_damage_each_unit_there.is_some())
                     || matches!(&card.facts, CardFacts::Aura(facts) if facts.effect == AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf)
@@ -2442,6 +2459,8 @@ impl Game {
                 collection_cast: None,
                 banished_when_spent: Vec::new(),
                 moments: statics::Moments::default(),
+                waiting_moments: Vec::new(),
+                drawn_by: Vec::new(),
                 trap_reuse: None,
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,

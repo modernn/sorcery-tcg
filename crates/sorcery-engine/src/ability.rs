@@ -500,6 +500,9 @@ impl AbilityProgram {
                                 ));
                             }
                         }
+                        Condition::OpponentHoldsMoreCards(_)
+                        | Condition::FewerSitesThanOpponent(_)
+                        | Condition::SourceCarriesArtifact(_) => {}
                         Condition::SourceSurfaced(_) => {
                             if !self.effects[..index]
                                 .iter()
@@ -1542,6 +1545,9 @@ impl AbilityProgram {
                 condition:
                     Condition::TargetDeclared(_)
                     | Condition::SourceSurfaced(_)
+                    | Condition::OpponentHoldsMoreCards(_)
+                    | Condition::FewerSitesThanOpponent(_)
+                    | Condition::SourceCarriesArtifact(_)
                     | Condition::SiteChosen(_)
                     | Condition::SiteSacrificed(_),
                 ..
@@ -2913,6 +2919,9 @@ impl Effect {
                 condition:
                     Condition::TargetDeclared(_)
                     | Condition::SourceSurfaced(_)
+                    | Condition::OpponentHoldsMoreCards(_)
+                    | Condition::FewerSitesThanOpponent(_)
+                    | Condition::SourceCarriesArtifact(_)
                     | Condition::SiteChosen(_)
                     | Condition::SiteSacrificed(_),
                 ..
@@ -3134,6 +3143,12 @@ pub enum Condition {
     SiteChosen(bool),
     /// Whether the last `sacrifice-site` of the source's own site did sacrifice it.
     SiteSacrificed(bool),
+    /// Whether the opponent holds more cards than the source's controller.
+    OpponentHoldsMoreCards(bool),
+    /// Whether the source's controller controls fewer sites than the opponent.
+    FewerSitesThanOpponent(bool),
+    /// Whether the source carries an artifact.
+    SourceCarriesArtifact(bool),
 }
 
 /// An amount that is either printed or computed when its operation executes.
@@ -3910,6 +3925,112 @@ pub struct EntersPlaceAbility {
     pub limit: EntryLimit,
     /// What happens.
     pub program: AbilityProgram,
+}
+
+/// An ability that triggers when something happens, wherever its source is in the realm.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MomentAbility {
+    /// What sets it off.
+    pub when: Moment,
+    /// What it does.
+    pub program: AbilityProgram,
+}
+
+/// Something that sets a [`MomentAbility`] off.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Moment {
+    /// A minion near the source dies. The place where it was is the program's chosen location.
+    MinionDiesNearby {
+        /// Only an enemy of the source's controller.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        enemy: bool,
+        /// Only one that was underwater without Submerge. The place is then the top of its site.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        drowned: bool,
+    },
+    /// The source is dealt damage.
+    SourceDamaged {},
+    /// A player draws a card.
+    PlayerDraws {
+        /// Only the opponent of the source's controller.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        opponent: bool,
+    },
+    /// The source artifact's bearer casts a Magic whose only pick is one allied minion, which is
+    /// the program's chosen unit.
+    BearerCastsMagicOnAlly {},
+}
+
+impl MomentAbility {
+    /// Reads and checks one. The place or unit of the event stands where a program would
+    /// otherwise have to choose it first.
+    ///
+    /// # Errors
+    ///
+    /// Returns what can't be written or isn't worked out.
+    pub fn from_json(value: &serde_json::Value, host: StaticHost) -> Result<Self, String> {
+        let ability: Self =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        let given = match ability.when {
+            Moment::MinionDiesNearby { .. } => Some(Effect::ChooseLocation {
+                relation: SpatialRelation::Nearby,
+            }),
+            Moment::BearerCastsMagicOnAlly {} => Some(Effect::ChooseUnit(UnitChoiceSpec {
+                kind: Some(UnitKind::Minion),
+                relation: SpatialRelation::Nearby,
+                from: ChoiceAnchor::Source,
+                allied_only: true,
+                or_disabled_enemy: false,
+                ordinary: false,
+                exclude_source: false,
+                optional: false,
+                subtype: None,
+            })),
+            Moment::SourceDamaged {} | Moment::PlayerDraws { .. } => None,
+        };
+        let mut checked = ability.program.clone();
+        checked.effects = given
+            .into_iter()
+            .chain(ability.program.effects.iter().cloned())
+            .collect();
+        checked.validate()?;
+        let fits = match ability.when {
+            Moment::SourceDamaged {} => host == StaticHost::Minion,
+            Moment::BearerCastsMagicOnAlly {} => host == StaticHost::Artifact,
+            Moment::MinionDiesNearby { .. } | Moment::PlayerDraws { .. } => {
+                host != StaticHost::Aura
+            }
+        };
+        if !fits {
+            return Err("when needs another kind of source".to_owned());
+        }
+        if ability.program.selection.is_some()
+            || !ability.program.effects.iter().all(|effect| {
+                matches!(
+                    effect,
+                    Effect::May { .. }
+                        | Effect::If { .. }
+                        | Effect::Heal { .. }
+                        | Effect::LoseLife { .. }
+                        | Effect::Draw { .. }
+                        | Effect::DrawCard { .. }
+                        | Effect::GiveWard {
+                            recipients: UnitSet::Chosen
+                        }
+                        | Effect::SummonToken {
+                            destination: TokenDestination::ChosenLocation,
+                            count: 1,
+                            ..
+                        }
+                )
+            })
+        {
+            return Err("program does something not worked out for this trigger".to_owned());
+        }
+        Ok(ability)
+    }
 }
 
 /// Who an entry ability watches.

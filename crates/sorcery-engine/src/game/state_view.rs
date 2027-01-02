@@ -234,6 +234,15 @@ impl Game {
                     self.collection_cast_value(cast),
                 );
             }
+            if !self.position.waiting_moments.is_empty() {
+                let waiting = self.position.waiting_moments.iter();
+                object.insert(
+                    "waitingMoments".to_owned(),
+                    waiting
+                        .map(|frame| self.effect_frame_value(frame))
+                        .collect(),
+                );
+            }
             if let Some(moments) = self.position.moments.value() {
                 object.insert("moments".to_owned(), moments);
             }

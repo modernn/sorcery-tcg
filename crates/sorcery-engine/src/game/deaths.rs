@@ -498,6 +498,7 @@ impl Game {
                 outcomes,
             );
             self.note_ally_died(controller);
+            self.note_minion_death(&corpse)?;
             outcomes.push(
                 "minion-died",
                 || json!({ "cardId": card_id, "instanceId": instance_id, "owner": owner }),

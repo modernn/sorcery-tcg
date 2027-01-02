@@ -23,6 +23,8 @@ pub(super) struct CompiledAbilities {
     pub(super) end_of_controller_turn: Option<Arc<AbilityProgram>>,
     pub(super) start_of_controller_turn: Option<Arc<AbilityProgram>>,
     pub(super) enters_place: Option<Arc<AbilityProgram>>,
+    /// Whatever triggers when something happens.
+    pub(super) moment: Option<Arc<AbilityProgram>>,
     pub(super) deathrite: Option<Arc<AbilityProgram>>,
 }
 
@@ -40,8 +42,17 @@ impl CompiledAbilities {
     /// Lowers the supported effects in validated card facts.
     #[must_use]
     pub(super) fn from_facts(facts: &CardFacts) -> Self {
+        let mut abilities = Self::lower(facts);
+        abilities.moment = facts
+            .moment()
+            .map(|ability| Arc::new(ability.program.clone()));
+        abilities
+    }
+
+    fn lower(facts: &CardFacts) -> Self {
         match facts {
             CardFacts::Magic(facts) => Self {
+                moment: None,
                 magic: compile_magic(facts),
                 genesis: None,
                 entry: None,
@@ -52,6 +63,7 @@ impl CompiledAbilities {
                 enters_place: None,
             },
             CardFacts::Minion(facts) => Self {
+                moment: None,
                 magic: None,
                 genesis: compile_genesis(facts),
                 entry: (!facts.enters_carrying.is_empty()).then(|| Arc::new(AbilityProgram {
@@ -75,6 +87,7 @@ impl CompiledAbilities {
                     .map(|entry| Arc::new(entry.program.clone())),
             },
             CardFacts::Artifact(facts) => Self {
+                moment: None,
                 magic: None,
                 genesis: None,
                 entry: None,
@@ -111,6 +124,7 @@ disables: None,
                 },
             },
             CardFacts::Avatar(facts) => Self {
+                moment: None,
                 magic: None,
                 genesis: None,
                 entry: None,
@@ -124,6 +138,7 @@ disables: None,
                 enters_place: None,
             },
             CardFacts::Site(facts) => Self {
+                moment: None,
                 magic: None,
                 genesis: facts.genesis_program.clone(),
                 entry: None,
@@ -137,6 +152,7 @@ disables: None,
                 enters_place: None,
             },
             CardFacts::Aura(facts) => Self {
+                moment: None,
                 magic: None,
                 genesis: None,
                 entry: None,

@@ -288,6 +288,18 @@ type CardFilter = Readonly<{
 const CAST_PLACES = ['site-without-enemies', 'under-any-site', 'own-site-with-enemy', 'burrowed'] as const;
 type CastPlace = (typeof CAST_PLACES)[number];
 type CardRarity = 'ordinary' | 'exceptional' | 'elite' | 'unique';
+/** What sets a `whenProgram` off. */
+type Moment =
+  | Readonly<{ 'minion-dies-nearby': Readonly<{ drowned?: true; enemy?: true }> }>
+  | Readonly<{ 'source-damaged': Readonly<Record<string, never>> }>
+  | Readonly<{ 'player-draws': Readonly<{ opponent?: true }> }>
+  | Readonly<{ 'bearer-casts-magic-on-ally': Readonly<Record<string, never>> }>;
+/** An ability that triggers when something happens; the event's place or unit counts as chosen. */
+type MomentAbility = Readonly<{ program: EffectProgram; when: Moment }>;
+/** Conditions of an `if` that are only yes or no. */
+const PLAIN_CONDITIONS: ReadonlySet<string> = new Set([
+  'fewer-sites-than-opponent', 'opponent-holds-more-cards', 'source-carries-artifact',
+]);
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward' | 'source-has-stealth' | 'source-attacking'
     /** Read all the time: its controller's cemetery holds a site or a minion with `isBear`. */
@@ -346,7 +358,10 @@ type EffectProgramEffect =
       | Readonly<{ 'total-power': Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>
       | Readonly<{ 'site-chosen': boolean }>
       /** Whether `sacrifice-site` of the source's own site did so. */
-      | Readonly<{ 'site-sacrificed': boolean }>;
+      | Readonly<{ 'site-sacrificed': boolean }>
+      | Readonly<{ 'opponent-holds-more-cards': boolean }>
+      | Readonly<{ 'fewer-sites-than-opponent': boolean }>
+      | Readonly<{ 'source-carries-artifact': boolean }>;
     op: 'if';
     then: number;
   }>
@@ -594,6 +609,7 @@ type ArtifactCharacteristics = Readonly<{
   bearerSpellcasterElements?: readonly GameElement[];
   bearerPowerBonus?: number;
   staticProgram?: StaticProgram;
+  whenProgram?: MomentAbility;
   elements?: readonly GameElement[];
   rarity?: CardRarity;
   subtypes?: readonly string[];
@@ -668,6 +684,9 @@ function tokenRequirements(card: GameCardDefinition): readonly TokenRequirement[
   }
   if (card.cardType === 'minion' && card.atStartOfControllerTurnProgram !== undefined) {
     addProgramRequirements(card.atStartOfControllerTurnProgram.effects);
+  }
+  if ('whenProgram' in card && card.whenProgram !== undefined) {
+    addProgramRequirements(card.whenProgram.program.effects);
   }
   if (card.cardType === 'minion' && card.entersCarrying !== undefined) {
     for (const cardId of card.entersCarrying) {
@@ -792,6 +811,7 @@ export type GameCardDefinition =
     life: number;
     replaceAdjacentRubbleWithTopAtlasSite?: true;
     staticProgram?: StaticProgram;
+    whenProgram?: MomentAbility;
     tapDamageRandomOtherUnitAtNearbyLocationPerAirThresholdCastThisTurn?: true;
     takesLessDamage?: number;
   }>
@@ -1124,6 +1144,7 @@ export type GameCardDefinition =
     rangedUnitsHereRangeBonus?: 1;
     sacrificeToDestroyNearbySite?: true;
     staticProgram?: StaticProgram;
+    whenProgram?: MomentAbility;
     /** It enters with a Ward. */
     ward?: true;
     siteEntryEffect?: 'grantStealthToEnteringMinion';
@@ -1140,6 +1161,7 @@ export type GameCardDefinition =
     /** Nothing atop the sites can be attacked or intercepted; destroys itself as its controller's turn starts. */
     shelterAffectedSitesUntilControllerTurn?: true;
     staticProgram?: StaticProgram;
+    whenProgram?: MomentAbility;
     cardType: 'aura';
     elements?: readonly GameElement[];
     disableMinionsAndArtifactsAtopAffectedSites?: never;
@@ -1580,6 +1602,7 @@ export type GameCardDefinition =
     otherControlledMortalsPowerBonus?: 1;
     otherNearbyAlliesPowerBonus?: 1;
     staticProgram?: StaticProgram;
+    whenProgram?: MomentAbility;
     preventsDamageFrom?: DamagePreventionSource;
     preventsDamageFromUnitsWithPowerAtLeast?: number;
     provides?: GameElement;
@@ -2553,7 +2576,7 @@ const SUPPORTED_CARD_FIELDS = {
     sacrificeToCastOrdinaryFromCollection surfacedSacrificeToDraw
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps
-    tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity staticProgram subtypes
+    tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity staticProgram whenProgram subtypes
   `.trim().split(/\s+/)),
   aura: new Set(`
     ordinary rarity
@@ -2570,7 +2593,7 @@ const SUPPORTED_CARD_FIELDS = {
   `.trim().split(/\s+/)),
   avatar: new Set(`
     activatedProgram attack cardType defense drawSpell earthSitePlayCreatesAdjacentRubble life
-    replaceAdjacentRubbleWithTopAtlasSite staticProgram
+    replaceAdjacentRubbleWithTopAtlasSite staticProgram whenProgram
     tapDamageRandomOtherUnitAtNearbyLocationPerAirThresholdCastThisTurn
     takesLessDamage
   `.trim().split(/\s+/)),
@@ -2614,7 +2637,7 @@ const SUPPORTED_CARD_FIELDS = {
     movesOnlyForward movesOnlySideways mustAttackAUnitIfAble
     cannotBeTargetedByMagic mustBeCastAwayFromAllies mustBeCastBurrowed mustBeCastSubmerged mustBeCastToOuterColumn mustBeCastToWaterSite
     nearbyAvatarsMayDiscardCardToGainControlOfThis nearbyDamagePrevention nearbyEnemiesPermanentlyLoseStealth occupiesSquareArea ordinary rarity otherControlledMortalsPowerBonus
-    otherNearbyAlliesPowerBonus staticProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
+    otherNearbyAlliesPowerBonus staticProgram whenProgram preventsDamageFrom preventsDamageFromUnitsWithPowerAtLeast provides ranged
     sacrificeMinionAtSummoningLocationForManaDiscount shootsDragProjectile siteProvidesNoThreshold
     spellcaster spellcasterElements stealth strikesFirstWhileAttacking strikesFirstWhileDefending submerge summonToAnySite
     tapToDamageEachUnitAtAdjacentLocation tapToShootProjectileDamage tapForMana takesLessDamage thresholds token form
@@ -2629,7 +2652,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
     genesisProgram genesisReorderNextSpells
-    isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite staticProgram ward subtypes
+    isRiver isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite staticProgram whenProgram ward subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid disabledHereUntilLeaving
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
@@ -3248,7 +3271,8 @@ function validateEffectProgram(
       const exists = record(condition.exists ?? condition['total-power']);
       if (others.length > 0
         || (key !== 'exists' && key !== 'total-power' && key !== 'target-declared' && key !== 'source-surfaced' && key !== 'site-chosen'
-          && key !== 'site-sacrificed')
+          && key !== 'site-sacrificed' && !PLAIN_CONDITIONS.has(key!))
+        || (PLAIN_CONDITIONS.has(key!) && typeof condition[key!] !== 'boolean')
         || ((key === 'exists' || key === 'total-power') && (Object.keys(exists).some((field) => field !== 'atLeast' && field !== 'query')
           || !Number.isInteger(exists.atLeast) || Number(exists.atLeast) < 1 || Number(exists.atLeast) > 255
           || exists.query === null || typeof exists.query !== 'object' || Array.isArray(exists.query)))) {
@@ -4656,7 +4680,8 @@ function validateSiteGenesisProgram(
     return;
   }
   if (program.selection == null && program.effects.length >= 1 && program.effects.every((effect) =>
-    effect.op === 'raise-costs-next-turn' || effect.op === 'lose-life' || effect.op === 'heal'
+    effect.op === 'raise-costs-next-turn' || effect.op === 'draw'
+    || (effect.op === 'if' && 'fewer-sites-than-opponent' in effect.condition) || effect.op === 'lose-life' || effect.op === 'heal'
     || (['tap', 'untap', 'skip-next-untap', 'give-stealth', 'give-ward'].includes(effect.op)
       && typeof (effect as { recipients: unknown }).recipients === 'object'))) {
     return;
@@ -4904,12 +4929,60 @@ function validateArtifactMetadata(
   }
 }
 
+/** Works out what the event gives the program, and that the program only does what is worked out. */
+function validateMomentAbility(
+  ability: unknown,
+  path: string,
+  host: GameCardDefinition['cardType'],
+): asserts ability is MomentAbility {
+  const record = (value: unknown): Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const { program, when, ...rest } = record(ability);
+  const [moment, ...others] = Object.keys(record(when));
+  const details = record(when)[moment!];
+  const hosts: Readonly<Record<string, readonly string[]>> = {
+    'bearer-casts-magic-on-ally': ['artifact'],
+    'minion-dies-nearby': ['artifact', 'avatar', 'minion', 'site'],
+    'player-draws': ['artifact', 'avatar', 'minion', 'site'],
+    'source-damaged': ['minion'],
+  };
+  const flags: Readonly<Record<string, readonly string[]>> = {
+    'minion-dies-nearby': ['drowned', 'enemy'], 'player-draws': ['opponent'],
+  };
+  if (Object.keys(rest).length > 0 || others.length > 0 || moment === undefined
+    || !hosts[moment]?.includes(host)
+    || details === null || typeof details !== 'object' || Array.isArray(details)
+    || Object.entries(details).some(([key, value]) => value !== true || !flags[moment]?.includes(key))) {
+    throw new RangeError(`${path}.when is unsupported`);
+  }
+  const given = moment === 'minion-dies-nearby'
+    ? [{ op: 'choose-location', relation: 'nearby' }]
+    : moment === 'bearer-casts-magic-on-ally'
+      ? [{ alliedOnly: true, kind: 'minion', op: 'choose-unit', relation: 'nearby' }] : [];
+  const effects = record(program).effects;
+  validateEffectProgram(
+    { ...record(program), effects: Array.isArray(effects) ? [...given, ...effects as unknown[]] : effects },
+    `${path}.program`, undefined, 'genesis',
+  );
+  const worked = (effects as readonly EffectProgramEffect[]).every((effect) =>
+    ['may', 'if', 'heal', 'lose-life', 'draw', 'draw-card'].includes(effect.op)
+    || (effect.op === 'give-ward' && effect.recipients === 'chosen')
+    || (effect.op === 'summon-token' && effect.count === 1
+      && (effect.destination as unknown) === 'chosen-location'));
+  if (!worked || record(program).selection !== undefined) {
+    throw new RangeError(`${path}.program does something not worked out for this trigger`);
+  }
+}
+
 export function validateCardDefinition(card: GameCardDefinition, path: string): void {
   const elements: readonly GameElement[] = ['earth', 'fire', 'water', 'air'];
   if (Object.prototype.hasOwnProperty.call(card, 'genesisDrawSpell')) {
     throw new RangeError(`${path}.genesisDrawSpell is obsolete; use genesisDrawSpells`);
   }
   rejectUnknownCardFields(card, path);
+  if ('whenProgram' in card && card.whenProgram !== undefined) {
+    validateMomentAbility(card.whenProgram, `${path}.whenProgram`, card.cardType);
+  }
   if (card.cardType === 'avatar') {
     if (card.staticProgram !== undefined) {
       validateStaticProgram(card.staticProgram, `${path}.staticProgram`, card.cardType);
@@ -5315,6 +5388,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       || (exclusiveArtifactEffects === 0 && maskArtifactEffects === 0
         && card.bearerUnitStrike === undefined
         && card.staticProgram === undefined
+        && card.whenProgram === undefined
         && card.bearerPowerBonus === undefined
         && card.bearerSpellcasterElements === undefined
         && card.grantsBearerPower === undefined
@@ -6839,6 +6913,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
           life: card.life,
           ...(card.staticProgram !== undefined
             ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
+            ...(card.whenProgram !== undefined
+              ? { whenProgram: { program: cloneEffectProgram(card.whenProgram.program), when: structuredClone(card.whenProgram.when) } }
+              : {}),
           ...(card.activatedProgram !== undefined
             ? { activatedProgram: cloneEffectProgram(card.activatedProgram) }
             : {}),
@@ -6855,6 +6932,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             cardType: 'artifact' as const,
           ...(card.staticProgram !== undefined
             ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
+            ...(card.whenProgram !== undefined
+              ? { whenProgram: { program: cloneEffectProgram(card.whenProgram.program), when: structuredClone(card.whenProgram.when) } }
+              : {}),
             ...(card.elements !== undefined ? { elements: [...card.elements] } : {}),
             ...(card.bearerUnitStrike !== undefined
               ? { bearerUnitStrike: { ...card.bearerUnitStrike } }
@@ -6953,6 +7033,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             cardType: 'site' as const,
           ...(card.staticProgram !== undefined
             ? { staticProgram: cloneEffectProgram(card.staticProgram) } : {}),
+            ...(card.whenProgram !== undefined
+              ? { whenProgram: { program: cloneEffectProgram(card.whenProgram.program), when: structuredClone(card.whenProgram.when) } }
+              : {}),
             ...(card.subtypes !== undefined ? { subtypes: [...card.subtypes] } : {}),
             ...(card.connectsBurrowedAllies === true ? { connectsBurrowedAllies: true } : {}),
             elements: [...card.elements],
@@ -7382,6 +7465,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
               : {}),
             ...(card.staticProgram !== undefined
               ? { staticProgram: cloneEffectProgram(card.staticProgram) }
+              : {}),
+            ...(card.whenProgram !== undefined
+              ? { whenProgram: { program: cloneEffectProgram(card.whenProgram.program), when: structuredClone(card.whenProgram.when) } }
               : {}),
             ...(card.cannotAttackSites === true ? { cannotAttackSites: true } : {}),
             ...(card.charge === true ? { charge: true } : {}),

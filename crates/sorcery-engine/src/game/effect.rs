@@ -42,6 +42,7 @@ pub(super) enum AbilityEntry {
     StartOfControllerTurn,
     Deathrite,
     EntersPlace,
+    Moment,
 }
 
 impl AbilityEntry {
@@ -55,6 +56,7 @@ impl AbilityEntry {
             Self::StartOfControllerTurn => "start-of-controller-turn",
             Self::Deathrite => "deathrite",
             Self::EntersPlace => "enters-place",
+            Self::Moment => "moment",
         }
     }
 
@@ -70,6 +72,7 @@ impl AbilityEntry {
             Self::Activated => 4,
             Self::StartOfControllerTurn => 5,
             Self::EntersPlace => 6,
+            Self::Moment => 7,
         };
         range << 20
     }
@@ -352,6 +355,7 @@ impl Game {
             AbilityEntry::StartOfControllerTurn => &abilities.start_of_controller_turn,
             AbilityEntry::Deathrite => &abilities.deathrite,
             AbilityEntry::EntersPlace => &abilities.enters_place,
+            AbilityEntry::Moment => &abilities.moment,
         }
         .as_ref()
     }
@@ -1693,7 +1697,7 @@ impl Game {
                     }
                     let targets = self.effect_recipients(&frame, recipients)?;
                     let allocated = match frame.entry {
-                        AbilityEntry::Entry | AbilityEntry::EntersPlace => {
+                        AbilityEntry::Entry | AbilityEntry::EntersPlace | AbilityEntry::Moment => {
                             return Err(GameError::IllegalAction);
                         }
                         AbilityEntry::Magic => "magic-damage-allocated",
@@ -2335,6 +2339,35 @@ impl Game {
                         crate::ability::Condition::SourceSurfaced(surfaced) => {
                             frame.surfaced == surfaced
                         }
+                        crate::ability::Condition::OpponentHoldsMoreCards(wanted) => {
+                            let cards = |seat| {
+                                let player = &self.position.players[seat_index(seat)];
+                                player.hand_atlas.len() + player.hand_spellbook.len()
+                            };
+                            let seat = frame.source.controller;
+                            (cards(super::other_seat(seat)) > cards(seat)) == wanted
+                        }
+                        crate::ability::Condition::FewerSitesThanOpponent(wanted) => {
+                            let seat = frame.source.controller;
+                            let (own, other) = self.position.sites.iter().flatten().fold(
+                                (0, 0),
+                                |(own, other), site| {
+                                    if site.controller == seat {
+                                        (own + 1, other)
+                                    } else {
+                                        (own, other + 1)
+                                    }
+                                },
+                            );
+                            (own < other) == wanted
+                        }
+                        crate::ability::Condition::SourceCarriesArtifact(wanted) => {
+                            self.position.artifacts.iter().any(|artifact| {
+                                artifact.bearer().is_some_and(|bearer| {
+                                    *bearer.instance_id() == frame.source.instance_id
+                                })
+                            }) == wanted
+                        }
                         crate::ability::Condition::SiteSacrificed(sacrificed) => {
                             frame.site_sacrificed == sacrificed
                         }
@@ -2886,7 +2919,7 @@ impl Game {
     pub(super) fn effect_frame_value(&self, frame: &EffectFrame) -> Value {
         let mut value = json!({
             "kind": "effect", "cardId": self.rules.cards[usize::from(frame.card_id.0)].id,
-            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EntersPlace => "enters-place", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
+            "entry": match frame.entry { AbilityEntry::Magic => "magic", AbilityEntry::Genesis => "genesis", AbilityEntry::Entry => "entry", AbilityEntry::Activated => "activated", AbilityEntry::Deathrite => "deathrite", AbilityEntry::EntersPlace => "enters-place", AbilityEntry::Moment => "moment", AbilityEntry::EndOfControllerTurn => "end-of-controller-turn", AbilityEntry::StartOfControllerTurn => "start-of-controller-turn" },
             "cursor": frame.cursor, "started": frame.started,
             "declarationPending": frame.declaration_pending,
             "source": frame.source.value(),

@@ -139,6 +139,8 @@ pub enum CardFacts {
     reason = "named normalized rule facts avoid invalid Option<bool> states"
 )]
 pub struct AvatarFacts {
+    /// An ability that triggers when something happens.
+    pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
     /// What it does all the time.
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub activated_program: Option<ActivatedAbility>,
@@ -207,6 +209,8 @@ pub enum SiteEntryUsage {
     reason = "named rule facts are clearer and safer than positional bits"
 )]
 pub struct SiteFacts {
+    /// An ability that triggers when something happens.
+    pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
     /// What it does all the time.
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     /// The printed activated ability of this site.
@@ -307,6 +311,8 @@ pub struct TurnsFromHand {
 /// Artifact facts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ArtifactFacts {
+    /// An ability that triggers when something happens.
+    pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
     /// What it does all the time.
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     /// Total power this Artifact adds to each unit that carries it.
@@ -363,6 +369,8 @@ pub enum AuraEffect {
 /// Aura facts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuraFacts {
+    /// An ability that triggers when something happens.
+    pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
     /// What it does all the time.
     pub static_program: Option<std::sync::Arc<crate::ability::StaticProgram>>,
     pub effect: AuraEffect,
@@ -486,6 +494,19 @@ pub struct MagicFacts {
 }
 
 impl CardFacts {
+    /// The ability of the card that triggers when something happens.
+    #[must_use]
+    pub fn moment(&self) -> Option<&std::sync::Arc<crate::ability::MomentAbility>> {
+        match self {
+            Self::Artifact(facts) => facts.moment.as_ref(),
+            Self::Aura(facts) => facts.moment.as_ref(),
+            Self::Avatar(facts) => facts.moment.as_ref(),
+            Self::Minion(facts) => facts.moment.as_ref(),
+            Self::Site(facts) => facts.moment.as_ref(),
+            Self::Magic(_) => None,
+        }
+    }
+
     /// Whether damage from this card is damage of an element: one of the card's own elements
     /// or thresholds. Absent when the card doesn't list its elements and that could matter.
     /// An avatar has no element, and one naming the element of its damage is asked elsewhere.
@@ -565,6 +586,8 @@ pub struct NearbyDamagePrevention {
     reason = "named normalized rule facts avoid invalid Option<bool> states"
 )]
 pub struct MinionFacts {
+    /// An ability that triggers when something happens.
+    pub moment: Option<std::sync::Arc<crate::ability::MomentAbility>>,
     pub disabled_unless_adjacent_allied_spellcaster: bool,
     pub airborne: bool,
     pub alternative_summon_payment: Option<AlternativeSummonPayment>,
@@ -1249,6 +1272,7 @@ fn one_effect<T>(effects: impl IntoIterator<Item = Option<T>>, path: &str) -> Re
 const AVATAR_FIELDS: &[&str] = &[
     "activatedProgram",
     "staticProgram",
+    "whenProgram",
     "attack",
     "cardType",
     "defense",
@@ -1263,6 +1287,7 @@ const AVATAR_FIELDS: &[&str] = &[
 const SITE_FIELDS: &[&str] = &[
     "atEndOfControllerTurnProgram",
     "staticProgram",
+    "whenProgram",
     "atStartOfControllerTurnProgram",
     "activatedProgram",
     "airborneMinionsAtopMoveFreelyAway",
@@ -1308,6 +1333,7 @@ const SITE_FIELDS: &[&str] = &[
 const ARTIFACT_FIELDS: &[&str] = &[
     "atEndOfControllerTurnUntapNearbyAllies",
     "staticProgram",
+    "whenProgram",
     "atEndOfEachTurnSiteControllerLosesLife",
     "atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn",
     "bearerControllerChoosesExtraRandomOutcome",
@@ -1340,6 +1366,7 @@ const AURA_FIELDS: &[&str] = &[
     "rarity",
     "ordinary",
     "staticProgram",
+    "whenProgram",
     "atEntersPlaceProgram",
     "disableMinionsAndArtifactsAtopAffectedSites",
     "silenceMinionsAtAffectedSites",
@@ -1583,6 +1610,7 @@ const MINION_FIELDS: &[&str] = &[
     "otherControlledMortalsPowerBonus",
     "otherNearbyAlliesPowerBonus",
     "staticProgram",
+    "whenProgram",
     "preventsDamageFromUnitsWithPowerAtLeast",
     "preventsDamageFrom",
     "nearbyDamagePrevention",
@@ -1652,9 +1680,25 @@ pub fn parse_card_definition(card_id: &str, value: &Value) -> Result<CardFacts, 
     }
 }
 
+fn parse_moment(
+    object: &Map<String, Value>,
+    host: crate::ability::StaticHost,
+    path: &str,
+) -> Result<Option<std::sync::Arc<crate::ability::MomentAbility>>, FactError> {
+    object
+        .get("whenProgram")
+        .map(|value| {
+            crate::ability::MomentAbility::from_json(value, host)
+                .map(std::sync::Arc::new)
+                .map_err(|message| FactError::new(format!("{path}.whenProgram"), message))
+        })
+        .transpose()
+}
+
 fn parse_avatar(object: &Map<String, Value>, path: &str) -> Result<AvatarFacts, FactError> {
     reject_unknown(object, AVATAR_FIELDS, path)?;
     Ok(AvatarFacts {
+        moment: parse_moment(object, crate::ability::StaticHost::Avatar, path)?,
         static_program: parse_static_program(object, crate::ability::StaticHost::Avatar, path)?,
         activated_program: parse_activated_program(object, path)?,
         damage_prevention: parse_damage_prevention(object, path)?,
@@ -1950,6 +1994,11 @@ fn parse_site_genesis_program(
                 effect,
                 Effect::LoseLife { .. }
                     | Effect::Heal { .. }
+                    | Effect::Draw { .. }
+                    | Effect::If {
+                        condition: crate::ability::Condition::FewerSitesThanOpponent(_),
+                        ..
+                    }
                     | Effect::Tap {
                         recipients: UnitSet::Query(_)
                     }
@@ -2078,6 +2127,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
         ));
     }
     Ok(SiteFacts {
+        moment: parse_moment(object, crate::ability::StaticHost::Site, path)?,
         activated_program: parse_activated_program(object, path)?,
         subtypes: parse_subtypes(object, path)?,
         affinity,
@@ -2340,6 +2390,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
     }
     if exclusive_count == 0
         && !nearby_must_attack
+        && !object.contains_key("whenProgram")
         && !nearby_double
         && bearer_unit_strike.is_none()
         && static_program.is_none()
@@ -2362,6 +2413,7 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
         ArtifactEffect::PassiveModifiers
     };
     Ok(ArtifactFacts {
+        moment: parse_moment(object, crate::ability::StaticHost::Artifact, path)?,
         static_program,
         bearer_power_bonus: bearer_power_bonus.or(legacy_bearer_power.then_some(2)),
         bearer_spellcaster_elements,
@@ -2518,6 +2570,7 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
         path,
     )?;
     Ok(AuraFacts {
+        moment: parse_moment(object, crate::ability::StaticHost::Aura, path)?,
         rarity: parse_listed_rarity(object, path)?,
         static_program,
         ordinary: true_only(object, "ordinary", path)?,
@@ -4344,6 +4397,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     )?
     .map(compact_u8);
     Ok(MinionFacts {
+        moment: parse_moment(object, crate::ability::StaticHost::Minion, path)?,
         rarity: parse_listed_rarity(object, path)?,
         form,
         disabled_unless_adjacent_allied_spellcaster: true_only(

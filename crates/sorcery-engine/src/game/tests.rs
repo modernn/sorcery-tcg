@@ -687,6 +687,7 @@ fn mixed_unravel_terminal_rollback_fixture() -> Game {
         .expect("unique fixture rules")
         .cards[usize::from(artifact_card.card_id.0)]
     .facts = CardFacts::Artifact(ArtifactFacts {
+        moment: None,
         static_program: None,
         bearer_spellcaster_elements: None,
         bearer_power_bonus: None,
@@ -720,6 +721,7 @@ fn mixed_unravel_terminal_rollback_fixture() -> Game {
         .expect("unique fixture rules")
         .cards[token_definition_index]
         .facts = CardFacts::Artifact(ArtifactFacts {
+        moment: None,
         static_program: None,
         bearer_spellcaster_elements: None,
         bearer_power_bonus: None,
@@ -3067,6 +3069,7 @@ fn start_turn_aura_destruction_keeps_custody_and_source_control_until_actual_exi
         .expect("unshared fixture rules")
         .cards[aura_definition]
         .facts = CardFacts::Aura(AuraFacts {
+        moment: None,
         rarity: None,
         static_program: None,
         ordinary: false,
@@ -4327,6 +4330,7 @@ fn site_aura_failed_draw_stops_remaining_deathrite_and_parent_work() {
         .expect("unshared fixture rules")
         .cards[aura_definition]
         .facts = CardFacts::Aura(AuraFacts {
+        moment: None,
         rarity: None,
         static_program: None,
         ordinary: false,
