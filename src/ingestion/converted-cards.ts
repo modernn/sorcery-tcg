@@ -53,7 +53,7 @@ export function askedNameWords(name: string): string[] {
 
 /** Other cards now ask for a card's rarity and name. Older reviewed entries don't say them, and the snapshot does. */
 function withAskedFacts(definition: GameCardDefinition, { name, rarity }: NormalizedCard): GameCardDefinition {
-  if (!['minion', 'magic', 'aura', 'artifact'].includes(definition.cardType)) return definition;
+  if (!['minion', 'magic', 'aura', 'artifact', 'site'].includes(definition.cardType)) return definition;
   const facts = definition as unknown as Readonly<Record<string, JsonValue | undefined>>;
   const asked = definition.cardType === 'minion' ? askedNameWords(name) : [];
   return {
@@ -156,7 +156,7 @@ function printedDifferences(source: NormalizedCard, definition: GameCardDefiniti
   // Other cards may ask for these words of its name.
   if (definition.cardType === 'minion' && canonicalJson(facts.nameWords ?? []) !== canonicalJson(askedNameWords(source.name))) refuse('name');
   // What a spell costs can depend on its rarity.
-  if (['minion', 'magic', 'aura'].includes(definition.cardType) && facts.rarity !== undefined && facts.rarity !== source.rarity) refuse('rarity');
+  if (['minion', 'magic', 'aura', 'site'].includes(definition.cardType) && facts.rarity !== undefined && facts.rarity !== source.rarity) refuse('rarity');
   if ((definition.cardType === 'minion' || definition.cardType === 'site')
     && (facts.ordinary === true) !== (source.rarity === 'ordinary')) refuse('ordinary');
   // Everything else has no exception. Official keywords have to be read first, and a second face is always refused.

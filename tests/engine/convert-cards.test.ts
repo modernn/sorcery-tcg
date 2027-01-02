@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'node:test';
 
 import type { JsonValue } from '../../src/authority/canonical-json.ts';
 import { convertCard } from '../../src/commands/card-checks/convert.ts';
+import { RARE_SHAPES } from '../../src/commands/card-checks/rare-shapes.ts';
 import type { VerifiedCard } from '../../src/commands/card-checks/generate.ts';
 import { convertCards, heldCards, readNotes, settledExtensions } from '../../src/commands/convert-cards.ts';
 import { RustSessionClient } from '../../src/engine/rust-engine.ts';
@@ -1582,7 +1583,9 @@ void describe('converting checked translations to engine data', () => {
   before(async () => { client = await RustSessionClient.start(); });
   after(async () => { await client.close(); });
 
-  for (const [card, facts] of [...good, ...older, ...single]) {
+  for (const [card, said] of [...good, ...older, ...single]) {
+    // Every site says its rarity, which no case here is about.
+    const facts = said.cardType === 'site' && card.stats.rarity !== undefined ? { ...said, rarity: String(card.stats.rarity).toLowerCase() } : said;
     void it(`converts ${card.name}, and the engine takes it`, async () => {
       assert.deepEqual(convertCard(card), { card: card.name, facts, status: 'converted' });
       assert.deepEqual(await convertCards(client, [card], {}), { cards: [{ cardId: card.cardId, facts, name: card.name }], refused: [] });
@@ -1603,6 +1606,29 @@ void describe('converting checked translations to engine data', () => {
       assert.deepEqual((await convertCards(client, [card], {})).refused, []);
       for (const part of ['abilities', 'keywords'] as const) {
         for (const next of spoiled(card[part])) assert.equal(convertCard({ ...card, [part]: next }).status, 'refused', JSON.stringify(next));
+      }
+    });
+  }
+  const called = { consecratedground: 'card:holy', desecratedground: 'card:foul', footsoldier: 'card:foot', lance: 'card:lance' };
+  const tokens: Readonly<Record<string, Json>> = {
+    'card:foot': { attack: 1, cardType: 'minion', defense: 1, elements: [], manaCost: null, subtypes: ['Mortal'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 }, token: true },
+    'card:lance': {
+      bearerPowerBonus: 1, cardType: 'artifact', elements: [], manaCost: null, rarity: 'ordinary', subtypes: ['Weapon'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 }, token: true,
+    },
+  };
+  for (const [index, { abilities, facts, type }] of RARE_SHAPES.entries()) {
+    const blank = row(`rare ${index}`, type, abilities);
+    const card = type === 'avatar' ? blank : { ...blank, stats: { ...blank.stats, rarity: 'Elite' } };
+    const added = typeof facts === 'function' ? facts((name) => called[name as keyof typeof called]) : facts;
+    void it(`gives the engine's one form of rare ${type} ${index}: ${JSON.stringify(added).slice(0, 90)}`, async () => {
+      const plain = convertCard({ ...card, abilities: [] });
+      assert.ok(plain.status === 'converted');
+      const whole = { card: card.name, facts: { ...plain.facts, ...added }, status: 'converted' };
+      assert.deepEqual(convertCard(card, {}, undefined, called), whole);
+      assert.deepEqual(convertCard({ ...card, abilities: abilities.toReversed() }, {}, undefined, called), whole);
+      assert.deepEqual((await convertCards(client, [card], {}, undefined, undefined, { facts: tokens, ids: called })).refused, []);
+      for (const next of spoiled(abilities)) {
+        assert.equal(convertCard({ ...card, abilities: next as readonly JsonValue[] }, {}, undefined, called).status, 'refused', JSON.stringify(next));
       }
     });
   }
@@ -1661,12 +1687,25 @@ void describe('converting checked translations to engine data', () => {
     const { cards, refused } = await convertCards(client, [nest], {});
     assert.deepEqual(refused, []);
     assert.deepEqual(cards, [{ cardId: nest.cardId, name: 'nest',
-      facts: { cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { cost: [], requires: { affinity: 'water', atLeast: 6 },
+      facts: { cardType: 'site', elements: ['water'], rarity: 'exceptional', subtypes: [], activatedProgram: { cost: [], requires: { affinity: 'water', atLeast: 6 },
         program: { effects: [{ op: 'transform-self', form: id }, { op: 'place-rubble', at: 'source', flooded: true }] } } },
       forms: { [id]: { attack: 5, cardType: 'minion', defense: 5, elements: ['water'], form: true, manaCost: null, provides: 'water',
         subtypes: ['Monster'], thresholds: { air: 0, earth: 0, fire: 0, water: 0 } } } }]);
     for (const next of spoiled(nest.abilities)) {
       assert.equal(convertCard({ ...nest, abilities: next as readonly JsonValue[] }, {}, undefined, { nest: nest.cardId }).status, 'refused', JSON.stringify(next));
+    }
+  });
+  void it('gives a site a Demon form over dry Rubble', async () => {
+    const pit = row('pit', 'site', [{ kind: 'activated', condition: { cond: 'threshold', e: 'fire', n: 6 }, effects: [
+      { op: 'becomeMinion', power: 5, type: 'demon' }, { op: 'token', name: 'rubble', at: t('here') }] }],
+    { stats: { ...NEST, elements: ['Fire'], threshold: { fire: 1 } } });
+    const { cards, refused } = await convertCards(client, [pit], {});
+    assert.deepEqual(refused, []);
+    const id = `${pit.cardId}:form`;
+    assert.deepEqual((cards[0]!.facts.activatedProgram as Json).program, { effects: [{ op: 'transform-self', form: id }, { op: 'place-rubble', at: 'source' }] });
+    assert.deepEqual(cards[0]!.forms![id]!.subtypes, ['Demon']);
+    for (const next of spoiled(pit.abilities)) {
+      assert.equal(convertCard({ ...pit, abilities: next as readonly JsonValue[] }, {}, undefined, { pit: pit.cardId }).status, 'refused', JSON.stringify(next));
     }
   });
   void it('finds a card that is called by name, and refuses one that has no row', async () => {
@@ -1679,9 +1718,9 @@ void describe('converting checked translations to engine data', () => {
     const { cards, refused } = await convertCards(client, [pit, maw(4), hound], {});
     assert.deepEqual(refused, []);
     assert.deepEqual(cards.slice(0, 2).map(({ facts }) => facts), [
-      { cardType: 'site', elements: ['water'], subtypes: [], genesisProgram: { effects: [
+      { cardType: 'site', elements: ['water'], rarity: 'exceptional', subtypes: [], genesisProgram: { effects: [
         { op: 'cast-from-collection', card: hound.cardId, requires: { affinity: 'water', atLeast: 3 } }] } },
-      sprung({ effects: [{ op: 'choose-direction' }, { op: 'roll-from-collection', card: hound.cardId }] }),
+      { ...sprung({ effects: [{ op: 'choose-direction' }, { op: 'roll-from-collection', card: hound.cardId }] }), rarity: 'ordinary' },
     ]);
     for (const card of [pit, maw(4)]) {
       const result = convertCard(card);
