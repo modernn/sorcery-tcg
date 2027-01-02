@@ -247,6 +247,13 @@ impl Game {
         let Some(ability) = self.usable_activated_ability(source) else {
             return Vec::new();
         };
+        if matches!(
+            ability.program.effects[..],
+            [crate::ability::Effect::PullApart { .. }]
+        ) && self.rift_choices(None).is_empty()
+        {
+            return Vec::new();
+        }
         let payments: Vec<_> = if ability.banishes_one_dead {
             self.dead_minions()
                 .map(|card| Some(card.instance_id.clone()))

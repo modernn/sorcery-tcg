@@ -13,6 +13,7 @@ mod pull;
 pub(super) mod quake;
 mod replace_sites;
 mod return_to_hand;
+pub(super) mod rift;
 mod sacrifice_site;
 pub(super) mod snow;
 mod step;

@@ -269,6 +269,8 @@ pub(super) struct EffectFrame {
     pull: Option<PullPlan>,
     /// Where snow starts from, while `snowfall` asks.
     pub(super) snow: Option<ops::snow::Snow>,
+    /// Where a row or column opens, while `pull-apart` asks.
+    pub(super) rift: Option<ops::rift::Rift>,
     /// Sites and spells still to draw for the `draw-card` whose split was declared.
     draw_split: Option<(u8, u8)>,
     /// Squares whose sites a `replace-sites` still has to replace, the next one first.
@@ -528,6 +530,7 @@ impl Game {
             used_directions: Vec::new(),
             rearrangement: None,
             snow: None,
+            rift: None,
             site_sacrificed: false,
             flight: None,
             impact: None,
@@ -1789,6 +1792,20 @@ impl Game {
                 Effect::CastMarkedFromCollection { ref subtype } => {
                     self.op_cast_marked_from_collection(&frame, subtype)?;
                 }
+                Effect::PullApart { rubble_damage } => {
+                    if !self.rift_choices(frame.rift).is_empty() {
+                        frame.cursor -= 1;
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::RiftPlace,
+                            outcomes,
+                        );
+                    }
+                    let casualties = self.op_pull_apart(&mut frame, rubble_damage, outcomes)?;
+                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                        return self.settle_operation_deaths(frame, &casualties, outcomes);
+                    }
+                }
                 Effect::RollFromCollection { ref card } => {
                     let casualties = self.op_roll_from_collection(&frame, card, outcomes)?;
                     if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
@@ -2729,6 +2746,9 @@ impl Game {
         }
         if let Some(shot) = frame.shot {
             value["shot"] = shot.value();
+        }
+        if let Some(rift) = frame.rift {
+            value["rift"] = rift.value();
         }
         if let Some(snow) = &frame.snow {
             value["snow"] = snow.value();

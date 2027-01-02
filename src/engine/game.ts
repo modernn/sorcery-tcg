@@ -274,6 +274,7 @@ type EffectProgramEffect =
   /** The controller may use one face-up Trap beside the source again, whoever has it, for less. */
   | Readonly<{ op: 'use-trap-again'; discount: number }>
   | Readonly<{ op: 'cast-marked-from-collection'; subtype: string }>
+  | Readonly<{ op: 'pull-apart'; rubbleDamage: number }>
   | Readonly<{ op: 'shield-nearby' }>
   /** The Genesis of the controller's other nearby sites of this subtype happens again. */
   | Readonly<{ op: 'reactivate-genesis'; subtype: string }>
@@ -2510,6 +2511,7 @@ const EFFECT_FIELDS = {
   'reactivate-genesis': ['subtype'],
   'use-trap-again': ['discount'],
   'cast-marked-from-collection': ['subtype'],
+  'pull-apart': ['rubbleDamage'],
   'shield-nearby': [],
   'roll-from-collection': ['card'],
   'replace-sites': ['sites'],
@@ -2690,7 +2692,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
     case 'shift-rows': case 'snowball': case 'snowfall':
     case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area':
-    case 'cast-marked-from-collection': case 'shield-nearby': case 'use-trap-again': case 'reactivate-genesis': case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
+    case 'pull-apart': case 'cast-marked-from-collection': case 'shield-nearby': case 'use-trap-again': case 'reactivate-genesis': case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -3538,6 +3540,11 @@ function validateEffectProgram(
           || !Number.isInteger(needed.atLeast) || Number(needed.atLeast) < 1 || Number(needed.atLeast) > 255)) {
         throw new RangeError(`${effectPath} needs a site Genesis of its own, a card and a positive affinity`);
       }
+    }
+    if (value.op === 'pull-apart' && (entry !== 'activated' || steps.length !== 1
+      || candidate.selection != null || !Number.isInteger(value.rubbleDamage)
+      || Number(value.rubbleDamage) < 1 || Number(value.rubbleDamage) > 255)) {
+      throw new RangeError(`${effectPath} needs an activated program of its own and an amount of 1-255`);
     }
     if (value.op === 'cast-marked-from-collection' && (entry !== 'site-genesis' || steps.length !== 1
       || candidate.selection != null || typeof value.subtype !== 'string' || !value.subtype)) {

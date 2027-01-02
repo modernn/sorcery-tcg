@@ -296,6 +296,11 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
   whole site Genesis program. Once the site has settled and nothing else waits, its controller may
   cast one such minion from their collection onto this site at its usual cost, or refuse. Without
   the card, the affinity or a legal cast, nothing is asked. `requires` is optional.
+- `{"op":"pull-apart","rubbleDamage":1}` is the whole program of an activated ability of a unit. Its
+  controller picks the square where a row or column opens, then the way its site goes. That site and
+  every one behind it up to the void move one square, whoever has them; there has to be a site on the
+  other side of the gap. Rubble fills the gap and damages each surface minion near it. It can't be
+  used where nothing can move. The game stops if a site would come over something in the void.
 - `{"op":"cast-marked-from-collection","subtype":"Beast"}` is a whole site Genesis program: the same
   offer for one minion of that subtype whose card has the fact `collectionMark`. Its cost and
   thresholds are met as usual. It arrives disabled until its caster's next turn, so its Genesis does

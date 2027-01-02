@@ -713,6 +713,13 @@ impl AbilityProgram {
                         return Err(format!("{path} must stand alone"));
                     }
                 }
+                Effect::PullApart { rubble_damage } => {
+                    if *rubble_damage == 0 || self.effects.len() != 1 || self.selection.is_some() {
+                        return Err(format!(
+                            "{path} needs a positive amount and must stand alone"
+                        ));
+                    }
+                }
                 Effect::CastMarkedFromCollection { subtype } => {
                     if subtype.is_empty() || self.effects.len() != 1 || self.selection.is_some() {
                         return Err(format!("{path} needs a subtype and must stand alone"));
@@ -1402,6 +1409,7 @@ impl AbilityProgram {
             | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
             | Effect::CastMarkedFromCollection { .. }
+            | Effect::PullApart { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::ShieldNearby {}
@@ -1489,6 +1497,7 @@ impl AbilityProgram {
             | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
             | Effect::CastMarkedFromCollection { .. }
+            | Effect::PullApart { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::ShieldNearby {}
@@ -1840,6 +1849,10 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::CastMarkedFromCollection { .. })),
+                Need::PullApart => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::PullApart { .. })),
                 Need::ShieldNearby => self
                     .effects
                     .iter()
@@ -2562,6 +2575,7 @@ impl Effect {
             | Self::MoveSourceWest {}
             | Self::CastFromCollection { .. }
             | Self::CastMarkedFromCollection { .. }
+            | Self::PullApart { .. }
             | Self::ReactivateGenesis { .. }
             | Self::UseTrapAgain { .. }
             | Self::ShieldNearby {}
@@ -2671,6 +2685,7 @@ impl Effect {
             | Self::MoveSourceWest {}
             | Self::CastFromCollection { .. }
             | Self::CastMarkedFromCollection { .. }
+            | Self::PullApart { .. }
             | Self::ReactivateGenesis { .. }
             | Self::UseTrapAgain { .. }
             | Self::ShieldNearby {}
@@ -3142,6 +3157,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::MoveSourceWest {}
             | Effect::CastFromCollection { .. }
             | Effect::CastMarkedFromCollection { .. }
+            | Effect::PullApart { .. }
             | Effect::ReactivateGenesis { .. }
             | Effect::UseTrapAgain { .. }
             | Effect::ShieldNearby {}
@@ -3645,6 +3661,7 @@ enum Need {
     RaiseDamage,
     CastFromCollection,
     CastMarkedFromCollection,
+    PullApart,
     ReactivateGenesis,
     UseTrapAgain,
     ShieldNearby,
@@ -3872,6 +3889,11 @@ const ADMISSION: &[Admission] = {
             need: Need::CastMarkedFromCollection,
             allowed: &[SiteGenesis],
             refusal: "cast-marked-from-collection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::PullApart,
+            allowed: &[Activated],
+            refusal: "pull-apart is unsupported for {entry} programs",
         },
         Admission {
             need: Need::ShieldNearby,
@@ -5200,6 +5222,13 @@ pub enum Effect {
     CastMarkedFromCollection {
         /// The subtype the minion needs.
         subtype: String,
+    },
+    /// Opens a row or column: a run of neighbouring sites that ends at the void moves one square
+    /// that way. Rubble fills the gap and damages every minion near it.
+    PullApart {
+        /// What the Rubble deals to each of them.
+        #[serde(rename = "rubbleDamage")]
+        rubble_damage: u8,
     },
     /// Until the controller's next turn their units near the source are affected only by units.
     ShieldNearby {},
