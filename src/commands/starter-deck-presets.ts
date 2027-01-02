@@ -3,6 +3,8 @@
 export type StarterDeckList = Readonly<{
   atlas: Readonly<Record<string, number>>;
   avatar: string;
+  /** Spells outside the decks, which only a card can reach. */
+  collection?: Readonly<Record<string, number>>;
   label: string;
   spellbook: Readonly<Record<string, number>>;
 }>;
@@ -171,6 +173,18 @@ export const STARTER_DECK_LISTS = {
   'frost-mage': {
     label: 'Frost Mage',
     avatar: 'Frost Mage',
+    collection: {
+      'Blizzard': 1,
+      'Disenchant': 1,
+      'Displace': 1,
+      'Lightning Bolt': 1,
+      'Drown': 1,
+      'Ice Shards': 1,
+      'Plumed Pegasus': 1,
+      'Tufted Turtles': 1,
+      'Arc Lightning': 1,
+      'Highland Clansmen': 1,
+    },
     atlas: {
       'Ancient Thaw': 2,
       'Avalanche': 1,
@@ -228,6 +242,17 @@ export const STARTER_DECK_LISTS = {
   'lavamancer': {
     label: 'Lavamancer',
     avatar: 'Lavamancer',
+    collection: {
+      'Dispel': 1,
+      'Gift of the Serpent': 1,
+      'Boil': 1,
+      'Bury': 1,
+      'Hamlet\'s Ablaze!': 1,
+      'Heat Ray': 1,
+      'Hellhounds': 2,
+      'Rolling Boulder': 1,
+      'Amazon Warriors': 1,
+    },
     atlas: {
       'Active Volcano': 2,
       'Bouldermaw': 1,

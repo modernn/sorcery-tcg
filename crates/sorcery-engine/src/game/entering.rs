@@ -118,7 +118,7 @@ impl Game {
     }
 
     /// Notes the burrowed minions that see an enemy minion enter their controller's sites.
-    fn record_minion_ambush(
+    pub(super) fn record_minion_ambush(
         &mut self,
         instance_id: &IdentityHash,
         before: &[Cell],

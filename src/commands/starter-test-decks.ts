@@ -65,5 +65,14 @@ export function fillWithStandIns(
   const atlas = fill(list.atlas);
   const spellbook = fill(list.spellbook);
   if (atlas === undefined || spellbook === undefined || standIns.length === 0) return undefined;
-  return { list: { ...list, atlas, label: `${list.label}, test deck, not the real deck`, spellbook }, standIns };
+  // A collection needs no fixed size, so what is missing there is left out.
+  const collection = Object.fromEntries(Object.entries(list.collection ?? {})
+    .filter(([name]) => playable(find(name)?.stableId ?? '')));
+  return {
+    list: {
+      ...list, atlas, label: `${list.label}, test deck, not the real deck`, spellbook,
+      ...(list.collection === undefined ? {} : { collection }),
+    },
+    standIns,
+  };
 }

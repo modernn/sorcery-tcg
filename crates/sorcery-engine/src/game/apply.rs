@@ -116,6 +116,9 @@ impl Game {
         random_draws: Option<&mut Vec<EngineRandomDraw>>,
         forced_random_outcome: Option<&IdentityHash>,
     ) -> Result<(), GameError> {
+        if self.answer_collection_cast(action)? {
+            return Ok(());
+        }
         let taken = if self.position.held_spells.is_empty() {
             None
         } else {
@@ -135,7 +138,7 @@ impl Game {
         }
         self.resume_after_genesis_answer(outcomes)?;
         self.bury_abandoned_spells(outcomes);
-        Ok(())
+        self.settle_collection_cast()
     }
 
     #[expect(
@@ -241,6 +244,16 @@ impl Game {
         let applied = match &action.descriptor {
             ActionDescriptor::ChooseDamageModifier { modifier_index } => {
                 self.apply_damage_order_action(*modifier_index, outcomes)
+            }
+            ActionDescriptor::ActivateProgram {
+                source_instance_id, ..
+            } if self
+                .position
+                .artifacts
+                .iter()
+                .any(|artifact| artifact.card.instance_id == *source_instance_id) =>
+            {
+                self.apply_artifact_collection_cast_action(action, outcomes)
             }
             ActionDescriptor::ActivateProgram { .. } => {
                 self.apply_activated_program_action(action, outcomes)

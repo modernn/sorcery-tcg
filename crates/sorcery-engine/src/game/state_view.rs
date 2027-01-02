@@ -167,6 +167,12 @@ impl Game {
                 });
                 object.insert("heldSpells".to_owned(), held.collect());
             }
+            if let Some(cast) = &self.position.collection_cast {
+                object.insert(
+                    "collectionCast".to_owned(),
+                    self.collection_cast_value(cast),
+                );
+            }
             if !self.position.held_minions.is_empty() {
                 let held = self.position.held_minions.iter();
                 object.insert(
@@ -754,6 +760,12 @@ impl Game {
             "mulliganComplete": player.mulligan_complete,
             "spellbook": self.cards_value(&player.spellbook),
         });
+        if let (false, Value::Object(object)) = (player.collection.is_empty(), &mut value) {
+            object.insert(
+                "collection".to_owned(),
+                json!(self.cards_value(&player.collection)),
+            );
+        }
         if let (true, Value::Object(object)) = (player.mana_deficit > 0, &mut value) {
             object.insert("manaDeficit".to_owned(), json!(player.mana_deficit));
         }

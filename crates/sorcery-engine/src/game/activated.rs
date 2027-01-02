@@ -857,7 +857,7 @@ impl Game {
         &self,
         path: &[Location],
         destination: Location,
-        pusher: &UnitTarget,
+        pusher: Option<&UnitTarget>,
         amount: u16,
     ) -> Result<Vec<(UnitTarget, u16)>, GameError> {
         let path_cells: BTreeSet<Cell> = if path.len() > 1 {
@@ -868,7 +868,7 @@ impl Game {
         let mut targets = Vec::new();
         for target_seat in [Seat::North, Seat::South] {
             for target in self.seat_unit_targets(target_seat) {
-                if target.instance_id() == pusher.instance_id() {
+                if pusher.is_some_and(|pusher| pusher.instance_id() == target.instance_id()) {
                     continue;
                 }
                 if self.unit_target_region(&target)? != destination.region {
@@ -921,7 +921,7 @@ impl Game {
         let destination = *path.last().ok_or(GameError::IllegalAction)?;
         let amount = u16::from(ARTIFACT_ROLL_DAMAGE_AMOUNT);
         let damaged_targets =
-            self.rolling_boulder_damage_targets(path, destination, pusher, amount)?;
+            self.rolling_boulder_damage_targets(path, destination, Some(pusher), amount)?;
         outcomes.push("artifact-roll-damage-activated", || {
             json!({
                 "direction": direction,

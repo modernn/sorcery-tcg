@@ -70,3 +70,36 @@ fn it_may_come_up_under_every_enemy_that_enters() {
         },
     );
 }
+
+#[test]
+fn an_enemy_that_comes_up_on_the_same_site_enters_it() {
+    let lurker = minion(&json!({"burrowing":true,"atEntersPlaceProgram":{
+        "who":"enemy","place":"own-site-nearby","limit":"every-time",
+        "program":{"effects":[{"op":"may","then":1},{"op":"emerge"}]}}}));
+    scenario(
+        &json!({"lurker":lurker,"mole":minion(&json!({"burrowing":true}))}),
+        &LAND,
+        &["lurker", "mole", "mole", "plain", "plain", "plain"],
+        |session| {
+            play_site(session, "land", "C4")?;
+            pass(session, "spellbook")?;
+            play_site(session, "land", "C1")?;
+            pass(session, "atlas")?;
+            play_site(session, "land", "C3")?;
+            let lurker = summon(session, "lurker", "C3", Some("underground"))?;
+            pass(session, "spellbook")?;
+            let mole = summon(session, "mole", "C3", Some("underground"))?;
+            assert!(act(session, |d| d["kind"] == "choose-ability-may").is_none());
+            pass(session, "atlas")?;
+            pass(session, "atlas")?;
+            act(session, |d| {
+                d["kind"] == "move-and-attack"
+                    && d["unitInstanceId"] == mole
+                    && d["to"] == json!({"cell":"C3","region":"surface"})
+            })?;
+            answer(session, true)?;
+            assert_eq!(unit(session, &lurker)?["region"], "surface");
+            Some(())
+        },
+    );
+}

@@ -12,7 +12,7 @@ pub(super) struct HeldSpell {
 }
 
 /// The card and the caster of a cast.
-fn cast_parts(descriptor: &ActionDescriptor) -> Option<(&IdentityHash, &IdentityHash)> {
+pub(super) fn cast_parts(descriptor: &ActionDescriptor) -> Option<(&IdentityHash, &IdentityHash)> {
     match descriptor {
         ActionDescriptor::SummonMinion {
             card_instance_id,

@@ -239,6 +239,9 @@ impl<'a> EffectiveView<'a> {
 
     /// What `unit` may cast. A silenced Spellcaster is still one for others but casts nothing.
     pub(super) fn caster(&self, unit: &UnitPosition) -> CasterCapability {
+        if self.game.casts_from_collection(&unit.card.instance_id) {
+            return Some(None);
+        }
         if self.silenced(unit) {
             return None;
         }

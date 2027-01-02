@@ -43,12 +43,26 @@ pub fn avatar(extra: &Value) -> Value {
 
 /// Both players use the same avatar definition; `plain` minions fill the spellbooks.
 pub fn manifest(seed: u32, cards: &Value, atlas: &[&str], spells: &[&str]) -> String {
+    manifest_with_collection(seed, cards, atlas, spells, &[])
+}
+
+/// The same with a collection for both players.
+pub fn manifest_with_collection(
+    seed: u32,
+    cards: &Value,
+    atlas: &[&str],
+    spells: &[&str],
+    collection: &[&str],
+) -> String {
     let all = with(
         json!({"avatar":avatar(&json!({})), "plain":minion(&json!({})),
             "land":{"cardType":"site","elements":["earth"]}}),
         cards,
     );
-    let deck = json!({"avatar":"avatar","atlas":atlas,"spellbook":spells});
+    let mut deck = json!({"avatar":"avatar","atlas":atlas,"spellbook":spells});
+    if !collection.is_empty() {
+        deck["collection"] = json!(collection);
+    }
     let mut value = json!({
         "schemaVersion":1,"engineVersion":"sorcery-core-v1","firstSeat":"north","seed":seed,
         "authority":{"mode":"synthetic","revisionId":"synthetic-site-scenarios-v1",
@@ -66,9 +80,23 @@ pub fn scenario(
     spells: &[&str],
     play: impl Fn(&mut Session) -> Option<()>,
 ) {
+    scenario_with_collection(cards, atlas, spells, &[], play);
+}
+
+/// The same with a collection for both players.
+pub fn scenario_with_collection(
+    cards: &Value,
+    atlas: &[&str],
+    spells: &[&str],
+    collection: &[&str],
+    play: impl Fn(&mut Session) -> Option<()>,
+) {
     (1..1500)
         .find_map(|seed| {
-            let mut session = Session::new(&manifest(seed, cards, atlas, spells)).unwrap();
+            let mut session = Session::new(&manifest_with_collection(
+                seed, cards, atlas, spells, collection,
+            ))
+            .unwrap();
             for _ in 0..2 {
                 act(&mut session, |d| {
                     d["kind"] == "mulligan"

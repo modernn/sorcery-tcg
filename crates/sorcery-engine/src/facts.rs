@@ -270,6 +270,8 @@ pub enum ArtifactEffect {
     NearbyMinionsMustAttackIfAble,
     NearbyStrikesAgainstUnitsDealDoubleDamage,
     SacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves,
+    /// Once carried, its bearer may sacrifice it to cast one Ordinary spell of the collection.
+    SacrificeToCastOrdinaryFromCollection,
     TapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps,
     TapBearerAndAnotherAllyHereToDamageTargetWithinTwoStepsThree,
     TapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPathFour,
@@ -336,6 +338,7 @@ pub struct AuraFacts {
     /// The card's own elements, when listed; a threshold of an element also gives it.
     pub elements: Option<ElementSet>,
     pub mana_cost: u64,
+    pub ordinary: bool,
     pub thresholds: Thresholds,
 }
 
@@ -441,6 +444,7 @@ pub struct MagicFacts {
     /// The card's own elements, when listed; a threshold of an element also gives it.
     pub elements: Option<ElementSet>,
     pub mana_cost: u64,
+    pub ordinary: bool,
     pub pay_life_as_additional_cost: Option<u8>,
     pub thresholds: Thresholds,
 }
@@ -1148,6 +1152,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
     "returnToOwnerHandAfterEachTurn",
     "rarity",
     "sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves",
+    "sacrificeToCastOrdinaryFromCollection",
     "tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps",
     "tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps",
     "tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath",
@@ -1157,6 +1162,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
 ];
 
 const AURA_FIELDS: &[&str] = &[
+    "ordinary",
     "atEntersPlaceProgram",
     "disableMinionsAndArtifactsAtopAffectedSites",
     "silenceMinionsAtAffectedSites",
@@ -1177,6 +1183,7 @@ const AURA_FIELDS: &[&str] = &[
 ];
 
 const MAGIC_FIELDS: &[&str] = &[
+    "ordinary",
     "effectProgram",
     "allyStrikesEachEnemyAtItsLocation",
     "allySubmergesTargetNearbyMinion",
@@ -1404,6 +1411,7 @@ const OUTER_SQUARES_FIELDS: &[&str] = &[
     "attack",
     "cardType",
     "defense",
+    "elements",
     "manaCost",
     "occupiesOuterSquares",
     "subtypes",
@@ -1697,9 +1705,11 @@ fn parse_site_genesis_program(
     if matches!(program.effects[..], [Effect::Step { .. }]) && !program.optional_selection {
         return Ok(Some(std::sync::Arc::new(program)));
     }
-    // It asks nothing and touches no unit.
-    if matches!(program.effects[..], [Effect::RaiseDamageNearby { .. }])
-        && program.selection.is_none()
+    // It asks nothing here and touches no unit: the cast is offered once the site has settled.
+    if matches!(
+        program.effects[..],
+        [Effect::RaiseDamageNearby { .. } | Effect::CastFromCollection { .. }]
+    ) && program.selection.is_none()
     {
         return Ok(Some(std::sync::Arc::new(program)));
     }
@@ -1955,6 +1965,8 @@ fn parse_artifact(object: &Map<String, Value>, path: &str) -> Result<ArtifactFac
         .then_some(
             ArtifactEffect::SacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves,
         ),
+        true_only(object, "sacrificeToCastOrdinaryFromCollection", path)?
+            .then_some(ArtifactEffect::SacrificeToCastOrdinaryFromCollection),
         true_only(
             object,
             "tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps",
@@ -2150,6 +2162,7 @@ fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, Fact
         path,
     )?;
     Ok(AuraFacts {
+        ordinary: true_only(object, "ordinary", path)?,
         elements: object
             .contains_key("elements")
             .then(|| parse_elements(object, path))
@@ -2272,6 +2285,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
                 "thresholds",
                 "elements",
                 "effectProgram",
+                "ordinary",
                 "alsoCastBy",
                 "discardCardAsAdditionalCost",
                 "payLifeAsAdditionalCost",
@@ -2551,6 +2565,7 @@ fn parse_magic(object: &Map<String, Value>, path: &str) -> Result<MagicFacts, Fa
         path,
     )?;
     Ok(MagicFacts {
+        ordinary: true_only(object, "ordinary", path)?,
         also_cast_by: parse_also_cast_by(object, path)?,
         elements: object
             .contains_key("elements")
@@ -3206,6 +3221,7 @@ fn check_trap(ability: &ActivatedAbility) -> Result<(), String> {
                 | Effect::ChooseDirection { .. }
                 | Effect::Projectile { .. }
                 | Effect::Throw { .. }
+                | Effect::RollFromCollection { .. }
                 | Effect::SwapSites { .. }
                 | Effect::CarryForward { .. }
                 | Effect::Damage {

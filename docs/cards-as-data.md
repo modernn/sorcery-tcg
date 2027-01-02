@@ -292,6 +292,13 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
   Rubble.
 - The duration `while-source-in-realm`, for `suppress-sites` and `disable`, lasts while that exact
   source is in the realm, even silenced or disabled.
+- `{"op":"cast-from-collection","card":"<id>","requires":{"affinity":"fire","atLeast":2}}` is a
+  whole site Genesis program. Once the site has settled and nothing else waits, its controller may
+  cast one such minion from their collection onto this site at its usual cost, or refuse. Without
+  the card, the affinity or a legal cast, nothing is asked. `requires` is optional.
+- `{"op":"roll-from-collection","card":"<id>"}` is the last step of a Trap and needs a
+  `choose-direction` before it. It puts that rolling artifact from the collection on the site and
+  rolls it as far as it goes, damaging every unit it passes. Without the card nothing happens.
 - `{"op":"raise-damage-nearby","amount":1}` is a whole site Genesis program: for this turn, each
   damage dealt to a unit nearby that place is raised before anything prevents it.
 - `{"op":"draw-or-play-site"}` ends a minion's Genesis: the controller draws a site or plays one
@@ -588,3 +595,13 @@ card area `source-site`, with an `if` before it or not. Both join the batch its 
 a silenced site triggers nothing. The condition
 `{"total-power": {"query": ..., "atLeast": 5}}` adds up the current power of the minions that match,
 as the step runs.
+
+## The collection
+
+A deck may list `collection`: up to ten nontoken spells that start outside the game. Nothing draws
+or shuffles them. Their owner sees them and the opponent sees how many are left. Only the site
+operations above and an artifact's `sacrificeToCastOrdinaryFromCollection` reach them: in their own
+main phase the bearer's controller gives up the carried artifact, and the bearer casts one spell
+marked `ordinary` (an artifact with `rarity: "ordinary"`), Spellcaster or not, at its usual cost.
+The artifact is offered only while there is such a cast. A second offer while one is open, or an
+offer on the opponent's turn, stops the game as unsupported.

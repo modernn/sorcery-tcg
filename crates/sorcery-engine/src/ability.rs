@@ -689,6 +689,24 @@ impl AbilityProgram {
                 // No card data can name it: an Aura's fact stands for its whole program.
                 Effect::DestroySource { .. } => return Err(format!("{path} is not authorable")),
                 Effect::Emerge {} => {}
+                Effect::CastFromCollection { card, requires } => {
+                    if card.is_empty() || requires.is_some_and(|needed| needed.at_least == 0) {
+                        return Err(format!("{path} needs a card and a positive affinity"));
+                    }
+                    if self.effects.len() != 1 {
+                        return Err(format!("{path} must stand alone"));
+                    }
+                }
+                Effect::RollFromCollection { card } => {
+                    if card.is_empty() || !direction_chosen {
+                        return Err(format!(
+                            "{path} needs a card and a choose-direction before it"
+                        ));
+                    }
+                    if index + 1 != self.effects.len() {
+                        return Err(format!("{path} must come last"));
+                    }
+                }
                 Effect::FireTrail { amount: 0, .. } => {
                     return Err(format!("{path}.amount must be 1-255"));
                 }
@@ -1323,6 +1341,8 @@ impl AbilityProgram {
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
             | Effect::Emerge {}
+            | Effect::CastFromCollection { .. }
+            | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
@@ -1396,6 +1416,8 @@ impl AbilityProgram {
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
             | Effect::Emerge {}
+            | Effect::CastFromCollection { .. }
+            | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
@@ -1725,6 +1747,14 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::SuppressSites { .. })),
+                Need::CastFromCollection => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::CastFromCollection { .. })),
+                Need::RollFromCollection => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::RollFromCollection { .. })),
                 Need::RaiseDamage => self
                     .effects
                     .iter()
@@ -2410,6 +2440,8 @@ impl Effect {
             | Self::FloodSite { .. }
             | Self::DestroySource { .. }
             | Self::Emerge {}
+            | Self::CastFromCollection { .. }
+            | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
             | Self::BurrowArea {}
@@ -2504,6 +2536,8 @@ impl Effect {
             Self::FloodSite { .. }
             | Self::DestroySource { .. }
             | Self::Emerge {}
+            | Self::CastFromCollection { .. }
+            | Self::RollFromCollection { .. }
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
             | Self::BurrowArea {}
@@ -2961,6 +2995,8 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
             | Effect::Emerge {}
+            | Effect::CastFromCollection { .. }
+            | Effect::RollFromCollection { .. }
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
@@ -3450,6 +3486,8 @@ enum Need {
     SuppressSites,
     SuppressTarget,
     RaiseDamage,
+    CastFromCollection,
+    RollFromCollection,
     DrawOrPlaySite,
     DrawHeldSpell,
     WhileSource,
@@ -3656,6 +3694,16 @@ const ADMISSION: &[Admission] = {
             need: Need::SuppressSites,
             allowed: &[Genesis, TurnEnd],
             refusal: "suppress-sites is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::CastFromCollection,
+            allowed: &[SiteGenesis],
+            refusal: "cast-from-collection is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::RollFromCollection,
+            allowed: &[SiteActivated],
+            refusal: "roll-from-collection is unsupported for {entry} programs",
         },
         Admission {
             need: Need::RaiseDamage,
@@ -4646,6 +4694,16 @@ impl TryFrom<String> for DeckEnd {
     }
 }
 
+/// An affinity a player needs for an effect.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CollectionRequirement {
+    /// The element counted.
+    pub affinity: crate::facts::Element,
+    /// The least of it that is enough.
+    pub at_least: u8,
+}
+
 /// One executable operation in an ordered ability program.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
@@ -4920,6 +4978,21 @@ pub enum Effect {
     },
     /// The source, which is underground, comes up at a place the entering unit just entered.
     Emerge {},
+    /// Lets the controller cast one named minion from their collection onto the source site, at
+    /// its usual cost. Nothing happens without the card or the affinity.
+    CastFromCollection {
+        /// The card's identity in the manifest.
+        card: String,
+        /// The affinity the controller needs as this resolves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        requires: Option<CollectionRequirement>,
+    },
+    /// Puts one named rolling artifact from the controller's collection on the source site and
+    /// rolls it as far as it goes in the chosen direction. It damages every unit it passes.
+    RollFromCollection {
+        /// The card's identity in the manifest.
+        card: String,
+    },
     /// This turn, each time the chosen unit has finished a move, this spell damages every unit at
     /// the locations it left on the way, each once, before any attack.
     FireTrail {

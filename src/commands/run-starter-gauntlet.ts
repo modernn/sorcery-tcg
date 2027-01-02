@@ -141,13 +141,15 @@ export function resolveStarterDeck(
   const [avatar] = bind(list.avatar, 1);
   const atlas = Object.entries(list.atlas).flatMap(([name, copies]) => bind(name, copies)).sort();
   const spellbook = Object.entries(list.spellbook).flatMap(([name, copies]) => bind(name, copies)).sort();
+  const collection = Object.entries(list.collection ?? {}).flatMap(([name, copies]) => bind(name, copies)).sort();
   return {
     id,
     label: list.label,
     distinctCards: 1 + Object.keys(list.atlas).length + Object.keys(list.spellbook).length,
-    loaded: tokenClosure([...(avatar === undefined ? [] : [avatar]), ...atlas, ...spellbook], pool).bound,
+    loaded: tokenClosure([...(avatar === undefined ? [] : [avatar]), ...atlas, ...spellbook, ...collection], pool).bound,
     missing,
-    spec: missing.length > 0 || avatar === undefined ? null : { atlas, avatar, spellbook },
+    spec: missing.length > 0 || avatar === undefined ? null
+      : { atlas, avatar, ...(collection.length > 0 ? { collection } : {}), spellbook },
   };
 }
 
@@ -178,7 +180,7 @@ function pairingJobs(
 ): readonly GameJob[] {
   const decks = [left.spec!, right.spec!];
   const { bound, missing } = tokenClosure(
-    decks.flatMap((deck) => [deck.avatar, ...deck.atlas, ...deck.spellbook]), pool);
+    decks.flatMap((deck) => [deck.avatar, ...deck.atlas, ...deck.spellbook, ...deck.collection ?? []]), pool);
   if (missing.size > 0) throw new Error('resolved starter deck lost a card binding');
   const cards = Object.fromEntries([...bound].map((id) => [id, pool.get(id)!.definition]));
   return seeds.flatMap((seed) => ([[left, right], [right, left]] as const).map(([north, south]) => ({
@@ -509,7 +511,10 @@ function deckIdentity(deck: GameDeckSpec): string {
   const rows = (ids: readonly string[]) => [...new Set(ids)].sort()
     .map((cardId) => ({ cardId, copies: ids.filter((id) => id === cardId).length }));
   return identityHash({
-    deck: { atlas: rows(deck.atlas), avatar: deck.avatar, spellbook: rows(deck.spellbook) },
+    deck: {
+      atlas: rows(deck.atlas), avatar: deck.avatar, spellbook: rows(deck.spellbook),
+      ...(deck.collection === undefined ? {} : { collection: rows(deck.collection) }),
+    },
     formatId: 'format:modeled-constructed-v1',
   } as unknown as JsonValue);
 }

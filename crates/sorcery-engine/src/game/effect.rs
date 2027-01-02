@@ -251,7 +251,7 @@ pub(super) struct EffectFrame {
     site_tokens: Option<SiteTokenPlacement>,
     pub(super) location: Option<LocationBinding>,
     /// Chosen by `choose-direction` and reused by every later projectile.
-    shot: Option<ShotDirection>,
+    pub(super) shot: Option<ShotDirection>,
     /// Directions an earlier `choose-direction` took, which another one may not.
     used_directions: Vec<crate::action::ProjectileDirection>,
     /// The two-by-two area whose sites are being put in order, kept for `burrow-area`.
@@ -1695,6 +1695,15 @@ impl Game {
                 }
                 Effect::DamageWave { ref amounts } => {
                     let casualties = self.op_damage_wave(&mut frame, amounts, outcomes)?;
+                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                        return self.settle_operation_deaths(frame, &casualties, outcomes);
+                    }
+                }
+                Effect::CastFromCollection { ref card, requires } => {
+                    self.op_cast_from_collection(&frame, card, requires)?;
+                }
+                Effect::RollFromCollection { ref card } => {
+                    let casualties = self.op_roll_from_collection(&frame, card, outcomes)?;
                     if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
                         return self.settle_operation_deaths(frame, &casualties, outcomes);
                     }

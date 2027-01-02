@@ -37,6 +37,7 @@ mod auras;
 #[cfg(test)]
 mod bearer_strike_tests;
 mod choices;
+mod collection;
 mod combat;
 mod continuous;
 mod control;
@@ -121,6 +122,8 @@ use triggers::{GenesisTrigger, PendingTriggerOrder};
 
 /// Frozen public engine version bound into every admitted manifest.
 pub const ENGINE_VERSION: &str = "sorcery-core-v1";
+/// The most cards a collection may hold.
+const MAX_COLLECTION_CARDS: usize = 10;
 const MAX_DECK_CARDS: usize = 200;
 const CHAIN_MAGIC_DAMAGE: u16 = 2;
 const CHAIN_MAGIC_EXTRA_TARGET_MANA: u64 = 2;
@@ -210,6 +213,8 @@ pub struct Position {
     held_minions: Vec<suppression::HeldMinion>,
     /// Spells that wait for the one minion that may cast them.
     held_spells: Vec<held_spells::HeldSpell>,
+    /// The cast from the collection offered now, or on its way.
+    collection_cast: Option<collection::CollectionCast>,
     sites: [Option<SitePosition>; 20],
     state_version: u64,
     temporary_controls: Vec<TemporaryControl>,
@@ -474,6 +479,9 @@ impl Decks {
 struct Deck {
     atlas: Vec<String>,
     avatar: String,
+    /// Spells outside the decks, which only a card can reach.
+    #[serde(default)]
+    collection: Vec<String>,
     spellbook: Vec<String>,
 }
 
@@ -503,6 +511,7 @@ enum CardKind {
 enum CardSource {
     Atlas,
     Avatar,
+    Collection,
     Spellbook,
     Token,
 }
@@ -512,6 +521,7 @@ impl CardSource {
         match self {
             Self::Atlas => "atlas",
             Self::Avatar => "avatar",
+            Self::Collection => "collection",
             Self::Spellbook => "spellbook",
             Self::Token => "token",
         }
@@ -548,6 +558,8 @@ struct PlayerPosition {
     atlas: Vec<CardInstance>,
     avatar: AvatarPosition,
     cemetery: Vec<CardInstance>,
+    /// What is left of the collection, in the order of the deck list.
+    collection: Vec<CardInstance>,
     domain_established: bool,
     hand_atlas: Vec<CardInstance>,
     hand_spellbook: Vec<CardInstance>,
@@ -1790,6 +1802,7 @@ const fn unsupported_artifact_effect(effect: ArtifactEffect) -> Option<&'static 
         | ArtifactEffect::NearbyMinionsMustAttackIfAble
         | ArtifactEffect::NearbyStrikesAgainstUnitsDealDoubleDamage
         | ArtifactEffect::SacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves
+            | ArtifactEffect::SacrificeToCastOrdinaryFromCollection
         | ArtifactEffect::TapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
         | ArtifactEffect::TapBearerAndAnotherAllyHereToDamageTargetWithinTwoStepsThree
         | ArtifactEffect::TapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPathFour
@@ -1811,6 +1824,7 @@ const fn artifact_effect_supported(effect: ArtifactEffect) -> bool {
             | ArtifactEffect::NearbyMinionsMustAttackIfAble
             | ArtifactEffect::NearbyStrikesAgainstUnitsDealDoubleDamage
             | ArtifactEffect::SacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves
+            | ArtifactEffect::SacrificeToCastOrdinaryFromCollection
             | ArtifactEffect::TapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
             | ArtifactEffect::TapBearerAndAnotherAllyHereToDamageTargetWithinTwoStepsThree
             | ArtifactEffect::TapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPathFour
@@ -2097,10 +2111,19 @@ fn validate_deck(deck: &Deck, cards: &BTreeMap<String, CardFacts>) -> Result<(),
     if cards.get(&deck.avatar).map(card_kind) != Some(CardKind::Avatar) {
         return Err(invalid("deck.avatar must reference an avatar"));
     }
-    for (zone, expected) in [(&deck.atlas, None), (&deck.spellbook, Some(()))] {
+    if deck.collection.len() > MAX_COLLECTION_CARDS {
+        return Err(invalid("deck.collection must contain at most 10 cards"));
+    }
+    for zone in [&deck.atlas, &deck.spellbook] {
         if !(3..=MAX_DECK_CARDS).contains(&zone.len()) {
             return Err(invalid("deck zone must contain 3-200 cards"));
         }
+    }
+    for (zone, expected) in [
+        (&deck.atlas, None),
+        (&deck.spellbook, Some(())),
+        (&deck.collection, Some(())),
+    ] {
         for card_id in zone {
             let facts = cards
                 .get(card_id)
@@ -2268,6 +2291,7 @@ impl Game {
                 site_marks: Vec::new(),
                 held_minions: Vec::new(),
                 held_spells: Vec::new(),
+                collection_cast: None,
                 sites: std::array::from_fn(|_| None),
                 state_version: 0,
                 temporary_controls: Vec::new(),
@@ -2739,6 +2763,19 @@ impl Game {
             .held_spells_of(owner)
             .map(|held| observed_card(&held.card))
             .collect();
+        if !player.collection.is_empty() {
+            value["collection"] = if own {
+                json!(
+                    player
+                        .collection
+                        .iter()
+                        .map(observed_card)
+                        .collect::<Vec<_>>()
+                )
+            } else {
+                json!(player.collection.len())
+            };
+        }
         if !held.is_empty() {
             value["heldSpells"] = if own { json!(held) } else { json!(held.len()) };
         }
@@ -3212,7 +3249,7 @@ fn referenced_manifest_cards<'a>(
 ) -> Result<BTreeSet<&'a str>, GameError> {
     for deck in [&decks.north, &decks.south] {
         validate_deck(deck, facts)?;
-        for card_id in &deck.spellbook {
+        for card_id in deck.spellbook.iter().chain(&deck.collection) {
             if matches!(facts.get(card_id), Some(CardFacts::Minion(f)) if f.token)
                 || matches!(facts.get(card_id), Some(CardFacts::Artifact(f)) if f.token)
             {
@@ -3231,6 +3268,7 @@ fn referenced_manifest_cards<'a>(
             deck.atlas
                 .iter()
                 .chain(&deck.spellbook)
+                .chain(&deck.collection)
                 .map(|id| (id.as_str(), false)),
         );
     }
@@ -3461,6 +3499,13 @@ fn create_player(
         atlas: remaining_atlas,
         avatar,
         cemetery: Vec::new(),
+        collection: instantiate_deck(
+            rules,
+            &deck.collection,
+            seat,
+            CardSource::Collection,
+            card_ids,
+        )?,
         domain_established: false,
         hand_atlas: atlas,
         hand_spellbook: spellbook,

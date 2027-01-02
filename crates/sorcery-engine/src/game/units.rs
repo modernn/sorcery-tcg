@@ -1018,7 +1018,12 @@ impl Game {
         if damages_left_sites {
             self.record_left_sites(&instance_id, &before)?;
         }
-        self.record_entry(&instance_id, &before)
+        self.record_entry(&instance_id, &before)?;
+        if layer != Region::Surface && self.rules.has_place_entry {
+            // Coming up is entering the surface, also on a square it was already below.
+            self.record_minion_ambush(&instance_id, &[])?;
+        }
+        Ok(())
     }
 
     pub(super) fn minion_occupied_site_incarnations(

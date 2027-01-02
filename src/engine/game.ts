@@ -20,6 +20,7 @@ import {
   rustVerifyGameReplay,
 } from './rust-legality-sync.ts';
 
+const MAX_COLLECTION_CARDS = 10;
 const MAX_DECK_CARDS = 200;
 const MAX_COMBAT_STAT = 100;
 const DAMAGE_PREVENTION_SOURCES = [
@@ -261,6 +262,10 @@ type EffectProgramEffect =
   | Readonly<{ op: 'throw'; recipients: 'chosen'; site: 'chosen' }>
   /** Only for `atEntersPlaceProgram`: the burrowed source comes up where the enemy entered. */
   | Readonly<{ op: 'emerge' }>
+  /** Only for a site's Genesis, alone: its controller may cast one named minion from the collection onto it. */
+  | Readonly<{ op: 'cast-from-collection'; card: string; requires?: Readonly<{ affinity: GameElement; atLeast: number }> }>
+  /** Only for a Trap, last: rolls one named artifact from the collection out of it in the chosen direction. */
+  | Readonly<{ op: 'roll-from-collection'; card: string }>
   /** Only for Magic: this turn each finished move of the unit burns everyone where it was. */
   | Readonly<{ op: 'fire-trail'; recipients: 'chosen'; amount: number }>
   /** Only for Magic: pick a two-by-two area and put its sites in any order. */
@@ -529,6 +534,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -549,6 +555,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -572,6 +579,7 @@ export type GameCardDefinition =
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     returnToOwnerHandAfterEachTurn?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -593,6 +601,7 @@ export type GameCardDefinition =
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     returnToOwnerHandAfterEachTurn: true;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -625,6 +634,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -645,6 +655,28 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
+    tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
+    tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
+    tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
+    thresholds: GameThresholds;
+  }> & ArtifactCharacteristics
+  | Readonly<{
+    atEndOfControllerTurnUntapNearbyAllies?: never;
+    atEndOfEachTurnSiteControllerLosesLife?: never;
+    atStartOfSiteControllerTurnLoseLifeAndGainManaThisTurn?: never;
+    bearerControllerChoosesExtraRandomOutcome?: never;
+    cannotBeCarried?: true;
+    cardType: 'artifact';
+    token?: true;
+    bearerUnitStrike?: BearerUnitStrike;
+    grantsBearerLethal?: never;
+    grantsBearerPower?: never;
+    manaCost: number | null;
+    nearbyMinionsMustAttackIfAble?: never;
+    nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
+    sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection: true;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -665,6 +697,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves: true;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -685,6 +718,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps: 3;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -705,6 +739,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps: true;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -725,6 +760,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath: 4;
@@ -745,6 +781,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -765,6 +802,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -785,6 +823,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble: true;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: true;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -805,6 +844,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage: true;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -825,6 +865,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -845,6 +886,7 @@ export type GameCardDefinition =
     nearbyMinionsMustAttackIfAble?: never;
     nearbyStrikesAgainstUnitsDealDoubleDamage?: never;
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves?: never;
+    sacrificeToCastOrdinaryFromCollection?: never;
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps?: never;
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps?: never;
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath?: never;
@@ -910,6 +952,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: never;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -928,6 +971,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: never;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -946,6 +990,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: never;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -962,6 +1007,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -978,6 +1024,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns: true;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -994,6 +1041,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1010,6 +1058,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1026,6 +1075,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1042,6 +1092,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1058,6 +1109,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1074,6 +1126,7 @@ export type GameCardDefinition =
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
     manaCost: number;
+    ordinary?: true;
     thresholds: GameThresholds;
   }>
   | Readonly<{
@@ -1123,6 +1176,7 @@ export type GameCardDefinition =
     leapAttackAlly?: true;
     lureEnemyMinionOneStepCloser?: true;
     manaCost: number;
+    ordinary?: true;
     millSites?: number;
     millSpells?: number;
     payLifeAsAdditionalCost?: number;
@@ -1314,6 +1368,8 @@ export type GameCardDefinition =
 export type GameDeckSpec = Readonly<{
   atlas: readonly string[];
   avatar: string;
+  /** Up to ten spells outside the decks, which only a card can reach. */
+  collection?: readonly string[];
   spellbook: readonly string[];
 }>;
 
@@ -1339,7 +1395,7 @@ type CardInstance = Readonly<{
   cardId: string;
   instanceId: StateHash;
   owner: GameSeat;
-  source: 'atlas' | 'avatar' | 'spellbook' | 'token';
+  source: 'atlas' | 'avatar' | 'collection' | 'spellbook' | 'token';
 }>;
 
 type SiteInstance = Readonly<CardInstance & {
@@ -1702,6 +1758,7 @@ type PlayerState = Readonly<{
     temporaryModifiers?: readonly TemporaryModifier[];
   }>;
   cemetery: readonly CardInstance[];
+  collection?: readonly CardInstance[];
   domainEstablished: boolean;
   hand: Readonly<Record<DeckZone, readonly CardInstance[]>>;
   mana: number;
@@ -1790,6 +1847,8 @@ type ObservedPlayer = Readonly<{
     temporaryModifiers?: readonly TemporaryModifier[];
   }>;
   cemetery: readonly Readonly<{ cardId: string; instanceId: StateHash }>[];
+  /** The cards for their owner, their number for the opponent; absent when empty. */
+  collection?: number | readonly Readonly<{ cardId: string; instanceId: StateHash }>[];
   domainEstablished: boolean;
   hand: Readonly<{
     atlas: number | readonly Readonly<{ cardId: string; instanceId: StateHash }>[];
@@ -2230,11 +2289,13 @@ const SUPPORTED_CARD_FIELDS = {
     nearbyStrikesAgainstUnitsDealDoubleDamage
     returnToOwnerHandAfterEachTurn
     sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves
+    sacrificeToCastOrdinaryFromCollection
     tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
     tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps
     tapUnitHereToRollInCardinalDirectionAndDamageOtherUnitsAlongPath thresholds token rarity subtypes
   `.trim().split(/\s+/)),
   aura: new Set(`
+    ordinary
     affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities
     affectedSitesAreFlooded
     affectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
@@ -2252,6 +2313,7 @@ const SUPPORTED_CARD_FIELDS = {
     takesLessDamage
   `.trim().split(/\s+/)),
   magic: new Set(`
+    ordinary
     burrowAllMinionsAndArtifactsAtTargetLandSite burrowTargetAdjacentMinion burrowTargetMinionOrArtifact cardType elements
     damageChainNearbyUnits damageEachAbovegroundMinion damageEachUnitAtLocationWithinTwoSteps
     damageRandomUnitAtLocation damageTargetUnit disableTargetMinionWithinTwoStepsUntilDamaged
@@ -2323,6 +2385,7 @@ const EFFECT_FIELDS = {
   'banish': ['recipients'],
   'bind-unit-set': ['id', 'query'],
   'carry-forward': ['disables'],
+  'cast-from-collection': ['card', 'requires'],
   'choose-direction': ['another', 'sideways'],
   'choose-location': ['relation'],
   'choose-site': ['area'],
@@ -2363,6 +2426,7 @@ const EFFECT_FIELDS = {
   'suppress-sites': ['duration', 'how', 'sites'],
   'destroy-cards': ['recipients'],
   'raise-damage-nearby': ['amount'],
+  'roll-from-collection': ['card'],
   'replace-sites': ['sites'],
   'return-to-hand': ['recipients'],
   'sacrifice-site': ['site'],
@@ -2538,7 +2602,8 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
-    case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area': return;
+    case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area':
+    case 'cast-from-collection': case 'roll-from-collection': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -3347,6 +3412,21 @@ function validateEffectProgram(
       || Number(value.amount) < 1 || Number(value.amount) > 255)) {
       throw new RangeError(`${effectPath} needs a site Genesis and an amount of 1-255`);
     }
+    const steps = candidate.effects as readonly unknown[];
+    if (value.op === 'cast-from-collection') {
+      const needed = value.requires === undefined ? undefined : record(value.requires);
+      if (entry !== 'site-genesis' || steps.length !== 1 || typeof value.card !== 'string' || !value.card
+        || needed !== undefined && (Object.keys(needed).sort().join() !== 'affinity,atLeast'
+          || !['air', 'earth', 'fire', 'water'].includes(needed.affinity as string)
+          || !Number.isInteger(needed.atLeast) || Number(needed.atLeast) < 1 || Number(needed.atLeast) > 255)) {
+        throw new RangeError(`${effectPath} needs a site Genesis of its own, a card and a positive affinity`);
+      }
+    }
+    if (value.op === 'roll-from-collection' && (entry !== 'site-activated' || typeof value.card !== 'string'
+      || !value.card || index + 1 !== steps.length
+      || !steps.slice(0, index).some((effect) => record(effect).op === 'choose-direction'))) {
+      throw new RangeError(`${effectPath} needs a Trap, a card and a choose-direction before it, and must come last`);
+    }
     if (value.op === 'draw-held-spell' && entry !== 'genesis') {
       throw new RangeError(`${effectPath} is supported only for Genesis programs`);
     }
@@ -3798,7 +3878,7 @@ function validateTrapProgram(value: unknown, path: string): void {
   value.program.effects.forEach((effect, index) => {
     const settled = effect.op === 'damage'
       ? typeof effect.amount === 'number' && !('disables' in effect)
-      : ['carry-forward', 'choose-direction', 'choose-site', 'choose-unit', 'destroy', 'projectile', 'skip-next-untap',
+      : ['carry-forward', 'choose-direction', 'choose-site', 'choose-unit', 'destroy', 'projectile', 'roll-from-collection', 'skip-next-untap',
         'swap-sites', 'tap', 'throw'].includes(effect.op);
     if (!settled) throw new RangeError(`${path}.effects[${index}] is unsupported for a Trap`);
   });
@@ -3844,7 +3924,7 @@ function validateSiteGenesisProgram(
     return;
   }
   if (program.selection == null && program.effects.length === 1
-    && program.effects[0]?.op === 'raise-damage-nearby') {
+    && ['raise-damage-nearby', 'cast-from-collection'].includes(program.effects[0]!.op)) {
     return;
   }
   if (program.selection?.kind !== 'site') {
@@ -4381,6 +4461,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (returnsToOwnerHand !== undefined && returnsToOwnerHand !== true) {
       throw new RangeError(`${path}.returnToOwnerHandAfterEachTurn must be true`);
     }
+    if (card.sacrificeToCastOrdinaryFromCollection !== undefined
+      && card.sacrificeToCastOrdinaryFromCollection !== true) {
+      throw new RangeError(`${path}.sacrificeToCastOrdinaryFromCollection must be true`);
+    }
     if (card.sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves !== undefined
       && card.sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves !== true) {
       throw new RangeError(
@@ -4434,6 +4518,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       + Number(card.grantsBearerLethal === true)
       + Number(returnsToOwnerHand === true)
       + Number(card.sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves === true)
+      + Number(card.sacrificeToCastOrdinaryFromCollection === true)
       + Number(card.tapBearerAndAnotherAllyHereToDamageTargetWithinTwoSteps === 3)
       + Number(card
         .tapBearerAndAnotherAllyHereAndDiscardCardToDamageEachUnitAtLocationWithinThreeSteps
@@ -4462,6 +4547,10 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       }
     }
     return;
+  }
+  if ((card.cardType === 'aura' || card.cardType === 'magic')
+    && card.ordinary !== undefined && card.ordinary !== true) {
+    throw new RangeError(`${path}.ordinary must be true when defined`);
   }
   if (card.cardType === 'aura') {
     validateCardCharacteristics(card, path, elements);
@@ -5114,7 +5203,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
   }
   if (card.occupiesOuterSquares === true) {
-    const alone = ['attack', 'cardType', 'defense', 'manaCost', 'occupiesOuterSquares', 'subtypes', 'thresholds'];
+    const alone = ['attack', 'cardType', 'defense', 'elements', 'manaCost', 'occupiesOuterSquares', 'subtypes', 'thresholds'];
     const other = Object.entries(card).find(([field, value]) => value !== false && value !== undefined && !alone.includes(field));
     if (other !== undefined) throw new RangeError(`${path}.occupiesOuterSquares cannot be combined with ${other[0]}`);
   }
@@ -5795,7 +5884,12 @@ function validateDeck(
   deck.atlas.forEach((cardId, index) => {
     if (cards[cardId]?.cardType !== 'site') throw new RangeError(`${path}.atlas[${index}] must reference a site`);
   });
-  deck.spellbook.forEach((cardId, index) => {
+  const collection = deck.collection ?? [];
+  if (collection.length > MAX_COLLECTION_CARDS) {
+    throw new RangeError(`${path}.collection must contain at most ${MAX_COLLECTION_CARDS} cards`);
+  }
+  collection.forEach((cardId, index) => requireCardId(cardId, `${path}.collection[${index}]`));
+  for (const [zone, spells] of [['spellbook', deck.spellbook], ['collection', collection]] as const) spells.forEach((cardId, index) => {
     const definition = cards[cardId];
     if ((definition?.cardType !== 'artifact'
       && definition?.cardType !== 'aura'
@@ -5803,7 +5897,7 @@ function validateDeck(
       && definition?.cardType !== 'magic')
       || definition?.cardType === 'minion' && definition.token === true
       || definition?.cardType === 'artifact' && definition.token === true) {
-      throw new RangeError(`${path}.spellbook[${index}] references an unsupported spell`);
+      throw new RangeError(`${path}.${zone}[${index}] references an unsupported spell`);
     }
   });
 }
@@ -5828,7 +5922,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
   });
   const referencedCardIds = new Set((['north', 'south'] as const).flatMap((seat) => {
     const deck = input.decks[seat];
-    return [deck.avatar, ...deck.atlas, ...deck.spellbook];
+    return [deck.avatar, ...deck.atlas, ...deck.spellbook, ...deck.collection ?? []];
   }));
   for (const cardId of referencedCardIds) {
     const definition = input.cards[cardId];
@@ -5928,6 +6022,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                       ? { grantsBearerPower: 2 as const }
                       : card.grantsBearerLethal === true
                         ? { grantsBearerLethal: true as const }
+                        : card.sacrificeToCastOrdinaryFromCollection === true
+                          ? { sacrificeToCastOrdinaryFromCollection: true as const }
                         : card.sacrificeThisToGainControlOfTargetEnemyMinionHereUntilBearerLeaves
                           === true
                           ? {
@@ -6116,6 +6212,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                         true as const,
                     }),
               cardType: 'aura' as const,
+              ...(card.ordinary === true ? { ordinary: true as const } : {}),
               ...(card.elements !== undefined ? { elements: [...card.elements] } : {}),
               manaCost: card.manaCost,
               thresholds: { ...card.thresholds },
@@ -6123,6 +6220,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
           : card.cardType === 'magic'
             ? {
               cardType: 'magic' as const,
+              ...(card.ordinary === true ? { ordinary: true as const } : {}),
               ...(card.elements !== undefined ? { elements: [...card.elements] } : {}),
               ...(card.effectProgram !== undefined
                 ? { effectProgram: cloneEffectProgram(card.effectProgram) }
@@ -6586,11 +6684,15 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
       north: {
         atlas: [...input.decks.north.atlas],
         avatar: input.decks.north.avatar,
+        ...(input.decks.north.collection?.length
+          ? { collection: [...input.decks.north.collection] } : {}),
         spellbook: [...input.decks.north.spellbook],
       },
       south: {
         atlas: [...input.decks.south.atlas],
         avatar: input.decks.south.avatar,
+        ...(input.decks.south.collection?.length
+          ? { collection: [...input.decks.south.collection] } : {}),
         spellbook: [...input.decks.south.spellbook],
       },
     },

@@ -35,8 +35,10 @@ impl Game {
             Phase::Intercept => self.append_intercept_actions(&mut actions)?,
             Phase::Mulligan => self.append_mulligan_actions(&mut actions)?,
             Phase::Main => {
-                self.append_main_actions(&mut actions)?;
-                self.append_held_spell_casts(self.position.decision_seat, &mut actions)?;
+                if !self.append_collection_actions(&mut actions)? {
+                    self.append_main_actions(&mut actions)?;
+                    self.append_held_spell_casts(self.position.decision_seat, &mut actions)?;
+                }
             }
             Phase::Movement => self.append_basic_movement_actions(&mut actions)?,
             Phase::RandomChoice => self.append_random_choice_actions(&mut actions)?,
@@ -2776,7 +2778,8 @@ impl Game {
             .chain(self.artifact_damage_descriptors(seat)?)
             .chain(self.artifact_discard_area_damage_descriptors(seat)?)
             .chain(self.artifact_roll_damage_descriptors(seat)?)
-            .chain(self.artifact_sacrifice_control_descriptors(seat)?);
+            .chain(self.artifact_sacrifice_control_descriptors(seat)?)
+            .chain(self.artifact_collection_descriptors(seat)?);
         for descriptor in descriptors {
             let label = descriptor
                 .state_independent_label()
