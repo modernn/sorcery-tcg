@@ -214,6 +214,7 @@ impl Game {
             artifact_instance_ids,
             cell,
             unit,
+            unit_instance_ids,
         } = &action.descriptor
         else {
             return Err(GameError::IllegalAction);
@@ -238,13 +239,18 @@ impl Game {
         let turn = self.position.turn_number;
         self.record_artifact_turn(unit, |tracked| *tracked = Some(turn), true)?;
         outcomes.push("artifacts-picked-up", || {
-            json!({
+            let mut value = json!({
                 "artifactInstanceIds": artifact_instance_ids,
                 "seat": seat,
                 "unitInstanceId": unit.instance_id(),
                 "unitKind": unit.kind(),
-            })
+            });
+            if !unit_instance_ids.is_empty() {
+                value["unitInstanceIds"] = json!(unit_instance_ids);
+            }
+            value
         });
+        self.pick_up_units(unit, unit_instance_ids, outcomes)?;
         self.position.state_version += 1;
         Ok(())
     }
@@ -257,6 +263,7 @@ impl Game {
         let ActionDescriptor::DropArtifacts {
             artifact_instance_ids,
             unit,
+            unit_instance_ids,
         } = &action.descriptor
         else {
             return Err(GameError::IllegalAction);
@@ -286,13 +293,18 @@ impl Game {
         let turn = self.position.turn_number;
         self.record_artifact_turn(unit, |tracked| *tracked = Some(turn), false)?;
         outcomes.push("artifacts-dropped", || {
-            json!({
+            let mut value = json!({
                 "artifactInstanceIds": artifact_instance_ids,
                 "seat": seat,
                 "unitInstanceId": unit.instance_id(),
                 "unitKind": unit.kind(),
-            })
+            });
+            if !unit_instance_ids.is_empty() {
+                value["unitInstanceIds"] = json!(unit_instance_ids);
+            }
+            value
         });
+        self.drop_units(unit_instance_ids);
         // Losing a power Artifact can leave the bearer lethally wounded; shared settlement kills it.
         self.position.state_version += 1;
         Ok(())

@@ -443,11 +443,99 @@ impl Game {
         })
     }
 
+    /// Whether an enemy of the seat is on top of this square.
+    fn has_surface_enemy_on(&self, seat: Seat, cell: Cell) -> bool {
+        self.position.players[seat_index(other_seat(seat))]
+            .avatar
+            .location
+            == cell
+            || self.position.units.iter().any(|unit| {
+                unit.controller != seat
+                    && unit.region == Region::Surface
+                    && Self::unit_occupied_cells(unit).contains(&cell)
+            })
+    }
+
+    /// The sites a continuous effect lets the seat cast this minion to, and whether it needs no
+    /// threshold there.
+    fn opened_sites(&self, seat: Seat, minion: &MinionFacts) -> Vec<(Cell, bool)> {
+        use crate::ability::StaticEffect;
+
+        if !self.rules.suppressors.opens {
+            return Vec::new();
+        }
+        let units = self
+            .position
+            .units
+            .iter()
+            .filter(|unit| {
+                self.minion_facts_of(unit).static_program.is_some()
+                    && !self.minion_abilities_lost(unit)
+            })
+            .map(|unit| self.suppressing_source(unit));
+        let mut open = Vec::new();
+        for source in self.standing_sources().into_iter().chain(units) {
+            for effect in source.program.iter().flat_map(|program| &program.effects) {
+                if let StaticEffect::OpenSites {
+                    anyone,
+                    cards,
+                    no_threshold,
+                    ..
+                } = effect
+                    && (*anyone || source.controller == seat)
+                    && cards.as_ref().is_none_or(|cards| {
+                        minion
+                            .subtypes
+                            .iter()
+                            .flatten()
+                            .any(|subtype| subtype.as_str() == cards.subtype.as_str())
+                            || cards.or_name_words.iter().any(|word| {
+                                minion
+                                    .name_words
+                                    .iter()
+                                    .any(|own| own.as_str() == word.as_str())
+                            })
+                    })
+                {
+                    open.extend(source.cells.iter().map(|cell| (*cell, *no_threshold)));
+                }
+            }
+        }
+        open
+    }
+
+    /// Where the seat may cast the minion, and for how much. Without the threshold it needs,
+    /// only the sites that ask for none are left.
     pub(super) fn summon_destinations(
         &self,
         seat: Seat,
         minion: &MinionFacts,
     ) -> Vec<SummonDestination> {
+        let opened = self.opened_sites(seat, minion);
+        let mut destinations = self.priced_summon_destinations(seat, minion, &opened);
+        if !self.thresholds_met(seat, minion.thresholds) {
+            destinations.retain(|destination| {
+                let cells = destination
+                    .cells
+                    .as_ref()
+                    .map_or(std::slice::from_ref(&destination.cell), |cells| &cells[..]);
+                destination.region != Some(LowerRegion::Void)
+                    && opened
+                        .iter()
+                        .any(|(cell, no_threshold)| *no_threshold && cells.contains(cell))
+            });
+        }
+        destinations
+    }
+
+    fn priced_summon_destinations(
+        &self,
+        seat: Seat,
+        minion: &MinionFacts,
+        opened: &[(Cell, bool)],
+    ) -> Vec<SummonDestination> {
+        use crate::facts::CastPlace;
+
         let Some(printed_cost) = minion.mana_cost.filter(|_| !minion.token) else {
             return Vec::new();
         };
@@ -461,6 +549,12 @@ impl Game {
             let site = self.position.sites[cell.index()].as_ref()?;
             if site.controller != seat
                 && !minion.summon_to_any_site
+                && !opened.iter().any(|(open, _)| *open == cell)
+                && match minion.cast_place {
+                    Some(CastPlace::UnderAnySite) => false,
+                    Some(CastPlace::SiteWithoutEnemies) => self.has_surface_enemy_on(seat, cell),
+                    Some(CastPlace::OwnSiteWithEnemy) | None => true,
+                }
                 && !(self.temporary_low_power_cast_permission_active(seat)
                     && minion_cast_power(minion) <= 2)
             {
@@ -472,6 +566,11 @@ impl Game {
                 return None;
             };
             if minion.must_be_cast_away_from_allies && self.has_surface_ally_nearby(seat, cell) {
+                return None;
+            }
+            if minion.cast_place == Some(CastPlace::OwnSiteWithEnemy)
+                && !(site.controller == seat && self.has_surface_enemy_on(seat, cell))
+            {
                 return None;
             }
             if minion.must_be_cast_to_water_site && !self.is_water_site(cell) {
@@ -521,6 +620,17 @@ impl Game {
                 })
                 .collect()
         } else {
+            // Under a site the minion could not be cast onto, only the levels below are open.
+            let only_below = |cell: Cell| {
+                minion.cast_place == Some(CastPlace::UnderAnySite)
+                    && !minion.summon_to_any_site
+                    && !opened.iter().any(|(open, _)| *open == cell)
+                    && !(self.temporary_low_power_cast_permission_active(seat)
+                        && minion_cast_power(minion) <= 2)
+                    && self.position.sites[cell.index()]
+                        .as_ref()
+                        .is_some_and(|site| site.controller != seat)
+            };
             let mut destinations = Cell::ALL
                 .into_iter()
                 .flat_map(|cell| {
@@ -528,6 +638,7 @@ impl Game {
                         .map(|mana_cost| self.summon_regions(minion, cell, mana_cost, false))
                         .unwrap_or_default()
                 })
+                .filter(|destination| destination.region.is_some() || !only_below(destination.cell))
                 .collect::<Vec<_>>();
             destinations.extend(self.void_summon_destinations(minion, printed_cost, false));
             destinations

@@ -494,7 +494,10 @@ impl Game {
                 // Manifest validation rules out an unanswerable recipient query.
                 || self
                     .static_grants_keyword(unit, crate::ability::StaticKeyword::Airborne)
-                    .unwrap_or(false),
+                    .unwrap_or(false)
+                || self.carrier_grants(unit, |carrier, facts| {
+                    self.minion_has_airborne(carrier, facts)
+                }),
         ) && !self.static_loses_keyword(unit, LostKeyword::Airborne)
             && !Self::unit_occupied_cells(unit).iter().any(|cell| {
                 self.location_suppresses_airborne(Location {
@@ -612,7 +615,22 @@ impl Game {
         keyword: crate::ability::StaticKeyword,
     ) -> bool {
         // Manifest validation rules out an unanswerable recipient query.
-        let granted = || self.static_grants_keyword(unit, keyword).unwrap_or(false);
+        let granted = || {
+            self.static_grants_keyword(unit, keyword).unwrap_or(false)
+                || self.carrier_grants(unit, |carrier, facts| {
+                    use crate::ability::StaticKeyword;
+                    let printed = match keyword {
+                        StaticKeyword::Burrowing => facts.burrowing,
+                        StaticKeyword::Submerge => facts.submerge,
+                        StaticKeyword::Voidwalk => return self.minion_can_voidwalk(carrier),
+                        StaticKeyword::Airborne
+                        | StaticKeyword::Charge
+                        | StaticKeyword::Lethal
+                        | StaticKeyword::Spellcaster => return false,
+                    };
+                    self.minion_has_region_keyword(carrier, printed, keyword)
+                })
+        };
         self.minion_has_keyword(unit, printed, false)
             || self.minion_has_keyword(unit, false, granted())
     }
@@ -1003,8 +1021,17 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let old_sites = self.minion_occupied_site_incarnations(instance_id)?;
-        self.relocate_minion(instance_id, location, destination_footprint)?;
-        self.apply_minion_site_entry_effects(instance_id, &old_sites, outcomes)
+        if self.position.riders.is_empty() {
+            self.relocate_minion(instance_id, location, destination_footprint)?;
+            return self.apply_minion_site_entry_effects(instance_id, &old_sites, outcomes);
+        }
+        let mut moved = self.riders_before(instance_id)?;
+        moved.insert(0, (instance_id.clone(), old_sites));
+        self.relocate_minion_with_riders(instance_id, location, destination_footprint)?;
+        self.apply_minion_site_entry_effect_group(
+            moved.iter().map(|(id, sites)| (id, sites.as_slice())),
+            outcomes,
+        )
     }
 
     /// Moves one minion with all it carries and settles nothing. The caller owes the site entry
@@ -1015,6 +1042,22 @@ impl Game {
         location: Location,
         destination_footprint: Option<SquareArea>,
     ) -> Result<(), GameError> {
+        if self.rules.has_site_entry_effects && !self.carried_units(instance_id).is_empty() {
+            return Err(GameError::UnsupportedMechanic(
+                "a moved minion carries others onto a site that does something to them".to_owned(),
+            ));
+        }
+        self.relocate_minion_with_riders(instance_id, location, destination_footprint)
+    }
+
+    /// The same, for a caller that also settles what the sites do to those it carries.
+    pub(super) fn relocate_minion_with_riders(
+        &mut self,
+        instance_id: &IdentityHash,
+        location: Location,
+        destination_footprint: Option<SquareArea>,
+    ) -> Result<(), GameError> {
+        self.leave_carrier(instance_id, location);
         let retains = self.retains_planar_gate_voidwalk(instance_id, location);
         let unit_index = self
             .position
@@ -1057,6 +1100,9 @@ impl Game {
             // Coming up is entering the surface, also on a square it was already below.
             self.record_minion_ambush(&instance_id, &[])?;
             self.record_surfaced_artifacts(&instance_id)?;
+        }
+        if !self.position.riders.is_empty() {
+            self.bring_riders(&instance_id, (layer, &before), location)?;
         }
         if self.position.held_minions.is_empty() {
             return Ok(());

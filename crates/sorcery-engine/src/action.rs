@@ -494,6 +494,9 @@ pub enum ActionDescriptor {
         artifact_instance_ids: Vec<IdentityHash>,
         /// Authoritative bearer releasing the Artifacts.
         unit: UnitTarget,
+        /// Units let go or picked up too, in canonical order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unit_instance_ids: Vec<IdentityHash>,
     },
     /// Pick up selected uncarried Artifacts at one of the unit's own cells.
     PickUpArtifacts {
@@ -504,6 +507,9 @@ pub enum ActionDescriptor {
         cell: Option<Cell>,
         /// Authoritative unit collecting the Artifacts.
         unit: UnitTarget,
+        /// Units let go or picked up too, in canonical order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unit_instance_ids: Vec<IdentityHash>,
     },
     /// Commit the first engine-issued target for a staged Chain Magic cast.
     BeginChainMagic {
@@ -928,8 +934,10 @@ impl ActionDescriptor {
             Self::DropArtifacts {
                 artifact_instance_ids,
                 unit,
+                unit_instance_ids,
             } => Some(format!(
-                "Drop {} artifact{} with {} {}…",
+                "Drop {}{} artifact{} with {} {}…",
+                carried_units_label(unit_instance_ids),
                 artifact_instance_ids.len(),
                 if artifact_instance_ids.len() == 1 {
                     ""
@@ -942,9 +950,11 @@ impl ActionDescriptor {
             Self::PickUpArtifacts {
                 artifact_instance_ids,
                 unit,
+                unit_instance_ids,
                 ..
             } => Some(format!(
-                "Pick up {} artifact{} with {} {}…",
+                "Pick up {}{} artifact{} with {} {}…",
+                carried_units_label(unit_instance_ids),
                 artifact_instance_ids.len(),
                 if artifact_instance_ids.len() == 1 {
                     ""
@@ -1348,27 +1358,33 @@ pub(crate) fn compare_canonical(left: &ActionDescriptor, right: &ActionDescripto
                 ActionDescriptor::DropArtifacts {
                     artifact_instance_ids: left_ids,
                     unit: left_unit,
+                    unit_instance_ids: left_carried,
                 },
                 ActionDescriptor::DropArtifacts {
                     artifact_instance_ids: right_ids,
                     unit: right_unit,
+                    unit_instance_ids: right_carried,
                 },
             ) => compare_json_array(left_ids, right_ids, IdentityHash::cmp)
-                .then_with(|| compare_unit_targets(left_unit, right_unit)),
+                .then_with(|| compare_unit_targets(left_unit, right_unit))
+                .then_with(|| compare_json_array(left_carried, right_carried, IdentityHash::cmp)),
             (
                 ActionDescriptor::PickUpArtifacts {
                     artifact_instance_ids: left_ids,
                     cell: left_cell,
                     unit: left_unit,
+                    unit_instance_ids: left_carried,
                 },
                 ActionDescriptor::PickUpArtifacts {
                     artifact_instance_ids: right_ids,
                     cell: right_cell,
                     unit: right_unit,
+                    unit_instance_ids: right_carried,
                 },
             ) => compare_json_array(left_ids, right_ids, IdentityHash::cmp)
                 .then_with(|| compare_optional_cells(*left_cell, *right_cell))
-                .then_with(|| compare_unit_targets(left_unit, right_unit)),
+                .then_with(|| compare_unit_targets(left_unit, right_unit))
+                .then_with(|| compare_json_array(left_carried, right_carried, IdentityHash::cmp)),
             (
                 ActionDescriptor::DropArtifacts {
                     artifact_instance_ids: left_ids,
@@ -2618,6 +2634,14 @@ const fn deck_zone_order(zone: DeckZone) -> u8 {
     match zone {
         DeckZone::Atlas => 0,
         DeckZone::Spellbook => 1,
+    }
+}
+
+fn carried_units_label(unit_instance_ids: &[IdentityHash]) -> String {
+    match unit_instance_ids.len() {
+        0 => String::new(),
+        1 => "1 unit and ".to_owned(),
+        count => format!("{count} units and "),
     }
 }
 

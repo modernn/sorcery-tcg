@@ -3437,6 +3437,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | StaticEffect::ReplaceDamage { .. }
             | StaticEffect::Cannot { .. }
             | StaticEffect::SitesCannot { .. }
+            | StaticEffect::OpenSites { .. }
             | StaticEffect::FreeSteps { .. }
             | StaticEffect::JoinedEdges { .. }
             | StaticEffect::LinkedToVoid {}
@@ -4691,6 +4692,29 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         per: Option<StaticCount>,
     },
+    /// Minions may be cast to the sites the source is on, whoever controls those.
+    OpenSites {
+        /// Always the source's own sites, written `"source"`.
+        sites: SourceWord,
+        /// Both players may; otherwise only the source's controller.
+        #[serde(
+            default,
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        anyone: bool,
+        /// Only these minions, or all of them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cards: Option<OpenCards>,
+        /// They need no threshold there.
+        #[serde(
+            default,
+            rename = "noThreshold",
+            deserialize_with = "only_true",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        no_threshold: bool,
+    },
     /// What it costs to cast these cards, whoever casts them. Costs never go below 0.
     ChangeCosts {
         /// Which cards.
@@ -4756,6 +4780,21 @@ pub enum StaticEffect {
         #[serde(default)]
         controller: ControllerRelation,
     },
+}
+
+/// Minions with a subtype, or with a word in their name. They must list their subtypes.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenCards {
+    /// Of this subtype.
+    pub subtype: SubtypeName,
+    /// Or with one of these `nameWords`.
+    #[serde(
+        default,
+        rename = "orNameWords",
+        skip_serializing_if = "<[_]>::is_empty"
+    )]
+    pub or_name_words: Box<[SubtypeName]>,
 }
 
 /// The cards whose cost a continuous effect changes.
@@ -5093,7 +5132,7 @@ impl StaticProgram {
                     })
                 }
                 serde_json::Value::Array(items)
-                    if key == Some("elements")
+                    if matches!(key, Some("elements" | "orNameWords"))
                         && items.iter().all(serde_json::Value::is_string) =>
                 {
                     Ok(())
@@ -5197,6 +5236,7 @@ impl StaticProgram {
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
             StaticEffect::Flood { .. }
             | StaticEffect::SitesCannot { .. }
+            | StaticEffect::OpenSites { .. }
             | StaticEffect::LinkedToVoid {}
             | StaticEffect::SuppressSite { .. }
             | StaticEffect::Provide { .. }
@@ -5336,6 +5376,16 @@ impl StaticProgram {
                 StaticEffect::SuppressSite { .. } => {
                     if !matches!(host, StaticHost::Site | StaticHost::Artifact) {
                         return Err(format!("{path} needs a site or artifact source"));
+                    }
+                    continue;
+                }
+                StaticEffect::OpenSites { .. } => {
+                    if !matches!(
+                        host,
+                        StaticHost::Minion | StaticHost::Site | StaticHost::Aura
+                    ) || self.condition.is_some()
+                    {
+                        return Err(format!("{path} needs a minion, site or Aura source"));
                     }
                     continue;
                 }
@@ -5620,6 +5670,21 @@ impl StaticProgram {
                     }
                     if *mana > 20 || elements.len() > 8 || (*mana == 0 && elements.is_empty()) {
                         return Err(format!("{path} must provide 1-20 mana or 1-8 thresholds"));
+                    }
+                }
+                StaticEffect::OpenSites {
+                    cards,
+                    no_threshold,
+                    ..
+                } => {
+                    if *no_threshold && cards.is_none() {
+                        return Err(format!("{path}.noThreshold goes with cards"));
+                    }
+                    if cards
+                        .as_ref()
+                        .is_some_and(|cards| cards.or_name_words.len() > 8)
+                    {
+                        return Err(format!("{path}.cards names too many words"));
                     }
                 }
                 StaticEffect::SitesCannot { .. }

@@ -154,6 +154,7 @@ impl Game {
         self.settle_trap_reuse()?;
         self.settle_collection_cast()?;
         self.settle_provided_mana()?;
+        self.settle_riders();
         self.rest_minions(outcomes)
     }
 

@@ -47,6 +47,7 @@ fn two_sites(session: &mut Session, c4: &str) -> Option<()> {
 #[test]
 fn a_rarity_is_cheaper_at_one_site() {
     let cards = json!({
+        "plain":minion(&json!({"rarity":"exceptional"})),
         "town":site(&json!([{"op":"change-costs","cards":{"kind":"minion","rarity":"elite"},
             "less":1,"to":"source"}])),
         "lord":priced(3, &json!({"rarity":"elite"})),
@@ -72,6 +73,7 @@ fn a_rarity_is_cheaper_at_one_site() {
 #[test]
 fn a_rarity_costs_more_everywhere_for_everyone() {
     let cards = json!({
+        "plain":minion(&json!({"rarity":"exceptional"})),
         "court":site(&json!([{"op":"change-costs","cards":{"kind":"spell","rarity":"elite"},"more":1}])),
         "lord":priced(1, &json!({"rarity":"elite"})),
         "scroll":spell("magic", &json!({"manaCost":1,"rarity":"elite","effectProgram":{"effects":[

@@ -969,7 +969,8 @@ impl Game {
                 || self.minion_at_planar_gate(unit)
                 || self
                     .static_grants_keyword(unit, crate::ability::StaticKeyword::Voidwalk)
-                    .unwrap_or(false))
+                    .unwrap_or(false)
+                || self.carrier_grants(unit, |carrier, _| self.minion_can_voidwalk(carrier)))
     }
 
     /// Whether a mover keeps its borrowed Voidwalk after landing on `location`.

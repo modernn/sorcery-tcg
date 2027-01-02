@@ -1279,7 +1279,7 @@ impl Game {
                     if let TokenDestination::ChooseSite(query) | TokenDestination::EachSite(query) =
                         destination
                     {
-                        if count > 1 {
+                        if count > 1 && !matches!(destination, TokenDestination::ChooseSite(_)) {
                             return Err(GameError::UnsupportedMechanic(
                                 "multi-token site layer assignment is unresolved".to_owned(),
                             ));
@@ -1344,6 +1344,10 @@ impl Game {
                             .enumerate()
                             .filter_map(|(index, location)| {
                                 location.map(|location| (index, location))
+                            })
+                            // Several on one chosen site all enter at the same level.
+                            .flat_map(|(index, location)| {
+                                (0..usize::from(count)).map(move |copy| (index + copy, location))
                             })
                             .map(|(index, location)| {
                                 Ok(super::TokenEntryContinuation {

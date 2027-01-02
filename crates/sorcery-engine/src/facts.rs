@@ -643,6 +643,12 @@ pub struct MinionFacts {
     pub also_artifact: bool,
     /// Its name has the word that cards about Bears look for.
     pub is_bear: bool,
+    /// The units it may carry.
+    pub may_carry: Option<UnitCarrying>,
+    /// Where it may or must be cast, besides what the other fields say.
+    pub cast_place: Option<CastPlace>,
+    /// Words of its name that other cards ask about, unique and sorted.
+    pub name_words: Box<[String]>,
     /// Nothing disables it while it has its abilities.
     pub cannot_be_disabled: bool,
     /// It and its nearby allies, its Avatar too, can't be affected by sites.
@@ -1038,6 +1044,72 @@ fn parse_turns_from_hand(
         subtypes,
         thresholds: parse_thresholds(value, &path)?,
     }))
+}
+
+/// Which units a minion can pick up and carry.
+#[derive(Clone, Copy, Debug, serde::Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UnitCarrying {
+    /// Whom.
+    pub who: CarriedKind,
+    /// Any number of them, not just one.
+    #[serde(default)]
+    pub any: bool,
+    /// Only those weaker than itself when it picks them up.
+    #[serde(default)]
+    pub weaker: bool,
+}
+
+/// The units a minion may carry.
+#[derive(Clone, Copy, Debug, serde::Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum CarriedKind {
+    /// Minions and the avatar of its own side.
+    Ally,
+    /// Minions of its own side.
+    AlliedMinion,
+    /// Any minions.
+    Minion,
+}
+
+/// A printed rule about the sites a minion is cast to.
+#[derive(Clone, Copy, Debug, serde::Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum CastPlace {
+    /// Also to any site with no enemy of its caster on it.
+    SiteWithoutEnemies,
+    /// Also under any site, at the levels it can be on.
+    UnderAnySite,
+    /// Only to its caster's own site with an enemy on it.
+    OwnSiteWithEnemy,
+}
+
+/// The words of a card's name that other cards ask about.
+fn parse_name_words(object: &Map<String, Value>, path: &str) -> Result<Box<[String]>, FactError> {
+    let Some(value) = object.get("nameWords") else {
+        return Ok(Box::default());
+    };
+    let words = value
+        .as_array()
+        .filter(|words| (1..=8).contains(&words.len()))
+        .map(|words| {
+            words
+                .iter()
+                .filter_map(|word| word.as_str().filter(|word| valid_subtype_name(word)))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|names| {
+            Some(names.len()) == value.as_array().map(Vec::len)
+                && names.windows(2).all(|pair| pair[0] < pair[1])
+        })
+        .ok_or_else(|| {
+            FactError::new(
+                format!("{path}.nameWords"),
+                "must be 1-8 unique words in sorted order",
+            )
+        })?;
+    Ok(words.into_boxed_slice())
 }
 
 fn parse_subtypes(
@@ -1463,6 +1535,9 @@ const MINION_FIELDS: &[&str] = &[
     "untapsAtFirstDamageEachTurn",
     "alsoArtifact",
     "isBear",
+    "castPlace",
+    "mayCarry",
+    "nameWords",
     "cannotBeDisabled",
     "disablesRestingMinionsHereAndAhead",
     "excessAttackDamageHitsSite",
@@ -1534,6 +1609,7 @@ const OUTER_SQUARES_FIELDS: &[&str] = &[
     "elements",
     "manaCost",
     "occupiesOuterSquares",
+    "rarity",
     "subtypes",
     "thresholds",
 ];
@@ -4104,6 +4180,33 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let outerbound = optional_bool(object, "outerbound", path)?;
     let untaps_at_first_damage_each_turn = true_only(object, "untapsAtFirstDamageEachTurn", path)?;
     let is_bear = true_only(object, "isBear", path)?;
+    let name_words = parse_name_words(object, path)?;
+    let may_carry = object
+        .get("mayCarry")
+        .map(|value| {
+            serde_json::from_value::<UnitCarrying>(value.clone())
+                .ok()
+                .filter(|_| value.is_object())
+                .ok_or_else(|| FactError::new(format!("{path}.mayCarry"), "is not understood"))
+        })
+        .transpose()?;
+    let cast_place = object
+        .get("castPlace")
+        .map(|value| {
+            serde_json::from_value::<CastPlace>(value.clone())
+                .map_err(|_| FactError::new(format!("{path}.castPlace"), "is not a known place"))
+        })
+        .transpose()?;
+    if cast_place.is_some()
+        && ["voidwalk", "occupiesSquareArea", "occupiesOuterSquares"]
+            .iter()
+            .any(|field| object.contains_key(*field))
+    {
+        return Err(FactError::new(
+            format!("{path}.castPlace"),
+            "is supported only for a one-square minion without Voidwalk",
+        ));
+    }
     let also_artifact = true_only(object, "alsoArtifact", path)?;
     let cannot_be_disabled = true_only(object, "cannotBeDisabled", path)?;
     let nearby_allies_unaffected_by_sites =
@@ -4318,6 +4421,9 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         untaps_at_first_damage_each_turn,
         also_artifact,
         is_bear,
+        cast_place,
+        may_carry,
+        name_words,
         cannot_be_disabled,
         nearby_allies_unaffected_by_sites,
         cannot_be_forcibly_moved,

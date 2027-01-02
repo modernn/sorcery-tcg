@@ -244,6 +244,13 @@ impl Game {
                     held.map(suppression::HeldMinion::value).collect(),
                 );
             }
+            if !self.position.riders.is_empty() {
+                let riders = self.position.riders.iter();
+                object.insert(
+                    "carriedUnits".to_owned(),
+                    riders.map(riders::Rider::value).collect(),
+                );
+            }
             if !self.position.site_floods.is_empty() {
                 object.insert(
                     "siteFloods".to_owned(),

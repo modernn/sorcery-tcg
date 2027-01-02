@@ -4116,6 +4116,7 @@ pub fn rule_catalog_0727_pick_up_and_drop_should_ignore_non_local_artifacts_and_
                 | ActionDescriptor::DropArtifacts {
                     artifact_instance_ids,
                     unit,
+                    ..
                 } if unit.kind() == kind => Some(
                     artifact_instance_ids
                         .iter()
@@ -4247,6 +4248,7 @@ pub fn rule_catalog_0727_pick_up_and_drop_should_ignore_non_local_artifacts_and_
             ActionDescriptor::DropArtifacts {
                 artifact_instance_ids,
                 unit: UnitTarget::Minion { .. },
+                ..
             } if artifact_instance_ids.as_slice() == [local_south.clone()]
         )
     })

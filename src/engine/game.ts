@@ -241,6 +241,13 @@ type StaticEffect = Readonly<{
   op: 'change-costs';
   to?: 'source' | 'near-source';
 }> | Readonly<{
+  /** Both players may; otherwise only the source's controller. */
+  anyone?: true;
+  cards?: Readonly<{ orNameWords?: readonly string[]; subtype: string }>;
+  noThreshold?: true;
+  op: 'open-sites';
+  sites: 'source';
+}> | Readonly<{
   amount: number;
   op: 'lose-power';
   recipients: StaticRecipients;
@@ -265,6 +272,8 @@ type StaticEffect = Readonly<{
   op: 'flood';
   site: 'source';
 }>;
+const CAST_PLACES = ['site-without-enemies', 'under-any-site', 'own-site-with-enemy'] as const;
+type CastPlace = (typeof CAST_PLACES)[number];
 type CardRarity = 'ordinary' | 'exceptional' | 'elite' | 'unique';
 type StaticProgram = Readonly<{
   condition?: 'source-has-ward' | 'source-has-stealth' | 'source-attacking'
@@ -1430,6 +1439,12 @@ export type GameCardDefinition =
     /** An artifact as well as a minion; only for one that cannot be forcibly moved. */
     alsoArtifact?: true;
     isBear?: true;
+    /** The units it may carry: one, or any number, and perhaps only weaker ones. */
+    mayCarry?: Readonly<{ any?: true; weaker?: true; who: 'ally' | 'allied-minion' | 'minion' }>;
+    /** Where it may or must be cast, besides what the other fields say. */
+    castPlace?: CastPlace;
+    /** Words of its name that other cards ask about, unique and sorted. */
+    nameWords?: readonly string[];
     cannotBeDisabled?: true;
     /** No area of another card keeps it from moving. */
     cannotBeImmobilized?: true;
@@ -2307,11 +2322,13 @@ type GameActionDescriptor =
     cell?: RealmCell;
     kind: 'pick-up-artifacts';
     unit: GameUnitRef;
+    unitInstanceIds?: readonly StateHash[];
   }>
   | Readonly<{
     artifactInstanceIds: readonly StateHash[];
     kind: 'drop-artifacts';
     unit: GameUnitRef;
+    unitInstanceIds?: readonly StateHash[];
   }>
   | Readonly<{
     artifactInstanceId: StateHash;
@@ -2547,7 +2564,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear alsoArtifact occupiesOuterSquares cannotBeDisabled cannotBeImmobilized sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn isBear mayCarry castPlace nameWords alsoArtifact occupiesOuterSquares cannotBeDisabled cannotBeImmobilized sealsRealmEdges collectionMark excessAttackDamageHitsSite disablesRestingMinionsHereAndAhead turnsFromHand nearbyAlliesUnaffectedBySites cannotBeForciblyMoved atLeavesSiteDamageEachUnitThere deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2804,6 +2821,14 @@ function isSubtypeName(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value, 'utf8') <= 32;
 }
 
+function validateNameWords(words: unknown, path: string): void {
+  if (words === undefined) return;
+  if (!Array.isArray(words) || words.length < 1 || words.length > 8 || !words.every(isValidSubtypeName)
+    || words.some((word: string, index) => index > 0 && Buffer.compare(Buffer.from(words[index - 1] as string), Buffer.from(word)) >= 0)) {
+    throw new RangeError(`${path} must be 1-8 unique words in sorted order`);
+  }
+}
+
 /** Every operation that can hold a site query makes its admission decision here. */
 function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: string): void {
   const record = (value: unknown): Record<string, unknown> =>
@@ -2835,7 +2860,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'sacrifice-site': case 'play-top-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
     case 'disable': case 'no-power': case 'grant-ranged': case 'mod-movement': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
-    case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'no-crossing': case 'free-steps': case 'joined-edges': case 'linked-to-void': case 'step':
+    case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'open-sites': case 'no-crossing': case 'free-steps': case 'joined-edges': case 'linked-to-void': case 'step':
     case 'lose-power': case 'lose-keyword': case 'strip-mark': case 'suppress': case 'suppress-site': case 'break-wards-nearby': case 'damage-source-site': case 'provide-affinity': case 'provide': case 'change-costs': case 'raise-costs-next-turn':
     case 'suppress-sites': case 'raise-damage-nearby': case 'link-sites': case 'teleport-source': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
@@ -2980,7 +3005,7 @@ function validateEffectProgram(
     const everyLevel = entry === 'site-activated' && (value.kind === 'location'
       ? relation === 'adjacent-sites' || relation === 'bordering-sites' || relation === 'source-site'
       : relation === 'adjacent-sites' || relation === 'source-site' || relation === 'source-rivers');
-    const sameSquare = relation === 'here' && value.kind === 'unit' && (entry === 'genesis' || entry === 'activated');
+    const sameSquare = relation === 'here' && value.kind === 'unit' && (entry === 'genesis' || entry === 'activated' || entry === 'magic');
     if (!throughWater && !everyLevel && !sameSquare && relation !== 'anywhere' && relation !== 'nearby' && relation !== 'adjacent'
       && (relation === null
         || typeof relation !== 'object'
@@ -4078,7 +4103,7 @@ function validateStaticProgram(
       && value.op !== 'grant-ranged' && value.op !== 'mod-movement'
       && value.op !== 'sites-cannot' && value.op !== 'no-crossing' && value.op !== 'free-steps'
       && value.op !== 'joined-edges' && value.op !== 'linked-to-void'
-      && !['provide', 'change-costs', 'lose-power', 'lose-keyword', 'strip-mark', 'suppress', 'suppress-site'].includes(value.op as string)) {
+      && !['open-sites', 'provide', 'change-costs', 'lose-power', 'lose-keyword', 'strip-mark', 'suppress', 'suppress-site'].includes(value.op as string)) {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
     const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement', 'free-steps',
@@ -4087,6 +4112,7 @@ function validateStaticProgram(
     if (value.op === 'no-crossing' || value.op === 'linked-to-void'
       ? host !== 'site' && !(value.op === 'no-crossing' && value.border === 'into-source' && host === 'artifact')
       : value.op === 'provide' ? host !== 'minion' && host !== 'artifact' && host !== 'site'
+      : value.op === 'open-sites' ? host === 'artifact' || host === 'avatar'
       : value.op === 'change-costs' ? value.to !== undefined && host !== 'site'
       : value.op === 'suppress-site' ? host !== 'site' && host !== 'artifact'
       : value.op === 'sites-cannot' ? host === 'aura' : !lasting && host !== 'minion') throw new RangeError(`${effectPath} needs a minion source`);
@@ -4191,6 +4217,31 @@ function validateStaticProgram(
       if (value.sites !== 'source' && value.sites !== 'near-source') {
         throw new RangeError(`${effectPath}.sites is unsupported`);
       }
+      return;
+    }
+    if (value.op === 'open-sites') {
+      onlyKeys(value, ['op', 'sites', 'anyone', 'cards', 'noThreshold'], effectPath);
+      const { anyone, cards, noThreshold, sites } = value;
+      if (sites !== 'source' || (anyone !== undefined && anyone !== true)
+        || (noThreshold !== undefined && (noThreshold !== true || cards === undefined))) {
+        throw new RangeError(`${effectPath} is unsupported`);
+      }
+      if (cards !== undefined) {
+        if (!isRecord(cards)) throw new RangeError(`${effectPath}.cards must be an object`);
+        onlyKeys(cards, ['subtype', 'orNameWords'], `${effectPath}.cards`);
+        if (cards.subtype == null) throw new RangeError(`${effectPath}.cards.subtype is required`);
+        subtypeName(cards.subtype, `${effectPath}.cards.subtype`);
+        if (cards.orNameWords !== undefined) {
+          if (!Array.isArray(cards.orNameWords) || cards.orNameWords.length > 8 || cards.orNameWords.length < 1) {
+            throw new RangeError(`${effectPath}.cards.orNameWords must list 1-8 words`);
+          }
+          cards.orNameWords.forEach((word: unknown) => {
+            if (word == null) throw new RangeError(`${effectPath}.cards.orNameWords must list words`);
+            subtypeName(word, `${effectPath}.cards.orNameWords`);
+          });
+        }
+      }
+      if (candidate.condition != null) throw new RangeError(`${effectPath} cannot depend on a condition`);
       return;
     }
     if (value.op === 'provide') {
@@ -5858,12 +5909,25 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
     }
     rejectUnknownThresholds(card.turnsFromHand.thresholds, `${path}.turnsFromHand`, elements);
   }
+  if (card.castPlace !== undefined && (!CAST_PLACES.includes(card.castPlace) || card.voidwalk !== undefined
+    || card.occupiesSquareArea !== undefined || card.occupiesOuterSquares !== undefined)) {
+    throw new RangeError(`${path}.castPlace is unsupported`);
+  }
+  if (card.mayCarry !== undefined) {
+    const carry: unknown = card.mayCarry;
+    if (carry === null || typeof carry !== 'object' || Array.isArray(carry)
+      || !['ally', 'allied-minion', 'minion'].includes((carry as { who?: string }).who ?? '')
+      || Object.entries(carry).some(([key, value]) => key !== 'who' && !((key === 'any' || key === 'weaker') && value === true))) {
+      throw new RangeError(`${path}.mayCarry is unsupported`);
+    }
+  }
+  validateNameWords(card.nameWords, `${path}.nameWords`);
   for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn', 'isBear', 'alsoArtifact',
     'cannotBeDisabled', 'cannotBeImmobilized', 'sealsRealmEdges', 'collectionMark', 'excessAttackDamageHitsSite', 'disablesRestingMinionsHereAndAhead', 'nearbyAlliesUnaffectedBySites', 'cannotBeForciblyMoved', 'occupiesOuterSquares'] as const) {
     if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
   }
   if (card.occupiesOuterSquares === true) {
-    const alone = ['attack', 'cardType', 'defense', 'elements', 'manaCost', 'occupiesOuterSquares', 'subtypes', 'thresholds'];
+    const alone = ['attack', 'cardType', 'defense', 'elements', 'manaCost', 'occupiesOuterSquares', 'rarity', 'subtypes', 'thresholds'];
     const other = Object.entries(card).find(([field, value]) => value !== false && value !== undefined && !alone.includes(field));
     if (other !== undefined) throw new RangeError(`${path}.occupiesOuterSquares cannot be combined with ${other[0]}`);
   }
@@ -7210,6 +7274,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.projectilesConnectTopBottom === true ? { projectilesConnectTopBottom: true as const } : {}),
             ...(card.untapsAtFirstDamageEachTurn === true ? { untapsAtFirstDamageEachTurn: true as const } : {}),
             ...(card.isBear === true ? { isBear: true as const } : {}),
+            ...(card.mayCarry !== undefined ? { mayCarry: { ...card.mayCarry } } : {}),
+            ...(card.castPlace !== undefined ? { castPlace: card.castPlace } : {}),
+            ...(card.nameWords !== undefined ? { nameWords: [...card.nameWords] } : {}),
             ...(card.alsoArtifact === true ? { alsoArtifact: true as const } : {}),
             ...(card.occupiesOuterSquares === true ? { occupiesOuterSquares: true as const } : {}),
             ...(card.cannotBeDisabled === true ? { cannotBeDisabled: true as const } : {}),

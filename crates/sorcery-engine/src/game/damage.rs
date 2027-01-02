@@ -167,17 +167,10 @@ impl Game {
             return Ok(remaining);
         }
         if prevention.everything {
-            // Whether damage that something else already prevented uses up the first time is
-            // not settled. A Ward is refused with the other orderings.
-            let (_, _, dealt) = Self::damage_after_prevention(sources, prevention)?;
-            if dealt
-                .iter()
-                .zip(sources)
-                .any(|(left, (amount, _))| left != amount)
-            {
-                return Err(GameError::UnsupportedMechanic(
-                    "ordering the first damage each turn and other damage prevention".to_owned(),
-                ));
+            // Damage that something else prevents altogether leaves the first time for later:
+            // the minion's controller would have it in that order.
+            if Self::damage_after_prevention(sources, prevention)?.0 == 0 {
+                return Ok(remaining);
             }
             for (amount, _) in remaining.to_mut() {
                 *amount = 0;
@@ -971,6 +964,7 @@ impl Game {
         }
         self.settle_unchangeable_minions();
         self.carry_swallowed()?;
+        self.settle_riders();
         self.settle_gazes();
         // A lost mark can end a control and with it a power bonus. Whatever that kills dies
         // together with what its region no longer holds.

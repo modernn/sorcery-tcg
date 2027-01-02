@@ -75,6 +75,7 @@ mod random_outcomes;
 mod resolution;
 #[cfg(test)]
 mod resolution_tests;
+mod riders;
 mod routes;
 mod selection;
 mod shield;
@@ -229,6 +230,8 @@ pub struct Position {
     unit_shields: Vec<shield::UnitShield>,
     /// Minions disabled while another card is in the realm.
     held_minions: Vec<suppression::HeldMinion>,
+    /// Units carried by other units.
+    riders: Vec<riders::Rider>,
     /// Spells that wait for the one minion that may cast them.
     held_spells: Vec<held_spells::HeldSpell>,
     /// The cast from the collection offered now, or on its way.
@@ -2167,6 +2170,9 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         at_leaves_site_damage_each_unit_there: _,
         untaps_at_first_damage_each_turn: _,
         is_bear: _,
+        cast_place: _,
+        may_carry: _,
+        name_words: _,
         also_artifact: _,
         cannot_be_disabled: _,
         turns_from_hand: _,
@@ -2425,6 +2431,7 @@ impl Game {
                 unit_shields: Vec::new(),
                 gazes,
                 held_minions: Vec::new(),
+                riders: Vec::new(),
                 held_spells: Vec::new(),
                 collection_cast: None,
                 trap_reuse: None,

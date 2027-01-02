@@ -20,6 +20,8 @@ pub(super) struct Suppressors {
     pub keywords: bool,
     /// Something changes what a card costs.
     pub costs: bool,
+    /// Something lets minions be cast to more sites.
+    pub opens: bool,
 }
 
 fn program(facts: &CardFacts) -> Option<&StaticProgram> {
@@ -64,9 +66,29 @@ impl Suppressors {
                     StaticEffect::StripMark { .. } => found.strips = true,
                     StaticEffect::LoseKeyword { .. } => found.keywords = true,
                     StaticEffect::ChangeCosts { .. } => found.costs = true,
+                    StaticEffect::OpenSites { .. } => found.opens = true,
                     _ => {}
                 }
             }
+        }
+        // A card whose rarity nobody gave would quietly cost the wrong amount.
+        let by_rarity = cards.iter().find(|card| {
+            program(&card.facts).is_some_and(|program| {
+                program.effects.iter().any(|effect| {
+                    matches!(effect, StaticEffect::ChangeCosts { cards, .. } if cards.rarity.is_some())
+                })
+            })
+        });
+        if let Some(source) = by_rarity
+            && let Some(unknown) = cards.iter().find(|card| match &card.facts {
+                CardFacts::Minion(facts) => facts.rarity.is_none() && !facts.token,
+                _ => false,
+            })
+        {
+            return Err(GameError::UnsupportedMechanic(format!(
+                "{} changes costs by rarity and {} lists none",
+                source.id, unknown.id
+            )));
         }
         // Who shields others from it would depend on whom it reaches.
         if let Some(source) = apart

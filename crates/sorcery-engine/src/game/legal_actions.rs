@@ -606,7 +606,12 @@ impl Game {
         instance_id: &IdentityHash,
     ) -> Result<bool, GameError> {
         if kind == UnitKind::Avatar {
-            return Ok(false);
+            let at = self.position.players[seat_index(seat)].avatar.location;
+            return Ok(self
+                .carrier_at(instance_id, at, Region::Surface)
+                .is_some_and(|carrier| {
+                    self.minion_is_airborne(carrier, self.minion_facts_of(carrier))
+                }));
         }
         let unit = self
             .position
@@ -1504,9 +1509,6 @@ impl Game {
             let CardFacts::Minion(facts) = &definition.facts else {
                 continue;
             };
-            if !self.thresholds_met(seat, facts.thresholds) {
-                continue;
-            }
             for destination in self.summon_destinations(seat, facts) {
                 let can_discard_random_card = facts.alternative_summon_payment
                     == Some(AlternativeSummonPayment::DiscardRandomCardInsteadOfMana)
@@ -2989,15 +2991,24 @@ impl Game {
                 }
                 instance_ids.sort_unstable();
                 let count = instance_ids.len();
-                descriptors.extend(
-                    nonempty_identity_combinations(&instance_ids, count)
-                        .into_iter()
-                        .map(|artifact_instance_ids| ActionDescriptor::PickUpArtifacts {
-                            artifact_instance_ids,
+                let (units, room) = self.units_to_pick_up(&unit, *cell, region)?;
+                let mut artifacts = nonempty_identity_combinations(&instance_ids, count);
+                let mut passengers = nonempty_identity_combinations(&units, room.min(units.len()));
+                artifacts.insert(0, Vec::new());
+                passengers.insert(0, Vec::new());
+                for unit_instance_ids in passengers {
+                    for artifact_instance_ids in &artifacts {
+                        if artifact_instance_ids.is_empty() && unit_instance_ids.is_empty() {
+                            continue;
+                        }
+                        descriptors.push(ActionDescriptor::PickUpArtifacts {
+                            artifact_instance_ids: artifact_instance_ids.clone(),
                             cell: (cells.len() > 1).then_some(*cell),
                             unit: unit.clone(),
-                        }),
-                );
+                            unit_instance_ids: unit_instance_ids.clone(),
+                        });
+                    }
+                }
             }
         }
         Ok(descriptors)
@@ -3020,14 +3031,28 @@ impl Game {
             let mut instance_ids = self.carried_artifact_instance_ids(&unit);
             instance_ids.sort_unstable();
             let count = instance_ids.len();
-            descriptors.extend(
-                nonempty_identity_combinations(&instance_ids, count)
-                    .into_iter()
-                    .map(|artifact_instance_ids| ActionDescriptor::DropArtifacts {
-                        artifact_instance_ids,
+            let mut units: Vec<_> = self
+                .carried_units(unit.instance_id())
+                .iter()
+                .map(|carried| carried.instance_id().clone())
+                .collect();
+            units.sort_unstable();
+            let mut artifacts = nonempty_identity_combinations(&instance_ids, count);
+            let mut passengers = nonempty_identity_combinations(&units, units.len());
+            artifacts.insert(0, Vec::new());
+            passengers.insert(0, Vec::new());
+            for unit_instance_ids in passengers {
+                for artifact_instance_ids in &artifacts {
+                    if artifact_instance_ids.is_empty() && unit_instance_ids.is_empty() {
+                        continue;
+                    }
+                    descriptors.push(ActionDescriptor::DropArtifacts {
+                        artifact_instance_ids: artifact_instance_ids.clone(),
                         unit: unit.clone(),
-                    }),
-            );
+                        unit_instance_ids: unit_instance_ids.clone(),
+                    });
+                }
+            }
         }
         Ok(descriptors)
     }
