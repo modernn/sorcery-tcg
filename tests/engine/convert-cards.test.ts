@@ -201,7 +201,7 @@ const good: readonly (readonly [Row, Json])[] = [
     thresholds: { air: 0, earth: 0, fire: 1, water: 0 },
     staticProgram: { effects: [{ op: 'prevent-damage', recipients: 'self', limit: 'first-each-turn' }] },
   }],
-  [row('undertow', 'magic', [{
+  [row('sly eddy', 'magic', [{
     kind: 'spell', target: [[{ term: 'within', n: 1, of: [{ term: 'caster' }] }, { term: 'location' }]],
     effects: [{ op: 'submerge', recipients: [{ term: 'at', of: [{ term: 'target' }] }, things] }],
   }]), {
@@ -472,7 +472,7 @@ const aheadOf = (word: string): Json => ({
 });
 const siteHit = (n: number, ...where: readonly JsonValue[]): Json =>
   damage(n, [{ term: 'unit' }, { term: 'other', than: origin }, { term: 'at', of: [{ term: 'site' }, ...where] }]);
-const stream = (n: number): Json[] => [
+const gush = (n: number): Json[] => [
   aheadOf('at'), siteHit(n, { term: 'at', of: origin }), siteHit(7, { term: 'at', of: next }),
   siteHit(6, { term: 'adjacent', of: next }, { term: 'nearby', of: origin, not: true }),
 ];
@@ -493,7 +493,7 @@ const corner = (period: string): Json => ({
   ...when('enters', [{ term: 'self' }]), trigger: [{ event: 'enters', who: [{ term: 'self' }], at: [{ term: 'corner' }] }],
   limit: { limit: 'nth', n: 1, period, per: 'corner' }, effects: [{ op: 'draw', n: 2 }],
 });
-const undertow = (z: string): Json => ({
+const eddy = (z: string): Json => ({
   kind: 'triggered', trigger: [{ event: 'enters', who: [{ term: 'minion' }], at: [{ term: 'water' }, { term: 'site' }, { term: 'affected' }] }],
   effects: [{ op: 'submerge', recipients: [{ term: 'ev' }] }, { op: 'toZone', z }],
 });
@@ -582,7 +582,7 @@ const single: readonly (readonly [Row, Json])[] = [
     ...MAGIC, effectProgram: { effects: [
       { op: 'choose-direction' }, { op: 'projectile', amount: 4, range: 3 }, { op: 'choose-direction' }, { op: 'projectile', amount: 4, range: 3 }] },
   }],
-  [row('long stream', 'magic', [offered(...stream(9))]), {
+  [row('long gush', 'magic', [offered(...gush(9))]), {
     ...MAGIC, effectProgram: { effects: [{ op: 'choose-direction' }, {
       op: 'damage-grid', anchor: 'shot-origin', atSites: true, excludeCaster: true,
       squares: [{ amount: 9, forward: 0, side: 0 }, { amount: 7, forward: 1, side: 0 }, { amount: 6, forward: 2, side: 0 }],
@@ -630,7 +630,7 @@ const single: readonly (readonly [Row, Json])[] = [
   [row('corner scout', 'minion', [corner('game')]), {
     ...MINION, atEntersPlaceProgram: { who: 'self', place: 'corner', limit: 'first-per-place', program: { effects: [{ op: 'draw-card', count: 2 }] } },
   }],
-  [row('undertow', 'aura', [undertow('hand')]), {
+  [row('sly eddy', 'aura', [eddy('hand')]), {
     cardType: 'aura', elements: ['water'], manaCost: 2, thresholds: { air: 0, earth: 0, fire: 0, water: 1 }, atEntersPlaceProgram: {
       who: 'minion', place: 'affected-water-site', limit: 'every-time',
       program: { effects: [{ op: 'submerge', recipients: 'entered' }, { op: 'return-source-to-hand' }] },
@@ -644,7 +644,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
     control: 'if', condition: { cond: 'compare', op: 'le', a: { quantity: 'step' }, b: 1 },
     effects: [damage(1, it1)].map((hit) => ({ ...hit, n: { quantity: 'sub', a: 6, b: { quantity: 'step' } } })),
   }] })]), /range beside/u],
-  ['a stream of too much', row('x', 'magic', [offered(...stream(99))]), /not a plain number/u],
+  ['a gush of too much', row('x', 'magic', [offered(...gush(99))]), /not a plain number/u],
   ['a puff that disables for this turn only', row('x', 'magic', [offered(...puff('thisTurn'))]), /"disable"/u],
   ['damage to some and a disable of others', row('x', 'minion', [chill('unit')]), /"disable": whom/u],
   ['a lure of any unit', row('x', 'minion', [beckon('ally')]), /whose unit/u],
@@ -655,7 +655,7 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a site traded for spells', row('x', 'magic', [offered(...given(2, 'spellbook'))]), /"sacrifice"/u],
   ['a call to minions from further off', row('x', 'magic', [rallied('nearby')]), /move: whom/u],
   ['a corner once each turn', row('x', 'minion', [corner('turn')]), /how a minion/u],
-  ['an undertow that leaves for the cemetery', row('x', 'aura', [undertow('cemetery')]), /how an aura/u],
+  ['an eddy that leaves for the cemetery', row('x', 'aura', [eddy('cemetery')]), /how an aura/u],
   ['a cast anywhere away from allies, with no limit', row('x', 'minion', [{ kind: 'static', effects: [{ op: 'allow', act: 'cast', at: away }] }]), /all the time/u],
   ['a cast by an unknown kind', row('x', 'magic', [
     { kind: 'static', effects: [{ op: 'allow', act: 'cast', what: [{ term: 'self' }], recipients: [{ anyOf: [{ term: 'sub', type: 'snail' }] }] }] }, offered({ op: 'draw' }),
