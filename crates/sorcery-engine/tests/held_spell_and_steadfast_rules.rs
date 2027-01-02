@@ -188,3 +188,33 @@ fn what_looks_at_artifacts_alone_refuses_an_artifact_minion() {
     let loose = json!({"rock":minion(&json!({"alsoArtifact":true}))});
     assert!(Session::new(&manifest(1, &loose, &LAND, &["rock", "plain", "plain"])).is_err());
 }
+
+#[test]
+fn what_destroys_every_artifact_at_a_place_destroys_an_artifact_minion_there() {
+    for (field, spares) in [
+        ("destroyArtifactsAndAurasAtLocationWithinTwoSteps", "plain"),
+        (
+            "destroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps",
+            "plain",
+        ),
+    ] {
+        let cards = json!({"rock":steadfast(),"blast":spell("magic", &json!({field:true}))});
+        scenario(
+            &cards,
+            &LAND,
+            &["rock", "plain", "blast", "rock", "plain", "blast"],
+            |session| {
+                play_site(session, "land", "C4")?;
+                let rock = summon(session, "rock", "C4", None)?;
+                let other = summon(session, spares, "C4", None)?;
+                act(session, |d| {
+                    d["kind"] == "cast-magic" && d.to_string().contains("\"C4\"")
+                })?;
+                assert!(unit(session, &rock).is_none());
+                assert!(unit(session, &other).is_some());
+                checkpoint(session);
+                Some(())
+            },
+        );
+    }
+}

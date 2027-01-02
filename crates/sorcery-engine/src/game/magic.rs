@@ -1594,7 +1594,7 @@ impl Game {
                     else {
                         return Err(GameError::IllegalAction);
                     };
-                    if facts.undead {
+                    if facts.undead || facts.also_artifact {
                         victims.push(unit.card.instance_id.clone());
                     }
                 }
@@ -1698,7 +1698,19 @@ impl Game {
                     .map(|aura| aura.card.instance_id.clone())
                     .collect();
                 aura_ids.sort_unstable();
+                let hybrids: Vec<IdentityHash> = self
+                    .position
+                    .units
+                    .iter()
+                    .filter(|unit| {
+                        unit.region == target_location.region
+                            && Self::unit_occupies_cell(unit, target_location.cell)
+                            && self.minion_facts_of(unit).also_artifact
+                    })
+                    .map(|unit| unit.card.instance_id.clone())
+                    .collect();
                 // Everything there goes at once; only then does anything die of it.
+                let mut dead_minions = self.destroy_minions(hybrids, card_instance_id, outcomes)?;
                 for instance_id in &artifact_ids {
                     self.destroy_artifact_without_settlement(
                         instance_id,
@@ -1714,11 +1726,27 @@ impl Game {
                         outcomes,
                     )?);
                 }
+                if !terrain.is_empty() && !dead_minions.is_empty() {
+                    return Err(GameError::UnsupportedMechanic(
+                        "destroying an artifact minion together with a terrain aura".to_owned(),
+                    ));
+                }
                 if !terrain.is_empty() {
                     let cells: Vec<_> = terrain.into_iter().collect();
                     self.settle_after_removed_terrain_aura(&cells, outcomes)?;
                 }
-                if !artifact_ids.is_empty() {
+                if !dead_minions.is_empty() {
+                    dead_minions.extend(self.static_power_death_ids()?);
+                    dead_minions.sort_unstable();
+                    dead_minions.dedup();
+                    self.begin_minion_deaths(
+                        &dead_minions,
+                        &[],
+                        Phase::Main,
+                        self.position.active_seat,
+                        outcomes,
+                    )?;
+                } else if !artifact_ids.is_empty() {
                     self.settle_static_power_deaths(outcomes)?;
                 }
             }

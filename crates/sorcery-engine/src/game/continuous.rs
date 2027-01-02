@@ -276,9 +276,7 @@ fn ensure_artifact_minions_supported(cards: &[CardDefinition]) -> Result<(), Gam
         .find(|card| matches!(&card.facts, CardFacts::Minion(facts) if facts.also_artifact));
     let artifacts_only = cards.iter().find(|card| {
         matches!(&card.facts, CardFacts::Magic(facts) if matches!(facts.effect,
-            crate::facts::MagicEffect::DestroyArtifactsAndAurasAtLocationWithinTwoSteps
-                | crate::facts::MagicEffect::DestroyOwnArtifactAtLocationForAreaDamage(_)
-                | crate::facts::MagicEffect::DestroyUndeadMinionsAndArtifactsAtLocationWithinTwoSteps
+            crate::facts::MagicEffect::DestroyOwnArtifactAtLocationForAreaDamage(_)
                 | crate::facts::MagicEffect::DestroyTargetArtifact
                 | crate::facts::MagicEffect::ReturnTargetArtifactFromOwnCemetery
                 | crate::facts::MagicEffect::ReturnTargetArtifactToOwnerHand))
