@@ -623,6 +623,32 @@ const trade = (...where: readonly Json[]): Json => ({ op: 'swap', with: [{ term:
 const slip = (dir: string): Json => ({ op: 'flow', dir, carry: [{ term: 'unit' }, { term: 'region', r: 'surface' }], effects: [
   { op: 'disable', recipients: it1, duration: { until: 'untilYourNextTurn' } }] });
 const everyTurn: Json = { kind: 'activated', limit: { limit: 'oncePerTurn' }, condition: { cond: 'turnOf', who: [{ term: 'you' }] } };
+const flood = (...extra: readonly Json[]): Json => damagePlace({ term: 'connected', via: [{ term: 'water' }, { term: 'site' }] }, { term: 'site' }, { term: 'water' }, ...extra);
+function damagePlace(...of: readonly Json[]): Json { return { term: 'at', of: [...of] }; }
+const tide = (n = 1): Json => ({ op: 'move', n, by: 'forced', toward: [{ term: 'here' }], recipients: [minions, flood()] });
+const thaw = (op = 'ge'): Json => ({
+  ...when('endTurn', [{ term: 'you' }]), condition: { cond: 'compare', op, b: 7, a: { quantity: 'total', prop: 'power', of: [minions, { term: 'atop' }] } },
+  effects: [{ op: 'submerge', recipients: [minions, { term: 'atop' }] }] });
+const col = (label: string, not = false): Json => ({ term: 'same', prop: 'column', as: [{ term: 'ref', label }], ...(not ? { not: true } : {}) });
+const rolling = (start = 'edgeColumn'): Json => offered(
+  { op: 'select', as: 'a', recipients: [{ term: start }, { term: 'n', n: 1 }, anySquare] },
+  { op: 'select', as: 'b', recipients: [{ term: 'adjacent', of: [{ term: 'ref', label: 'a' }] }, col('a', true), anySquare] },
+  { op: 'select', as: 'c', recipients: [{ term: 'adjacent', of: [{ term: 'ref', label: 'b' }] }, col('b', true), col('a', true), anySquare] },
+  ...[['a', 6], ['b', 4], ['c', 2]].map(([label, n]) => damage(Number(n), [{ term: 'unit' }, { term: 'atop', of: [{ term: 'site' }, col(String(label))] }])));
+const quit = (condition: Json, ...who: readonly Json[]): Json => ({ ...when('genesis'), effects: [
+  { op: 'sacrifice', recipients: [{ term: 'site' }, { term: 'here' }] },
+  { control: 'if', condition, effects: [
+    damage(4, [{ term: 'unit' }, ...who, damagePlace({ term: 'site' }, { term: 'here' })]),
+    damage(2, [{ term: 'unit' }, ...who, damagePlace({ term: 'site' }, { term: 'nearby' }, { term: 'here', not: true })]),
+  ] }] });
+const stamp = (...spared: readonly Json[]): Json => offered(
+  { op: 'select', recipients: [{ term: 'unit' }, { term: 'ally' }, { term: 'n', n: 1 }] },
+  { op: 'strike', what: [{ term: 'site' }, damagePlace(...it1)], recipients: it1 },
+  damage(3, [{ term: 'unit' }, ...spared, damagePlace({ term: 'site' }, { term: 'nearby', of: it1 })]));
+const skid = (n = 99, ...rest: readonly Json[]): Json => offered({ op: 'move', n, by: 'forced', dir: 'cardinal', recipients: [
+  { term: 'unit' }, { term: 'n', n: 1 }, { anyOf: [{ term: 'enemy' }, { term: 'ally' }] }, { anyOf: [{ term: 'disabled' }, { term: 'ally' }] }] }, ...rest);
+const nudge = (word: string): Json => ({ op: 'push', recipients: [minions, { term: 'n', n: 1 }, damagePlace(
+  { term: 'site' }, { term: 'connected', via: [{ term: 'word', word }, { term: 'site' }] })] });
 const hitThere = damage(3, [{ term: 'unit' }, { term: 'at', of: [{ term: 'target' }] }]);
 
 /** Shapes the engine got for one card at a time. */
@@ -791,6 +817,34 @@ const single: readonly (readonly [Row, Json])[] = [
     { op: 'choose-direction' }, { op: 'projectile', amount: 4 }, { op: 'choose-direction', another: true }, { op: 'projectile', amount: 4 }] })],
   [snare([trade(beside)]), sprung({ effects: [{ op: 'choose-site', area: 'bordering-source' }, { op: 'swap-sites', site: 'chosen' }] })],
   [snare([slip('forward')]), sprung({ effects: [{ op: 'carry-forward', disables: 'until-your-next-turn' }] })],
+  [row('slow eddy', 'site', [{ ...when('startTurn', [{ term: 'you' }]), effects: [{ control: 'may', effects: [tide()] }] }]), {
+    cardType: 'site', elements: ['water'], subtypes: [], atStartOfControllerTurnProgram: { effects: [{ op: 'may', then: 1 },
+      { op: 'pull', toward: 'source', through: 'region', recipients: { query: { area: 'source-body-of-water', kind: 'minion' } } }] },
+  }],
+  [row('soft ground', 'site', [thaw()]), {
+    cardType: 'site', elements: ['water'], subtypes: [], atEndOfControllerTurnProgram: { effects: [
+      { op: 'if', condition: { 'total-power': { query: { area: 'source', kind: 'minion' }, atLeast: 7 } }, then: 1 },
+      { op: 'submerge', recipients: { query: { area: 'source-site', kind: 'minion' } } }] },
+  }],
+  [row('Invented River', 'site', [{ ...everyTurn, effects: [nudge('river')] }]), {
+    cardType: 'site', elements: ['water'], isRiver: true, subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
+      { op: 'choose-unit', relation: 'source-rivers', kind: 'minion', optional: true }, { op: 'push', recipients: 'chosen' }] } },
+  }],
+  [row('Invented Riverbank', 'site', []), { cardType: 'site', elements: ['water'], subtypes: [] }],
+  [row('rolling heat', 'magic', [rolling()]), { ...MAGIC, effectProgram: { effects: [
+    { op: 'choose-direction', sideways: true }, { op: 'damage-wave', amounts: [6, 4, 2] }] } }],
+  [row('ground breaker', 'minion', [quit({ cond: 'done' }, { term: 'other' })]), { ...MINION, genesisProgram: { effects: [
+    { op: 'sacrifice-site', site: 'source' }, { op: 'if', condition: { 'site-sacrificed': true }, then: 1 },
+    { op: 'damage-grid', anchor: 'source', atSites: true, squares: [
+      { amount: 2, forward: -1, side: -1 }, { amount: 2, forward: -1, side: 0 }, { amount: 2, forward: -1, side: 1 },
+      { amount: 2, forward: 0, side: -1 }, { amount: 4, forward: 0, side: 0 }, { amount: 2, forward: 0, side: 1 },
+      { amount: 2, forward: 1, side: -1 }, { amount: 2, forward: 1, side: 0 }, { amount: 2, forward: 1, side: 1 }] }] } }],
+  [row('hard landing', 'magic', [stamp({ term: 'other', than: it1 })]), { ...MAGIC, effectProgram: { effects: [
+    { op: 'choose-unit', relation: 'anywhere', alliedOnly: true }, { op: 'strike-own-site', striker: 'chosen' },
+    { op: 'damage', amount: 3, recipients: { query: { area: 'others-near-chosen' } } }] } }],
+  [row('long skid', 'magic', [skid(99, { op: 'draw', deck: 'atlas' })]), { ...MAGIC, effectProgram: { effects: [
+    { op: 'choose-unit', relation: 'anywhere', alliedOnly: true, orDisabledEnemy: true }, { op: 'choose-direction' },
+    { op: 'slide', recipients: 'chosen' }, { op: 'draw', zone: 'atlas', count: 1 }] } }],
   [row('gusty hill', 'site', [{ ...everyTurn, effects: [toss('minion')] }]), {
     cardType: 'site', elements: ['water'], subtypes: [], activatedProgram: { limit: 'once-per-turn', program: { effects: [
       { op: 'choose-unit', relation: 'here', kind: 'minion' }, { op: 'choose-site', area: 'near-source' },
@@ -825,6 +879,14 @@ const bad: readonly (readonly [string, Row, RegExp])[] = [
   ['a Trap that wakes them', snare(drift('untap')), /another effect/u],
   ['a Trap for what is only disabled', snare([{ op: 'destroy', recipients: [{ term: 'target' }] }], { target: [[minions, beside, { term: 'disabled' }]] }), /another effect/u],
   ['a Trap that can hit its own square', snare([hitThere], { target: [[{ term: 'location' }, beside]] }), /another effect/u],
+  ['an eddy that pulls two steps', row('x', 'site', [{ ...when('startTurn', [{ term: 'you' }]), effects: [tide(2)] }]), /starts/u],
+  ['an eddy on everyone\'s turn', row('x', 'site', [{ ...when('startTurn', [{ term: 'player' }]), effects: [tide()] }]), /starts/u],
+  ['ground that gives way to the light', row('x', 'site', [thaw('le')]), /starts/u],
+  ['a push along another word', row('x', 'site', [{ ...everyTurn, effects: [nudge('tower')] }]), /"push"/u],
+  ['a wave from the back', row('x', 'magic', [rolling('backRow')]), /"select"/u],
+  ['a breaker that hurts itself', row('x', 'minion', [quit({ cond: 'done' })]), /"sacrifice"/u],
+  ['a landing that hurts the one who lands', row('x', 'magic', [stamp()]), /"select"/u],
+  ['a skid of two steps', row('x', 'magic', [skid(2)]), /move/u],
   ['a Trap that walks a unit away', snare([toss('unit', 'forced')]), /another effect/u],
   ['a Trap with one shot unlike the others', snare([burst(2, 5)]), /another effect/u],
   ['a Trap with more shots than directions', snare([burst(5)]), /more directions/u],
