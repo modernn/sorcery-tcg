@@ -131,7 +131,7 @@ impl Game {
             };
             // What the last square set off would come between two steps.
             self.refuse_waiting_entries()?;
-            carried = self.sweep_step(frame, carried, (cell, next), outcomes)?;
+            carried = self.sweep_step(frame, carried, (cell, next), "unit-carried", outcomes)?;
             frame.pending_settlement = Some(EffectSettlement::Region);
             cell = next;
         }
@@ -151,11 +151,12 @@ impl Game {
     }
 
     /// Moves everyone carried one square on together and returns those who went.
-    fn sweep_step(
+    pub(in crate::game) fn sweep_step(
         &mut self,
         frame: &EffectFrame,
         carried: Vec<(IdentityHash, UnitKind, Seat)>,
         (cell, next): (Cell, Cell),
+        event: &'static str,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<Vec<(IdentityHash, UnitKind, Seat)>, GameError> {
         let mut going = Vec::new();
@@ -182,7 +183,7 @@ impl Game {
                 entrants.push((instance_id, left));
             }
             let source = &frame.source.instance_id;
-            outcomes.push("unit-carried", || {
+            outcomes.push(event, || {
                 json!({"from": from, "seat": seat, "sourceInstanceId": source,
                     "targetInstanceId": instance_id, "to": to})
             });

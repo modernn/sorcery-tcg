@@ -30,6 +30,8 @@ pub(super) enum AbilityChoiceSpec {
     SiteTokenLocation,
     /// Where the next pulled unit ends up, when more than one place is possible.
     PullLanding,
+    /// Where the chosen unit is pushed.
+    PushLanding,
     /// Where the target's own step leads, when there is more than one way.
     StepLanding(super::effect::StepRule),
     DrawCard,
@@ -61,7 +63,7 @@ impl Game {
         source: &EffectSource,
         spec: UnitChoiceSpec,
     ) -> Vec<UnitTarget> {
-        self.selected_units(
+        let mut units = self.selected_units(
             UnitQuery {
                 region: (spec.relation != SpatialRelation::Anywhere).then_some(source.region),
                 cells: Some(&source.cells),
@@ -77,7 +79,26 @@ impl Game {
             },
             spec.relation,
             None,
-        )
+        );
+        if spec.or_disabled_enemy {
+            units.extend(
+                self.selected_units(
+                    UnitQuery {
+                        region: (spec.relation != SpatialRelation::Anywhere)
+                            .then_some(source.region),
+                        cells: Some(&source.cells),
+                        kind: Some(crate::ability::UnitKind::Minion),
+                        controller: Some(super::other_seat(source.controller)),
+                        exclude: None,
+                    },
+                    spec.relation,
+                    None,
+                )
+                .into_iter()
+                .filter(|unit| self.is_disabled_minion(unit.instance_id())),
+            );
+        }
+        units
     }
 
     /// The units an open or coming choice of this program offers.
@@ -145,6 +166,7 @@ impl Game {
             AbilityChoiceSpec::SiteTokenLocation => self.site_token_location_choices(frame)?,
             AbilityChoiceSpec::TeleportPlace => self.teleport_choices(frame)?,
             AbilityChoiceSpec::PullLanding => self.pull_landing_choices(frame)?,
+            AbilityChoiceSpec::PushLanding => self.push_landings(frame)?,
             AbilityChoiceSpec::StepLanding(rule) => self.step_destinations(frame, *rule)?,
             AbilityChoiceSpec::Site(area) => self
                 .choice_sites(&frame.source, *area)?
@@ -190,6 +212,7 @@ impl Game {
             AbilityChoiceSpec::SiteTokenLocation
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
+            | AbilityChoiceSpec::PushLanding
             | AbilityChoiceSpec::StepLanding(_) => {}
             _ => return Err(GameError::IllegalAction),
         }
@@ -256,6 +279,9 @@ impl Game {
                 self.answer_teleport_choice(&mut pending.frame, location, outcomes)?;
             }
             AbilityChoiceSpec::PullLanding => Self::decide_pull(&mut pending.frame, location.cell)?,
+            AbilityChoiceSpec::PushLanding => {
+                self.answer_push(&mut pending.frame, location, outcomes)?;
+            }
             AbilityChoiceSpec::StepLanding(rule) => {
                 self.answer_step(&mut pending.frame, rule, location, outcomes)?;
             }
@@ -374,6 +400,7 @@ impl Game {
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
+            | AbilityChoiceSpec::PushLanding
             | AbilityChoiceSpec::StepLanding(_)
             | AbilityChoiceSpec::SiteTokenLocation => {
                 for location in self.ability_location_choices(&pending.frame, &pending.spec)? {
@@ -603,6 +630,7 @@ impl Game {
             | AbilityChoiceSpec::TokenLocation(_)
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
+            | AbilityChoiceSpec::PushLanding
             | AbilityChoiceSpec::StepLanding(_)
             | AbilityChoiceSpec::SiteTokenLocation => self
                 .ability_location_choices(&pending.frame, &pending.spec)?
@@ -643,6 +671,7 @@ impl Game {
                 | AbilityChoiceSpec::Direction(_)
                 | AbilityChoiceSpec::DrawOrPlaySite
                 | AbilityChoiceSpec::TeleportPlace
+                | AbilityChoiceSpec::PushLanding
                 | AbilityChoiceSpec::StepLanding(_) => {}
             }
             self.resume_ability_choice(*pending, outcomes, None)?;
@@ -680,6 +709,7 @@ impl Game {
                 AbilityChoiceSpec::DrawOrPlaySite => "draw-or-play-site",
                 AbilityChoiceSpec::TeleportPlace => "teleport-place",
                 AbilityChoiceSpec::PullLanding => "pull-landing",
+                AbilityChoiceSpec::PushLanding => "push-landing",
                 AbilityChoiceSpec::StepLanding(_) => "step-landing",
             },
             "locationReference": match &pending.spec { AbilityChoiceSpec::TokenLocation(reference) => Some(reference.value()), _ => None },

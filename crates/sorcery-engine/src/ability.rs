@@ -384,8 +384,10 @@ impl AbilityProgram {
                     one_sided,
                 } => {
                     validate_disabling(*disables, &path)?;
-                    if *at_sites && *anchor != GridAnchor::ShotOrigin {
-                        return Err(format!("{path}.atSites requires the shot-origin anchor"));
+                    if *at_sites && !matches!(anchor, GridAnchor::ShotOrigin | GridAnchor::Source) {
+                        return Err(format!(
+                            "{path}.atSites requires the shot-origin or source anchor"
+                        ));
                     }
                     match anchor {
                         GridAnchor::Target
@@ -422,7 +424,8 @@ impl AbilityProgram {
                 }
                 Effect::If { condition, then } => {
                     match *condition {
-                        Condition::Exists { query, at_least } => {
+                        Condition::Exists { query, at_least }
+                        | Condition::TotalPower { query, at_least } => {
                             if at_least == 0 {
                                 return Err(format!("{path}.condition.atLeast must be positive"));
                             }
@@ -675,6 +678,19 @@ impl AbilityProgram {
                     }
                 }
                 Effect::SwapSites { .. } => {}
+                Effect::StrikeOwnSite {
+                    striker: recipients,
+                }
+                | Effect::Push { recipients }
+                | Effect::Slide { recipients } => {
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                    if *recipients != UnitSet::Chosen {
+                        return Err(format!("{path} requires the chosen unit"));
+                    }
+                    if matches!(effect, Effect::Slide { .. }) && !direction_chosen {
+                        return Err(format!("{path} requires a preceding choose-direction"));
+                    }
+                }
                 Effect::DamageWave { amounts } => {
                     if !direction_chosen {
                         return Err(format!("{path} requires a preceding choose-direction"));
@@ -795,6 +811,9 @@ impl AbilityProgram {
                 }
                 Effect::ChooseUnit(spec) => {
                     validate_relation(spec.relation)?;
+                    if spec.or_disabled_enemy && !spec.allied_only {
+                        return Err(format!("{path}.orDisabledEnemy requires alliedOnly"));
+                    }
                     if spec.from == ChoiceAnchor::Target
                         && (spec.relation == SpatialRelation::Anywhere
                             || !matches!(
@@ -1053,6 +1072,18 @@ impl AbilityProgram {
                         "{path}.recipients query source-body-of-water cannot use a relation"
                     ));
                 }
+                if cohort.area == UnitArea::OthersNearChosen {
+                    if cohort.relation.is_some() {
+                        return Err(format!(
+                            "{path} query others-near-chosen cannot use a relation"
+                        ));
+                    }
+                    if previous_choice.is_none() {
+                        return Err(format!(
+                            "{path} query others-near-chosen needs a choose-unit"
+                        ));
+                    }
+                }
                 if cohort.area == UnitArea::SitesNearSource && cohort.relation.is_some() {
                     return Err(format!(
                         "{path}.recipients query sites-near-source cannot use a relation"
@@ -1162,7 +1193,7 @@ impl AbilityProgram {
                 ..
             } => Some(count),
             Effect::If {
-                condition: Condition::Exists { query, .. },
+                condition: Condition::Exists { query, .. } | Condition::TotalPower { query, .. },
                 ..
             }
             | Effect::BindUnitSet { query, .. } => Some(query),
@@ -1232,7 +1263,7 @@ impl AbilityProgram {
             Effect::DamageGrid { anchor, .. } => *anchor != GridAnchor::Target,
             Effect::BindUnitSet { query, .. }
             | Effect::If {
-                condition: Condition::Exists { query, .. },
+                condition: Condition::Exists { query, .. } | Condition::TotalPower { query, .. },
                 ..
             } => query.area.is_at_source(),
             Effect::SummonToken { destination, .. } | Effect::ConjureToken { destination, .. } => {
@@ -1272,6 +1303,9 @@ impl AbilityProgram {
             | Effect::DrawCard { .. }
             | Effect::May { .. }
             | Effect::FloodSite { .. }
+            | Effect::StrikeOwnSite { .. }
+            | Effect::Push { .. }
+            | Effect::Slide { .. }
             | Effect::DamageWave { .. }
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
@@ -1337,6 +1371,9 @@ impl AbilityProgram {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::StrikeOwnSite { .. }
+            | Effect::Push { .. }
+            | Effect::Slide { .. }
             | Effect::DamageWave { .. }
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
@@ -1444,7 +1481,7 @@ impl AbilityProgram {
                     ..
                 } => Some(count),
                 Effect::If {
-                    condition: Condition::Exists { query, .. },
+                    condition: Condition::Exists { query, .. } | Condition::TotalPower { query, .. },
                     ..
                 }
                 | Effect::BindUnitSet { query, .. } => Some(query),
@@ -1494,6 +1531,19 @@ impl AbilityProgram {
                     .effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::Submerge { .. })),
+                Need::SubmergeHere => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Submerge {
+                            recipients: CardSet::Query {
+                                query: CardQuery {
+                                    area: CardArea::SourceSite,
+                                    ..
+                                }
+                            }
+                        }
+                    )
+                }),
                 Need::DestroyCards => self
                     .effects
                     .iter()
@@ -1671,6 +1721,19 @@ impl AbilityProgram {
                 Need::UnitsAtNearbySites => self
                     .cohorts()
                     .any(|cohort| cohort.area == UnitArea::SitesNearSource),
+                Need::Push => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Push { .. })),
+                Need::ForMagic => {
+                    self.effects.iter().any(|effect| match effect {
+                        Effect::StrikeOwnSite { .. } | Effect::Slide { .. } => true,
+                        Effect::ChooseUnit(spec) => spec.or_disabled_enemy,
+                        _ => false,
+                    }) || self
+                        .cohorts()
+                        .any(|cohort| cohort.area == UnitArea::OthersNearChosen)
+                }
                 Need::MovesFromSite => self.effects.iter().any(|effect| {
                     matches!(
                         effect,
@@ -2046,6 +2109,9 @@ pub struct UnitChoiceSpec {
     /// Restricts the choice to allied units.
     #[serde(default)]
     pub allied_only: bool,
+    /// Lets a disabled enemy minion be chosen too; goes with `allied_only`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub or_disabled_enemy: bool,
     /// Excludes the original realm object owning the ability.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exclude_source: bool,
@@ -2103,6 +2169,9 @@ pub enum SpatialRelation {
     BorderingSites,
     /// The source's own site, at every level.
     SourceSite,
+    /// The sites with `isRiver` joined edge to edge with the source's own, itself included, at
+    /// every level.
+    SourceRivers,
 }
 
 impl SpatialRelation {
@@ -2110,7 +2179,7 @@ impl SpatialRelation {
     pub(crate) const fn reaches_every_level(self) -> bool {
         matches!(
             self,
-            Self::AdjacentSites | Self::BorderingSites | Self::SourceSite
+            Self::AdjacentSites | Self::BorderingSites | Self::SourceSite | Self::SourceRivers
         )
     }
 }
@@ -2147,6 +2216,7 @@ impl TryFrom<RelationSpelling> for SpatialRelation {
                 "adjacent-sites" => Ok(Self::AdjacentSites),
                 "bordering-sites" => Ok(Self::BorderingSites),
                 "source-site" => Ok(Self::SourceSite),
+                "source-rivers" => Ok(Self::SourceRivers),
                 _ => Err(format!("unknown relation `{word}`")),
             },
             RelationSpelling::Measured(range) => Ok(Self::Measured(range.measured)),
@@ -2170,6 +2240,9 @@ pub enum UnitArea {
     SourceBodyOfWater,
     /// Every region of the source's own square and of each site near it.
     SitesNearSource,
+    /// Every region of the sites near the unit chosen by the last `choose-unit`, its own
+    /// included, without that unit.
+    OthersNearChosen,
     /// The whole realm, optionally restricted to one region.
     Realm {
         /// The region to include, or every region when absent.
@@ -2301,6 +2374,9 @@ impl Effect {
             | Self::ReplaceSites { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
+            | Self::StrikeOwnSite { .. }
+            | Self::Push { .. }
+            | Self::Slide { .. }
             | Self::DamageWave { .. }
             | Self::Throw { .. }
             | Self::FloodSites { .. }
@@ -2349,7 +2425,7 @@ impl Effect {
             } => false,
             Self::BindUnitSet { query, .. }
             | Self::If {
-                condition: Condition::Exists { query, .. },
+                condition: Condition::Exists { query, .. } | Condition::TotalPower { query, .. },
                 ..
             } => query.area.is_at_source(),
             // A token carried by a departed source is simply not made.
@@ -2387,6 +2463,9 @@ impl Effect {
                 }
             ),
             Self::FloodSite { .. }
+            | Self::StrikeOwnSite { .. }
+            | Self::Push { .. }
+            | Self::Slide { .. }
             | Self::DamageWave { .. }
             | Self::Throw { .. }
             | Self::FloodSites { .. }
@@ -2507,6 +2586,14 @@ pub enum Condition {
         /// The units to look for.
         query: UnitCohort,
         /// The smallest number of matches that satisfies the condition.
+        at_least: u8,
+    },
+    /// The powers of the minions that match the query add up to at least `at_least`.
+    #[serde(rename_all = "camelCase")]
+    TotalPower {
+        /// The minions added up.
+        query: UnitCohort,
+        /// The smallest total that satisfies the condition.
         at_least: u8,
     },
     /// Whether the controller declared the optional target. It stays declared when it is later
@@ -2822,6 +2909,9 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::StrikeOwnSite { .. }
+            | Effect::Push { .. }
+            | Effect::Slide { .. }
             | Effect::DamageWave { .. }
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
@@ -2955,6 +3045,8 @@ pub enum CardArea {
     Location,
     /// The locations nearby the source, its own included, in its region.
     NearSource,
+    /// The site the source is at.
+    SourceSite,
 }
 
 /// Which cards a [`CardQuery`] finds.
@@ -3121,6 +3213,7 @@ strict_words!(CardArea {
     Realm = "realm",
     Location = "location",
     NearSource = "near-source",
+    SourceSite = "source-site",
 });
 strict_words!(CardKind {
     Minion = "minion",
@@ -3233,6 +3326,10 @@ pub enum EntryContext {
     Activated,
     /// A site's `activatedProgram`.
     SiteActivated,
+    /// A site's `atStartOfControllerTurnProgram`.
+    SiteTurnStart,
+    /// A site's `atEndOfControllerTurnProgram`.
+    SiteTurnEnd,
     /// A minion's `deathriteProgram`.
     Deathrite,
     /// A minion's `afterSurvivingDamageProgram`.
@@ -3252,6 +3349,8 @@ impl EntryContext {
             Self::TurnEnd => "end-of-turn",
             Self::Activated => "activated",
             Self::SiteActivated => "site activated",
+            Self::SiteTurnStart => "site start-of-turn",
+            Self::SiteTurnEnd => "site end-of-turn",
             Self::Deathrite => "Deathrite",
             Self::SurvivedDamage => "after-surviving-damage",
             Self::EntersPlace => "enters-place",
@@ -3294,6 +3393,7 @@ enum Need {
     DrawHeldSpell,
     WhileSource,
     Submerge,
+    SubmergeHere,
     DestroyCards,
     DisablingDamage,
     SacrificeSite,
@@ -3308,6 +3408,8 @@ enum Need {
     UnitsAtNearbySites,
     EveryLevel,
     MovesFromSite,
+    Push,
+    ForMagic,
     ChoiceNearTarget,
 }
 
@@ -3325,8 +3427,8 @@ struct Admission {
 /// the order refusals are reported.
 const ADMISSION: &[Admission] = {
     use EntryContext::{
-        Activated, Deathrite, EntersPlace, Genesis, Magic, SiteActivated, SiteGenesis,
-        SurvivedDamage, TurnEnd, TurnStart,
+        Activated, Deathrite, EntersPlace, Genesis, Magic, SiteActivated, SiteGenesis, SiteTurnEnd,
+        SiteTurnStart, SurvivedDamage, TurnEnd, TurnStart,
     };
     &[
         Admission {
@@ -3382,7 +3484,14 @@ const ADMISSION: &[Admission] = {
         // Among the dead of one wave a pause has its own order, and a site's program is a fixed list.
         Admission {
             need: Need::May,
-            allowed: &[Genesis, TurnStart, TurnEnd, Activated, EntersPlace],
+            allowed: &[
+                SiteTurnStart,
+                Genesis,
+                TurnStart,
+                TurnEnd,
+                Activated,
+                EntersPlace,
+            ],
             refusal: "may is unsupported for {entry} programs",
         },
         // Healing among the dead of one wave, or from a site, has not been worked out.
@@ -3434,11 +3543,11 @@ const ADMISSION: &[Admission] = {
             allowed: &[Magic],
             refusal: "a pull toward the target is unsupported for {entry} programs",
         },
-        // For a site at the start of its controller's turn, which no card can carry yet. A unit
+        // For a site at the start of its controller's turn. A unit
         // source can move or leave before its own pull; that has not been worked out.
         Admission {
             need: Need::PullToSource,
-            allowed: &[],
+            allowed: &[SiteTurnStart],
             refusal: "a pull toward the source is unsupported for {entry} programs",
         },
         // A site is in one body at most; a large unit can straddle two, which is unresolved.
@@ -3515,8 +3624,21 @@ const ADMISSION: &[Admission] = {
         },
         // How minions that drown order against waiting Deathrites is not settled.
         Admission {
+            need: Need::SubmergeHere,
+            allowed: &[SiteTurnEnd],
+            refusal: "submerging at the source's site is unsupported for {entry} programs",
+        },
+        Admission {
             need: Need::Submerge,
-            allowed: &[Magic, Genesis, TurnStart, TurnEnd, Activated, EntersPlace],
+            allowed: &[
+                SiteTurnEnd,
+                Magic,
+                Genesis,
+                TurnStart,
+                TurnEnd,
+                Activated,
+                EntersPlace,
+            ],
             refusal: "submerge is unsupported for {entry} programs",
         },
         Admission {
@@ -3588,6 +3710,18 @@ const ADMISSION: &[Admission] = {
             need: Need::EveryLevel,
             allowed: &[SiteActivated],
             refusal: "a relation through every level is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::Push,
+            allowed: &[SiteActivated],
+            refusal: "push is unsupported for {entry} programs",
+        },
+        // Each has been worked out only for a card that casts it.
+        Admission {
+            need: Need::ForMagic,
+            allowed: &[Magic],
+            refusal: "strike-own-site, slide, orDisabledEnemy or others-near-chosen is unsupported \
+                      for {entry} programs",
         },
         Admission {
             need: Need::MovesFromSite,
@@ -4228,6 +4362,9 @@ fn validate_static_cohort(cohort: &UnitCohort) -> Result<(), String> {
         (UnitArea::SourceBodyOfWater, _) => {
             return Err("cannot use a body of water".to_owned());
         }
+        (UnitArea::OthersNearChosen, _) => {
+            return Err("cannot use a chosen unit".to_owned());
+        }
         (UnitArea::SitesNearSource, _) => {
             return Err("cannot use the sites near the source".to_owned());
         }
@@ -4717,6 +4854,24 @@ pub enum Effect {
         recipients: UnitSet,
         /// Where it lands.
         site: ChosenSite,
+    },
+    /// The chosen unit strikes the site it is at, and the controller of that site loses that much
+    /// life. Rubble and the void have no one to lose any.
+    StrikeOwnSite {
+        /// The unit that strikes, written `"chosen"`.
+        striker: UnitSet,
+    },
+    /// Forces the chosen unit one square on, in a direction the controller picks as it resolves. It
+    /// stays in its layer and never goes into the void.
+    Push {
+        /// The unit pushed, written `"chosen"`.
+        recipients: UnitSet,
+    },
+    /// Forces the chosen unit in the chosen direction, square by square, as far as it can go in its
+    /// layer.
+    Slide {
+        /// The unit that slides, written `"chosen"`.
+        recipients: UnitSet,
     },
     /// The source's site and the chosen one change places. Cards that take up one square at
     /// either go along, above and below, and enter nothing.

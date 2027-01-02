@@ -218,6 +218,9 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::May { .. }
         | Effect::Teleport { .. }
         | Effect::Throw { .. }
+        | Effect::StrikeOwnSite { .. }
+        | Effect::Push { .. }
+        | Effect::Slide { .. }
         | Effect::DamageWave { .. }
         | Effect::SwapSites { .. }
         | Effect::CarryForward { .. }
@@ -2128,6 +2131,7 @@ fn ordinary_unit_choice_resumes_one_effect_and_survives_checkpoint_cloning() {
                 relation: SpatialRelation::Adjacent,
                 from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
+                or_disabled_enemy: false,
                 optional: false,
             }),
             Effect::Untap {
@@ -2207,6 +2211,7 @@ fn emptied_choice_after_source_departure_resumes_independent_effects() {
                 relation: SpatialRelation::Adjacent,
                 from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
+                or_disabled_enemy: false,
                 optional: false,
             }),
             Effect::Untap {
@@ -2261,6 +2266,7 @@ fn ordinary_anywhere_choice_crosses_regions_but_targets_and_nearby_do_not() {
         relation: SpatialRelation::Anywhere,
         from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
+        or_disabled_enemy: false,
         optional: false,
     };
     assert_eq!(game.ability_unit_choices(&source, spec), vec![selected]);
@@ -2510,6 +2516,7 @@ fn count_and_condition_are_read_after_a_choice_pause_and_resume_identically_on_a
                 relation: SpatialRelation::Adjacent,
                 from: crate::ability::ChoiceAnchor::Source,
                 allied_only: true,
+                or_disabled_enemy: false,
                 optional: false,
             }),
             Effect::If {
@@ -2696,6 +2703,7 @@ fn empty_second_choice_does_not_reuse_first_chosen_unit() {
         relation: SpatialRelation::Anywhere,
         from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
+        or_disabled_enemy: false,
         optional: false,
     };
     let id = install(
@@ -3256,6 +3264,7 @@ fn disable_query_and_chosen_cohorts_apply_ward_and_stack_once() {
                 from: crate::ability::ChoiceAnchor::Source,
                 exclude_source: false,
                 allied_only: false,
+                or_disabled_enemy: false,
                 optional: false,
             }),
             Effect::Disable {
@@ -3652,6 +3661,7 @@ fn ordinary_choice_excludes_only_the_sources_original_realm_incarnation() {
         relation: SpatialRelation::Anywhere,
         from: crate::ability::ChoiceAnchor::Source,
         allied_only: true,
+        or_disabled_enemy: false,
         exclude_source: true,
         optional: false,
     };

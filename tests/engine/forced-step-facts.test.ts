@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { validateCardDefinition, type GameCardDefinition } from '../../src/engine/game.ts';
+
+const thresholds = { air: 0, earth: 0, fire: 0, water: 0 };
+const check = (card: object) => () =>
+  validateCardDefinition(card as GameCardDefinition, 'fixture');
+const magic = (...effects: object[]) =>
+  check({ cardType: 'magic', manaCost: 0, thresholds, effectProgram: { effects } });
+const site = (...effects: object[]) => check({ cardType: 'site', elements: ['water'], isRiver: true,
+  activatedProgram: { limit: 'once-per-turn', program: { effects } } });
+const ally = { op: 'choose-unit', relation: 'anywhere', alliedOnly: true };
+const slide = { op: 'slide', recipients: 'chosen' };
+const strike = { op: 'strike-own-site', striker: 'chosen' };
+const rest = { op: 'damage', recipients: { query: { area: 'others-near-chosen' } }, amount: 2 };
+const drift = { op: 'choose-unit', relation: 'source-rivers', kind: 'minion', optional: true };
+const push = { op: 'push', recipients: 'chosen' };
+
+test('a Magic may slide a unit or have it strike its own site', () => {
+  assert.doesNotThrow(magic({ ...ally, orDisabledEnemy: true }, { op: 'choose-direction' }, slide));
+  assert.doesNotThrow(magic(ally, strike, rest));
+  for (const card of [magic(ally, slide), magic({ op: 'choose-direction' }, slide), magic(strike), magic(rest),
+    magic({ ...ally, alliedOnly: false, orDisabledEnemy: true }, strike), magic(ally, push), site(ally, strike)]) {
+    assert.throws(card, RangeError);
+  }
+});
+
+test('a River pushes a minion at the Rivers joined to it', () => {
+  assert.doesNotThrow(site(drift, push));
+  assert.throws(site(push), RangeError);
+  assert.throws(magic(drift, strike), RangeError);
+  assert.throws(check({ cardType: 'site', elements: ['water'], isRiver: false }), RangeError);
+});

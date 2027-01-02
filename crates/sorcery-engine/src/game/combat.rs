@@ -1871,9 +1871,60 @@ impl Game {
         let lost_stealth =
             self.mark_unit_interaction(attacker_kind, attacking_seat, &attacker_id)?;
 
+        self.position.pending_combat = None;
+        self.position.phase = Phase::Main;
+        self.position.decision_seat = self.position.active_seat;
+        self.hit_site(
+            &attacker_id,
+            attack,
+            (cell, &site_instance_id, target_seat),
+            outcomes,
+        )?;
+        if lost_stealth {
+            outcomes.push(
+                "stealth-lost",
+                || json!({ "instanceId": attacker_id, "seat": attacking_seat }),
+            );
+            self.revert_stealth_bound_controls(outcomes)?;
+        }
+        Ok(())
+    }
+
+    /// One unit strikes the site it is at outside a fight, and the site's controller loses life.
+    /// The attacker's Stealth ends, and the caller settles what follows.
+    pub(super) fn strike_site_at(
+        &mut self,
+        (attacker_id, kind, seat): &(IdentityHash, UnitKind, Seat),
+        cell: Cell,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
+        let site = self.position.sites[cell.index()]
+            .as_ref()
+            .ok_or(GameError::IllegalAction)?;
+        let (site_id, target_seat) = (site.card.instance_id.clone(), site.controller);
+        let (attack, _) = self.combatant_damage_stats(*kind, *seat, attacker_id)?;
+        self.hit_site(attacker_id, attack, (cell, &site_id, target_seat), outcomes)?;
+        if self.mark_unit_interaction(*kind, *seat, attacker_id)? {
+            outcomes.push(
+                "stealth-lost",
+                || json!({ "instanceId": attacker_id, "seat": seat }),
+            );
+            self.revert_stealth_bound_controls(outcomes)?;
+        }
+        Ok(())
+    }
+
+    /// A strike lands on a site: its Ward takes it, or its controller loses that much life.
+    fn hit_site(
+        &mut self,
+        attacker_id: &IdentityHash,
+        attack: u16,
+        (cell, site_id, target_seat): (Cell, &IdentityHash, Seat),
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<(), GameError> {
         // Ward takes the whole strike: the site is not damaged and its controller loses no life.
         // A strike for nothing leaves it no damage to stop, and attacking is not targeting.
-        let warded = attack > 0 && self.consume_site_ward(cell, &site_instance_id, outcomes)?;
+        let warded = attack > 0 && self.consume_site_ward(cell, site_id, outcomes)?;
         let attack = if warded { 0 } else { attack };
         let avatar = &mut self.position.players[seat_index(target_seat)].avatar;
         let old_life = avatar.life;
@@ -1884,16 +1935,12 @@ impl Game {
             avatar.death_door_turn = Some(self.position.turn_number);
         }
         let life = avatar.life;
-        self.position.pending_combat = None;
-        self.position.phase = Phase::Main;
-        self.position.decision_seat = self.position.active_seat;
-
         outcomes.push("undefended-site-struck", || {
             json!({
                 "amount": attack,
                 "attackerInstanceId": attacker_id,
                 "cell": cell,
-                "siteInstanceId": site_instance_id,
+                "siteInstanceId": site_id,
             })
         });
         if lost > 0 {
@@ -1908,13 +1955,6 @@ impl Game {
                 "avatar-reached-deaths-door",
                 || json!({ "seat": target_seat, "turnNumber": turn_number }),
             );
-        }
-        if lost_stealth {
-            outcomes.push(
-                "stealth-lost",
-                || json!({ "instanceId": attacker_id, "seat": attacking_seat }),
-            );
-            self.revert_stealth_bound_controls(outcomes)?;
         }
         Ok(())
     }

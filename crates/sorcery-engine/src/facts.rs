@@ -231,8 +231,14 @@ pub struct SiteFacts {
     pub genesis_pay_one_mana_to_summon_token: Option<String>,
     /// The site's Genesis as an authored program.
     pub genesis_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
+    /// What it does as its controller's turn starts.
+    pub at_start_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
+    /// What it does as its controller's turn ends.
+    pub at_end_of_controller_turn_program: Option<std::sync::Arc<crate::ability::AbilityProgram>>,
     pub genesis_reorder_next_spells: bool,
     pub is_tower: bool,
+    /// Its name has the word that cards about Rivers look for.
+    pub is_river: bool,
     pub minions_here_gain_voidwalk_until_leaving_void: bool,
     pub ordinary: bool,
     pub ordinary_minion_mana_discount: bool,
@@ -1071,6 +1077,8 @@ const AVATAR_FIELDS: &[&str] = &[
 ];
 
 const SITE_FIELDS: &[&str] = &[
+    "atEndOfControllerTurnProgram",
+    "atStartOfControllerTurnProgram",
     "activatedProgram",
     "airborneMinionsAtopMoveFreelyAway",
     "blocksGroundMinionEntryWhileMinionAtop",
@@ -1095,6 +1103,7 @@ const SITE_FIELDS: &[&str] = &[
     "genesisPayOneManaToSummonToken",
     "genesisProgram",
     "genesisReorderNextSpells",
+    "isRiver",
     "isTower",
     "minionsHereGainVoidwalkUntilLeavingVoid",
     "ordinary",
@@ -1600,6 +1609,39 @@ fn parse_trap(
     Ok(true)
 }
 
+/// At the start of its controller's turn a site may pull; at the end it may submerge.
+fn parse_site_turn_program(
+    object: &Map<String, Value>,
+    path: &str,
+    entry: crate::ability::EntryContext,
+) -> Result<Option<std::sync::Arc<crate::ability::AbilityProgram>>, FactError> {
+    use crate::ability::{Effect, EntryContext};
+    let (field, boundary) = if entry == EntryContext::SiteTurnStart {
+        ("atStartOfControllerTurnProgram", "start-of-turn")
+    } else {
+        ("atEndOfControllerTurnProgram", "end-of-turn")
+    };
+    let Some(program) = parse_turn_program(object, path, field, boundary, entry, |_| false)? else {
+        return Ok(None);
+    };
+    let settled = program.selection.is_none()
+        && program.effects.iter().all(|effect| {
+            if entry == EntryContext::SiteTurnStart {
+                matches!(effect, Effect::May { .. } | Effect::Pull { .. })
+            } else {
+                matches!(effect, Effect::If { .. } | Effect::Submerge { .. })
+            }
+        });
+    if settled {
+        Ok(Some(program))
+    } else {
+        Err(FactError::new(
+            format!("{path}.{field}"),
+            format!("has a step that is unsupported for a site's {boundary} program"),
+        ))
+    }
+}
+
 /// Admits only the operations whose behaviour with a site as the source is settled.
 fn parse_site_genesis_program(
     object: &Map<String, Value>,
@@ -1764,7 +1806,18 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
         genesis_may_bottom_next_spell,
         genesis_pay_one_mana_to_summon_token,
         genesis_program: parse_site_genesis_program(object, path)?,
+        at_start_of_controller_turn_program: parse_site_turn_program(
+            object,
+            path,
+            crate::ability::EntryContext::SiteTurnStart,
+        )?,
+        at_end_of_controller_turn_program: parse_site_turn_program(
+            object,
+            path,
+            crate::ability::EntryContext::SiteTurnEnd,
+        )?,
         genesis_reorder_next_spells,
+        is_river: true_only(object, "isRiver", path)?,
         is_tower: true_only(object, "isTower", path)?,
         minions_here_gain_voidwalk_until_leaving_void: true_only(
             object,
@@ -3068,6 +3121,7 @@ fn check_site_activation(ability: &ActivatedAbility) -> Result<(), String> {
             Effect::ChooseSite { .. }
             | Effect::ChooseUnit(_)
             | Effect::FloodSite { .. }
+            | Effect::Push { .. }
             | Effect::Throw { .. } => !ability.sacrifices_self,
             Effect::Damage {
                 recipients: UnitSet::Query(cohort),

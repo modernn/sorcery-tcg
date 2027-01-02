@@ -48,6 +48,7 @@ impl Game {
                     .collect(),
             ),
             SpatialRelation::SourceSite => Some(anchor.to_vec()),
+            SpatialRelation::SourceRivers => Some(self.joined_rivers(anchor)),
             SpatialRelation::Measured(steps) => Some(
                 self.locations_within_measured_steps_from_cells(anchor, region, steps)
                     .into_iter()
@@ -61,6 +62,28 @@ impl Game {
                     .collect(),
             ),
         }
+    }
+
+    /// The Rivers joined edge to edge with the one on `anchor`; nothing when that is none.
+    fn joined_rivers(&self, anchor: &[Cell]) -> Vec<Cell> {
+        let river = |cell: Cell| {
+            self.position.sites[cell.index()].as_ref().is_some_and(|site| {
+                matches!(&self.rules.cards[usize::from(site.card.card_id.0)].facts,
+                    super::CardFacts::Site(facts) if facts.is_river && !self.trap_is_face_down(site, facts))
+            })
+        };
+        let mut rivers: Vec<_> = anchor.iter().copied().filter(|cell| river(*cell)).collect();
+        let mut index = 0;
+        while let Some(&cell) = rivers.get(index) {
+            index += 1;
+            for next in cell.bordering(crate::board::JoinedEdges::default()) {
+                if river(next) && !rivers.contains(&next) {
+                    rivers.push(next);
+                }
+            }
+        }
+        rivers.sort_unstable();
+        rivers
     }
 
     pub(super) fn selected_locations(
@@ -214,6 +237,17 @@ impl Game {
             .and_then(current)
             .zip(current(target.instance_id()))
             .is_some_and(|(source, target)| target < source)
+    }
+
+    /// The power of a minion in the realm, its bonuses included.
+    pub(super) fn minion_power_now(&self, instance_id: &IdentityHash) -> Result<u16, GameError> {
+        let unit = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        Ok(self.minion_damage_stats(unit)?.1.current_power)
     }
 
     /// Whether this is a minion in the realm that is an artifact too.

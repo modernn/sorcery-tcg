@@ -505,6 +505,20 @@ Three moves belong to a site's own ability:
 `choose-direction` may say `another: true`, which leaves out the directions the program already used.
 `choose-site` may use `bordering-source` and `near-source`.
 
+### One unit that is pushed, slides, or strikes its own site
+
+- `{"op": "push", "recipients": "chosen"}`, for a site's own ability, forces the chosen unit one
+  square in a direction picked as it resolves. It keeps its layer and never goes into the void. With
+  `choose-unit`'s relation `source-rivers` it reaches units at the `isRiver` sites joined edge to
+  edge with the source's own, whoever controls them, at every level.
+- `{"op": "slide", "recipients": "chosen"}`, for a Magic, forces the chosen unit in the direction of
+  an earlier `choose-direction`, entering each square, until the next one has no place in its layer.
+  `choose-unit` with `alliedOnly` may add `orDisabledEnemy`.
+- `{"op": "strike-own-site", "striker": "chosen"}`, for a Magic, has the chosen unit strike the site
+  it is at, from above or below. That site's controller loses the life, even the caster. Nothing
+  happens without a site or when the unit can't strike. The cohort area `others-near-chosen` is then
+  every other unit at the sites near it, its own included, at every level.
+
 ### A wave, and giving up the source's own site
 
 `choose-direction` may say `sideways: true`: only left and right are offered. A Magic's
@@ -516,3 +530,12 @@ caster is not spared, and a unit in two columns is damaged in each.
 when its controller controls that. The condition `{"site-sacrificed": true}` asks whether it did. A
 `damage-grid` with the anchor `source` spreads from the source and spares it; it is the only grid an
 `if` may guard.
+
+### Sites at the start and end of a turn
+
+A site may have `atStartOfControllerTurnProgram`, which may only `pull` toward the source, with a
+`may` before it or not, and `atEndOfControllerTurnProgram`, which may only `submerge` what is at the
+card area `source-site`, with an `if` before it or not. Both join the batch its controller orders, and
+a silenced site triggers nothing. The condition
+`{"total-power": {"query": ..., "atLeast": 5}}` adds up the current power of the minions that match,
+as the step runs.

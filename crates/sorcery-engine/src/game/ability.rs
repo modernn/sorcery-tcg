@@ -124,8 +124,8 @@ disables: None,
                     .activated_program
                     .as_ref()
                     .map(|ability| Arc::clone(&ability.program)),
-                end_of_controller_turn: None,
-                start_of_controller_turn: None,
+                end_of_controller_turn: facts.at_end_of_controller_turn_program.clone(),
+                start_of_controller_turn: facts.at_start_of_controller_turn_program.clone(),
                 deathrite: None,
                 enters_place: None,
             },
@@ -188,6 +188,7 @@ fn ally_grant(
             from: crate::ability::ChoiceAnchor::Source,
             exclude_source: false,
             allied_only: true,
+            or_disabled_enemy: false,
             optional: false,
         }),
         Effect::Grant {
@@ -289,6 +290,7 @@ fn compile_magic(facts: &crate::facts::MagicFacts) -> Option<Arc<AbilityProgram>
                     relation: SpatialRelation::Anywhere,
                     from: crate::ability::ChoiceAnchor::Source,
                     allied_only: true,
+                    or_disabled_enemy: false,
                     exclude_source: false,
                     optional: false,
                 }),
@@ -683,6 +685,7 @@ fn compile_genesis(facts: &MinionFacts) -> Option<Arc<AbilityProgram>> {
                 from: crate::ability::ChoiceAnchor::Source,
                 exclude_source: false,
                 allied_only: true,
+                or_disabled_enemy: false,
                 optional: false,
             }),
             Effect::Untap {
@@ -1029,6 +1032,7 @@ mod tests {
                     from: crate::ability::ChoiceAnchor::Source,
                     exclude_source: false,
                     allied_only: true,
+                    or_disabled_enemy: false,
                     optional: false,
                 }),
                 Effect::Untap {

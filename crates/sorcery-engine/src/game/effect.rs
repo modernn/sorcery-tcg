@@ -801,6 +801,17 @@ impl Game {
                         nearby = self.sites_near(cells);
                         (None, Some(nearby.as_slice()))
                     }
+                    super::ability::UnitArea::OthersNearChosen => {
+                        let Some(chosen) = frame
+                            .chosen
+                            .as_ref()
+                            .filter(|chosen| self.referenced_unit(chosen).is_some())
+                        else {
+                            return Ok(Vec::new());
+                        };
+                        nearby = self.sites_near(&self.referenced_geometry(chosen)?.1);
+                        (None, Some(nearby.as_slice()))
+                    }
                     super::ability::UnitArea::ChosenSite => {
                         let Some(cell) = frame
                             .chosen_site
@@ -860,6 +871,11 @@ impl Game {
                     kind: cohort.kind,
                     controller,
                     exclude: caster
+                        .or_else(|| {
+                            (cohort.area == super::ability::UnitArea::OthersNearChosen)
+                                .then_some(frame.chosen.as_ref())
+                                .flatten()
+                        })
                         .or_else(|| {
                             cohort
                                 .exclude_source
@@ -1610,6 +1626,19 @@ impl Game {
                     }
                 }
                 Effect::Throw { .. } => self.op_throw(&mut frame, outcomes)?,
+                Effect::StrikeOwnSite { .. } => self.op_strike_own_site(&mut frame, outcomes)?,
+                Effect::Slide { .. } => self.op_slide(&mut frame, outcomes)?,
+                Effect::Push { .. } => match self.push_landings(&frame)?[..] {
+                    [] => {}
+                    [only] => self.answer_push(&mut frame, only, outcomes)?,
+                    _ => {
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::PushLanding,
+                            outcomes,
+                        );
+                    }
+                },
                 Effect::SwapSites { .. } => self.op_swap_sites(&mut frame, outcomes)?,
                 Effect::CarryForward { disables } => {
                     self.op_carry_forward(&mut frame, disables, outcomes)?;
@@ -1953,6 +1982,15 @@ impl Game {
                         crate::ability::Condition::Exists { query, at_least } => {
                             self.effect_recipients(&frame, UnitSet::Query(query))?.len()
                                 >= usize::from(at_least)
+                        }
+                        crate::ability::Condition::TotalPower { query, at_least } => {
+                            let mut total = 0_u32;
+                            for (instance_id, _, _) in
+                                self.effect_recipients(&frame, UnitSet::Query(query))?
+                            {
+                                total += u32::from(self.minion_power_now(&instance_id)?);
+                            }
+                            total >= u32::from(at_least)
                         }
                         crate::ability::Condition::TargetDeclared(declared) => {
                             frame.target.is_some() == declared

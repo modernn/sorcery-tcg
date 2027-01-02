@@ -96,6 +96,7 @@ impl Game {
         let cells: Vec<Cell> = match area {
             CardArea::Realm => Cell::ALL.to_vec(),
             CardArea::NearSource => return Err(GameError::IllegalAction),
+            CardArea::SourceSite => self.effect_anchor(&frame.source)?.1,
             CardArea::Location => {
                 let binding = frame.location.as_ref().ok_or(GameError::IllegalAction)?;
                 if binding.state != BindingState::Active

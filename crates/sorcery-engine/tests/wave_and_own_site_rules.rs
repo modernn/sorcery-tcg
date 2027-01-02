@@ -85,23 +85,26 @@ fn a_minion_gives_up_its_own_site_and_spreads_from_there() {
     ] {
         squares.push(json!({"forward":forward,"side":side,"amount":1}));
     }
+    let mole = minion(&json!({"burrowing":true}));
     let king = minion(&json!({"genesisProgram":{"effects":[
         {"op":"sacrifice-site","site":"source"},
         {"op":"if","condition":{"site-sacrificed":true},"then":1},
-        {"op":"damage-grid","anchor":"source","squares":squares}]}}));
+        {"op":"damage-grid","anchor":"source","atSites":true,"squares":squares}]}}));
     for own in [true, false] {
         scenario(
-            &json!({"king":king}),
+            &json!({"king":king,"mole":mole}),
             &LAND,
-            &["king", "plain", "king", "plain", "king", "plain"],
+            &["king", "plain", "king", "plain", "mole", "mole"],
             |session| {
                 beside(session)?;
                 let near = summon(session, "plain", "B4", None)?;
+                let below = summon(session, "mole", "B4", Some("underground"))?;
                 let at = if own { "C4" } else { "C1" };
                 let king = summon(session, "king", at, None)?;
                 let now = state(session);
                 assert_eq!(now["realm"]["sites"][at]["rubble"] == true, own);
                 assert_eq!(damage(session, &near), i64::from(own));
+                assert_eq!(damage(session, &below), i64::from(own));
                 assert_eq!(damage(session, &king), 0, "the source is spared");
                 assert_eq!(life(session, "north"), if own { 18 } else { 20 });
                 assert_eq!(life(session, "south"), 20);

@@ -80,10 +80,21 @@ impl Game {
     /// Whether any card in the game has an authored program for this boundary.
     fn has_authored_turn_program(&self, boundary: TurnBoundary) -> bool {
         self.rules.cards.iter().any(|card| {
-            matches!(&card.facts, CardFacts::Minion(facts) if match boundary {
-                TurnBoundary::Start => facts.at_start_of_controller_turn_program.is_some(),
-                TurnBoundary::End => facts.at_end_of_controller_turn_program.is_some(),
-            })
+            let (start, end) = match &card.facts {
+                CardFacts::Minion(facts) => (
+                    &facts.at_start_of_controller_turn_program,
+                    &facts.at_end_of_controller_turn_program,
+                ),
+                CardFacts::Site(facts) => (
+                    &facts.at_start_of_controller_turn_program,
+                    &facts.at_end_of_controller_turn_program,
+                ),
+                _ => return false,
+            };
+            match boundary {
+                TurnBoundary::Start => start.is_some(),
+                TurnBoundary::End => end.is_some(),
+            }
         })
     }
 
@@ -107,7 +118,7 @@ impl Game {
         ) || Self::wanders(&self.rules.cards[usize::from(card_id.0)].facts)
     }
 
-    /// Minions whose program triggers at this boundary of `seat`'s turn, and the Auras of either
+    /// Minions and sites whose program triggers at this boundary of `seat`'s turn, and the Auras of either
     /// player that trigger at the end of every turn.
     fn turn_program_sources(
         &self,
@@ -125,6 +136,15 @@ impl Game {
                     && !self.minion_abilities_lost(unit)
             })
             .map(|unit| &unit.card)
+            .chain(Cell::ALL.into_iter().filter_map(|cell| {
+                let site = self.position.sites[cell.index()].as_ref()?;
+                (site.controller == seat
+                    && self
+                        .compiled_ability(site.card.card_id, boundary.entry())
+                        .is_some()
+                    && !self.site_abilities_lost(cell))
+                .then_some(&site.card)
+            }))
             .chain(
                 self.position
                     .auras
@@ -193,10 +213,17 @@ impl Game {
                 });
                 continue;
             }
-            let source = self.unit_effect_source(&UnitTarget::Minion {
-                seat,
-                instance_id: reference.instance_id().clone(),
-            })?;
+            let site = self.referenced_site_cell(reference).and_then(|cell| {
+                let site = self.position.sites[cell.index()].as_ref()?;
+                Some(Self::site_effect_source(site, cell, seat))
+            });
+            let source = match site {
+                Some(source) => source,
+                None => self.unit_effect_source(&UnitTarget::Minion {
+                    seat,
+                    instance_id: reference.instance_id().clone(),
+                })?,
+            };
             let program = self
                 .compiled_ability(*card_id, boundary.entry())
                 .ok_or(GameError::IllegalAction)?;
@@ -368,6 +395,23 @@ impl Game {
         boundary: TurnBoundary,
         source: &effect::EffectSource,
     ) -> Result<bool, GameError> {
+        let site = source
+            .realm
+            .as_ref()
+            .and_then(|reference| self.referenced_site_cell(reference));
+        if let Some(cell) = site {
+            let changed = self.site_abilities_lost(cell)
+                || self.position.sites[cell.index()]
+                    .as_ref()
+                    .is_some_and(|site| site.controller != source.controller);
+            if changed && !self.ignores_changed_turn_triggers(boundary) {
+                return Err(GameError::UnsupportedMechanic(
+                    "turn trigger whose site lost its ability or changed controller is unresolved"
+                        .to_owned(),
+                ));
+            }
+            return Ok(!changed);
+        }
         let Some(unit) = source.realm.as_ref().and_then(|reference| {
             self.position
                 .units
