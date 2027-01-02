@@ -56,6 +56,16 @@ impl Game {
             .ok_or(GameError::IllegalAction)?;
         for effect in &program.effects[frame.cursor..frame.cursor + guarded] {
             let possible = match effect {
+                Effect::Special {
+                    what: crate::ability::Special::PayOne,
+                } => {
+                    if self.position.players[crate::game::seat_index(frame.source.controller)].mana
+                        == 0
+                    {
+                        return Ok(false);
+                    }
+                    false
+                }
                 Effect::Strike {
                     striker,
                     recipients,

@@ -274,6 +274,8 @@ pub(super) struct EffectFrame {
     held_site: Option<SiteDestinationReference>,
     /// Kept by `hold-card` until both cards enter.
     held_card: Option<IdentityHash>,
+    /// Kept by `hold-unit` until it fights.
+    pub(super) held_unit: Option<RealmReference>,
     /// On top of the controller's spellbook, from `look-top-seven` on.
     pub(super) looked: Vec<IdentityHash>,
     /// Cards of which one was taken from among them.
@@ -554,6 +556,7 @@ impl Game {
             site_sacrificed: false,
             held_site: None,
             held_card: None,
+            held_unit: None,
             looked: Vec::new(),
             taken_names: Vec::new(),
             card_cemetery: None,
@@ -1248,6 +1251,11 @@ impl Game {
             );
             frame.cursor += 1;
             match *effect {
+                Effect::SummonToken {
+                    ref token,
+                    destination: TokenDestination::InsteadOfTarget,
+                    ..
+                } => self.turn_target_into(&mut frame, token, outcomes)?,
                 Effect::SummonToken {
                     ref token,
                     count,
@@ -2695,7 +2703,8 @@ impl Game {
             | TokenDestination::ChooseSite(_)
             | TokenDestination::EachSite(_)
             | TokenDestination::EachAdjacentToSource
-            | TokenDestination::EachBorderingSource => None,
+            | TokenDestination::EachBorderingSource
+            | TokenDestination::InsteadOfTarget => None,
         }
     }
 
@@ -2708,7 +2717,8 @@ impl Game {
             TokenDestination::ChooseSite(_)
             | TokenDestination::EachSite(_)
             | TokenDestination::EachAdjacentToSource
-            | TokenDestination::EachBorderingSource => {
+            | TokenDestination::EachBorderingSource
+            | TokenDestination::InsteadOfTarget => {
                 return Err(GameError::IllegalAction);
             }
             TokenDestination::Source => self.effect_anchor(&frame.source)?,

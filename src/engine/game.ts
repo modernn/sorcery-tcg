@@ -116,7 +116,7 @@ type SpecialOperation = 'opponent-discards-random' | 'near-avatars-discard-rando
   | 'draw-per-void-minion' | 'draw-per-unique-ally' | 'draw-per-rarity' | 'draw-per-undead-or-instrument'
   | 'each-draws-per-faerie' | 'lose-per-evil' | 'fill-life' | 'halve-most-life' | 'shuffle-spellbook'
   | 'reveal-opponent-hand' | 'reveal-top-spell' | 'look-top-seven' | 'take-looked' | 'looked-to-bottom'
-  | 'trade-held-card';
+  | 'trade-held-card' | 'pay-one' | 'hold-unit' | 'fight-held' | 'ward-chosen-site' | 'transform-chosen-site';
 type EffectProgramCardSelection = Readonly<{
   kind: 'minion-or-artifact';
   /** Limits the minions, but no artifact, to those that are disabled now. */
@@ -348,7 +348,7 @@ type SummonTokenEffect = Readonly<{
   controller?: 'controller' | 'opponent';
   count: number;
   destination: 'source' | 'chosen' | 'target' | 'location' | 'chosen-location'
-    | 'each-adjacent-to-source' | 'each-bordering-source';
+    | 'each-adjacent-to-source' | 'each-bordering-source' | 'instead-of-target';
   op: 'summon-token';
   token: string;
 }>;
@@ -551,7 +551,8 @@ type EffectProgramEffect =
     relation: EffectProgramRelation;
     kind?: 'avatar' | 'minion' | null;
     /** Restricts the choice further. */
-    only?: 'weaker-than-source' | 'stronger-than-target' | 'wounded' | 'elsewhere';
+    only?: 'weaker-than-source' | 'stronger-than-target' | 'wounded' | 'elsewhere' | 'enemy' | 'evil' | 'beside-held'
+      | 'enemy-beside-held';
     /** Only minions with this printed subtype; goes with kind `minion`. */
     subtype?: string | null;
   }>
@@ -3788,7 +3789,8 @@ function validateEffectProgram(
       if (value.kind != null && value.kind !== 'avatar' && value.kind !== 'minion') {
         throw new RangeError(`${effectPath}.kind is unsupported`);
       }
-      if (value.only !== undefined && (!['weaker-than-source', 'stronger-than-target', 'wounded', 'elsewhere'].includes(value.only as string)
+      if (value.only !== undefined && (!['weaker-than-source', 'stronger-than-target', 'wounded', 'elsewhere', 'enemy', 'evil', 'beside-held',
+        'enemy-beside-held'].includes(value.only as string)
         || (value.only === 'stronger-than-target' && record(candidate.selection).kind !== 'unit'))) {
         throw new RangeError(`${effectPath}.only is unsupported`);
       }
@@ -3809,6 +3811,10 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.relation is unsupported`);
       }
       if (value.op === 'choose-location') hasLocationChoice = true;
+    }
+    if (value.destination === 'instead-of-target' && (value.op !== 'summon-token' || value.count !== 1
+      || record(candidate.selection).unitKind !== 'minion')) {
+      throw new RangeError(`${effectPath}.destination instead-of-target requires one minion target`);
     }
     if (value.op === 'summon-token' && 'placement' in value) {
       throw new RangeError(`${effectPath}.placement is unsupported for summon-token`);
@@ -3941,6 +3947,14 @@ function validateEffectProgram(
         'fill-life': [['magic'], true],
         'halve-most-life': [['magic'], true],
         'shuffle-spellbook': [['genesis', 'activated'], true],
+        'pay-one': [['genesis', 'site-genesis'], last?.op === 'may'],
+        'hold-unit': [['genesis', 'activated'], earlier.some(({ op }) => op === 'choose-unit')],
+        'fight-held': [['genesis', 'activated'], last?.op === 'choose-unit'
+          && earlier.some(({ op, what }) => op === 'special' && what === 'hold-unit')],
+        'ward-chosen-site': [['magic'], earlier.some(({ op }) => op === 'choose-unit')],
+        'transform-chosen-site': [['magic'], last?.op === 'choose-card' && last.from === 'collection'
+          && last.byOpponent !== true && record(last.cards).kind === 'site'
+          && earlier.some(({ op }) => op === 'choose-unit')],
         'reveal-opponent-hand': [['site-genesis'], true],
         'reveal-top-spell': [['turn-end'], true],
         'look-top-seven': [['magic'], true],
@@ -4840,6 +4854,13 @@ function validateSiteGenesisProgram(
     effect.op === 'choose-card' || effect.op === 'move-card' || effect.op === 'may'
     || (effect.op === 'special' && ['hold-card', 'raise-both', 'destroy-arms-near', 'trade-held-card',
       'reveal-opponent-hand'].includes(effect.what)))) {
+    return;
+  }
+  if (program.selection == null && program.effects.some((effect) => effect.op === 'special' && effect.what === 'pay-one')
+    && program.effects.every((effect) => ['may', 'choose-unit'].includes(effect.op)
+      || (effect.op === 'special' && effect.what === 'pay-one')
+      || (effect.op === 'conjure-token' && effect.destination === 'source')
+      || ((effect.op === 'tap' || effect.op === 'give-ward') && effect.recipients === 'chosen'))) {
     return;
   }
   if (program.selection == null && program.effects.length >= 1 && program.effects.every((effect) =>
@@ -6994,12 +7015,12 @@ function validateDeck(
   collection.forEach((cardId, index) => requireCardId(cardId, `${path}.collection[${index}]`));
   for (const [zone, spells] of [['spellbook', deck.spellbook], ['collection', collection]] as const) spells.forEach((cardId, index) => {
     const definition = cards[cardId];
-    if ((definition?.cardType !== 'artifact'
+    if (!(zone === 'collection' && definition?.cardType === 'site') && ((definition?.cardType !== 'artifact'
       && definition?.cardType !== 'aura'
       && definition?.cardType !== 'minion'
       && definition?.cardType !== 'magic')
       || definition?.cardType === 'minion' && (definition.token === true || definition.form === true)
-      || definition?.cardType === 'artifact' && definition.token === true) {
+      || definition?.cardType === 'artifact' && definition.token === true)) {
       throw new RangeError(`${path}.${zone}[${index}] references an unsupported spell`);
     }
   });

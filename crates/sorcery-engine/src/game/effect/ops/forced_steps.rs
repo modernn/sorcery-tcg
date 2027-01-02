@@ -7,7 +7,7 @@ use crate::board::{Cell, JoinedEdges};
 use crate::game::{IdentityHash, Location, Region, Seat, UnitKind};
 
 impl Game {
-    fn chosen_unit(
+    pub(super) fn chosen_unit(
         &self,
         frame: &EffectFrame,
     ) -> Result<Option<(IdentityHash, UnitKind, Seat)>, GameError> {

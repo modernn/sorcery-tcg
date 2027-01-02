@@ -2272,8 +2272,8 @@ fn validate_deck(deck: &Deck, cards: &BTreeMap<String, CardFacts>) -> Result<(),
     }
     for (zone, expected) in [
         (&deck.atlas, None),
-        (&deck.spellbook, Some(())),
-        (&deck.collection, Some(())),
+        (&deck.spellbook, Some(false)),
+        (&deck.collection, Some(true)),
     ] {
         for card_id in zone {
             let facts = cards
@@ -2283,7 +2283,7 @@ fn validate_deck(deck: &Deck, cards: &BTreeMap<String, CardFacts>) -> Result<(),
             if expected.is_none() && kind != CardKind::Site {
                 return Err(invalid("atlas must contain only sites"));
             }
-            if expected.is_some()
+            if expected.is_some_and(|sites| !(sites && kind == CardKind::Site))
                 && !matches!(
                     kind,
                     CardKind::Artifact | CardKind::Aura | CardKind::Magic | CardKind::Minion

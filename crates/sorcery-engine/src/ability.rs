@@ -720,6 +720,21 @@ impl AbilityProgram {
                             ));
                         }
                     }
+                    if *destination == TokenDestination::InsteadOfTarget
+                        && !(matches!(effect, Effect::SummonToken { .. })
+                            && *count == 1
+                            && matches!(
+                                self.selection,
+                                Some(SelectionSpec::Unit {
+                                    kind: Some(UnitKind::Minion),
+                                    ..
+                                })
+                            ))
+                    {
+                        return Err(format!(
+                            "{path}.destination instead-of-target requires one minion target"
+                        ));
+                    }
                     if token.is_empty() || token.len() > 256 {
                         return Err(format!("{path}.token must be a card reference"));
                     }
@@ -2688,6 +2703,14 @@ pub enum UnitTrait {
     Wounded,
     /// Not where the source is.
     Elsewhere,
+    /// An enemy minion.
+    Enemy,
+    /// An Evil minion.
+    Evil,
+    /// Another unit where the held one is.
+    BesideHeld,
+    /// Another enemy minion where the held unit is.
+    EnemyBesideHeld,
 }
 
 impl UnitChoiceSpec {
@@ -3384,6 +3407,16 @@ pub enum Special {
     LookedToBottom,
     /// The held card goes to the collection, and the one chosen since to the hand.
     TradeHeldCard,
+    /// The controller pays one mana. Behind a `may` that is offered only to who has it.
+    PayOne,
+    /// Keeps the chosen unit in mind for `fight-held`.
+    HoldUnit,
+    /// The held unit and the one chosen since fight each other.
+    FightHeld,
+    /// The site the chosen unit is at gains a Ward.
+    WardChosenSite,
+    /// The site the chosen unit is at turns into the chosen card, whoever controls it.
+    TransformChosenSite,
 }
 
 impl Special {
@@ -3415,7 +3448,11 @@ impl Special {
             | Self::HalveMostLife
             | Self::LookTopSeven
             | Self::TakeLooked
-            | Self::LookedToBottom => &[Magic],
+            | Self::LookedToBottom
+            | Self::WardChosenSite
+            | Self::TransformChosenSite => &[Magic],
+            Self::PayOne => &[Genesis, SiteGenesis],
+            Self::HoldUnit | Self::FightHeld => &[Genesis, Activated],
             Self::SacrificeCardThenDone
             | Self::DoneIfChosen
             | Self::DrawPerVoidMinion
@@ -3481,7 +3518,27 @@ impl Special {
             | Self::RevealTopSpell
             | Self::LookTopSeven
             | Self::LookedToBottom => true,
-            Self::DoneIfChosen => earlier
+            Self::PayOne => matches!(earlier.last(), Some(Effect::May { .. })),
+            Self::FightHeld => {
+                matches!(earlier.last(), Some(Effect::ChooseUnit(_)))
+                    && earlier.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            Effect::Special {
+                                what: Self::HoldUnit
+                            }
+                        )
+                    })
+            }
+            Self::TransformChosenSite => {
+                matches!(
+                    card(),
+                    Some((CardZone::Collection, Some(FilterKind::Site), _, false))
+                ) && earlier
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ChooseUnit(_)))
+            }
+            Self::DoneIfChosen | Self::HoldUnit | Self::WardChosenSite => earlier
                 .iter()
                 .any(|effect| matches!(effect, Effect::ChooseUnit(_))),
             Self::TakeLooked => matches!(card(), Some((CardZone::Looked, _, true, false))),
@@ -3809,6 +3866,8 @@ pub enum TokenDestination {
     EachAdjacentToSource,
     /// The same without the locations the source occupies.
     EachBorderingSource,
+    /// Nowhere new: the declared target minion turns into the token and stays the same object.
+    InsteadOfTarget,
 }
 
 /// The bounded geometry of a token site destination.
@@ -3874,7 +3933,8 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
                     | TokenDestination::Location
                     | TokenDestination::ChosenLocation
                     | TokenDestination::EachAdjacentToSource
-                    | TokenDestination::EachBorderingSource => None,
+                    | TokenDestination::EachBorderingSource
+                    | TokenDestination::InsteadOfTarget => None,
                 }
             }
             Effect::Damage { amount, .. } | Effect::LoseLife { amount, .. } => quantity(amount),

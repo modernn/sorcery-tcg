@@ -194,6 +194,18 @@ impl Game {
                     json!({"cardIds": shown, "seat": other_seat(seat), "sourceInstanceId": source})
                 });
             }
+            Special::PayOne => {
+                let player = &mut self.position.players[seat_index(seat)];
+                player.mana = player.mana.checked_sub(1).ok_or(GameError::IllegalAction)?;
+                outcomes.push(
+                    "mana-paid",
+                    || json!({"amount": 1, "seat": seat, "sourceInstanceId": source}),
+                );
+            }
+            Special::HoldUnit => frame.held_unit.clone_from(&frame.chosen),
+            Special::FightHeld | Special::WardChosenSite | Special::TransformChosenSite => {
+                self.fight_or_transform(frame, what, outcomes)?
+            }
             _ => self.look(frame, what, outcomes)?,
         }
         Ok(())

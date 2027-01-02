@@ -54,3 +54,21 @@ test('searches and looks name where they look', () => {
     special('trade-held-card')));
   refused(site(choose('collection-like-held', tool), special('trade-held-card')));
 });
+
+test('fights, transformations and paid marks name what they need', () => {
+  const unit = (only: string) => ({ op: 'choose-unit', relation: 'nearby', only });
+  check(genesis(unit('enemy'), special('hold-unit'), unit('enemy-beside-held'), special('fight-held')));
+  refused(genesis(unit('enemy'), special('fight-held')));
+  const selection = { kind: 'unit', unitKind: 'minion', relation: 'anywhere', subtype: 'Mortal' };
+  const swap = { op: 'summon-token', token: 'foot', count: 1, destination: 'instead-of-target' };
+  check({ ...spell, cardType: 'magic', effectProgram: { selection, effects: [swap] } });
+  refused(magic(swap));
+  const ally = { op: 'choose-unit', relation: 'anywhere', alliedOnly: true };
+  const holy = choose('collection', { kind: 'site', card: 'holy' }, { optional: true });
+  check(magic(ally, special('ward-chosen-site'), holy, special('transform-chosen-site')));
+  refused(magic(holy, special('transform-chosen-site')));
+  check(site(may(2), special('pay-one'), { op: 'conjure-token', token: 'lance', count: 1, destination: 'source' }));
+  refused(site(special('pay-one')));
+  check(site({ ...ally, relation: 'nearby', kind: 'minion', optional: true }, may(3), special('pay-one'),
+    { op: 'tap', recipients: 'chosen' }, { op: 'give-ward', recipients: 'chosen' }));
+});

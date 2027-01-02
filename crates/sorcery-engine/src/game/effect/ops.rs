@@ -6,6 +6,7 @@ mod damage_grid;
 mod destroy_cards;
 mod destroy_source;
 mod draw_split;
+mod fight_or_transform;
 mod forced_steps;
 mod heal_units;
 mod link_sites;

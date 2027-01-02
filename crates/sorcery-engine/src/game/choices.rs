@@ -143,6 +143,23 @@ impl Game {
         self.ability_unit_choices(&source, spec)
     }
 
+    fn is_enemy_minion(&self, frame: &EffectFrame, unit: &UnitTarget) -> bool {
+        matches!(unit, UnitTarget::Minion { seat, .. } if *seat != frame.source.controller)
+    }
+
+    fn beside_held(&self, frame: &EffectFrame, unit: &UnitTarget) -> bool {
+        frame.held_unit.as_ref().is_some_and(|held| {
+            held.instance_id() != unit.instance_id()
+                && self.realm_reference_exists(held)
+                && self.referenced_geometry(held).is_ok_and(|(region, cells)| {
+                    self.unit_target_region(unit).is_ok_and(|own| own == region)
+                        && self
+                            .unit_target_occupied_cells(unit)
+                            .is_ok_and(|own| own.iter().any(|cell| cells.contains(cell)))
+                })
+        })
+    }
+
     fn unit_has_trait(
         &self,
         frame: &EffectFrame,
@@ -169,6 +186,14 @@ impl Game {
                 self.position.units.iter().any(|minion| {
                     minion.card.instance_id == *unit.instance_id() && minion.damage > 0
                 })
+            }
+            UnitTrait::Enemy => self.is_enemy_minion(frame, unit),
+            UnitTrait::Evil => self.position.units.iter().any(|minion| {
+                minion.card.instance_id == *unit.instance_id() && self.minion_is_evil(minion)
+            }),
+            UnitTrait::BesideHeld => self.beside_held(frame, unit),
+            UnitTrait::EnemyBesideHeld => {
+                self.is_enemy_minion(frame, unit) && self.beside_held(frame, unit)
             }
             UnitTrait::Elsewhere => self.unit_target_location(unit).is_ok_and(|place| {
                 place.region != frame.source.region

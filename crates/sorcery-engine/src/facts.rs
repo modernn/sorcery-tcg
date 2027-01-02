@@ -2026,6 +2026,39 @@ fn parse_site_genesis_program(
     {
         return Ok(Some(std::sync::Arc::new(program)));
     }
+    // A mana buys something small: a token here, or a mark for a minion nearby.
+    if program.selection.is_none()
+        && program.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Special {
+                    what: crate::ability::Special::PayOne
+                }
+            )
+        })
+        && program.effects.iter().all(|effect| {
+            matches!(
+                effect,
+                Effect::May { .. }
+                    | Effect::Special {
+                        what: crate::ability::Special::PayOne
+                    }
+                    | Effect::ConjureToken {
+                        destination: crate::ability::TokenDestination::Source,
+                        ..
+                    }
+                    | Effect::ChooseUnit(_)
+                    | Effect::Tap {
+                        recipients: UnitSet::Chosen
+                    }
+                    | Effect::GiveWard {
+                        recipients: UnitSet::Chosen
+                    }
+            )
+        })
+    {
+        return Ok(Some(std::sync::Arc::new(program)));
+    }
     // One of several affinities.
     if program.selection.is_none()
         && program.effects.iter().all(|effect| {
