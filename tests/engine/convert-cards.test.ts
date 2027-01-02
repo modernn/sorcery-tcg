@@ -544,6 +544,37 @@ const raised = (op: string, e: string, one: string, two: string): Json => {
 };
 const plain = { stats: { elements: ['None'], subtypes: [], threshold: {} } };
 
+const whileHere = { until: 'while', c: { cond: 'exists', of: [{ term: 'self' }] } };
+const gone = (...at: readonly JsonValue[]): Json => ({ until: 'untilEvent', ability: {
+  kind: 'triggered', trigger: [{ event: 'leaves', who: [{ term: 'self' }], ...(at.length > 0 ? { at } : {}) }], effects: [],
+} });
+const hushed = (until: string): Json => ({
+  ...when('genesis'), effects: [{ op: 'silence', recipients: [{ term: 'nearby' }, { term: 'site' }], duration: { until } }],
+});
+const dulled = (...more: readonly JsonValue[]): Json => ({
+  ...when('genesis'), target: [[{ term: 'adjacent' }, { term: 'site' }]], effects: [{ op: 'silence', recipients: target, duration: whileHere }, ...more],
+});
+const barren = (r: string): Json => ({ op: 'provideNone', r, recipients: target, duration: whileHere });
+const gripped = (duration: Json): Json => ({ ...when('endTurn', you), effects: [
+  { op: 'disable', recipients: [{ term: 'here' }, { term: 'minion' }, { term: 'other' }], duration },
+  { op: 'disable', recipients: [{ term: 'here' }, { term: 'site' }], duration },
+] });
+const drawOrPlay = (deck: string): Json => ({ ...when('genesis'), effects: [{ control: 'choose', n: 1, modes: [
+  [{ op: 'draw', deck }], [{ op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] }],
+] }] });
+const worse = (near: string): Json => ({ ...when('genesis'), effects: [{ op: 'grantAbility', duration: { until: 'thisTurn' }, ability: {
+  kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: near }, { term: 'unit' }] }], effects: [{ op: 'addAmount', n: 3 }],
+} }] });
+const scorched = (place: string): Json => ({
+  kind: 'triggered', trigger: [{ event: 'leaves', who: [{ term: 'self' }], at: [{ term: place }] }],
+  effects: [damage(4, [{ term: 'at', of: [{ term: 'evObject' }] }, { term: 'unit' }])],
+});
+/** A tail swung to one side: the same four squares for each way it can face, one of them stronger on the left. */
+const swing: Json = { kind: 'activated', cost: [{ cost: 'tap' }], effects: [{ control: 'choose', n: 1, modes: ['north', 'east', 'south', 'west'].map((dir, index, all) => [
+  damage(4, [{ term: 'at', of: [anySquare, { term: 'inDirection', dir: all[(index + 3) % 4]! }, { term: 'adjacent' }] }, { term: 'same', prop: 'region' }, { term: 'unit' }]),
+  damage(2, [{ term: 'at', of: [anySquare, { term: 'inDirection', dir }, { term: 'adjacent' }] }, { term: 'same', prop: 'region' }, { term: 'unit' }]),
+]) }] };
+
 /** Shapes the engine got for one card at a time. */
 const single: readonly (readonly [Row, Json])[] = [
   [row('dozing fog', 'minion', [{ ...breaking, effects: [
@@ -666,12 +697,34 @@ const single: readonly (readonly [Row, Json])[] = [
   [row('level ground', 'site', [raised('gt', 'fire', 'earth', 'fire'), raised('lt', 'earth', 'earth', 'fire')], plain), {
     cardType: 'site', elements: [], subtypes: [], evensAffinity: ['earth', 'fire'],
   }],
+  [row('hush bringer', 'minion', [hushed('untilYourNextTurn')]), { ...MINION, genesisProgram: { effects: [
+    { op: 'suppress-sites', sites: 'near-source', how: 'silenced', duration: disables }] } }],
+  [row('field blight', 'minion', [dulled(barren('threshold'))]), { ...MINION, genesisProgram: {
+    effects: [{ op: 'suppress-sites', sites: 'target', how: 'silenced-without-affinity', duration: 'while-source-in-realm' }],
+    selection: { kind: 'site', relation: 'adjacent' },
+  } }],
+  [row('cold grip', 'minion', [gripped(gone())]), { ...MINION, atEndOfControllerTurnProgram: { effects: [
+    { op: 'disable', recipients: { query: { area: 'source', kind: 'minion', excludeSource: true } }, duration: 'while-source-in-realm' },
+    { op: 'suppress-sites', sites: 'source', how: 'disabled', duration: 'while-source-in-realm' }] } }],
+  [row('land clerk', 'minion', [drawOrPlay('atlas')]), { ...MINION, genesisProgram: { effects: [{ op: 'draw-or-play-site' }] } }],
+  [row('sore spot', 'site', [worse('nearby')], plain), {
+    cardType: 'site', elements: [], subtypes: [], genesisProgram: { effects: [{ op: 'raise-damage-nearby', amount: 3 }] },
+  }],
+  [row('hot trail', 'minion', [scorched('site')]), { ...MINION, atLeavesSiteDamageEachUnitThere: 4 }],
   [row('open tarn', 'site', [raised('lt', 'air', 'air', 'water'), raised('gt', 'water', 'air', 'water')], plain), {
     cardType: 'site', elements: [], subtypes: [], evensAffinity: ['water', 'air'],
   }],
 ];
 
 const bad: readonly (readonly [string, Row, RegExp])[] = [
+  ['a silence for this turn only', row('x', 'minion', [hushed('thisTurn')]), /"silence"/u],
+  ['a silence that lasts and takes nothing more', row('x', 'minion', [dulled()]), /"silence"/u],
+  ['a silence that takes the mana too', row('x', 'minion', [dulled(barren('mana'))]), /"provideNone"/u],
+  ['a grip that ends when it walks away', row('x', 'minion', [gripped(gone({ term: 'site' }))]), /"disable"/u],
+  ['a spell or a site from hand', row('x', 'minion', [drawOrPlay('spellbook')]), /"choose"/u],
+  ['more damage only beside a site', row('x', 'site', [worse('adjacent')], plain), /"grantAbility"/u],
+  ['a trail left in any place', row('x', 'minion', [scorched('location')]), /how a minion/u],
+  ['a swing that is stronger on one side', row('x', 'minion', [swing]), /"choose"/u],
   ['shots of everyone over the edges', row('x', 'minion', [connects('topBottom', { term: 'projectile' })]), /"connectEdges"/u],
   ['its own shots over every edge', row('x', 'minion', [connects('all', ...ownShots)]), /"connectEdges"/u],
   ['an Aura that disables below ground too', row('x', 'aura', [stilled('at')]), /"disable"/u],

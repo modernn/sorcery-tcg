@@ -208,6 +208,13 @@ const THINGS = { anyOf: [{ term: 'artifact' }, { term: 'minion' }] };
 /** Any artifact, and a minion only while it is disabled. */
 const BROKEN = [{ anyOf: [{ term: 'artifact' }, { term: 'disabled' }] }, THINGS];
 const NAP = { until: 'untilYourNextTurn' };
+/** As long as the card is in the realm, said in two ways. Leaving with no place named is leaving the realm. */
+const WHILE_HERE = { until: 'while', c: { cond: 'exists', of: [{ term: 'self' }] } };
+const UNTIL_GONE = { until: 'untilEvent', ability: { kind: 'triggered', trigger: [{ event: 'leaves', who: [{ term: 'self' }] }], effects: [] } };
+const DRAW_OR_PLAY = { control: 'choose', n: 1, modes: [
+  [{ op: 'draw', deck: 'atlas' }],
+  [{ op: 'playSite', recipients: [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }] }],
+] };
 /** The size of the body of water that "it" is in. */
 const HELD_WATER = {
   quantity: 'count', of: [{ term: 'connected', via: [{ term: 'site' }, { term: 'water' }], of: [{ term: 'it' }] }, { term: 'site' }, { term: 'water' }],
@@ -628,10 +635,13 @@ function named(card: VerifiedCard, ability: Json): Json | undefined {
   const { effects, target, ...shell } = ability;
   const list = Array.isArray(effects) ? effects : [];
   // Every avatar has this. The engine offers it without being told.
-  const site = [{ term: 'n', n: 1 }, { term: 'mine' }, { term: 'site' }, { term: 'zone', z: 'hand' }];
-  if (card.type === 'avatar' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) && is([{
-    control: 'choose', n: 1, modes: [[{ op: 'draw', deck: 'atlas' }], [{ op: 'playSite', recipients: site }]],
-  }], list)) return {};
+  if (card.type === 'avatar' && target === undefined && is({ kind: 'activated', cost: [{ cost: 'tap' }] }, shell) && is([DRAW_OR_PLAY], list)) return {};
+  const trail: Record<string, JsonValue> = {};
+  if (card.type === 'minion' && target === undefined
+    && is({ kind: 'triggered', trigger: [{ event: 'leaves', who: [{ term: 'self' }], at: [{ term: 'site' }] }] }, shell)
+    && matches([{ op: 'damage', n: '$n', recipients: [{ term: 'at', of: [{ term: 'evObject' }] }, { term: 'unit' }] }], list, trail)) {
+    return { atLeavesSiteDamageEachUnitThere: amount(trail.n, 'damage') };
+  }
   if (card.type === 'minion' && is({ kind: 'triggered', trigger: [{ event: 'startTurn', who: [{ term: 'you' }] }] }, shell)
     && is([[{ term: 'enemy' }, { term: 'minion' }, { term: 'nearby' }]], target)
     && is([{ op: 'move', n: 1, toward: [{ term: 'here' }], recipients: [{ term: 'target' }] }], list)) {
@@ -853,6 +863,29 @@ function series(card: VerifiedCard, effects: readonly JsonValue[], selected: Jso
   if (card.type === 'minion' && !selected && fits({ op: 'move', to: [{ term: 'adjacent' }, { term: 'site' }, { term: 'water' }] })) {
     return [{ op: 'step', recipients: 'source', within: 'adjacent-water-site', layer: 'any' }];
   }
+  if (card.type === 'minion' && !selected && fits({ op: 'silence', recipients: [{ term: 'nearby' }, { term: 'site' }], duration: NAP })) {
+    return [{ op: 'suppress-sites', sites: 'near-source', how: 'silenced', duration: disables }];
+  }
+  const held = 'while-source-in-realm';
+  if (card.type === 'minion' && selected?.kind === 'site' && fits(
+    { op: 'silence', recipients: target, duration: WHILE_HERE }, { op: 'provideNone', r: 'threshold', recipients: target, duration: WHILE_HERE },
+  )) return [{ op: 'suppress-sites', sites: 'target', how: 'silenced-without-affinity', duration: held }];
+  // The minions come first: one that is lost because its site dries up is already disabled by then.
+  if (card.type === 'minion' && !selected && fits(
+    { op: 'disable', recipients: [{ term: 'here' }, { term: 'minion' }, { term: 'other' }], duration: UNTIL_GONE },
+    { op: 'disable', recipients: [{ term: 'here' }, { term: 'site' }], duration: UNTIL_GONE },
+  )) {
+    return [
+      { op: 'disable', recipients: { query: { area: 'source', kind: 'minion', excludeSource: true } }, duration: held },
+      { op: 'suppress-sites', sites: 'source', how: 'disabled', duration: held },
+    ];
+  }
+  if (card.type === 'minion' && !selected && fits(DRAW_OR_PLAY)) return [{ op: 'draw-or-play-site' }];
+  if (card.type === 'site' && !selected && fits({
+    op: 'grantAbility', duration: { until: 'thisTurn' }, ability: {
+      kind: 'replacement', trigger: [{ event: 'damaged', who: [{ term: 'nearby' }, { term: 'unit' }] }], effects: [{ op: 'addAmount', n: '$n' }],
+    },
+  })) return [{ op: 'raise-damage-nearby', amount: amount(found.n, 'raised damage') }];
   if (!magic) return undefined;
   if (selected?.kind === 'site' && selected.terrain === 'water' && fits(
     { op: 'move', n: 1, toward: target, recipients: [{ term: 'adjacent', of: target }, { term: 'minion' }] },
