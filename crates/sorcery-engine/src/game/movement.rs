@@ -764,6 +764,13 @@ impl Game {
         {
             return false;
         }
+        if !profile.airborne
+            && current.region == Region::Surface
+            && candidate.region == Region::Surface
+            && self.border_closed(current.cell, candidate.cell, profile.seat)
+        {
+            return false;
+        }
         if !profile.moving_minion
             || profile.airborne
             || current.region != Region::Surface

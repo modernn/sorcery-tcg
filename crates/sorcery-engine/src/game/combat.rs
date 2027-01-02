@@ -1676,6 +1676,24 @@ impl Game {
         let attacking_seat = pending.attacking_seat;
         let attacker_stealthed =
             self.combatant_stealthed(attacker_kind, attacking_seat, &attacker_instance_id)?;
+        let undefendable = match target {
+            CombatTarget::Site { .. } => false,
+            CombatTarget::Avatar { instance_id, seat }
+            | CombatTarget::Minion { instance_id, seat } => {
+                let kind = if matches!(target, CombatTarget::Avatar { .. }) {
+                    UnitKind::Avatar
+                } else {
+                    UnitKind::Minion
+                };
+                self.combatant_cannot(kind, *seat, instance_id, StaticAct::BeDefended)?
+                    || self.combatant_cannot(
+                        attacker_kind,
+                        attacking_seat,
+                        &attacker_instance_id,
+                        StaticAct::TargetsBeDefended,
+                    )?
+            }
+        };
         let attacker_cells =
             self.combatant_occupied_cells(attacker_kind, attacking_seat, &attacker_instance_id)?;
         let cell = match target {
@@ -1717,7 +1735,7 @@ impl Game {
                 "target": target,
             })
         });
-        if attacker_stealthed {
+        if attacker_stealthed || undefendable {
             match target {
                 CombatTarget::Avatar { instance_id, seat } => self.begin_fight(
                     vec![UnitTarget::Avatar {
@@ -1770,8 +1788,37 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        let defender_count = pending.defenders.len();
+        let lone = match pending.defenders.as_slice() {
+            [UnitTarget::Minion { instance_id, seat }] if !original_target_participates => self
+                .combatant_cannot(UnitKind::Minion, *seat, instance_id, StaticAct::DefendAlone)?
+                .then(|| instance_id.clone()),
+            _ => None,
+        };
         let target = target.clone();
+        // One that can't defend alone is taken out of the fight, and the attack stands.
+        let site = matches!(target, CombatTarget::Site { .. });
+        if lone.is_some() && pending.target_removed && !site {
+            return Err(GameError::UnsupportedMechanic(
+                "a lone defender that cannot defend alone after the target left".to_owned(),
+            ));
+        }
+        let original_target_participates = original_target_participates || lone.is_some() && !gone;
+        if let Some(instance_id) = lone {
+            let pending = self
+                .position
+                .pending_combat
+                .as_mut()
+                .ok_or(GameError::IllegalAction)?;
+            pending.defenders.clear();
+            pending.target_removed = false;
+            outcomes.push("defender-removed", || json!({ "instanceId": instance_id }));
+        }
+        let pending = self
+            .position
+            .pending_combat
+            .as_ref()
+            .ok_or(GameError::IllegalAction)?;
+        let defender_count = pending.defenders.len();
         outcomes.push("defend-window-closed", || {
             json!({
                 "defenderCount": defender_count,

@@ -1290,6 +1290,9 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        if self.untap_forbidden(instance_id) {
+            return Ok(());
+        }
         let unit = self
             .position
             .units

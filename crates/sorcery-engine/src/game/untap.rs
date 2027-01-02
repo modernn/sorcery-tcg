@@ -20,6 +20,18 @@ impl UnitPosition {
 }
 
 impl Game {
+    /// Whether a continuous effect keeps the minion from untapping.
+    pub(super) fn untap_forbidden(&self, instance_id: &IdentityHash) -> bool {
+        self.position.units.iter().any(|unit| {
+            unit.card.instance_id == *instance_id
+                && unit.tapped
+                // Manifest validation rules out an unanswerable recipient query.
+                && self
+                    .static_forbids(unit, crate::ability::StaticAct::Untap)
+                    .unwrap_or(false)
+        })
+    }
+
     /// The minion skips its next untap. The rules do not say what two such effects do together;
     /// assumed here: both speak of the same next untap, so it skips one.
     pub(super) fn skip_next_untap(

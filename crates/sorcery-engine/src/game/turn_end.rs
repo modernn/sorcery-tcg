@@ -316,6 +316,9 @@ impl Game {
             })
             .collect();
         for (instance_id, controller) in &end_phase_untapped {
+            if self.untap_forbidden(instance_id) {
+                continue;
+            }
             let unit = self
                 .position
                 .units
@@ -480,14 +483,13 @@ impl Game {
             .position
             .units
             .iter()
-            .filter(|unit| {
-                unit.controller == next_seat && unit.tapped && !self.minion_abilities_lost(unit)
-            })
+            .filter(|unit| unit.controller == next_seat && unit.tapped)
             .filter(|unit| {
                 matches!(
                     &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
                     CardFacts::Minion(facts) if facts.does_not_untap_during_controllers_start_phase
-                )
+                ) && !self.minion_abilities_lost(unit)
+                    || self.untap_forbidden(&unit.card.instance_id)
             })
             .map(|unit| unit.card.instance_id.clone())
             .collect();

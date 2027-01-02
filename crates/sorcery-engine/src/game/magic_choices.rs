@@ -677,6 +677,27 @@ impl Game {
     )]
     /// Whether a printed ability keeps Magic from targeting this minion.
     pub(super) fn magic_cannot_target(&self, instance_id: &IdentityHash) -> bool {
+        let forbidden = |subject| {
+            // Manifest validation rules out an unanswerable recipient query.
+            self.static_cannot(subject, crate::ability::StaticAct::BeTargetedByMagic)
+                .unwrap_or(false)
+        };
+        let avatar = [Seat::North, Seat::South].into_iter().any(|seat| {
+            let avatar = &self.position.players[seat_index(seat)].avatar;
+            avatar.card.instance_id == *instance_id && forbidden(self.avatar_subject(seat))
+        });
+        let minion = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id);
+        if avatar
+            || minion.is_some_and(|unit| {
+                forbidden(Self::minion_subject(unit, self.minion_facts_of(unit)))
+            })
+        {
+            return true;
+        }
         self.position.units.iter().any(|unit| {
             unit.card.instance_id == *instance_id
                 && matches!(&self.rules.cards[usize::from(unit.card.card_id.0)].facts,

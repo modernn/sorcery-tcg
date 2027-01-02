@@ -3291,7 +3291,9 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | StaticEffect::PreventDamage { .. }
             | StaticEffect::Flood { .. }
             | StaticEffect::ReplaceDamage { .. }
-            | StaticEffect::Cannot { .. } => None,
+            | StaticEffect::Cannot { .. }
+            | StaticEffect::SitesCannot { .. }
+            | StaticEffect::NoCrossing { .. } => None,
         },
     };
     if query.is_some_and(|query| query.adjacent_to.is_some()) {
@@ -4181,6 +4183,26 @@ pub enum StaticAct {
     /// Striking in a fight in which the unit was attacked or defended. It still strikes when
     /// it attacks or intercepts, and in a fight an effect made.
     StrikeBack,
+    /// Being attacked. Once it defends, it still fights.
+    BeAttacked,
+    /// Having anyone else defend it.
+    BeDefended,
+    /// Having the units it attacks defended; sites still can be.
+    TargetsBeDefended,
+    /// Being the only one in the fight on the defending side.
+    DefendAlone,
+    /// Untapping, for any reason.
+    Untap,
+    /// Being hit by projectiles, which pass it.
+    BeHitByProjectiles,
+    /// Taking steps of its own between the surface and the water below it.
+    SubmergeOrSurface,
+    /// Taking steps of its own that end where the effect no longer reaches it.
+    Leave,
+    /// Being the target of Magic.
+    BeTargetedByMagic,
+    /// Being damaged by Magic.
+    BeDamagedByMagic,
 }
 
 /// What a counted continuous amount counts, afresh each time it is read.
@@ -4364,9 +4386,52 @@ pub enum StaticEffect {
     Cannot {
         /// What is forbidden.
         act: StaticAct,
-        /// Always the source itself.
-        recipients: StaticSelf,
+        /// The units affected, relative to the source.
+        recipients: StaticRecipients,
     },
+    /// These sites can't have this done to them.
+    SitesCannot {
+        /// What is forbidden.
+        act: SiteAct,
+        /// The sites, whoever controls them.
+        sites: StaticSites,
+    },
+    /// Units can't cross this on the ground: a step from one surface to another without flying.
+    NoCrossing {
+        /// What they can't cross.
+        border: StaticBorder,
+        /// Whose units.
+        #[serde(default)]
+        controller: ControllerRelation,
+    },
+}
+
+/// Something a continuous effect can forbid doing to a site.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SiteAct {
+    /// Being attacked.
+    BeAttacked,
+}
+
+/// Sites relative to the source of a continuous effect.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticSites {
+    /// The source itself, or the sites it is on.
+    Source,
+    /// Those and every site near them.
+    NearSource,
+}
+
+/// A border a continuous effect closes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticBorder {
+    /// Every border of the source's square, inward only.
+    IntoSource,
+    /// The border ahead of the source, as its controller faces, in both directions.
+    AheadOfSource,
 }
 
 /// Damage told apart by the card that deals it.
@@ -4663,9 +4728,12 @@ impl StaticProgram {
             StaticEffect::GrantKeyword { recipients, .. }
             | StaticEffect::NoPower { recipients }
             | StaticEffect::GrantRanged { recipients, .. }
-            | StaticEffect::ModMovement { recipients, .. } => cohort(recipients),
+            | StaticEffect::ModMovement { recipients, .. }
+            | StaticEffect::Cannot { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
-            StaticEffect::Flood { .. } | StaticEffect::Cannot { .. } => false,
+            StaticEffect::Flood { .. }
+            | StaticEffect::SitesCannot { .. }
+            | StaticEffect::NoCrossing { .. } => false,
             StaticEffect::PreventDamage { .. } | StaticEffect::ReplaceDamage { .. } => false,
         })
     }
@@ -4763,11 +4831,31 @@ impl StaticProgram {
                 | StaticEffect::NoPower { recipients }
                 | StaticEffect::GrantRanged { recipients, .. }
                 | StaticEffect::ModMovement { recipients, .. } => recipients,
+                StaticEffect::Cannot { act, recipients } => {
+                    if *act == StaticAct::StrikeBack {
+                        if host == StaticHost::Minion {
+                            continue;
+                        }
+                        return Err(format!("{path} needs a minion source"));
+                    }
+                    recipients
+                }
+                StaticEffect::SitesCannot { .. } => {
+                    if host == StaticHost::Aura {
+                        return Err(format!("{path} is unsupported for an Aura"));
+                    }
+                    continue;
+                }
+                StaticEffect::NoCrossing { .. } => {
+                    if host != StaticHost::Site {
+                        return Err(format!("{path} needs a site source"));
+                    }
+                    continue;
+                }
                 StaticEffect::GainControl { .. }
                 | StaticEffect::PreventDamage { .. }
                 | StaticEffect::Flood { .. }
-                | StaticEffect::ReplaceDamage { .. }
-                | StaticEffect::Cannot { .. } => {
+                | StaticEffect::ReplaceDamage { .. } => {
                     if host == StaticHost::Minion {
                         continue;
                     }
@@ -4943,7 +5031,31 @@ impl StaticProgram {
                         return Err(format!("{path} cannot depend on a condition"));
                     }
                 }
-                StaticEffect::Cannot { .. } => {}
+                StaticEffect::Cannot { act, recipients } => match recipients {
+                    StaticRecipients::Query(_) if *act == StaticAct::StrikeBack => {
+                        return Err(format!("{path}.recipients must be self"));
+                    }
+                    StaticRecipients::Query(cohort) => {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                        let minions_only = matches!(
+                            act,
+                            StaticAct::DefendAlone
+                                | StaticAct::Untap
+                                | StaticAct::SubmergeOrSurface
+                                | StaticAct::Leave
+                        );
+                        if minions_only && cohort.kind != Some(UnitKind::Minion) {
+                            return Err(format!("{path}.recipients must be kind minion"));
+                        }
+                    }
+                    StaticRecipients::Source(_) | StaticRecipients::Bearer(_) => {
+                        if *act == StaticAct::Leave {
+                            return Err(format!("{path}.recipients must be a query"));
+                        }
+                    }
+                },
+                StaticEffect::SitesCannot { .. } | StaticEffect::NoCrossing { .. } => {}
             }
         }
         // Players would choose the order of two such effects.
@@ -6007,7 +6119,7 @@ mod tests {
             r#"{"effects":[{"op":"mod-power","amount":0,"recipients":{"area":{"realm":{}}}}]}"#,
             r#"{"effects":[{"op":"mod-power","amount":101,"recipients":{"area":{"realm":{}}}}]}"#,
             r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source"}}]}"#,
-            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source","relation":"adjacent"}}]}"#,
+            r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"source","relation":"anywhere"}}]}"#,
             r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":"location"}}]}"#,
             r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"relation":"nearby"}}]}"#,
             r#"{"effects":[{"op":"mod-power","amount":1,"recipients":{"area":{"realm":{}},"subtype":"Beast"}}]}"#,

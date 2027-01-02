@@ -161,6 +161,9 @@ type EffectProgramRecipients = 'target' | 'chosen' | 'bearer'
   | Readonly<{ query: EffectProgramUnitCohort }>
   | Readonly<{ bound: number }>;
 type EffectDuration = 'this-turn' | 'until-your-next-turn';
+const STATIC_ACTS = ['strike-back', 'be-attacked', 'be-defended', 'targets-be-defended', 'defend-alone', 'untap',
+  'be-hit-by-projectiles', 'submerge-or-surface', 'leave', 'be-targeted-by-magic', 'be-damaged-by-magic'] as const;
+type StaticAct = (typeof STATIC_ACTS)[number];
 /** `bearer` is whoever carries the source, an artifact. */
 type StaticRecipients = 'self' | 'bearer' | EffectProgramUnitCohort;
 type StaticEffect = Readonly<{
@@ -206,9 +209,17 @@ type StaticEffect = Readonly<{
   recipients: 'self';
   with: Readonly<{ amount: number; duration: 'this-turn'; gain: 'power' }>;
 }> | Readonly<{
-  act: 'strike-back';
+  act: StaticAct;
   op: 'cannot';
-  recipients: 'self';
+  recipients: StaticRecipients;
+}> | Readonly<{
+  act: 'be-attacked';
+  op: 'sites-cannot';
+  sites: 'source' | 'near-source';
+}> | Readonly<{
+  border: 'into-source' | 'ahead-of-source';
+  controller?: 'any' | 'allied' | 'enemy';
+  op: 'no-crossing';
 }> | Readonly<{
   op: 'flood';
   site: 'source';
@@ -2726,7 +2737,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'sacrifice-site': case 'play-top-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
     case 'disable': case 'no-power': case 'grant-ranged': case 'mod-movement': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
-    case 'flood': case 'replace-damage': case 'cannot': case 'step':
+    case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'no-crossing': case 'step':
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
@@ -3918,11 +3929,14 @@ function validateStaticProgram(
     if (value.op !== 'mod-power' && value.op !== 'grant-keyword' && value.op !== 'gain-control'
       && value.op !== 'prevent-damage' && value.op !== 'replace-damage'
       && value.op !== 'cannot' && value.op !== 'flood' && value.op !== 'no-power'
-      && value.op !== 'grant-ranged' && value.op !== 'mod-movement') {
+      && value.op !== 'grant-ranged' && value.op !== 'mod-movement'
+      && value.op !== 'sites-cannot' && value.op !== 'no-crossing') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
-    const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement'].includes(value.op);
-    if (!lasting && host !== 'minion') throw new RangeError(`${effectPath} needs a minion source`);
+    const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement'].includes(value.op)
+      || (value.op === 'cannot' && value.act !== 'strike-back');
+    if (value.op === 'no-crossing' ? host !== 'site'
+      : value.op === 'sites-cannot' ? host === 'aura' : !lasting && host !== 'minion') throw new RangeError(`${effectPath} needs a minion source`);
     if (lasting && ((value.recipients === 'self' && host !== 'minion'
       && !(host === 'avatar' && (value.op === 'mod-power' || value.op === 'mod-movement')))
       || (value.recipients === 'bearer' && host !== 'artifact'))) {
@@ -4018,11 +4032,38 @@ function validateStaticProgram(
       }
       return;
     }
+    if (value.op === 'sites-cannot') {
+      onlyKeys(value, ['op', 'act', 'sites'], effectPath);
+      if (value.act !== 'be-attacked') throw new RangeError(`${effectPath}.act is unsupported`);
+      if (value.sites !== 'source' && value.sites !== 'near-source') {
+        throw new RangeError(`${effectPath}.sites is unsupported`);
+      }
+      return;
+    }
+    if (value.op === 'no-crossing') {
+      onlyKeys(value, ['op', 'border', 'controller'], effectPath);
+      if (value.border !== 'into-source' && value.border !== 'ahead-of-source') {
+        throw new RangeError(`${effectPath}.border is unsupported`);
+      }
+      if (value.controller !== undefined && !controllers.includes(value.controller as string)) {
+        throw new RangeError(`${effectPath}.controller is unsupported`);
+      }
+      return;
+    }
     if (value.op === 'cannot') {
       onlyKeys(value, ['op', 'act', 'recipients'], effectPath);
-      if (value.act !== 'strike-back') throw new RangeError(`${effectPath}.act is unsupported`);
-      if (value.recipients !== 'self') {
-        throw new RangeError(`${effectPath}.recipients must be self`);
+      if (!(STATIC_ACTS as readonly unknown[]).includes(value.act)) {
+        throw new RangeError(`${effectPath}.act is unsupported`);
+      }
+      if (value.recipients === 'self' || value.recipients === 'bearer') {
+        if (value.act === 'leave') throw new RangeError(`${effectPath}.recipients must be a query`);
+        return;
+      }
+      if (value.act === 'strike-back') throw new RangeError(`${effectPath}.recipients must be self`);
+      validateCohort(value.recipients, `${effectPath}.recipients`);
+      if (['defend-alone', 'untap', 'submerge-or-surface', 'leave'].includes(value.act as string)
+        && (value.recipients as Record<string, unknown>).kind !== 'minion') {
+        throw new RangeError(`${effectPath}.recipients must be kind minion`);
       }
       return;
     }

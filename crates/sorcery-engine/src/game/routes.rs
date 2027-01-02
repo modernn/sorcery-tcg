@@ -179,6 +179,22 @@ impl<'g> RouteMap<'g> {
                 let tunnel_hop =
                     current.region == Region::Underground && tunnel_hops.contains(candidate);
                 self.footprint_may_enter(current, *candidate, step)
+                    && self.mover.is_none_or(|mover| {
+                        let entered = Game::translated_footprint(
+                            profile.occupied_cells,
+                            start.cell,
+                            candidate.cell,
+                            profile.joined_edges,
+                        );
+                        // Manifest validation rules out an unanswerable recipient query.
+                        !game
+                            .own_step_forbidden(
+                                mover,
+                                (current.region, &occupied),
+                                (candidate.region, &entered),
+                            )
+                            .unwrap_or(false)
+                    })
                     && (tunnel_hop || Game::movement_restriction_allows(step, current, *candidate))
             })
             .map(|candidate| Step {

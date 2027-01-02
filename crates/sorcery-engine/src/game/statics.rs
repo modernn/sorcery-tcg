@@ -10,9 +10,9 @@ use super::{
     ResolutionContinuation, Seat, UnitKind, UnitPosition,
 };
 use crate::ability::{
-    ControllerRelation, SiteDestinationArea, SourceSitesRelation, SpatialRelation, StaticAct,
-    StaticCondition, StaticCount, StaticEffect, StaticKeyword, StaticProgram, StaticRecipients,
-    SubtypeName, UnitArea, UnitCohort,
+    ControllerRelation, SiteAct, SiteDestinationArea, SourceSitesRelation, SpatialRelation,
+    StaticAct, StaticBorder, StaticCondition, StaticCount, StaticEffect, StaticKeyword,
+    StaticProgram, StaticRecipients, StaticSites, SubtypeName, UnitArea, UnitCohort,
 };
 use crate::board::{Cell, Region};
 use crate::facts::{CardFacts, MinionFacts};
@@ -550,18 +550,166 @@ impl Game {
     ///
     /// # Errors
     ///
-    /// Fails when the unit is not a minion.
+    /// Fails when a recipient query cannot be answered, which manifest validation rules out.
     pub(super) fn static_forbids(
         &self,
         unit: &UnitPosition,
         act: StaticAct,
     ) -> Result<bool, GameError> {
-        self.any_static_effect(unit, |source, effect, subject| {
-            Ok(
-                matches!(effect, StaticEffect::Cannot { act: forbidden, .. } if *forbidden == act)
-                    && source.is(subject),
-            )
+        self.static_cannot(Self::minion_subject(unit, self.minion_facts_of(unit)), act)
+    }
+
+    /// The same for any unit.
+    pub(super) fn static_cannot(
+        &self,
+        subject: StaticSubject<'_>,
+        act: StaticAct,
+    ) -> Result<bool, GameError> {
+        for source in self.static_sources(subject)? {
+            for effect in source.effects() {
+                if let StaticEffect::Cannot {
+                    act: forbidden,
+                    recipients,
+                } = &effect
+                    && *forbidden == act
+                    && self.static_recipient(source, recipients, subject)?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The same for an Avatar or a minion in a fight.
+    pub(super) fn combatant_cannot(
+        &self,
+        kind: UnitKind,
+        seat: Seat,
+        instance_id: &IdentityHash,
+        act: StaticAct,
+    ) -> Result<bool, GameError> {
+        if kind == UnitKind::Avatar {
+            return self.static_cannot(self.avatar_subject(seat), act);
+        }
+        let unit = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .ok_or(GameError::IllegalAction)?;
+        self.static_forbids(unit, act)
+    }
+
+    /// An Avatar as a continuous effect sees it.
+    pub(super) fn avatar_subject(&self, seat: Seat) -> StaticSubject<'_> {
+        let avatar = &self.position.players[super::seat_index(seat)].avatar;
+        StaticSubject {
+            instance_id: Some(&avatar.card.instance_id),
+            kind: UnitKind::Avatar,
+            controller: seat,
+            region: Region::Surface,
+            cells: std::slice::from_ref(&avatar.location),
+            minion: None,
+            incoming_site: None,
+        }
+    }
+
+    /// Whether a continuous effect keeps the site on `cell` from being attacked.
+    pub(super) fn site_cannot_be_attacked(&self, cell: Cell) -> bool {
+        // No source here is about to enter, so any Avatar sees the same ones.
+        let Ok(sources) = self.static_sources(self.avatar_subject(Seat::North)) else {
+            return false;
+        };
+        sources.into_iter().any(|source| {
+            source.region != Region::Void
+                && source.effects().any(|effect| match effect {
+                    StaticEffect::SitesCannot {
+                        act: SiteAct::BeAttacked,
+                        sites: StaticSites::Source,
+                    } => source.cells.contains(&cell),
+                    StaticEffect::SitesCannot {
+                        act: SiteAct::BeAttacked,
+                        sites: StaticSites::NearSource,
+                    } => Self::footprints_nearby(source.cells, std::slice::from_ref(&cell)),
+                    _ => false,
+                })
         })
+    }
+
+    /// Whether a site closes the border between two squares to a unit of `seat` on the ground.
+    pub(super) fn border_closed(&self, from: Cell, to: Cell, seat: Seat) -> bool {
+        self.standing_sources().into_iter().any(|source| {
+            source.effects().any(|effect| {
+                let StaticEffect::NoCrossing { border, controller } = effect else {
+                    return false;
+                };
+                let whose = match controller {
+                    ControllerRelation::Any => true,
+                    ControllerRelation::Allied => source.controller == seat,
+                    ControllerRelation::Enemy => source.controller != seat,
+                };
+                let crosses = source.cells.iter().any(|cell| match border {
+                    StaticBorder::IntoSource => to == *cell && from != *cell,
+                    StaticBorder::AheadOfSource => {
+                        let ahead = match source.controller {
+                            Seat::North => cell.rank_index() - 1,
+                            Seat::South => cell.rank_index() + 1,
+                        };
+                        let other = if from == *cell {
+                            to
+                        } else if to == *cell {
+                            from
+                        } else {
+                            return false;
+                        };
+                        other.file_index() == cell.file_index() && other.rank_index() == ahead
+                    }
+                });
+                whose
+                    && crosses
+                    && !source.card.is_some_and(|card| {
+                        let cells = std::slice::from_ref(&from);
+                        self.shielded_from(card, (Region::Surface, cells, seat))
+                    })
+            })
+        })
+    }
+
+    /// Whether a continuous effect keeps the minion from taking this step of its own.
+    pub(super) fn own_step_forbidden(
+        &self,
+        unit: &UnitPosition,
+        from: (Region, &[Cell]),
+        to: (Region, &[Cell]),
+    ) -> Result<bool, GameError> {
+        let standing = Self::minion_subject(unit, self.minion_facts_of(unit));
+        let at = |(region, cells)| StaticSubject {
+            region,
+            cells,
+            ..standing
+        };
+        let between_levels = matches!(
+            (from.0, to.0),
+            (Region::Surface, Region::Underwater) | (Region::Underwater, Region::Surface)
+        );
+        if between_levels && self.static_cannot(at(from), StaticAct::SubmergeOrSurface)? {
+            return Ok(true);
+        }
+        for source in self.static_sources(standing)? {
+            for effect in source.effects() {
+                if let StaticEffect::Cannot {
+                    act: StaticAct::Leave,
+                    recipients,
+                } = &effect
+                    && self.static_recipient(source, recipients, at(from))?
+                    && !self.static_recipient(source, recipients, at(to))?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// Whether any continuous effect in the realm satisfies `matches` for the minion `unit`.

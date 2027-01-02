@@ -25,7 +25,7 @@ test('Site subtype lists are sparse canonical clones and independent of legacy T
 });
 
 test('Site subtype admission rejects noncanonical input and independently rejects invalid Tower flags', () => {
-  for (const subtypes of [null, 'Tower', [1], ['Tower', 'River'], ['River', 'River'], [''], [' Tower'], ['Tower\n'], ['A\x7fB'], ['é'.repeat(33)], Array.from({ length: 17 }, (_, i) => `T${i.toString().padStart(2, '0')}`)]) {
+  for (const subtypes of [null, 'Tower', [1], ['Tower', 'River'], ['River', 'River'], [''], [' Tower'], ['Tower\n'], ['A\x7fB'], ['é'.repeat(33)], Array.from({ length: 33 }, (_, i) => `T${i.toString().padStart(2, '0')}`)]) {
     assert.throws(() => manifest({ cardType: 'site', elements: [], subtypes } as never), /subtypes/);
   }
   for (const isTower of [null, false, 1, 'true']) {

@@ -256,7 +256,7 @@ test('reviewed bindings fail closed when a printed site ability has no site fact
   const row = {
     cardId: wardSite.stableId,
     sourceCardHash: identityHash(wardSite as unknown as JsonValue),
-    facts: { ...facts.site!, ordinary: true, ward: true } as unknown as GameCardDefinition,
+    facts: { ...facts.site!, ordinary: true, unbuiltAbility: true } as unknown as GameCardDefinition,
     review: { entireRulesText: true, proofs: ['synthetic printed site Ward review'] },
   };
   const file = {
@@ -267,7 +267,7 @@ test('reviewed bindings fail closed when a printed site ability has no site fact
   };
   assert.throws(
     () => mergeReviewedCardBindings(file, wardAuthority, new Map()),
-    /reviewed\.ward-site\.ward is unsupported/,
+    /reviewed\.ward-site\.unbuiltAbility is unsupported/,
   );
 });
 

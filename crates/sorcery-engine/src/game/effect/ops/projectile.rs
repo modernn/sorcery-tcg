@@ -246,9 +246,13 @@ impl Game {
                     .iter()
                     .find(|unit| unit.card.instance_id == instance_id)
                     .ok_or(GameError::IllegalAction)?;
-                if self.minion_has_active_stealth(unit) {
+                if self.minion_has_active_stealth(unit)
+                    || self.projectiles_pass(Self::minion_subject(unit, self.minion_facts_of(unit)))
+                {
                     continue;
                 }
+            } else if self.projectiles_pass(self.avatar_subject(seat)) {
+                continue;
             }
             candidates.push(match kind {
                 UnitKind::Avatar => UnitTarget::Avatar { instance_id, seat },

@@ -41,7 +41,7 @@ fn site_subtypes_reject_noncanonical_lists_without_relaxing_tower_flags() {
         json!(["Tower\n"]),
         json!(["A\u{7f}B"]),
         json!(["é".repeat(33)]),
-        json!((0..17).map(|i| format!("T{i:02}")).collect::<Vec<_>>()),
+        json!((0..33).map(|i| format!("T{i:02}")).collect::<Vec<_>>()),
     ] {
         let card = json!({"cardType":"site","elements":[],"subtypes":names});
         assert!(

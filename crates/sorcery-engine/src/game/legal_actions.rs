@@ -724,6 +724,7 @@ impl Game {
         if attacker_region == Region::Surface
             && attacker_cells.contains(&opposing_player.avatar.location)
             && !self.unit_sheltered(&[opposing_player.avatar.location], opposing_seat)
+            && !self.attack_forbidden(self.avatar_subject(opposing_seat))
         {
             targets.push(CombatTarget::Avatar {
                 instance_id: opposing_player.avatar.card.instance_id.clone(),
@@ -739,6 +740,7 @@ impl Game {
                 || self.minion_has_active_stealth(unit)
                 || unit.region == Region::Surface
                     && self.unit_sheltered(Self::unit_occupied_cells(unit), unit.controller)
+                || self.attack_forbidden(Self::minion_subject(unit, self.minion_facts_of(unit)))
             {
                 continue;
             }
@@ -759,6 +761,7 @@ impl Game {
                 if let Some(site) = &self.position.sites[cell.index()]
                     && site.controller == opposing_seat
                     && !self.sheltered(&[*cell])
+                    && !self.site_cannot_be_attacked(*cell)
                 {
                     targets.push(CombatTarget::Site {
                         instance_id: site.card.instance_id.clone(),
@@ -1992,6 +1995,19 @@ impl Game {
         })
     }
 
+    fn attack_forbidden(&self, subject: super::statics::StaticSubject<'_>) -> bool {
+        // Manifest validation rules out an unanswerable recipient query.
+        self.static_cannot(subject, crate::ability::StaticAct::BeAttacked)
+            .unwrap_or(false)
+    }
+
+    /// Whether projectiles pass the unit without hitting it.
+    pub(super) fn projectiles_pass(&self, subject: super::statics::StaticSubject<'_>) -> bool {
+        // Manifest validation rules out an unanswerable recipient query.
+        self.static_cannot(subject, crate::ability::StaticAct::BeHitByProjectiles)
+            .unwrap_or(false)
+    }
+
     /// The same for a unit on the surface there, unless the Aura can't affect it.
     pub(super) fn unit_sheltered(&self, cells: &[Cell], seat: Seat) -> bool {
         self.sheltered(cells) && !self.shielded_from_all_but_units((Region::Surface, cells, seat))
@@ -2028,6 +2044,7 @@ impl Game {
                 .as_ref()
                 .is_some_and(|site| site.controller == opposing_seat)
                 && !self.sheltered(&[*cell])
+                && !self.site_cannot_be_attacked(*cell)
         })
     }
 
@@ -2048,6 +2065,7 @@ impl Game {
         if destination.region == Region::Surface
             && attacker_cells.contains(&opposing_player.avatar.location)
             && !self.unit_sheltered(&[opposing_player.avatar.location], opposing_seat)
+            && !self.attack_forbidden(self.avatar_subject(opposing_seat))
         {
             return true;
         }
@@ -2061,6 +2079,7 @@ impl Game {
                 || self.minion_has_active_stealth(enemy)
                 || enemy.region == Region::Surface
                     && self.unit_sheltered(Self::unit_occupied_cells(enemy), enemy.controller)
+                || self.attack_forbidden(Self::minion_subject(enemy, self.minion_facts_of(enemy)))
             {
                 return false;
             }
@@ -2096,6 +2115,7 @@ impl Game {
                 || self.minion_has_active_stealth(enemy)
                 || enemy.region == Region::Surface
                     && self.unit_sheltered(Self::unit_occupied_cells(enemy), enemy.controller)
+                || self.attack_forbidden(Self::minion_subject(enemy, self.minion_facts_of(enemy)))
             {
                 return false;
             }
@@ -2565,6 +2585,7 @@ impl Game {
                         && avatar.card.instance_id != *shooter_instance_id
                         && avatar.location == location.cell
                         && (location.cell != origin_cell || target_seat != seat)
+                        && !self.projectiles_pass(self.avatar_subject(target_seat))
                     {
                         hits.push(UnitTarget::Avatar {
                             instance_id: avatar.card.instance_id.clone(),
@@ -2582,6 +2603,10 @@ impl Game {
                                 && Self::unit_occupies_cell(unit, location.cell)
                                 && !self.minion_has_active_stealth(unit)
                                 && !ignored(unit)
+                                && !self.projectiles_pass(Self::minion_subject(
+                                    unit,
+                                    self.minion_facts_of(unit),
+                                ))
                         })
                         .map(|unit| UnitTarget::Minion {
                             instance_id: unit.card.instance_id.clone(),

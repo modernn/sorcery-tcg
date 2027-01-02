@@ -218,9 +218,24 @@ impl Game {
             }
         };
         let standing = (region, cells, seat);
+        let is_magic = |source: &UnitDamageSource| {
+            matches!(
+                self.rules.cards[usize::from(source.card.0)].facts,
+                CardFacts::Magic(_)
+            )
+        };
+        let no_magic = sources.iter().any(|(_, source)| is_magic(source))
+            && self.combatant_cannot(
+                kind,
+                seat,
+                instance_id,
+                crate::ability::StaticAct::BeDamagedByMagic,
+            )?;
         let reached: Vec<_> = sources
             .iter()
-            .map(|(_, source)| !self.shielded_from(source.card, standing))
+            .map(|(_, source)| {
+                !self.shielded_from(source.card, standing) && !(no_magic && is_magic(source))
+            })
             .collect();
         let more: u16 = self
             .position

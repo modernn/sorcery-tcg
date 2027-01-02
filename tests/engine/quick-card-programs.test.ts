@@ -91,7 +91,7 @@ test('each step belongs to its own kind of ability', () => {
     assert.throws(() => ability({ effects }), RangeError, JSON.stringify(effects));
   }
   assert.throws(() => ability({
-    selection: { ...enemy, controller: 'allied' }, effects: [closer],
+    selection: { ...enemy, controller: 'nobody' }, effects: [closer],
   }), RangeError);
   assert.throws(() => atWater({ ...gather, layer: 'any' }), RangeError);
   assert.throws(() => minion({ genesisProgram: { effects: [ashore] } }), RangeError);
