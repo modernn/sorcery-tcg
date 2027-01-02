@@ -239,7 +239,7 @@ pub struct Position {
     held_spells: Vec<held_spells::HeldSpell>,
     /// Triggers that go once the action that set them off is over.
     waiting_moments: Vec<effect::EffectFrame>,
-    /// Who drew cards since the triggers were last collected.
+    /// Who drew a card whose triggers could not be worked out yet.
     drawn_by: Vec<Seat>,
     /// What happened on which turn, kept only while some card asks.
     moments: statics::Moments,

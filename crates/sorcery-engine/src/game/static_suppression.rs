@@ -7,7 +7,8 @@
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
 use crate::ability::{
-    LostKeyword, MinionSuppression, ReachedSites, StaticEffect, StaticProgram, StrippedMark,
+    CostedKind, LostKeyword, MinionSuppression, ReachedSites, StaticEffect, StaticProgram,
+    StrippedMark,
 };
 use statics::StaticSource;
 
@@ -81,17 +82,30 @@ impl Suppressors {
             }
         }
         // A card whose rarity nobody gave would quietly cost the wrong amount.
+        let names_rarity = |wanted: Option<CostedKind>| {
+            move |effect: &StaticEffect| {
+                matches!(effect, StaticEffect::ChangeCosts { cards, .. }
+                    if cards.rarity.is_some() && wanted.is_none_or(|kind| cards.kind == kind))
+            }
+        };
+        let of_any_kind = cards
+            .iter()
+            .filter_map(|card| program(&card.facts))
+            .flat_map(|program| &program.effects)
+            .any(names_rarity(Some(CostedKind::Spell)));
         let by_rarity = cards.iter().find(|card| {
-            program(&card.facts).is_some_and(|program| {
-                program.effects.iter().any(|effect| {
-                    matches!(effect, StaticEffect::ChangeCosts { cards, .. } if cards.rarity.is_some())
-                })
-            })
+            program(&card.facts)
+                .is_some_and(|program| program.effects.iter().any(names_rarity(None)))
         });
         if let Some(source) = by_rarity
             && let Some(unknown) = cards.iter().find(|card| match &card.facts {
                 CardFacts::Minion(facts) => facts.rarity.is_none() && !facts.token && !facts.form,
-                _ => false,
+                CardFacts::Magic(facts) => of_any_kind && facts.rarity.is_none(),
+                CardFacts::Aura(facts) => of_any_kind && facts.rarity.is_none(),
+                CardFacts::Artifact(facts) => {
+                    of_any_kind && facts.rarity.is_none() && facts.mana_cost.is_some()
+                }
+                CardFacts::Avatar(_) | CardFacts::Site(_) => false,
             })
         {
             return Err(GameError::UnsupportedMechanic(format!(

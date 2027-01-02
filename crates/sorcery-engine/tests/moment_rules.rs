@@ -188,6 +188,35 @@ fn a_genesis_asks_who_has_fewer_sites() {
 }
 
 #[test]
+fn a_replaced_site_of_the_opponent_gives_the_turn_back() {
+    let cards = json!({
+        "asker":{"cardType":"site","elements":["earth"],"genesisProgram":{"effects":[
+            {"op":"choose-unit","kind":"minion","alliedOnly":true,"relation":"nearby"},
+            {"op":"give-ward","recipients":"chosen"}]}},
+        "renew":spell("magic", &json!({"effectProgram":{"effects":[
+            {"op":"replace-sites","sites":"column-forward"}]}}))});
+    scenario(
+        &cards,
+        &["asker", "asker", "asker", "asker", "asker", "land"],
+        &["renew", "plain", "plain", "plain", "plain", "renew"],
+        |session| {
+            play_site(session, "asker", "C4")?;
+            pass(session, "spellbook")?;
+            play_site(session, "asker", "C1")?;
+            let _ = summon(session, "plain", "C1", None)?;
+            let _ = summon(session, "plain", "C1", None)?;
+            pass(session, "spellbook")?;
+            act(session, |d| d["kind"] == "cast-magic")?;
+            act(session, |d| d["kind"] == "choose-ability")?;
+            checkpoint(session);
+            assert_eq!(state(session)["decisionSeat"], "north");
+            pass(session, "spellbook").expect("north ends the turn");
+            Some(())
+        },
+    );
+}
+
+#[test]
 fn what_is_not_worked_out_is_refused() {
     for (moment, program) in [
         (json!({"minion-dies-nearby":{"ally":true}}), drain()),

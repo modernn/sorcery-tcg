@@ -11,7 +11,8 @@ pub(super) struct HeldSpell {
     pub(super) holder: RealmReference,
 }
 
-/// The card and the caster of a cast.
+/// The card and the caster of a cast. A chained Magic stays in the hand while its targets are
+/// picked, so it is not offered from anywhere else.
 pub(super) fn cast_parts(descriptor: &ActionDescriptor) -> Option<(&IdentityHash, &IdentityHash)> {
     match descriptor {
         ActionDescriptor::SummonMinion {
@@ -25,11 +26,6 @@ pub(super) fn cast_parts(descriptor: &ActionDescriptor) -> Option<(&IdentityHash
             ..
         }
         | ActionDescriptor::CastArtifact {
-            card_instance_id,
-            caster_instance_id,
-            ..
-        }
-        | ActionDescriptor::BeginChainMagic {
             card_instance_id,
             caster_instance_id,
             ..
@@ -62,6 +58,7 @@ impl Game {
         }
         let card = deck.remove(0);
         self.position.held_spells.push(HeldSpell { card, holder });
+        self.note_draw(seat);
         outcomes.push("spell-drawn", || {
             json!({
                 "heldBySource": true,

@@ -183,20 +183,17 @@ impl Game {
     }
 
     pub(super) fn note_draw(&mut self, seat: Seat) {
-        if self.rules.has_moments {
+        // Nothing that draws can fail, so a failure waits for the end of the action.
+        if self.rules.has_moments && self.note_draw_now(seat).is_err() {
             self.position.drawn_by.push(seat);
         }
     }
 
-    /// The draws so far, each of which is one event.
-    fn collect_draws(&mut self) -> Result<(), GameError> {
-        for seat in std::mem::take(&mut self.position.drawn_by) {
-            self.note_moment(None, None, |watcher| {
-                matches!(watcher.when, Moment::PlayerDraws { opponent }
-                    if !opponent || watcher.source.controller != seat)
-            })?;
-        }
-        Ok(())
+    fn note_draw_now(&mut self, seat: Seat) -> Result<(), GameError> {
+        self.note_moment(None, None, |watcher| {
+            matches!(watcher.when, Moment::PlayerDraws { opponent }
+                if !opponent || watcher.source.controller != seat)
+        })
     }
 
     /// Notes a Magic whose one pick is an allied minion, before it is cast.
@@ -234,7 +231,9 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         loop {
-            self.collect_draws()?;
+            for seat in std::mem::take(&mut self.position.drawn_by) {
+                self.note_draw_now(seat)?;
+            }
             let quiet = matches!(
                 self.position.phase,
                 Phase::Main

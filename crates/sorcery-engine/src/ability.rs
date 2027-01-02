@@ -3973,6 +3973,9 @@ impl MomentAbility {
     pub fn from_json(value: &serde_json::Value, host: StaticHost) -> Result<Self, String> {
         let ability: Self =
             serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        if value.get("when") != serde_json::to_value(ability.when).ok().as_ref() {
+            return Err("when is not spelled the way it would be written back".to_owned());
+        }
         let given = match ability.when {
             Moment::MinionDiesNearby { .. } => Some(Effect::ChooseLocation {
                 relation: SpatialRelation::Nearby,
@@ -5773,6 +5776,12 @@ impl StaticProgram {
             None => true,
             Some(StaticCondition::NoEnemyHere) => host != StaticHost::Avatar,
             Some(StaticCondition::BearerIsMinion) => host == StaticHost::Artifact,
+            Some(StaticCondition::AnyCemeteryHas(card)) if card.is_empty() => false,
+            Some(StaticCondition::OwnBackRowAwayFrom(cards))
+                if cards.is_empty() || cards.iter().any(|card| card.is_empty()) =>
+            {
+                false
+            }
             Some(_) => host == StaticHost::Minion,
         };
         if !fits {
