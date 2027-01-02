@@ -300,7 +300,10 @@ impl AbilityProgram {
                         ));
                     }
                 }
-                Effect::ChooseDirection { another } => {
+                Effect::ChooseDirection { another, sideways } => {
+                    if *another && *sideways {
+                        return Err(format!("{path} cannot be both another and sideways"));
+                    }
                     if *another && !direction_chosen {
                         return Err(format!(
                             "{path}.another requires an earlier choose-direction"
@@ -434,6 +437,21 @@ impl AbilityProgram {
                             if !self.optional_selection {
                                 return Err(format!(
                                     "{path}.condition target-declared requires optionalSelection"
+                                ));
+                            }
+                        }
+                        Condition::SiteSacrificed(_) => {
+                            if !self.effects[..index].iter().any(|effect| {
+                                matches!(
+                                    effect,
+                                    Effect::SacrificeSite {
+                                        site: SacrificedSite::Source
+                                    }
+                                )
+                            }) {
+                                return Err(format!(
+                                    "{path}.condition site-sacrificed requires an earlier \
+                                     sacrifice-site of the source's site"
                                 ));
                             }
                         }
@@ -657,6 +675,14 @@ impl AbilityProgram {
                     }
                 }
                 Effect::SwapSites { .. } => {}
+                Effect::DamageWave { amounts } => {
+                    if !direction_chosen {
+                        return Err(format!("{path} requires a preceding choose-direction"));
+                    }
+                    if amounts.is_empty() || amounts.len() > 5 || amounts.contains(&0) {
+                        return Err(format!("{path}.amounts must be 1-5 positive amounts"));
+                    }
+                }
                 Effect::CarryForward { disables } => validate_disabling(*disables, &path)?,
                 Effect::RaiseDamageNearby { amount } => {
                     if *amount == 0 {
@@ -713,6 +739,9 @@ impl AbilityProgram {
                         return Err(format!("{path}.recipients must be a chosen minion"));
                     }
                 }
+                Effect::SacrificeSite {
+                    site: SacrificedSite::Source,
+                } => {}
                 Effect::SacrificeSite { .. } => {
                     if !self.effects[..index].iter().any(|effect| {
                         matches!(
@@ -904,11 +933,10 @@ impl AbilityProgram {
                     | Effect::ChooseSite { .. }
                     | Effect::ChooseDirection { .. }
                     | Effect::Projectile { .. }
-                    | Effect::DamageGrid { .. }
                     | Effect::BindUnitSet { .. }
                     | Effect::If { .. }
                     | Effect::May { .. }
-            )
+            ) || matches!(effect, Effect::DamageGrid { anchor, .. } if *anchor != GridAnchor::Source)
         }) {
             return Err(format!(
                 "{path}.then cannot guard a choice, a binding or another condition"
@@ -1233,7 +1261,8 @@ impl AbilityProgram {
                 condition:
                     Condition::TargetDeclared(_)
                     | Condition::SourceSurfaced(_)
-                    | Condition::SiteChosen(_),
+                    | Condition::SiteChosen(_)
+                    | Condition::SiteSacrificed(_),
                 ..
             } => false,
             Effect::Teleport { .. } | Effect::SwapSites { .. } | Effect::CarryForward { .. } => {
@@ -1243,6 +1272,7 @@ impl AbilityProgram {
             | Effect::DrawCard { .. }
             | Effect::May { .. }
             | Effect::FloodSite { .. }
+            | Effect::DamageWave { .. }
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
@@ -1307,6 +1337,7 @@ impl AbilityProgram {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::DamageWave { .. }
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
@@ -1470,7 +1501,22 @@ impl AbilityProgram {
                 Need::SacrificeSite => self
                     .effects
                     .iter()
-                    .any(|effect| matches!(effect, Effect::SacrificeSite { .. })),
+                    .any(|effect| matches!(effect, Effect::SacrificeSite { site: SacrificedSite::Chosen })),
+                Need::SourceAnchored => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::SacrificeSite {
+                            site: SacrificedSite::Source
+                        } | Effect::DamageGrid {
+                            anchor: GridAnchor::Source,
+                            ..
+                        }
+                    )
+                }),
+                Need::DamageWave => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::DamageWave { .. })),
                 Need::PlayTopSite => self
                     .effects
                     .iter()
@@ -2255,6 +2301,7 @@ impl Effect {
             | Self::ReplaceSites { .. }
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
+            | Self::DamageWave { .. }
             | Self::Throw { .. }
             | Self::FloodSites { .. }
             | Self::SuppressSites { .. }
@@ -2296,7 +2343,8 @@ impl Effect {
                 condition:
                     Condition::TargetDeclared(_)
                     | Condition::SourceSurfaced(_)
-                    | Condition::SiteChosen(_),
+                    | Condition::SiteChosen(_)
+                    | Condition::SiteSacrificed(_),
                 ..
             } => false,
             Self::BindUnitSet { query, .. }
@@ -2320,7 +2368,9 @@ impl Effect {
             Self::ChooseSite { .. } | Self::ChooseDirection { .. } | Self::Projectile { .. } => {
                 true
             }
-            Self::DamageGrid { anchor, .. } => *anchor == GridAnchor::ShotOrigin,
+            Self::DamageGrid { anchor, .. } => {
+                matches!(anchor, GridAnchor::ShotOrigin | GridAnchor::Source)
+            }
             Self::SuppressSites {
                 sites: SuppressedSites::NearSource | SuppressedSites::Source,
                 ..
@@ -2337,6 +2387,7 @@ impl Effect {
                 }
             ),
             Self::FloodSite { .. }
+            | Self::DamageWave { .. }
             | Self::Throw { .. }
             | Self::FloodSites { .. }
             | Self::SuppressSites {
@@ -2467,6 +2518,8 @@ pub enum Condition {
     SourceSurfaced(bool),
     /// Whether the last `choose-site` of this program found a site to choose.
     SiteChosen(bool),
+    /// Whether the last `sacrifice-site` of the source's own site did sacrifice it.
+    SiteSacrificed(bool),
 }
 
 /// An amount that is either printed or computed when its operation executes.
@@ -2769,6 +2822,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseLocation { .. }
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
+            | Effect::DamageWave { .. }
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
@@ -2845,6 +2899,16 @@ pub enum ChoiceSiteArea {
 pub enum ChosenSite {
     /// The site chosen by a preceding `choose-site`.
     Chosen,
+}
+
+/// The site a `sacrifice-site` names.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum SacrificedSite {
+    /// The site chosen by a preceding `choose-site`.
+    Chosen,
+    /// The site the source is at.
+    Source,
 }
 
 /// Minions and artifacts an operation moves together. Artifacts are not units, so this is
@@ -2998,6 +3062,10 @@ macro_rules! strict_words {
     };
 }
 
+strict_words!(SacrificedSite {
+    Chosen = "chosen",
+    Source = "source",
+});
 strict_words!(ChoiceSiteArea {
     AdjacentToSource = "adjacent-to-source",
     BorderingSource = "bordering-source",
@@ -3229,6 +3297,8 @@ enum Need {
     DestroyCards,
     DisablingDamage,
     SacrificeSite,
+    SourceAnchored,
+    DamageWave,
     PlayTopSite,
     ReplaceSites,
     ReturnToHand,
@@ -3465,6 +3535,16 @@ const ADMISSION: &[Admission] = {
             need: Need::SacrificeSite,
             allowed: &[Magic],
             refusal: "sacrifice-site is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::SourceAnchored,
+            allowed: &[Genesis],
+            refusal: "sacrifice-site or a grid at the source is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::DamageWave,
+            allowed: &[Magic],
+            refusal: "damage-wave is unsupported for {entry} programs",
         },
         Admission {
             need: Need::PlayTopSite,
@@ -4199,6 +4279,9 @@ pub enum GridAnchor {
     Impact,
     /// The location the chosen direction starts from.
     ShotOrigin,
+    /// Where the source stands. The grid must look the same from every side, and spares the
+    /// source itself.
+    Source,
 }
 
 impl TryFrom<String> for GridAnchor {
@@ -4209,7 +4292,8 @@ impl TryFrom<String> for GridAnchor {
             "target" => Ok(Self::Target),
             "impact" => Ok(Self::Impact),
             "shot-origin" => Ok(Self::ShotOrigin),
-            _ => Err("anchor must be target, impact or shot-origin".to_owned()),
+            "source" => Ok(Self::Source),
+            _ => Err("anchor must be target, impact, shot-origin or source".to_owned()),
         }
     }
 }
@@ -4474,10 +4558,11 @@ pub enum Effect {
         /// The minions returned.
         recipients: UnitSet,
     },
-    /// Sacrifices the chosen site, which leaves Rubble. A Ward does not stop a sacrifice.
+    /// Sacrifices a site its controller controls, which leaves Rubble. A Ward does not stop a
+    /// sacrifice.
     SacrificeSite {
         /// The site sacrificed.
-        site: ChosenSite,
+        site: SacrificedSite,
     },
     /// Plays the controller's top atlas card onto the chosen Rubble without tapping the Avatar,
     /// then resolves that site's own Genesis. Nothing happens without a card or the Rubble.
@@ -4502,6 +4587,9 @@ pub enum Effect {
         /// Only a direction this program has not used yet.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         another: bool,
+        /// Only to the left or the right.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sideways: bool,
     },
     /// Shoots a projectile from the source unit, or from the caster of a Magic. It does not
     /// target. Allies at the shooter's location and Stealthed minions are passed; the first
@@ -4646,6 +4734,12 @@ pub enum Effect {
             skip_serializing_if = "Option::is_none"
         )]
         disables: Option<EffectDuration>,
+    },
+    /// Rolls over the realm from one edge in the chosen direction and damages every unit atop a
+    /// site, all at once. A unit that reaches over two columns is damaged in each.
+    DamageWave {
+        /// The damage in each column, the first one reached first. Later columns take none.
+        amounts: Box<[u8]>,
     },
     /// Floods the chosen site: it is a water site in addition to what it was.
     FloodSite {

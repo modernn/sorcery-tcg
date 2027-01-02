@@ -218,6 +218,7 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::May { .. }
         | Effect::Teleport { .. }
         | Effect::Throw { .. }
+        | Effect::DamageWave { .. }
         | Effect::SwapSites { .. }
         | Effect::CarryForward { .. }
         | Effect::BindUnitSet { .. }

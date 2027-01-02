@@ -231,7 +231,9 @@ type EffectProgramEffect =
     condition: Readonly<{ exists: Readonly<{ atLeast: number; query: EffectProgramUnitCohort }> }>
       | Readonly<{ 'target-declared': boolean }>
       | Readonly<{ 'source-surfaced': boolean }>
-      | Readonly<{ 'site-chosen': boolean }>;
+      | Readonly<{ 'site-chosen': boolean }>
+      /** Whether `sacrifice-site` of the source's own site did so. */
+      | Readonly<{ 'site-sacrificed': boolean }>;
     op: 'if';
     then: number;
   }>
@@ -240,7 +242,9 @@ type EffectProgramEffect =
   | Readonly<{ op: 'surface'; recipients: 'source' }>
   | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
   /** `another` offers only directions the program has not used yet. */
-  | Readonly<{ op: 'choose-direction'; another?: boolean }>
+  | Readonly<{ op: 'choose-direction'; another?: boolean; sideways?: boolean }>
+  /** Only for Magic: damage by column from the edge the direction leaves, to units atop sites. */
+  | Readonly<{ op: 'damage-wave'; amounts: readonly number[] }>
   /** Only for a site's own ability. */
   | Readonly<{ op: 'throw'; recipients: 'chosen'; site: 'chosen' }>
   /** Only for a site's own ability: it changes places with the chosen site. */
@@ -263,7 +267,7 @@ type EffectProgramEffect =
     striker: 'source' | 'target' | 'chosen';
   }>
   | Readonly<{
-    anchor: 'target' | 'impact' | 'shot-origin';
+    anchor: 'target' | 'impact' | 'shot-origin' | 'source';
     /** Strikes every layer of the sites in the grid, and nothing in the void. */
     atSites?: boolean;
     /** Disables every minion the damage was dealt to, in the same event. */
@@ -304,7 +308,8 @@ type EffectProgramEffect =
   | Readonly<{ op: 'choose-site';
     area: 'adjacent-to-source' | 'bordering-source' | 'near-source' | 'near-source-body-of-water' | 'adjacent-rubble' | 'allied';
   }>
-  | Readonly<{ op: 'sacrifice-site'; site: 'chosen' }>
+  /** `source` is only for Genesis: the site the minion is at. */
+  | Readonly<{ op: 'sacrifice-site'; site: 'chosen' | 'source' }>
   /** Plays the top atlas card onto the Rubble just chosen; always the last operation. */
   | Readonly<{ op: 'play-top-site'; site: 'chosen' }>
   | Readonly<{ op: 'return-to-hand'; recipients: 'chosen' }>
@@ -2242,13 +2247,14 @@ const EFFECT_FIELDS = {
   'banish': ['recipients'],
   'bind-unit-set': ['id', 'query'],
   'carry-forward': ['disables'],
-  'choose-direction': ['another'],
+  'choose-direction': ['another', 'sideways'],
   'choose-location': ['relation'],
   'choose-site': ['area'],
   'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'relation'],
   'conjure-token': ['count', 'destination', 'placement', 'token'],
   'damage': ['amount', 'disables', 'recipients'],
   'damage-grid': ['anchor', 'atSites', 'disables', 'excludeCaster', 'oneSided', 'squares'],
+  'damage-wave': ['amounts'],
   'destroy': ['recipients'],
   'disable': ['duration', 'recipients'],
   'draw': ['count', 'from', 'zone'],
@@ -2406,7 +2412,7 @@ function needsSourceLocation(effect: Record<string, unknown>): boolean {
     case 'swap-sites': case 'carry-forward': return true;
     case 'choose-location': return effect.relation !== 'anywhere';
     case 'choose-unit': return effect.relation !== 'anywhere' && effect.from !== 'target';
-    case 'damage-grid': return effect.anchor === 'shot-origin';
+    case 'damage-grid': return effect.anchor === 'shot-origin' || effect.anchor === 'source';
     case 'conjure-token': return effect.placement !== 'carried' && effect.destination === 'source';
     case 'summon-token':
       return effect.destination === 'source' || effect.destination === 'each-adjacent-to-source';
@@ -2448,7 +2454,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'flood': case 'replace-damage': case 'cannot': case 'step':
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
-    case 'throw': case 'swap-sites': case 'carry-forward': return;
+    case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave': return;
     default: {
       const exhaustive: never = effect;
       throw new RangeError(`${path} unsupported operation ${String(exhaustive)}`);
@@ -2737,7 +2743,8 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath}.from must be top or bottom`);
     }
     if (index < guardedUntil && ['bind-unit-set', 'choose-direction', 'choose-location', 'choose-unit',
-      'damage-grid', 'if', 'may', 'projectile'].includes(value.op)) {
+      'if', 'may', 'projectile'].includes(value.op) || (index < guardedUntil
+      && value.op === 'damage-grid' && value.anchor !== 'source')) {
       throw new RangeError(`${effectPath} cannot be guarded by a condition`);
     }
     if ((value.op === 'if' || value.op === 'may') && typeof value.then === 'number') {
@@ -2776,7 +2783,8 @@ function validateEffectProgram(
       const [key, ...others] = Object.keys(condition);
       const exists = record(condition.exists);
       if (others.length > 0
-        || (key !== 'exists' && key !== 'target-declared' && key !== 'source-surfaced' && key !== 'site-chosen')
+        || (key !== 'exists' && key !== 'target-declared' && key !== 'source-surfaced' && key !== 'site-chosen'
+          && key !== 'site-sacrificed')
         || (key === 'exists' && (Object.keys(exists).some((field) => field !== 'atLeast' && field !== 'query')
           || !Number.isInteger(exists.atLeast) || Number(exists.atLeast) < 1 || Number(exists.atLeast) > 255
           || exists.query === null || typeof exists.query !== 'object' || Array.isArray(exists.query)))) {
@@ -2800,6 +2808,14 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.condition source-surfaced requires an earlier surface`);
       }
     }
+    if (value.op === 'if' && 'site-sacrificed' in condition) {
+      if (typeof condition['site-sacrificed'] !== 'boolean' || Object.keys(condition).length !== 1) {
+        throw new RangeError(`${effectPath}.condition is unsupported`);
+      }
+      if (!effects.slice(0, index).map(record).some(({ op, site }) => op === 'sacrifice-site' && site === 'source')) {
+        throw new RangeError(`${effectPath}.condition site-sacrificed requires an earlier sacrifice-site of the source's site`);
+      }
+    }
     if (value.op === 'if' && 'site-chosen' in condition) {
       if (typeof condition['site-chosen'] !== 'boolean' || Object.keys(condition).length !== 1) {
         throw new RangeError(`${effectPath}.condition is unsupported`);
@@ -2816,7 +2832,9 @@ function validateEffectProgram(
         throw new RangeError(`${effectPath}.recipients must be a chosen minion`);
       }
     }
-    if (value.op === 'sacrifice-site' || value.op === 'play-top-site') {
+    if (value.op === 'sacrifice-site' && value.site === 'source') {
+      if (entry !== 'genesis') throw new RangeError(`${effectPath} sacrifice-site source is supported only for Genesis programs`);
+    } else if (value.op === 'sacrifice-site' || value.op === 'play-top-site') {
       const sacrifice = value.op === 'sacrifice-site';
       if (value.site !== 'chosen') throw new RangeError(`${effectPath}.site is unsupported`);
       if (entry !== (sacrifice ? 'magic' : 'genesis')) {
@@ -2921,7 +2939,19 @@ function validateEffectProgram(
       if (value.another !== undefined && (typeof value.another !== 'boolean' || (value.another && !hasDirectionChoice))) {
         throw new RangeError(`${effectPath}.another requires an earlier choose-direction`);
       }
+      if (value.sideways !== undefined && (typeof value.sideways !== 'boolean' || (value.sideways && value.another))) {
+        throw new RangeError(`${effectPath}.sideways must be a boolean and not go with another`);
+      }
       hasDirectionChoice = true;
+    }
+    if (value.op === 'damage-wave') {
+      if (entry !== 'magic') throw new RangeError(`${effectPath} damage-wave is supported only for Magic programs`);
+      if (!hasDirectionChoice) throw new RangeError(`${effectPath} requires a preceding choose-direction`);
+      if (!Array.isArray(value.amounts) || value.amounts.length < 1 || value.amounts.length > 5
+        || value.amounts.some((amount: unknown) =>
+          typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 255)) {
+        throw new RangeError(`${effectPath}.amounts must be 1-5 amounts of 1-255`);
+      }
     }
     if (value.op === 'throw' || value.op === 'swap-sites' || value.op === 'carry-forward') {
       if (entry !== 'site-activated') {
@@ -3095,7 +3125,8 @@ function validateEffectProgram(
       throw new RangeError(`${effectPath}.destination location is unsupported for a site target`);
     }
     if (value.op === 'damage-grid') {
-      if (value.anchor !== 'target' && value.anchor !== 'impact' && value.anchor !== 'shot-origin') {
+      if (value.anchor !== 'target' && value.anchor !== 'impact' && value.anchor !== 'shot-origin'
+        && (value.anchor !== 'source' || entry !== 'genesis')) {
         throw new RangeError(`${effectPath}.anchor is unsupported`);
       }
       if (value.anchor === 'target'

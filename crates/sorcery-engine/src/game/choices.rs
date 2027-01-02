@@ -35,7 +35,8 @@ pub(super) enum AbilityChoiceSpec {
     DrawCard,
     /// How many of several cards come from each deck.
     DrawSplit(u8),
-    Direction,
+    /// Whether only the left and the right are offered.
+    Direction(bool),
     ProjectileHit,
     May,
     TeleportPlace,
@@ -353,8 +354,8 @@ impl Game {
                 }
                 self.append_play_site_actions(actions, seat, None)?;
             }
-            AbilityChoiceSpec::Direction => {
-                self.append_projectile_direction_actions(actions, &pending.frame);
+            AbilityChoiceSpec::Direction(sideways) => {
+                self.append_projectile_direction_actions(actions, &pending.frame, *sideways);
             }
             AbilityChoiceSpec::ProjectileHit => {
                 for target in self.projectile_hit_choices(&pending.frame)? {
@@ -615,7 +616,7 @@ impl Game {
             }
             AbilityChoiceSpec::DrawCard
             | AbilityChoiceSpec::DrawSplit(_)
-            | AbilityChoiceSpec::Direction => false,
+            | AbilityChoiceSpec::Direction(_) => false,
         };
         if empty {
             let mut pending = self
@@ -639,7 +640,7 @@ impl Game {
                 AbilityChoiceSpec::PullLanding => return Err(GameError::IllegalAction),
                 AbilityChoiceSpec::DrawCard
                 | AbilityChoiceSpec::DrawSplit(_)
-                | AbilityChoiceSpec::Direction
+                | AbilityChoiceSpec::Direction(_)
                 | AbilityChoiceSpec::DrawOrPlaySite
                 | AbilityChoiceSpec::TeleportPlace
                 | AbilityChoiceSpec::StepLanding(_) => {}
@@ -668,7 +669,8 @@ impl Game {
                 AbilityChoiceSpec::Unit(_) => "unit",
                 AbilityChoiceSpec::DrawCard => "draw-card",
                 AbilityChoiceSpec::DrawSplit(_) => "draw-split",
-                AbilityChoiceSpec::Direction => "direction",
+                AbilityChoiceSpec::Direction(false) => "direction",
+                AbilityChoiceSpec::Direction(true) => "sideways-direction",
                 AbilityChoiceSpec::ProjectileHit => "projectile-hit",
                 AbilityChoiceSpec::Location(_) => "location",
                 AbilityChoiceSpec::Site(_) => "site",

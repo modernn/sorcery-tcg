@@ -37,7 +37,11 @@ impl Game {
         if at_sites && location.region == Region::Void {
             return Ok(DamageCasualties::default());
         }
-        let spared = frame.source.actor.as_ref().filter(|_| exclude_caster);
+        let spared = if anchor == GridAnchor::Source {
+            frame.source.realm.as_ref()
+        } else {
+            frame.source.actor.as_ref().filter(|_| exclude_caster)
+        };
         let mut hits = Vec::new();
         for (instance_id, kind, seat) in self.query_units(UnitQuery {
             region: (!at_sites).then_some(location.region),
@@ -95,6 +99,54 @@ impl Game {
         self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)
     }
 
+    /// Damages everyone atop a site column by column from the edge the chosen direction leaves.
+    pub(in crate::game) fn op_damage_wave(
+        &mut self,
+        frame: &mut EffectFrame,
+        amounts: &[u8],
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<DamageCasualties, GameError> {
+        let direction = frame.shot.ok_or(GameError::IllegalAction)?.direction;
+        let edge = match direction {
+            ProjectileDirection::East => Cell::ALL.iter().map(|cell| cell.file_index()).min(),
+            ProjectileDirection::West => Cell::ALL.iter().map(|cell| cell.file_index()).max(),
+            _ => None,
+        }
+        .ok_or(GameError::IllegalAction)?;
+        let mut hits: Vec<(
+            crate::game::IdentityHash,
+            UnitKind,
+            crate::game::Seat,
+            Vec<u16>,
+        )> = Vec::new();
+        for (column, amount) in amounts.iter().enumerate() {
+            let cells: Vec<_> = Cell::ALL
+                .into_iter()
+                .filter(|cell| usize::from((cell.file_index() - edge).unsigned_abs()) == column)
+                .collect();
+            for (instance_id, kind, seat) in self.query_units(UnitQuery {
+                region: Some(Region::Surface),
+                cells: Some(&cells),
+                kind: None,
+                controller: None,
+                exclude: None,
+            }) {
+                match hits.iter_mut().find(|(id, ..)| *id == instance_id) {
+                    Some((_, _, _, taken)) => taken.push(u16::from(*amount)),
+                    None => hits.push((instance_id, kind, seat, vec![u16::from(*amount)])),
+                }
+            }
+        }
+        hits.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        let any_recipient = !hits.is_empty();
+        let casualties =
+            self.deal_damage_group(frame, hits, None, "grid-damage-allocated", outcomes)?;
+        if any_recipient {
+            self.end_stealth_after_damage(frame, outcomes)?;
+        }
+        self.finish_damage_group(casualties.minions, casualties.avatars, outcomes)
+    }
+
     /// The anchor and the way its grid faces, or `None` when there is nothing to spread from.
     fn damage_grid_anchor(
         &self,
@@ -111,6 +163,26 @@ impl Game {
             return Ok(frame
                 .impact
                 .map(|location| (location, ProjectileDirection::North)));
+        }
+        if anchor == GridAnchor::Source {
+            let gone = frame
+                .source
+                .realm
+                .as_ref()
+                .is_none_or(|source| self.referenced_unit(source).is_none());
+            if gone {
+                return Ok(None);
+            }
+            let (region, cells) = self.effect_anchor(&frame.source)?;
+            let [cell] = cells[..] else {
+                return Err(GameError::UnsupportedMechanic(
+                    "a damage grid around a large source is unresolved".to_owned(),
+                ));
+            };
+            return Ok(Some((
+                Location { cell, region },
+                ProjectileDirection::North,
+            )));
         }
         let shot = frame.shot.ok_or(GameError::IllegalAction)?;
         // Nothing says where a grid lies once its source has moved or gone, so that is refused.

@@ -504,3 +504,15 @@ Three moves belong to a site's own ability:
 
 `choose-direction` may say `another: true`, which leaves out the directions the program already used.
 `choose-site` may use `bordering-source` and `near-source`.
+
+### A wave, and giving up the source's own site
+
+`choose-direction` may say `sideways: true`: only left and right are offered. A Magic's
+`{"op": "damage-wave", "amounts": [7, 5]}` then starts at the edge the direction leaves and deals
+each amount to every unit atop a site in that column, all at once; later columns take none. The
+caster is not spared, and a unit in two columns is damaged in each.
+
+`{"op": "sacrifice-site", "site": "source"}` is for a minion's Genesis and gives up the site it is at,
+when its controller controls that. The condition `{"site-sacrificed": true}` asks whether it did. A
+`damage-grid` with the anchor `source` spreads from the source and spares it; it is the only grid an
+`if` may guard.

@@ -259,6 +259,8 @@ pub(super) struct EffectFrame {
     impact: Option<Location>,
     /// Whether the last `surface` moved the source.
     surfaced: bool,
+    /// Whether the last `sacrifice-site` of the source's own site did so.
+    site_sacrificed: bool,
     /// The pull whose landing squares are being chosen.
     pull: Option<PullPlan>,
     /// Sites and spells still to draw for the `draw-card` whose split was declared.
@@ -518,6 +520,7 @@ impl Game {
             location: location.map(|location| self.location_binding(location)),
             shot: None,
             used_directions: Vec::new(),
+            site_sacrificed: false,
             flight: None,
             impact: None,
             surfaced: false,
@@ -1611,7 +1614,13 @@ impl Game {
                 Effect::CarryForward { disables } => {
                     self.op_carry_forward(&mut frame, disables, outcomes)?;
                 }
-                Effect::ChooseDirection { another } => {
+                Effect::DamageWave { ref amounts } => {
+                    let casualties = self.op_damage_wave(&mut frame, amounts, outcomes)?;
+                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                        return self.settle_operation_deaths(frame, &casualties, outcomes);
+                    }
+                }
+                Effect::ChooseDirection { another, sideways } => {
                     if another {
                         let shot = frame.shot.ok_or(GameError::IllegalAction)?;
                         frame.used_directions.push(shot.direction);
@@ -1620,7 +1629,7 @@ impl Game {
                     }
                     return self.begin_projectile_choice(
                         frame,
-                        super::choices::AbilityChoiceSpec::Direction,
+                        super::choices::AbilityChoiceSpec::Direction(sideways),
                     );
                 }
                 Effect::Projectile { .. } => match self.op_projectile(&mut frame, outcomes)? {
@@ -1823,10 +1832,26 @@ impl Game {
                     self.op_return_to_hand(&recipients, &frame.source.instance_id, outcomes)?;
                     frame.pending_settlement = Some(EffectSettlement::Consequences);
                 }
-                Effect::SacrificeSite { .. } => {
-                    if let Some(cell) = self.chosen_site_cell(&frame)
+                Effect::SacrificeSite { site } => {
+                    let cell = match site {
+                        crate::ability::SacrificedSite::Chosen => self.chosen_site_cell(&frame),
+                        crate::ability::SacrificedSite::Source => {
+                            match self.effect_anchor(&frame.source)?.1[..] {
+                                [cell] => Some(cell),
+                                _ => {
+                                    return Err(GameError::UnsupportedMechanic(
+                                        "sacrificing the site of a large source is unresolved"
+                                            .to_owned(),
+                                    ));
+                                }
+                            }
+                        }
+                    };
+                    frame.site_sacrificed = false;
+                    if let Some(cell) = cell
                         && self.op_sacrifice_site(&frame, cell, outcomes)?
                     {
+                        frame.site_sacrificed = site == crate::ability::SacrificedSite::Source;
                         frame.pending_settlement = Some(EffectSettlement::Consequences);
                     }
                 }
@@ -1934,6 +1959,9 @@ impl Game {
                         }
                         crate::ability::Condition::SourceSurfaced(surfaced) => {
                             frame.surfaced == surfaced
+                        }
+                        crate::ability::Condition::SiteSacrificed(sacrificed) => {
+                            frame.site_sacrificed == sacrificed
                         }
                         crate::ability::Condition::SiteChosen(chosen) => {
                             frame.chosen_site.is_some() == chosen
@@ -2513,6 +2541,9 @@ impl Game {
         }
         if let Some(impact) = frame.impact {
             value["impact"] = json!(impact);
+        }
+        if frame.site_sacrificed {
+            value["siteSacrificed"] = json!(true);
         }
         if frame.surfaced {
             value["surfaced"] = json!(true);

@@ -399,12 +399,15 @@ impl Game {
         mut frame: EffectFrame,
         spec: AbilityChoiceSpec,
     ) -> Result<(), GameError> {
-        if spec == AbilityChoiceSpec::Direction {
+        if let AbilityChoiceSpec::Direction(sideways) = spec {
             frame.shot = None;
             (frame.source.region, frame.source.cells) = self.effect_anchor(&frame.source)?;
             // A caster on several locations casts from one of them, fixed as it casts. Casting does
             // not record which yet, so anything that starts there is refused.
-            if frame.entry == AbilityEntry::Magic && frame.source.cells.len() > 1 {
+            // What goes sideways starts at the edge of the realm, wherever the caster is.
+            if sideways {
+                frame.source.cells.truncate(1);
+            } else if frame.entry == AbilityEntry::Magic && frame.source.cells.len() > 1 {
                 return Err(GameError::UnsupportedMechanic(
                     "a direction from a caster on several locations is unresolved".to_owned(),
                 ));
@@ -424,10 +427,18 @@ impl Game {
         Ok(())
     }
 
+    const fn is_sideways(direction: ProjectileDirection) -> bool {
+        matches!(
+            direction,
+            ProjectileDirection::East | ProjectileDirection::West
+        )
+    }
+
     pub(in crate::game) fn append_projectile_direction_actions(
         &self,
         actions: &mut Vec<IssuedAction>,
         frame: &EffectFrame,
+        sideways: bool,
     ) {
         for origin in &frame.source.cells {
             for direction in [
@@ -436,7 +447,9 @@ impl Game {
                 ProjectileDirection::South,
                 ProjectileDirection::West,
             ] {
-                if frame.used_directions.contains(&direction) {
+                if frame.used_directions.contains(&direction)
+                    || (sideways && !Self::is_sideways(direction))
+                {
                     continue;
                 }
                 let descriptor = crate::action::ActionDescriptor::ChooseAbilityDirection {
@@ -526,7 +539,8 @@ impl Game {
         if self.position.phase != Phase::AbilityChoice
             || seat != pending.frame.source.controller
             || source != &pending.frame.source.instance_id
-            || pending.spec != AbilityChoiceSpec::Direction
+            || !matches!(pending.spec, AbilityChoiceSpec::Direction(sideways)
+                if !sideways || Self::is_sideways(direction))
             || !pending.frame.source.cells.contains(&origin)
             || pending.frame.used_directions.contains(&direction)
         {
