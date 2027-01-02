@@ -34,6 +34,7 @@ pub(super) enum AbilityChoiceSpec {
     Rearrange,
     /// Where the chosen unit is pushed.
     PushLanding,
+    EmergePlace,
     /// Where the target's own step leads, when there is more than one way.
     StepLanding(super::effect::StepRule),
     DrawCard,
@@ -169,6 +170,7 @@ impl Game {
             AbilityChoiceSpec::TeleportPlace => self.teleport_choices(frame)?,
             AbilityChoiceSpec::PullLanding => self.pull_landing_choices(frame)?,
             AbilityChoiceSpec::PushLanding => self.push_landings(frame)?,
+            AbilityChoiceSpec::EmergePlace => self.emerging_places(frame)?,
             AbilityChoiceSpec::Rearrange => self.rearrangement_choices(frame),
             AbilityChoiceSpec::StepLanding(rule) => self.step_destinations(frame, *rule)?,
             AbilityChoiceSpec::Site(area) => self
@@ -216,6 +218,7 @@ impl Game {
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
+            | AbilityChoiceSpec::EmergePlace
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_) => {}
             _ => return Err(GameError::IllegalAction),
@@ -285,6 +288,9 @@ impl Game {
             AbilityChoiceSpec::PullLanding => Self::decide_pull(&mut pending.frame, location.cell)?,
             AbilityChoiceSpec::Rearrange => {
                 self.answer_rearrangement(&mut pending.frame, location.cell)?;
+            }
+            AbilityChoiceSpec::EmergePlace => {
+                self.emerge_at(&mut pending.frame, location, outcomes)?;
             }
             AbilityChoiceSpec::PushLanding => {
                 self.answer_push(&mut pending.frame, location, outcomes)?;
@@ -408,6 +414,7 @@ impl Game {
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
+            | AbilityChoiceSpec::EmergePlace
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_)
             | AbilityChoiceSpec::SiteTokenLocation => {
@@ -639,6 +646,7 @@ impl Game {
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
+            | AbilityChoiceSpec::EmergePlace
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_)
             | AbilityChoiceSpec::SiteTokenLocation => self
@@ -681,6 +689,7 @@ impl Game {
                 | AbilityChoiceSpec::DrawOrPlaySite
                 | AbilityChoiceSpec::TeleportPlace
                 | AbilityChoiceSpec::PushLanding
+                | AbilityChoiceSpec::EmergePlace
                 | AbilityChoiceSpec::Rearrange
                 | AbilityChoiceSpec::StepLanding(_) => {}
             }
@@ -720,6 +729,7 @@ impl Game {
                 AbilityChoiceSpec::TeleportPlace => "teleport-place",
                 AbilityChoiceSpec::PullLanding => "pull-landing",
                 AbilityChoiceSpec::PushLanding => "push-landing",
+                AbilityChoiceSpec::EmergePlace => "emerge-place",
                 AbilityChoiceSpec::Rearrange => "rearrange",
                 AbilityChoiceSpec::StepLanding(_) => "step-landing",
             },

@@ -2192,6 +2192,7 @@ impl Game {
                 }
                 avatar.location = destination.cell;
                 self.record_avatar_trail(*seat, &[from, destination]);
+                self.record_avatar_entry(*seat, &[from, destination])?;
             }
             UnitTarget::Minion { instance_id, seat } => {
                 if !self

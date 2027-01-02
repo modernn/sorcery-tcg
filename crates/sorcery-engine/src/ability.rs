@@ -688,6 +688,7 @@ impl AbilityProgram {
                 }
                 // No card data can name it: an Aura's fact stands for its whole program.
                 Effect::DestroySource { .. } => return Err(format!("{path} is not authorable")),
+                Effect::Emerge {} => {}
                 Effect::FireTrail { amount: 0, .. } => {
                     return Err(format!("{path}.amount must be 1-255"));
                 }
@@ -1321,6 +1322,7 @@ impl AbilityProgram {
             | Effect::May { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::Emerge {}
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
@@ -1393,6 +1395,7 @@ impl AbilityProgram {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::Emerge {}
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
@@ -1607,7 +1610,7 @@ impl AbilityProgram {
                 Need::Entered => self.effects.iter().any(|effect| {
                     matches!(
                         effect,
-                        Effect::Submerge {
+                        Effect::Emerge {} | Effect::Submerge {
                             recipients: CardSet::Target(TargetWord::Entered)
                         }
                     )
@@ -1754,7 +1757,7 @@ impl AbilityProgram {
                     self.effects.iter().any(|effect| match effect {
                         Effect::StrikeOwnSite { .. }
                         | Effect::Slide { .. }
-                        | Effect::FireTrail { .. }
+            | Effect::FireTrail { .. }
                         | Effect::RearrangeArea {}
                         | Effect::BurrowArea {} => true,
                         Effect::ChooseUnit(spec) => spec.or_disabled_enemy,
@@ -2406,6 +2409,7 @@ impl Effect {
             | Self::ChooseSite { .. }
             | Self::FloodSite { .. }
             | Self::DestroySource { .. }
+            | Self::Emerge {}
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
             | Self::BurrowArea {}
@@ -2499,6 +2503,7 @@ impl Effect {
             ),
             Self::FloodSite { .. }
             | Self::DestroySource { .. }
+            | Self::Emerge {}
             | Self::FireTrail { .. }
             | Self::RearrangeArea {}
             | Self::BurrowArea {}
@@ -2955,6 +2960,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::ChooseSite { .. }
             | Effect::FloodSite { .. }
             | Effect::DestroySource { .. }
+            | Effect::Emerge {}
             | Effect::FireTrail { .. }
             | Effect::RearrangeArea {}
             | Effect::BurrowArea {}
@@ -3222,10 +3228,12 @@ strict_words!(PullToward {
 strict_words!(PullRoute { Region = "region" });
 strict_words!(EnteringWho {
     Itself = "self",
+    Enemy = "enemy",
     Minion = "minion",
 });
 strict_words!(EnteredPlace {
     Corner = "corner",
+    OwnSiteNearby = "own-site-nearby",
     AffectedWaterSite = "affected-water-site",
 });
 strict_words!(EntryLimit {
@@ -3336,6 +3344,8 @@ pub enum EnteringWho {
     Itself,
     /// Any minion, whoever controls it.
     Minion,
+    /// A unit, an Avatar too, that an opponent controls.
+    Enemy,
 }
 
 /// The place an entry ability watches.
@@ -3346,6 +3356,8 @@ pub enum EnteredPlace {
     Corner,
     /// A water site the Aura covers, in any layer.
     AffectedWaterSite,
+    /// The surface of a site near the minion, its own included, that its controller controls.
+    OwnSiteNearby,
 }
 
 /// How often an entry ability triggers.
@@ -4906,6 +4918,8 @@ pub enum Effect {
         /// Where it lands.
         site: ChosenSite,
     },
+    /// The source, which is underground, comes up at a place the entering unit just entered.
+    Emerge {},
     /// This turn, each time the chosen unit has finished a move, this spell damages every unit at
     /// the locations it left on the way, each once, before any attack.
     FireTrail {

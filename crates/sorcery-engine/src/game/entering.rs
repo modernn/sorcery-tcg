@@ -50,6 +50,7 @@ impl Game {
             .ok_or(GameError::IllegalAction)?;
         let card_id = unit.card.card_id;
         self.record_aura_entries(instance_id, before)?;
+        self.record_minion_ambush(instance_id, before)?;
         if !self.watches_corners(card_id) {
             return Ok(());
         }
@@ -112,6 +113,111 @@ impl Game {
             self.position
                 .waiting_entries
                 .push(GenesisTrigger::Compiled(frame));
+        }
+        Ok(())
+    }
+
+    /// Notes the burrowed minions that see an enemy minion enter their controller's sites.
+    fn record_minion_ambush(
+        &mut self,
+        instance_id: &IdentityHash,
+        before: &[Cell],
+    ) -> Result<(), GameError> {
+        let Some(unit) = self
+            .position
+            .units
+            .iter()
+            .find(|unit| unit.card.instance_id == *instance_id)
+            .filter(|unit| unit.region == Region::Surface)
+        else {
+            return Ok(());
+        };
+        let entered: Vec<_> = Self::unit_occupied_cells(unit)
+            .iter()
+            .copied()
+            .filter(|cell| !before.contains(cell))
+            .collect();
+        self.record_ambush(unit.controller, &entered)
+    }
+
+    /// Notes the same for every square an Avatar entered on its way. Its whole move is one step
+    /// here, so whoever watches answers once it has arrived, before any attack.
+    pub(super) fn record_avatar_entry(
+        &mut self,
+        seat: super::Seat,
+        path: &[Location],
+    ) -> Result<(), GameError> {
+        if !self.rules.has_place_entry {
+            return Ok(());
+        }
+        let entered: Vec<_> = path.iter().skip(1).map(|location| location.cell).collect();
+        self.record_ambush(seat, &entered)
+    }
+
+    /// The burrowed minions of `enemy`'s opponent that watch this square.
+    fn ambushers(&self, enemy: super::Seat, cell: Cell) -> impl Iterator<Item = &UnitPosition> {
+        let watched = self.position.sites[cell.index()]
+            .as_ref()
+            .is_some_and(|site| site.controller != enemy);
+        self.position.units.iter().filter(move |unit| {
+            watched
+                && unit.controller != enemy
+                && unit.region == Region::Underground
+                && self
+                    .minion_facts_of(unit)
+                    .at_enters_place
+                    .as_ref()
+                    .is_some_and(|ability| ability.who == crate::ability::EnteringWho::Enemy)
+                && Self::footprints_nearby(Self::unit_occupied_cells(unit), &[cell])
+                && !self.minion_abilities_lost(unit)
+        })
+    }
+
+    fn record_ambush(&mut self, enemy: super::Seat, entered: &[Cell]) -> Result<(), GameError> {
+        for cell in entered {
+            let watching: Vec<_> = self
+                .ambushers(enemy, *cell)
+                .map(|unit| {
+                    (
+                        unit.card.card_id,
+                        unit.card.instance_id.clone(),
+                        unit.controller,
+                    )
+                })
+                .collect();
+            for (card_id, instance_id, seat) in watching {
+                let known = self
+                    .position
+                    .waiting_entries
+                    .iter_mut()
+                    .find_map(|trigger| match trigger {
+                        GenesisTrigger::Compiled(frame)
+                            if frame.source.instance_id == instance_id =>
+                        {
+                            Some(frame)
+                        }
+                        _ => None,
+                    });
+                if let Some(frame) = known {
+                    if !frame.entered_cells.contains(cell) {
+                        frame.entered_cells.push(*cell);
+                    }
+                    continue;
+                }
+                let source = self.unit_effect_source(&UnitTarget::Minion { instance_id, seat })?;
+                let mut frame = self.effect_frame(
+                    card_id,
+                    AbilityEntry::EntersPlace,
+                    source,
+                    None,
+                    None,
+                    None,
+                )?;
+                frame.entered_cells.push(*cell);
+                self.position
+                    .waiting_entries
+                    .push(GenesisTrigger::Compiled(frame));
+            }
         }
         Ok(())
     }
@@ -215,7 +321,8 @@ impl Game {
 
     fn watches_corners(&self, card_id: super::CardId) -> bool {
         matches!(&self.rules.cards[usize::from(card_id.0)].facts,
-            CardFacts::Minion(facts) if facts.at_enters_place.is_some())
+            CardFacts::Minion(facts) if facts.at_enters_place.as_ref().is_some_and(
+                |ability| ability.who == crate::ability::EnteringWho::Itself))
     }
 
     /// The rules do not say whether a unit enters the square its site moves to. The site must
@@ -257,6 +364,7 @@ impl Game {
             return Ok(());
         };
         let corners = self.watches_corners(unit.card.card_id);
+        let mover = unit.controller;
         if !self.rules.has_place_entry || from == to {
             return Ok(());
         }
@@ -280,6 +388,7 @@ impl Game {
         };
         let passes = steps.iter().any(|middle| {
             (corners && middle.cell.is_realm_corner() && !used(middle.cell)
+                || self.ambushers(mover, middle.cell).next().is_some()
                 || self.auras_watching(middle.cell).next().is_some())
                 && middle.cell != from.cell
                 && middle.cell != to.cell
