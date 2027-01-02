@@ -498,7 +498,7 @@ impl Game {
         let profile = MovementProfile {
             airborne: self.minion_has_airborne(unit, facts),
             cause: MovementCause::CardEffect,
-            connects_top_bottom: facts.connects_top_bottom,
+            joined_edges: facts.joined_edges,
             maximum_cost: None,
             moving_minion: true,
             occupied_cells: unit_occupied_cells,
@@ -1056,6 +1056,7 @@ impl Game {
             // The wandering Aura is on the ordered end-of-turn batch instead.
             AuraEffect::AtEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacentThree
             | AuraEffect::SilenceMinionsAtAffectedSites
+            | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
             | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
@@ -1494,7 +1495,7 @@ impl Game {
             return Vec::new();
         };
         current
-            .bordering(false)
+            .bordering(crate::board::JoinedEdges::default())
             .filter(|cell| {
                 !aura.visited_cells.contains(cell)
                     && self.wandering_region(*cell) == self.wandering_region(current)

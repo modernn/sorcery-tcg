@@ -181,7 +181,7 @@ type StaticEffect = Readonly<{
   site: 'source';
 }>;
 type StaticProgram = Readonly<{
-  condition?: 'source-has-ward' | 'source-has-stealth';
+  condition?: 'source-has-ward' | 'source-has-stealth' | 'source-attacking';
   effects: readonly StaticEffect[];
 }>;
 type SummonTokenEffect = Readonly<{
@@ -816,6 +816,7 @@ export type GameCardDefinition =
     ordinaryMinionManaDiscount?: 1;
     playProgram?: Readonly<{ allow: readonly [Readonly<{ at: 'realm-corner' }>] }>;
     preventsUnitsWithPowerAtLeastFromEntering?: number;
+    evensAffinity?: readonly [GameElement, GameElement];
     rangedUnitsHereRangeBonus?: 1;
     sacrificeToDestroyNearbySite?: true;
     siteEntryEffect?: 'grantStealthToEnteringMinion';
@@ -833,6 +834,7 @@ export type GameCardDefinition =
     atEntersPlaceProgram: AuraEntersPlaceAbility;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: never;
     silenceMinionsAtAffectedSites?: never;
     silenceAffectedSitesAndArtifactsThere?: never;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -848,6 +850,7 @@ export type GameCardDefinition =
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: true;
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -863,6 +866,7 @@ export type GameCardDefinition =
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: true;
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns: true;
@@ -878,6 +882,7 @@ export type GameCardDefinition =
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: true;
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -893,6 +898,7 @@ export type GameCardDefinition =
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf: true;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: true;
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -908,6 +914,7 @@ export type GameCardDefinition =
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: true;
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -923,6 +930,7 @@ export type GameCardDefinition =
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: true;
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -938,6 +946,7 @@ export type GameCardDefinition =
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: true;
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -953,6 +962,7 @@ export type GameCardDefinition =
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf?: never;
     cardType: 'aura';
     elements?: readonly GameElement[];
+    disableMinionsAndArtifactsAtopAffectedSites?: true;
     silenceMinionsAtAffectedSites?: true;
     silenceAffectedSitesAndArtifactsThere?: true;
     immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns?: never;
@@ -1065,6 +1075,9 @@ export type GameCardDefinition =
     cannotDefend?: boolean;
     cannotDefendOrIntercept?: boolean;
     connectsTopBottom?: boolean;
+    connectsSides?: boolean;
+    projectilesConnectTopBottom?: true;
+    untapsAtFirstDamageEachTurn?: true;
     deathriteDamageEachUnitHere?: number;
     deathriteHeal?: number;
     deathriteDrawSite?: boolean;
@@ -2112,7 +2125,7 @@ const SUPPORTED_CARD_FIELDS = {
     atEndOfEachTurnDamageEachUnitHereThenMoveToUnvisitedAdjacent
     atEntersPlaceProgram
     atStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf cardType elements
-    immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
+    immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns disableMinionsAndArtifactsAtopAffectedSites silenceMinionsAtAffectedSites silenceAffectedSitesAndArtifactsThere manaCost thresholds
   `.trim().split(/\s+/)),
   avatar: new Set(`
     activatedProgram attack cardType defense drawSpell earthSitePlayCreatesAdjacentRubble life
@@ -2148,7 +2161,7 @@ const SUPPORTED_CARD_FIELDS = {
   minion: new Set(`
     activatedProgram afterSurvivingDamageProgram atEntersPlaceProgram disabledUnlessAdjacentAlliedSpellcaster airborne atEndOfControllerTurnControllerGainsLife atEndOfControllerTurnControllerLosesLife atEndOfControllerTurnDamageEachOtherUnitHere atEndOfControllerTurnProgram atStartOfControllerTurnProgram atStartOfControllerTurnControllerGainsLife atStartOfControllerTurnControllerGainsMana atStartOfControllerTurnControllerLosesLife atStartOfControllerTurnDamageEachOtherUnitHere atStartOfControllerTurnDrawSites atStartOfControllerTurnDrawSpells atStartOfControllerTurnLureNearbyEnemyMinion atStartOfControllerTurnMillSites atStartOfControllerTurnMillSpells atStartOfControllerTurnTeleportToRandomSiteOrVoid attack burrowing cardType
     cannotAttackSites cannotDefend cannotDefendOrIntercept
-    charge connectsTopBottom deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
+    charge connectsSides connectsTopBottom projectilesConnectTopBottom untapsAtFirstDamageEachTurn deathriteDamageEachUnitHere deathriteDrawSite deathriteDrawSpells deathriteHeal deathriteMillSites deathriteMillSpells deathriteProgram
     deathriteLoseLifePerNearbySiteControlled defense discardRandomCardInsteadOfMana
     discardSpellToDamageRandomOtherUnitHere diesAtEndOfControllerTurn enemiesMustAttackThisIfAble genesisDamageEachOtherUnitHere
     genesisDisableSelfUntilDamaged genesisDrawSite genesisDrawSpells genesisEachPlayerControlledByPreviousPlayerNextTurn genesisGainControlOfTappedMinionsHereUntilThisLeaves genesisHealController
@@ -2174,7 +2187,7 @@ const SUPPORTED_CARD_FIELDS = {
     genesisGainMana genesisGainManaIfOnlyControlledCopy genesisGainManaPerSite genesisHealNearbyAvatars
     genesisImmobilizeNearbyUntilNextTurn genesisMayBottomNextSpell genesisPayOneManaToSummonToken
     genesisProgram genesisReorderNextSpells
-    isTower ordinary ordinaryMinionManaDiscount playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
+    isTower ordinary ordinaryMinionManaDiscount evensAffinity playProgram rangedUnitsHereRangeBonus sacrificeToDestroyNearbySite subtypes
     siteEntryEffect siteEntryUsage
     minionsHereGainVoidwalkUntilLeavingVoid
     preventsUnitsWithPowerAtLeastFromEntering uniqueOrLegendary
@@ -3285,7 +3298,7 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
     .find((key) => key !== 'effects' && key !== 'condition');
   if (unknownField !== undefined) throw new RangeError(`${path}.${unknownField} is unsupported`);
   if (candidate.condition != null && candidate.condition !== 'source-has-ward'
-    && candidate.condition !== 'source-has-stealth') {
+    && candidate.condition !== 'source-has-stealth' && candidate.condition !== 'source-attacking') {
     throw new RangeError(`${path}.condition is unsupported`);
   }
   if (!Array.isArray(candidate.effects) || candidate.effects.length < 1 || candidate.effects.length > 8) {
@@ -3435,7 +3448,8 @@ function validateStaticProgram(program: unknown, path: string): asserts program 
         subtypeName(value.from.site.subtype, `${effectPath}.from.site.subtype`);
         if (value.limit !== undefined) throw new RangeError(`${effectPath} cannot use both from and limit`);
       }
-      if (candidate.condition != null) {
+      if (candidate.condition != null && (candidate.condition !== 'source-attacking'
+        || value.from !== undefined || value.limit !== undefined)) {
         throw new RangeError(`${effectPath} cannot depend on a condition`);
       }
       return;
@@ -3946,6 +3960,13 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       && card.ordinaryMinionManaDiscount !== 1) {
       throw new RangeError(`${path}.ordinaryMinionManaDiscount must be 1`);
     }
+    if (card.evensAffinity !== undefined) {
+      const evened: unknown = card.evensAffinity;
+      if (!Array.isArray(evened) || evened.length !== 2 || evened[0] === evened[1]
+        || evened.some((element) => !elements.includes(element as GameElement))) {
+        throw new RangeError(`${path}.evensAffinity must be two different elements`);
+      }
+    }
     if (card.rangedUnitsHereRangeBonus !== undefined
       && card.rangedUnitsHereRangeBonus !== 1) {
       throw new RangeError(`${path}.rangedUnitsHereRangeBonus must be 1`);
@@ -4115,7 +4136,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.cardType === 'aura') {
     validateCardCharacteristics(card, path, elements);
-    for (const field of ['silenceMinionsAtAffectedSites', 'silenceAffectedSitesAndArtifactsThere'] as const) {
+    for (const field of ['disableMinionsAndArtifactsAtopAffectedSites', 'silenceMinionsAtAffectedSites', 'silenceAffectedSitesAndArtifactsThere'] as const) {
       if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
     }
     if (card.immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns !== undefined
@@ -4163,6 +4184,7 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
       throw new RangeError(`${path}.atEntersPlaceProgram may only submerge a minion that enters an affected water site, each time, and then return to hand`);
     }
     if (Number(entry !== undefined)
+      + Number(card.disableMinionsAndArtifactsAtopAffectedSites === true)
       + Number(card.silenceMinionsAtAffectedSites === true)
       + Number(card.silenceAffectedSitesAndArtifactsThere === true)
       + Number(card.immobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns === true)
@@ -4738,6 +4760,19 @@ export function validateCardDefinition(card: GameCardDefinition, path: string): 
   }
   if (card.cannotDefendOrIntercept !== undefined && typeof card.cannotDefendOrIntercept !== 'boolean') {
     throw new RangeError(`${path}.cannotDefendOrIntercept must be boolean`);
+  }
+  if (card.connectsSides !== undefined && typeof card.connectsSides !== 'boolean') {
+    throw new RangeError(`${path}.connectsSides must be boolean`);
+  }
+  if (card.connectsSides === true && 'occupiesSquareArea' in card) {
+    throw new RangeError(`${path}.connectsSides is not supported for a minion that occupies several squares`);
+  }
+  for (const field of ['projectilesConnectTopBottom', 'untapsAtFirstDamageEachTurn'] as const) {
+    if (card[field] !== undefined && card[field] !== true) throw new RangeError(`${path}.${field} must be true`);
+  }
+  if (card.untapsAtFirstDamageEachTurn === true && (card.afterSurvivingDamageProgram !== undefined
+    || card.staticProgram?.effects.some(({ op }) => op === 'prevent-damage'))) {
+    throw new RangeError(`${path}.untapsAtFirstDamageEachTurn cannot be combined with another answer to damage`);
   }
   if (card.connectsTopBottom !== undefined && typeof card.connectsTopBottom !== 'boolean') {
     throw new RangeError(`${path}.connectsTopBottom must be boolean`);
@@ -5645,6 +5680,7 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                   card.preventsUnitsWithPowerAtLeastFromEntering,
                 }
               : {}),
+            ...(card.evensAffinity !== undefined ? { evensAffinity: [...card.evensAffinity] as const } : {}),
             ...(card.rangedUnitsHereRangeBonus === 1
               ? { rangedUnitsHereRangeBonus: 1 as const }
               : {}),
@@ -5693,6 +5729,8 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
                         affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities:
                           true as const,
                       }
+                    : card.disableMinionsAndArtifactsAtopAffectedSites === true
+                      ? { disableMinionsAndArtifactsAtopAffectedSites: true as const }
                     : card.silenceMinionsAtAffectedSites === true
                       ? { silenceMinionsAtAffectedSites: true as const }
                     : card.silenceAffectedSitesAndArtifactsThere === true
@@ -6004,6 +6042,9 @@ export function createGameManifest(input: GameManifestInput): GameManifest {
             ...(card.cannotDefend === true ? { cannotDefend: true } : {}),
             ...(card.cannotDefendOrIntercept === true ? { cannotDefendOrIntercept: true } : {}),
             ...(card.connectsTopBottom === true ? { connectsTopBottom: true } : {}),
+            ...(card.connectsSides === true ? { connectsSides: true } : {}),
+            ...(card.projectilesConnectTopBottom === true ? { projectilesConnectTopBottom: true as const } : {}),
+            ...(card.untapsAtFirstDamageEachTurn === true ? { untapsAtFirstDamageEachTurn: true as const } : {}),
             ...(card.deathriteDamageEachUnitHere
               ? { deathriteDamageEachUnitHere: card.deathriteDamageEachUnitHere }
               : {}),

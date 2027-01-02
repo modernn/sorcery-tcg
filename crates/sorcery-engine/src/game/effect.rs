@@ -1137,7 +1137,7 @@ impl Game {
                         let mut adjacent = std::collections::BTreeSet::new();
                         for cell in cells {
                             adjacent.insert(cell);
-                            adjacent.extend(cell.bordering(false));
+                            adjacent.extend(cell.bordering(crate::board::JoinedEdges::default()));
                         }
                         // Preflight every location before constructing or entering any member.
                         let mut locations = Vec::new();
@@ -1904,8 +1904,8 @@ impl Game {
         let mut nearby = std::collections::BTreeSet::new();
         for cell in cells {
             nearby.insert(*cell);
-            nearby.extend(cell.bordering(false));
-            nearby.extend(cell.diagonals(false));
+            nearby.extend(cell.bordering(crate::board::JoinedEdges::default()));
+            nearby.extend(cell.diagonals(crate::board::JoinedEdges::default()));
         }
         nearby
             .into_iter()
@@ -2246,7 +2246,7 @@ impl Game {
                 self.surface_location_exists(cell)
                     && (self.is_water_site(cell)
                         || cell
-                            .bordering(false)
+                            .bordering(crate::board::JoinedEdges::default())
                             .into_iter()
                             .any(|neighbour| self.is_water_site(neighbour)))
             }

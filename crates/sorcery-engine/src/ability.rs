@@ -3242,6 +3242,8 @@ pub enum StaticCondition {
     SourceHasWard,
     /// The source currently holds a Stealth mark.
     SourceHasStealth,
+    /// The source is attacking: from declaring the attack until its fight or strike is over.
+    SourceAttacking,
 }
 
 /// A keyword a continuous effect can give.
@@ -3798,7 +3800,11 @@ impl StaticProgram {
                     if from.is_some() && limit.is_some() {
                         return Err(format!("{path} cannot use both from and limit"));
                     }
-                    if self.condition.is_some() {
+                    if self.condition.is_some()
+                        && (self.condition != Some(StaticCondition::SourceAttacking)
+                            || from.is_some()
+                            || limit.is_some())
+                    {
                         return Err(format!("{path} cannot depend on a condition"));
                     }
                 }

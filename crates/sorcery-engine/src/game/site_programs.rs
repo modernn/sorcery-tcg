@@ -23,8 +23,8 @@ impl Game {
             .iter()
             .flat_map(|cell| {
                 std::iter::once(*cell)
-                    .chain(cell.bordering(false))
-                    .chain(cell.diagonals(false))
+                    .chain(cell.bordering(crate::board::JoinedEdges::default()))
+                    .chain(cell.diagonals(crate::board::JoinedEdges::default()))
             })
             .filter(|cell| self.surface_location_exists(*cell))
             .collect();

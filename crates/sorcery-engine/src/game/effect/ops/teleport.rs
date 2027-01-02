@@ -64,7 +64,7 @@ impl Game {
             .teleport_destination_areas(
                 &occupied,
                 destination,
-                self.unit_target_connects_top_bottom(&target),
+                self.unit_target_joined_edges(&target),
             )
             .into_iter()
             .filter(|area| {

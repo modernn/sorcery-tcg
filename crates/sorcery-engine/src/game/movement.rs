@@ -36,7 +36,7 @@ impl Game {
                     MovementProfile {
                         airborne: false,
                         cause: MovementCause::CardEffect,
-                        connects_top_bottom: false,
+                        joined_edges: JoinedEdges::default(),
                         maximum_cost: Some(max_cost),
                         moving_minion: false,
                         occupied_cells: None,
@@ -125,7 +125,11 @@ impl Game {
         Ok(MovementProfile {
             airborne: self.minion_has_airborne(unit, facts),
             cause,
-            connects_top_bottom: facts.connects_top_bottom && !lost,
+            joined_edges: if lost {
+                JoinedEdges::default()
+            } else {
+                facts.joined_edges
+            },
             maximum_cost: (lost || !facts.immobile).then_some(maximum_cost),
             moving_minion: true,
             occupied_cells: unit.occupied_cells,
@@ -162,12 +166,7 @@ impl Game {
         destination: Location,
     ) -> UnitPosition {
         let occupied_cells = unit.occupied_cells.and_then(|area| {
-            Self::translate_footprint(
-                area,
-                unit.location,
-                destination.cell,
-                facts.connects_top_bottom,
-            )
+            Self::translate_footprint(area, unit.location, destination.cell, facts.joined_edges)
         });
         Self::unit_standing_at(unit, destination, occupied_cells)
     }
@@ -197,7 +196,7 @@ impl Game {
                 area,
                 start.cell,
                 current.cell,
-                profile.connects_top_bottom,
+                profile.joined_edges,
             )?),
         };
         let stepped = Self::unit_standing_at(mover, current, occupied_cells);
@@ -224,12 +223,12 @@ impl Game {
         occupied_cells: Option<SquareArea>,
         start: Cell,
         current: Cell,
-        connects_top_bottom: bool,
+        joined_edges: JoinedEdges,
     ) -> Vec<Cell> {
         occupied_cells.map_or_else(
             || vec![current],
             |area| {
-                Self::translate_footprint(area, start, current, connects_top_bottom)
+                Self::translate_footprint(area, start, current, joined_edges)
                     .map(Vec::from)
                     .unwrap_or_default()
             },
@@ -248,7 +247,7 @@ impl Game {
         let bordering = |region: Region| {
             current
                 .cell
-                .bordering(profile.connects_top_bottom)
+                .bordering(profile.joined_edges)
                 .map(move |cell| Location { cell, region })
         };
         let mut candidates = Vec::new();
@@ -256,12 +255,12 @@ impl Game {
             Region::Surface => {
                 candidates.extend(bordering(Region::Surface));
                 if profile.airborne {
-                    candidates.extend(current.cell.diagonals(profile.connects_top_bottom).map(
-                        |cell| Location {
+                    candidates.extend(current.cell.diagonals(profile.joined_edges).map(|cell| {
+                        Location {
                             cell,
                             region: Region::Surface,
-                        },
-                    ));
+                        }
+                    }));
                 }
                 let underground = Location {
                     cell: current.cell,
@@ -284,7 +283,7 @@ impl Game {
                 if can_voidwalk {
                     candidates.extend(bordering(Region::Void));
                     if profile.airborne {
-                        candidates.extend(current.cell.diagonals(profile.connects_top_bottom).map(
+                        candidates.extend(current.cell.diagonals(profile.joined_edges).map(
                             |cell| Location {
                                 cell,
                                 region: Region::Void,
@@ -345,17 +344,18 @@ impl Game {
         occupied_cells: Option<SquareArea>,
         start: Cell,
         location: Location,
-        connects_top_bottom: bool,
+        joined_edges: JoinedEdges,
     ) -> bool {
         occupied_cells.map_or_else(
             || self.location_exists_in_region(location.cell, location.region),
             |area| {
-                Self::translate_footprint(area, start, location.cell, connects_top_bottom)
-                    .is_some_and(|translated| {
+                Self::translate_footprint(area, start, location.cell, joined_edges).is_some_and(
+                    |translated| {
                         translated
                             .into_iter()
                             .all(|cell| self.location_exists_in_region(cell, location.region))
-                    })
+                    },
+                )
             },
         )
     }
@@ -396,13 +396,13 @@ impl Game {
         start: Cell,
         current: Location,
         minion: bool,
-        connects_top_bottom: bool,
+        joined_edges: JoinedEdges,
     ) -> bool {
         occupied_cells.map_or_else(
             || self.location_is_immobilized(current, minion),
             |area| {
-                Self::translate_footprint(area, start, current.cell, connects_top_bottom)
-                    .is_some_and(|translated| {
+                Self::translate_footprint(area, start, current.cell, joined_edges).is_some_and(
+                    |translated| {
                         translated.into_iter().any(|cell| {
                             self.location_is_immobilized(
                                 Location {
@@ -412,7 +412,8 @@ impl Game {
                                 minion,
                             )
                         })
-                    })
+                    },
+                )
             },
         )
     }
@@ -773,7 +774,7 @@ impl Game {
                 };
                 from.file_index() == to.file_index()
                     && (to.rank_index() == forward_rank
-                        || profile.connects_top_bottom
+                        || profile.joined_edges.top_bottom
                             && match profile.seat {
                                 Seat::North => from.rank_index() == 0 && to.rank_index() == 3,
                                 Seat::South => from.rank_index() == 3 && to.rank_index() == 0,
@@ -837,7 +838,7 @@ impl Game {
         let at_tunnel = occupied
             .iter()
             .any(|cell| self.is_tunnel_site(profile.seat, *cell));
-        let adjacent: Vec<Cell> = current.bordering(profile.connects_top_bottom).collect();
+        let adjacent: Vec<Cell> = current.bordering(profile.joined_edges).collect();
         self.controlled_site_cells(profile.seat)
             .filter(|candidate| !occupied.contains(candidate) && !adjacent.contains(candidate))
             .filter(|candidate| at_tunnel || self.is_tunnel_site(profile.seat, *candidate))
@@ -1061,6 +1062,7 @@ impl Game {
                 | AuraEffect::AtStartOfControllerTurnDestroyOccupiedSiteMinionsAndSelf
                 | AuraEffect::ImmobilizeAndGroundMinionsAtAffectedSitesForThreeControllerTurns
                 | AuraEffect::SilenceMinionsAtAffectedSites
+            | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
                 | AuraEffect::SilenceAffectedSitesAndArtifactsThere => None,
             }
     }
@@ -1276,7 +1278,7 @@ impl Game {
                 if distances[cell.index()] != distance {
                     continue;
                 }
-                for bordering in cell.bordering(false) {
+                for bordering in cell.bordering(crate::board::JoinedEdges::default()) {
                     if distances[bordering.index()] == u8::MAX
                         && self.location_exists_in_region(bordering, start.region)
                     {

@@ -124,7 +124,7 @@ impl Game {
                     MovementProfile {
                         airborne: false,
                         cause: MovementCause::BasicMovement,
-                        connects_top_bottom: false,
+                        joined_edges: JoinedEdges::default(),
                         maximum_cost: Some(Self::avatar_basic_movement_steps(&player.avatar)?),
                         moving_minion: false,
                         occupied_cells: None,
@@ -413,7 +413,7 @@ impl Game {
             && facts.elements.contains(Element::Earth)
         {
             avatar_location
-                .bordering(false)
+                .bordering(crate::board::JoinedEdges::default())
                 .filter(|candidate| {
                     *candidate != cell
                         && self.position.sites[candidate.index()].is_none()
@@ -615,8 +615,8 @@ impl Game {
                     .location;
                 let nearby = avatar_cell == cell
                     || cell
-                        .bordering(false)
-                        .chain(cell.diagonals(false))
+                        .bordering(crate::board::JoinedEdges::default())
+                        .chain(cell.diagonals(crate::board::JoinedEdges::default()))
                         .any(|nearby| nearby == avatar_cell);
                 // An Avatar in the void is at no site.
                 if nearby && self.surface_location_exists(avatar_cell) {
@@ -626,8 +626,8 @@ impl Game {
         }
         if !abilities_lost && facts.genesis_immobilize_nearby_until_next_turn {
             let cells: BTreeSet<Cell> = std::iter::once(cell)
-                .chain(cell.bordering(false))
-                .chain(cell.diagonals(false))
+                .chain(cell.bordering(crate::board::JoinedEdges::default()))
+                .chain(cell.diagonals(crate::board::JoinedEdges::default()))
                 .collect();
             self.position.immobile_areas.push(ImmobileArea {
                 cells,
@@ -988,7 +988,7 @@ impl Game {
             || !player
                 .avatar
                 .location
-                .bordering(false)
+                .bordering(crate::board::JoinedEdges::default())
                 .any(|cell| cell == target_cell)
             || self.position.rubble[target_cell.index()].as_ref() != Some(target_rubble_instance_id)
         {
@@ -1120,8 +1120,8 @@ impl Game {
             || target_rubble.as_ref() == Some(target_site_instance_id);
         let nearby = source_cell == target_cell
             || source_cell
-                .bordering(false)
-                .chain(source_cell.diagonals(false))
+                .bordering(crate::board::JoinedEdges::default())
+                .chain(source_cell.diagonals(crate::board::JoinedEdges::default()))
                 .any(|cell| cell == target_cell);
         if source.controller != seat
             || !source_facts.sacrifice_to_destroy_nearby_site
@@ -1253,8 +1253,8 @@ impl Game {
             return Err(GameError::IllegalAction);
         };
         let nearby = source_cell
-            .bordering(false)
-            .chain(source_cell.diagonals(false))
+            .bordering(crate::board::JoinedEdges::default())
+            .chain(source_cell.diagonals(crate::board::JoinedEdges::default()))
             .any(|cell| cell == target_cell);
         if source.controller != seat
             || !facts.fly_to_nearby_void_once_per_turn_at_air_threshold

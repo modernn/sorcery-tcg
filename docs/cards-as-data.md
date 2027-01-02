@@ -275,6 +275,16 @@ The `if` condition `{"site-chosen": true}` asks whether the last choice found a 
   cemetery.
 - Card facts: `mustBeCastAwayFromAllies`, `cannotBeTargetedByMagic`, and on Magic `alsoCastBy`, the
   subtypes whose minions may cast it as well.
+- Minion facts: `connectsSides` joins the left and right edges for its own movement as
+  `connectsTopBottom` joins top and bottom (both together also join opposite corners);
+  `projectilesConnectTopBottom` does that for its projectiles alone, which end before they are back
+  where they left; `untapsAtFirstDamageEachTurn` untaps it when it survives the first damage it is
+  dealt in a turn. Prevented damage doesn't count, and damage dealt while it is silenced does.
+- The static condition `source-attacking` holds from declaring an attack until its fight or strike
+  is over. It is the only condition `prevent-damage` takes, without `from` or `limit`.
+- The Aura effect `disableMinionsAndArtifactsAtopAffectedSites` reaches the surface only, Rubble
+  included. The site fact `evensAffinity` (two elements) raises its controller's lower affinity of
+  the two to the higher one, after everything else has been counted.
 
 ## Pulling units
 

@@ -76,11 +76,11 @@ pub(super) fn add(
     let start = at(cell);
     let square = (card == "whale").then(|| {
         let east = start
-            .bordering(false)
+            .bordering(crate::board::JoinedEdges::default())
             .find(|c| c.index() != start.index() && c.file_index() > start.file_index())
             .unwrap();
         let north = |cell: Cell| {
-            cell.bordering(false)
+            cell.bordering(crate::board::JoinedEdges::default())
                 .find(|c| c.rank_index() > cell.rank_index())
                 .unwrap()
         };

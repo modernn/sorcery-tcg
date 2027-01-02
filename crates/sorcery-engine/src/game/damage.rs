@@ -266,7 +266,16 @@ impl Game {
                 if awakened {
                     unit.disabled_until_damaged = false;
                 }
-                if status.recovers && dealt > 0 {
+                let untaps = matches!(
+                    &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                    CardFacts::Minion(facts) if facts.untaps_at_first_damage_each_turn
+                );
+                let turn = self.position.turn_number;
+                let first = !untaps || unit.last_damaged_turn != Some(turn);
+                if untaps && dealt > 0 {
+                    unit.last_damaged_turn = Some(turn);
+                }
+                if status.recovers && first && dealt > 0 {
                     self.position.damage_to_recover.push(instance_id.clone());
                 }
                 outcomes.push("damage-dealt", || {
@@ -542,7 +551,9 @@ impl Game {
             && !self.minion_abilities_lost(unit)
         {
             prevention.replaced = program.damage_replacement();
-            if let Some((from, limit)) = program.damage_prevention() {
+            let applies =
+                program.condition.is_none() || self.minion_is_attacking(&unit.card.instance_id);
+            if applies && let Some((from, limit)) = program.damage_prevention() {
                 prevention.site_subtype = from.map(|from| from.site.subtype);
                 prevention.everything = from.is_none()
                     && (limit.is_none()
@@ -687,11 +698,12 @@ impl Game {
         matches!(
             &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
             CardFacts::Minion(facts) if facts.after_surviving_damage_program.is_some()
+                || facts.untaps_at_first_damage_each_turn
         ) && !self.minion_abilities_lost(unit)
     }
 
-    /// Heals each hurt minion of all its damage when it survived the group and has an ability
-    /// for that.
+    /// Heals each hurt minion of all its damage, or untaps it, when it survived the group and
+    /// has an ability for that.
     fn recover_from_damage(
         &mut self,
         dead: &[IdentityHash],
@@ -711,6 +723,13 @@ impl Game {
                 continue;
             }
             let (seat, damage) = (unit.controller, unit.damage);
+            if matches!(
+                &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
+                CardFacts::Minion(facts) if facts.untaps_at_first_damage_each_turn
+            ) {
+                self.apply_untap_minion(&instance_id, seat, &instance_id, outcomes)?;
+                continue;
+            }
             self.apply_heal_target_minion(&instance_id, seat, damage, &instance_id, outcomes)?;
         }
         Ok(())

@@ -174,7 +174,7 @@ impl Game {
             }
             None => self.location_exists_in_region(cell, from.region),
         };
-        let connects = self.haul_movement_profile(&target)?.connects_top_bottom;
+        let connects = self.haul_movement_profile(&target)?.joined_edges;
         let distances = open(plan.toward).then(|| {
             distances_from(plan.toward, |cell| {
                 cell.bordering(connects)
@@ -182,7 +182,10 @@ impl Game {
                     .collect()
             })
         });
-        let straight = distances_from(plan.toward, |cell| cell.bordering(false).collect());
+        let straight = distances_from(plan.toward, |cell| {
+            cell.bordering(crate::board::JoinedEdges::default())
+                .collect()
+        });
         let mut landings = Vec::new();
         for square in self.unit_target_occupied_cells(&target)? {
             if !open(*square) {

@@ -451,6 +451,7 @@ impl Game {
             if matches!(
                 facts.effect,
                 AuraEffect::SilenceMinionsAtAffectedSites
+            | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
                     | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
@@ -548,7 +549,9 @@ impl Game {
 
     /// Whether any of `cells` is on the edge of the realm, where a square borders fewer than four.
     pub(super) fn on_outer_square(cells: &[Cell]) -> bool {
-        cells.iter().any(|cell| cell.bordering(false).count() < 4)
+        cells
+            .iter()
+            .any(|cell| cell.bordering(crate::board::JoinedEdges::default()).count() < 4)
     }
 
     /// Printed Tower is a characteristic; legacy qualification is an ability.
@@ -616,11 +619,17 @@ impl Game {
         candidate: Cell,
     ) -> bool {
         match scope {
-            SiteCountScope::Adjacent => anchor.bordering(false).any(|cell| cell == candidate),
+            SiteCountScope::Adjacent => anchor
+                .bordering(crate::board::JoinedEdges::default())
+                .any(|cell| cell == candidate),
             SiteCountScope::Nearby => {
                 anchor == candidate
-                    || anchor.bordering(false).any(|cell| cell == candidate)
-                    || anchor.diagonals(false).any(|cell| cell == candidate)
+                    || anchor
+                        .bordering(crate::board::JoinedEdges::default())
+                        .any(|cell| cell == candidate)
+                    || anchor
+                        .diagonals(crate::board::JoinedEdges::default())
+                        .any(|cell| cell == candidate)
             }
             SiteCountScope::Realm => true,
         }
@@ -688,29 +697,30 @@ impl Game {
     ) -> impl Iterator<Item = SquareArea> + '_ {
         Cell::SQUARE_AREAS.into_iter().chain(
             minion
-                .connects_top_bottom
+                .joined_edges
+                .top_bottom
                 .then_some(Cell::WRAPPED_SQUARE_AREAS)
                 .into_iter()
                 .flatten(),
         )
     }
 
-    pub(super) fn minion_connects_top_bottom(&self, unit: &UnitPosition) -> bool {
-        matches!(
-            &self.rules.cards[usize::from(unit.card.card_id.0)].facts,
-            CardFacts::Minion(facts) if facts.connects_top_bottom
-        )
+    pub(super) fn minion_joined_edges(&self, unit: &UnitPosition) -> JoinedEdges {
+        match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
+            CardFacts::Minion(facts) => facts.joined_edges,
+            _ => JoinedEdges::default(),
+        }
     }
 
-    pub(super) fn unit_target_connects_top_bottom(&self, target: &UnitTarget) -> bool {
+    pub(super) fn unit_target_joined_edges(&self, target: &UnitTarget) -> JoinedEdges {
         match target {
-            UnitTarget::Avatar { .. } => false,
+            UnitTarget::Avatar { .. } => JoinedEdges::default(),
             UnitTarget::Minion { instance_id, seat } => self
                 .position
                 .units
                 .iter()
                 .find(|unit| unit.controller == *seat && unit.card.instance_id == *instance_id)
-                .is_some_and(|unit| self.minion_connects_top_bottom(unit)),
+                .map_or_else(JoinedEdges::default, |unit| self.minion_joined_edges(unit)),
         }
     }
 
@@ -718,9 +728,9 @@ impl Game {
         area: SquareArea,
         from: Cell,
         to: Cell,
-        connects_top_bottom: bool,
+        joined_edges: JoinedEdges,
     ) -> Option<SquareArea> {
-        translated_square_connecting(area, from, to, connects_top_bottom)
+        translated_square_connecting(area, from, to, joined_edges)
     }
 
     /// Controlled surface minions standing on any cell of the summoning footprint.
@@ -753,8 +763,8 @@ impl Game {
         source.iter().any(|source_cell| {
             target.contains(source_cell)
                 || source_cell
-                    .bordering(false)
-                    .chain(source_cell.diagonals(false))
+                    .bordering(crate::board::JoinedEdges::default())
+                    .chain(source_cell.diagonals(crate::board::JoinedEdges::default()))
                     .any(|cell| target.contains(&cell))
         })
     }
@@ -762,7 +772,7 @@ impl Game {
     pub(super) fn footprints_bordering(source: &[Cell], target: &[Cell]) -> bool {
         source.iter().any(|source_cell| {
             source_cell
-                .bordering(false)
+                .bordering(crate::board::JoinedEdges::default())
                 .any(|cell| target.contains(&cell))
         })
     }
@@ -771,7 +781,7 @@ impl Game {
         source.iter().any(|source_cell| {
             target.contains(source_cell)
                 || source_cell
-                    .bordering(false)
+                    .bordering(crate::board::JoinedEdges::default())
                     .any(|cell| target.contains(&cell))
         })
     }
@@ -909,18 +919,14 @@ impl Game {
             .iter()
             .position(|unit| unit.card.instance_id == *instance_id)
             .ok_or(GameError::IllegalAction)?;
-        let card_id = self.position.units[unit_index].card.card_id;
-        let connects_top_bottom = matches!(
-            &self.rules.cards[usize::from(card_id.0)].facts,
-            CardFacts::Minion(facts) if facts.connects_top_bottom
-        );
+        let joined_edges = self.minion_joined_edges(&self.position.units[unit_index]);
         let before = Self::unit_occupied_cells(&self.position.units[unit_index]).to_vec();
         let unit = &mut self.position.units[unit_index];
         if let Some(area) = destination_footprint {
             unit.occupied_cells = Some(area);
         } else if let Some(area) = unit.occupied_cells {
             unit.occupied_cells = Some(
-                Self::translate_footprint(area, unit.location, location.cell, connects_top_bottom)
+                Self::translate_footprint(area, unit.location, location.cell, joined_edges)
                     .ok_or(GameError::IllegalAction)?,
             );
         }

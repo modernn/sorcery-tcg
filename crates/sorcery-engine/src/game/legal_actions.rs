@@ -622,7 +622,7 @@ impl Game {
                 MovementProfile {
                     airborne: false,
                     cause: MovementCause::BasicMovement,
-                    connects_top_bottom: false,
+                    joined_edges: JoinedEdges::default(),
                     maximum_cost: Some(Self::avatar_basic_movement_steps(&player.avatar)?),
                     moving_minion: false,
                     occupied_cells: None,
@@ -1055,7 +1055,7 @@ impl Game {
                     let candidates: Vec<_> = player
                         .avatar
                         .location
-                        .bordering(false)
+                        .bordering(crate::board::JoinedEdges::default())
                         .filter(|candidate| {
                             candidate != cell
                                 && self.position.sites[candidate.index()].is_none()
@@ -1135,7 +1135,11 @@ impl Game {
         if !player.avatar.tapped {
             self.append_play_site_actions(actions, seat, None)?;
             if avatar.replace_adjacent_rubble_with_top_atlas_site && !player.atlas.is_empty() {
-                for target_cell in player.avatar.location.bordering(false) {
+                for target_cell in player
+                    .avatar
+                    .location
+                    .bordering(crate::board::JoinedEdges::default())
+                {
                     let Some(target_rubble_instance_id) =
                         self.position.rubble[target_cell.index()].as_ref()
                     else {
@@ -1157,8 +1161,18 @@ impl Game {
                 let amount = player.air_thresholds_cast_this_turn.unwrap_or(0);
                 let source_instance_id = player.avatar.card.instance_id.clone();
                 let cells = std::iter::once(player.avatar.location)
-                    .chain(player.avatar.location.bordering(false))
-                    .chain(player.avatar.location.diagonals(false))
+                    .chain(
+                        player
+                            .avatar
+                            .location
+                            .bordering(crate::board::JoinedEdges::default()),
+                    )
+                    .chain(
+                        player
+                            .avatar
+                            .location
+                            .diagonals(crate::board::JoinedEdges::default()),
+                    )
                     .filter(|cell| self.surface_location_exists(*cell))
                     .collect::<BTreeSet<_>>();
                 for cell in cells {
@@ -1195,8 +1209,8 @@ impl Game {
                 continue;
             }
             let nearby = std::iter::once(source_cell)
-                .chain(source_cell.bordering(false))
-                .chain(source_cell.diagonals(false))
+                .chain(source_cell.bordering(crate::board::JoinedEdges::default()))
+                .chain(source_cell.diagonals(crate::board::JoinedEdges::default()))
                 .collect::<BTreeSet<_>>();
             for target_cell in Cell::ALL {
                 if !nearby.contains(&target_cell) {
@@ -2483,6 +2497,7 @@ impl Game {
         let ignored = |unit: &UnitPosition| {
             unit.controller == seat && Self::unit_occupies_cell(unit, origin_cell)
         };
+        let joined = self.projectiles_join_top_bottom(shooter);
         let mut options = Vec::new();
         for direction in [
             ProjectileDirection::East,
@@ -2542,7 +2557,9 @@ impl Game {
                     });
                     break;
                 }
-                let Some(next) = Self::projectile_step(location.cell, direction) else {
+                let Some(next) =
+                    Self::joined_projectile_step(joined, (origin_cell, location.cell), direction)
+                else {
                     options.push(ProjectileOption {
                         direction,
                         hit: None,
@@ -2565,6 +2582,29 @@ impl Game {
             }
         }
         options
+    }
+
+    /// Whether the unit's own projectiles go over the joined top and bottom edges.
+    pub(super) fn projectiles_join_top_bottom(&self, shooter: &UnitPosition) -> bool {
+        matches!(
+            &self.rules.cards[usize::from(shooter.card.card_id.0)].facts,
+            CardFacts::Minion(facts) if facts.projectiles_join_top_bottom
+        ) && !self.minion_abilities_lost(shooter)
+    }
+
+    /// The next location of a projectile shot from `origin`. One that goes all the way around
+    /// ends before it is back where it left.
+    pub(super) fn joined_projectile_step(
+        joined: bool,
+        (origin, cell): (Cell, Cell),
+        direction: ProjectileDirection,
+    ) -> Option<Cell> {
+        let next = Self::projectile_step(cell, direction).or_else(|| match direction {
+            ProjectileDirection::North if joined => Some(Cell::ALL[cell.index() - 3]),
+            ProjectileDirection::South if joined => Some(Cell::ALL[cell.index() + 3]),
+            _ => None,
+        })?;
+        (next != origin).then_some(next)
     }
 
     pub(super) fn projectile_step(cell: Cell, direction: ProjectileDirection) -> Option<Cell> {

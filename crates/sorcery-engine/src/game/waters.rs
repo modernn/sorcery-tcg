@@ -26,7 +26,7 @@ impl Game {
         let mut pending = vec![start];
         while let Some(cell) = pending.pop() {
             if belongs(cell) && found.insert(cell) {
-                pending.extend(cell.bordering(false));
+                pending.extend(cell.bordering(crate::board::JoinedEdges::default()));
             }
         }
         found

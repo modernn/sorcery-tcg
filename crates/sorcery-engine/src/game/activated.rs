@@ -1324,8 +1324,18 @@ impl Game {
             return Err(GameError::IllegalAction);
         };
         let target_is_nearby = std::iter::once(player.avatar.location)
-            .chain(player.avatar.location.bordering(false))
-            .chain(player.avatar.location.diagonals(false))
+            .chain(
+                player
+                    .avatar
+                    .location
+                    .bordering(crate::board::JoinedEdges::default()),
+            )
+            .chain(
+                player
+                    .avatar
+                    .location
+                    .diagonals(crate::board::JoinedEdges::default()),
+            )
             .any(|cell| cell == target_location.cell);
         if self.position.phase != Phase::Main
             || self.position.active_seat != seat

@@ -3,6 +3,16 @@
 #[allow(clippy::wildcard_imports)] // One module, split by area.
 use super::*;
 
+/// Where an element stands in an affinity count.
+const fn element_index(element: Element) -> usize {
+    match element {
+        Element::Earth => 0,
+        Element::Fire => 1,
+        Element::Water => 2,
+        Element::Air => 3,
+    }
+}
+
 impl Game {
     pub(super) fn elemental_affinities(&self, seat: Seat) -> [u64; 4] {
         let site_affinities = Cell::ALL.into_iter().filter_map(|cell| {
@@ -39,12 +49,25 @@ impl Game {
             }
         }
         for element in provider_elements {
-            affinities[match element {
-                Element::Earth => 0,
-                Element::Fire => 1,
-                Element::Water => 2,
-                Element::Air => 3,
-            }] += 1;
+            affinities[element_index(element)] += 1;
+        }
+        // Last, so a site that evens out two elements sees everything else the player has.
+        for cell in Cell::ALL {
+            let Some(site) = self.position.sites[cell.index()].as_ref() else {
+                continue;
+            };
+            if site.controller == seat
+                && let CardFacts::Site(facts) =
+                    &self.rules.cards[usize::from(site.card.card_id.0)].facts
+                && let Some((one, other)) = facts.evens_affinity
+                && !self.site_abilities_lost(cell)
+                && !self.site_affinity_switched_off(cell, None)
+            {
+                let (one, other) = (element_index(one), element_index(other));
+                let higher = affinities[one].max(affinities[other]);
+                affinities[one] = higher;
+                affinities[other] = higher;
+            }
         }
         affinities
     }
@@ -95,6 +118,7 @@ impl Game {
                 match facts.effect {
                     AuraEffect::AtMinionEntersAffectedWaterSiteSubmergeItThenReturnSelf
                     | AuraEffect::SilenceMinionsAtAffectedSites
+            | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
                     | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
@@ -173,8 +197,12 @@ impl Game {
         };
         occupied.iter().any(|origin| {
             *origin == cell
-                || origin.bordering(false).any(|candidate| candidate == cell)
-                || origin.diagonals(false).any(|candidate| candidate == cell)
+                || origin
+                    .bordering(crate::board::JoinedEdges::default())
+                    .any(|candidate| candidate == cell)
+                || origin
+                    .diagonals(crate::board::JoinedEdges::default())
+                    .any(|candidate| candidate == cell)
         })
     }
 
@@ -223,8 +251,8 @@ impl Game {
                 continue;
             }
             let targets = source_cell
-                .bordering(false)
-                .chain(source_cell.diagonals(false))
+                .bordering(crate::board::JoinedEdges::default())
+                .chain(source_cell.diagonals(crate::board::JoinedEdges::default()))
                 .filter(|cell| {
                     self.position.sites[cell.index()].is_none()
                         && self.position.rubble[cell.index()].is_none()
@@ -574,11 +602,13 @@ impl Game {
         let enemy = other_seat(seat);
         let mut cells = Vec::new();
         for cell in self.controlled_site_cells(seat) {
-            let borders_enemy = cell.bordering(false).any(|bordering| {
-                self.position.sites[bordering.index()]
-                    .as_ref()
-                    .is_some_and(|site| site.controller == enemy)
-            });
+            let borders_enemy =
+                cell.bordering(crate::board::JoinedEdges::default())
+                    .any(|bordering| {
+                        self.position.sites[bordering.index()]
+                            .as_ref()
+                            .is_some_and(|site| site.controller == enemy)
+                    });
             if borders_enemy && self.token_may_enter_cell(seat, token_card_id, cell)? {
                 cells.push(cell);
             }
@@ -647,7 +677,7 @@ impl Game {
         // A site goes onto the void or Rubble, never onto a site, whatever Aura covers it.
         let mut cells: BTreeSet<Cell> = controlled_cells
             .iter()
-            .flat_map(|cell| cell.bordering(false))
+            .flat_map(|cell| cell.bordering(crate::board::JoinedEdges::default()))
             .filter(|cell| self.position.sites[cell.index()].is_none())
             .collect();
         // An Avatar in the void must first get a site under it, however far from the player's

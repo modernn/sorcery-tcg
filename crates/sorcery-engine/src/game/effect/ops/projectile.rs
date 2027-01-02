@@ -305,6 +305,17 @@ impl Game {
                 Ok::<_, GameError>((reference, amount))
             })
             .transpose()?;
+        let joined = frame
+            .source
+            .realm
+            .as_ref()
+            .and_then(|source| {
+                self.position
+                    .units
+                    .iter()
+                    .find(|unit| source.matches(&unit.card))
+            })
+            .is_some_and(|unit| self.projectiles_join_top_bottom(unit));
         let flight = frame.flight.as_mut().ok_or(GameError::IllegalAction)?;
         let location = flight.location.ok_or(GameError::IllegalAction)?;
         let stopped = undealt.is_some() && !operands.piercing;
@@ -318,7 +329,9 @@ impl Game {
                 .range
                 .is_some_and(|range| flight.passed > usize::from(range));
         flight.location = (!stopped && !spent)
-            .then(|| Self::projectile_step(location.cell, shot.direction))
+            .then(|| {
+                Self::joined_projectile_step(joined, (shot.origin, location.cell), shot.direction)
+            })
             .flatten()
             .filter(|cell| self.location_exists_in_region(*cell, location.region))
             .map(|cell| Location {

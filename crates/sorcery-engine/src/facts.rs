@@ -3,6 +3,7 @@
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+use crate::board::JoinedEdges;
 use serde_json::{Map, Value};
 
 use crate::deck::Rarity;
@@ -214,6 +215,8 @@ pub struct SiteFacts {
     pub cannot_be_moved_destroyed_or_modified: bool,
     pub connects_burrowed_allies: bool,
     pub elements: ElementSet,
+    /// The lower of its controller's affinities for these two elements equals the higher.
+    pub evens_affinity: Option<(Element, Element)>,
     pub fly_to_nearby_void_once_per_turn_at_air_threshold: bool,
     pub genesis_discard_top_spells: bool,
     pub genesis_draw_spell_per_adjacent_same_card: bool,
@@ -295,6 +298,8 @@ pub struct ArtifactFacts {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuraEffect {
     SilenceMinionsAtAffectedSites,
+    /// Minions and artifacts on the surface of an affected site, Rubble included.
+    DisableMinionsAndArtifactsAtopAffectedSites,
     SilenceAffectedSitesAndArtifactsThere,
     AffectedSitesAreFlooded,
     AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold,
@@ -534,7 +539,9 @@ pub struct MinionFacts {
     pub cannot_defend: bool,
     pub cannot_defend_or_intercept: bool,
     pub charge: bool,
-    pub connects_top_bottom: bool,
+    pub joined_edges: JoinedEdges,
+    /// Projectiles it shoots may go over the top edge to the bottom one and back.
+    pub projectiles_join_top_bottom: bool,
     pub damage_prevention: Option<DamagePrevention>,
     pub nearby_damage_prevention: Option<NearbyDamagePrevention>,
     pub deathrite_damage_each_unit_here: Option<u8>,
@@ -575,6 +582,8 @@ pub struct MinionFacts {
     pub landbound: bool,
     /// Disabled while no part of it is on a square at the edge of the realm.
     pub outerbound: bool,
+    /// The first damage dealt to it each turn untaps it, if it survives.
+    pub untaps_at_first_damage_each_turn: bool,
     pub lethal: bool,
     pub heals_controller_for_strike_damage: bool,
     /// Printed cost; explicit absence is admitted only for noncastable tokens.
@@ -1058,6 +1067,7 @@ const SITE_FIELDS: &[&str] = &[
     "cardType",
     "connectsBurrowedAllies",
     "elements",
+    "evensAffinity",
     "subtypes",
     "siteAffinity",
     "flyToNearbyVoidOncePerTurnAtAirThreshold",
@@ -1116,6 +1126,7 @@ const ARTIFACT_FIELDS: &[&str] = &[
 
 const AURA_FIELDS: &[&str] = &[
     "atEntersPlaceProgram",
+    "disableMinionsAndArtifactsAtopAffectedSites",
     "silenceMinionsAtAffectedSites",
     "silenceAffectedSitesAndArtifactsThere",
     "affectedNonOrdinarySitesAreFloodedProvideOnlyWaterAndLoseOtherAbilities",
@@ -1255,6 +1266,8 @@ const MINION_FIELDS: &[&str] = &[
     "cardType",
     "charge",
     "connectsTopBottom",
+    "connectsSides",
+    "projectilesConnectTopBottom",
     "deathriteDamageEachUnitHere",
     "deathriteDrawSite",
     "deathriteDrawSpells",
@@ -1292,6 +1305,7 @@ const MINION_FIELDS: &[&str] = &[
     "lanceCount",
     "landbound",
     "outerbound",
+    "untapsAtFirstDamageEachTurn",
     "lethal",
     "healsControllerForStrikeDamage",
     "manaCost",
@@ -1721,6 +1735,7 @@ fn parse_site(object: &Map<String, Value>, path: &str) -> Result<SiteFacts, Fact
             path,
         )?
         .map(compact_u8),
+        evens_affinity: parse_evened_elements(object, path)?,
         ranged_units_here_range_bonus: fixed_integer(object, "rangedUnitsHereRangeBonus", 1, path)?,
         sacrifice_to_destroy_nearby_site: true_only(object, "sacrificeToDestroyNearbySite", path)?,
         site_entry_effect,
@@ -1919,10 +1934,32 @@ fn parse_bearer_unit_strike(value: &Value, path: &str) -> Result<BearerUnitStrik
     })
 }
 
+/// The two different elements a site evens out its controller's affinity for.
+fn parse_evened_elements(
+    object: &Map<String, Value>,
+    path: &str,
+) -> Result<Option<(Element, Element)>, FactError> {
+    let Some(value) = object.get("evensAffinity") else {
+        return Ok(None);
+    };
+    serde_json::from_value::<[Element; 2]>(value.clone())
+        .ok()
+        .filter(|[one, other]| one != other)
+        .map(|[one, other]| Some((one, other)))
+        .ok_or_else(|| {
+            FactError::new(
+                format!("{path}.evensAffinity"),
+                "must be two different elements",
+            )
+        })
+}
+
 fn parse_aura(object: &Map<String, Value>, path: &str) -> Result<AuraFacts, FactError> {
     reject_unknown(object, AURA_FIELDS, path)?;
     let effect = one_effect(
         [
+            true_only(object, "disableMinionsAndArtifactsAtopAffectedSites", path)?
+                .then_some(AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites),
             true_only(object, "silenceMinionsAtAffectedSites", path)?.then_some(AuraEffect::SilenceMinionsAtAffectedSites),
             true_only(object, "silenceAffectedSitesAndArtifactsThere", path)?.then_some(AuraEffect::SilenceAffectedSitesAndArtifactsThere),
             true_only(object, "affectedSitesAreFlooded", path)?
@@ -3281,7 +3318,17 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         path,
     )?;
     let burrowing = optional_bool(object, "burrowing", path)?;
-    let connects_top_bottom = optional_bool(object, "connectsTopBottom", path)?;
+    let joined_edges = JoinedEdges {
+        top_bottom: optional_bool(object, "connectsTopBottom", path)?,
+        sides: optional_bool(object, "connectsSides", path)?,
+    };
+    if joined_edges.sides && object.contains_key("occupiesSquareArea") {
+        return Err(FactError::new(
+            format!("{path}.connectsSides"),
+            "is not supported for a minion that occupies several squares",
+        ));
+    }
+    let projectiles_join_top_bottom = true_only(object, "projectilesConnectTopBottom", path)?;
     let damage_prevention = parse_damage_prevention(object, path)?;
     let end_turn_stealth = parse_end_turn_stealth(object, path)?;
     let gains_power_ranged_and_spellcaster_atop_tower =
@@ -3397,6 +3444,23 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
     let voidwalk = optional_bool(object, "voidwalk", path)?;
     let landbound = optional_bool(object, "landbound", path)?;
     let outerbound = optional_bool(object, "outerbound", path)?;
+    let untaps_at_first_damage_each_turn = true_only(object, "untapsAtFirstDamageEachTurn", path)?;
+    // One memory of the turn's first damage, and no order between two answers to it.
+    if untaps_at_first_damage_each_turn
+        && (after_surviving_damage_program.is_some()
+            || object.get("staticProgram").is_some_and(|program| {
+                program["effects"].as_array().is_some_and(|effects| {
+                    effects
+                        .iter()
+                        .any(|effect| effect["op"] == "prevent-damage")
+                })
+            }))
+    {
+        return Err(FactError::new(
+            format!("{path}.untapsAtFirstDamageEachTurn"),
+            "cannot be combined with another answer to damage",
+        ));
+    }
     let waterbound = optional_bool(object, "waterbound", path)?;
     if static_program
         .as_ref()
@@ -3510,7 +3574,8 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         cannot_defend: optional_bool(object, "cannotDefend", path)?,
         cannot_defend_or_intercept: optional_bool(object, "cannotDefendOrIntercept", path)?,
         charge: optional_bool(object, "charge", path)?,
-        connects_top_bottom,
+        joined_edges,
+        projectiles_join_top_bottom,
         damage_prevention,
         nearby_damage_prevention: parse_nearby_damage_prevention(object, path)?,
         deathrite_damage_each_unit_here,
@@ -3569,6 +3634,7 @@ fn parse_minion(object: &Map<String, Value>, path: &str) -> Result<MinionFacts, 
         lance_count: optional_bounded_integer(object, "lanceCount", 1, 3, path)?.map(compact_u8),
         landbound,
         outerbound,
+        untaps_at_first_damage_each_turn,
         lethal: optional_bool(object, "lethal", path)?,
         heals_controller_for_strike_damage: optional_bool(
             object,

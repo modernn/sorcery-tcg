@@ -64,9 +64,15 @@ fn bordering_cells_match_typescript_order_with_wrap_appended() {
 
     assert_eq!(
         (
-            names(middle.bordering(false)),
-            names(bottom.bordering(true)),
-            names(top.bordering(true)),
+            names(middle.bordering(sorcery_engine::board::JoinedEdges::default())),
+            names(bottom.bordering(sorcery_engine::board::JoinedEdges {
+                top_bottom: true,
+                sides: false
+            })),
+            names(top.bordering(sorcery_engine::board::JoinedEdges {
+                top_bottom: true,
+                sides: false
+            })),
         ),
         (
             "B2,C1,D2,C3".to_owned(),
@@ -84,9 +90,15 @@ fn diagonal_cells_match_typescript_order_with_wrap_appended() {
 
     assert_eq!(
         (
-            names(middle.diagonals(false)),
-            names(bottom.diagonals(true)),
-            names(top.diagonals(true)),
+            names(middle.diagonals(sorcery_engine::board::JoinedEdges::default())),
+            names(bottom.diagonals(sorcery_engine::board::JoinedEdges {
+                top_bottom: true,
+                sides: false
+            })),
+            names(top.diagonals(sorcery_engine::board::JoinedEdges {
+                top_bottom: true,
+                sides: false
+            })),
         ),
         (
             "B1,B3,D1,D3".to_owned(),
@@ -105,4 +117,21 @@ fn manhattan_distance_does_not_use_top_bottom_wrap() {
         (a1.manhattan_distance(e4), e4.manhattan_distance(a1)),
         (7, 7)
     );
+}
+
+#[test]
+fn joined_sides_reach_the_other_file_and_the_opposite_corner() {
+    let corner = Cell::parse("A1").expect("corner");
+    let both = sorcery_engine::board::JoinedEdges {
+        top_bottom: true,
+        sides: true,
+    };
+    let sides = sorcery_engine::board::JoinedEdges {
+        top_bottom: false,
+        sides: true,
+    };
+    assert_eq!(names(corner.bordering(both)), "B1,A2,A4,E1");
+    assert_eq!(names(corner.bordering(sides)), "B1,A2,E1");
+    assert_eq!(names(corner.diagonals(both)), "B2,B4,E2,E4");
+    assert_eq!(names(corner.diagonals(sides)), "B2,E2");
 }

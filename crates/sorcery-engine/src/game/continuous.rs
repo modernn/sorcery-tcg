@@ -35,10 +35,14 @@ impl<'a> EffectiveView<'a> {
         // Location resolves this physical instance's current bearer, including footprint cell.
         self.game.artifact_location(artifact).is_ok_and(|location| {
             !(self.game.surface_location_exists(location.cell)
-                && self.aura_covers_cell(
+                && (self.aura_covers_cell(
                     location.cell,
                     AuraEffect::SilenceAffectedSitesAndArtifactsThere,
-                ))
+                ) || (location.region == Region::Surface
+                    && self.aura_covers_cell(
+                        location.cell,
+                        AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites,
+                    ))))
         })
     }
 
@@ -56,8 +60,28 @@ impl<'a> EffectiveView<'a> {
         })
     }
 
+    /// Whether an Aura disables minions standing here. Entry queries may project the incoming site.
+    pub(super) fn disabled_atop(
+        &self,
+        region: Region,
+        cells: &[Cell],
+        incoming_site: Option<Cell>,
+    ) -> bool {
+        region == Region::Surface
+            && cells.iter().any(|cell| {
+                (self.game.surface_location_exists(*cell) || incoming_site == Some(*cell))
+                    && self.aura_covers_cell(
+                        *cell,
+                        AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites,
+                    )
+            })
+    }
+
     fn independently_disabled(&self, unit: &UnitPosition) -> bool {
-        if unit.disabled_until_damaged || !unit.disable_effects.is_empty() {
+        if unit.disabled_until_damaged
+            || !unit.disable_effects.is_empty()
+            || self.disabled_atop(unit.region, Game::unit_occupied_cells(unit), None)
+        {
             return true;
         }
         let CardFacts::Minion(facts) =

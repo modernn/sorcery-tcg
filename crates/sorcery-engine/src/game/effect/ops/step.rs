@@ -58,7 +58,7 @@ impl Game {
             ));
         }
         let from = self.unit_target_location(&target)?;
-        let connects = self.unit_target_connects_top_bottom(&target);
+        let connects = self.unit_target_joined_edges(&target);
         let footprint = self.stepping_footprint(&target);
         let mut steps = self.card_effect_step_destinations(&target, from)?;
         steps.retain(|to| {
@@ -101,7 +101,7 @@ impl Game {
                 .min()
         };
         let here = gap(self.unit_target_occupied_cells(target)?);
-        let connects = self.unit_target_connects_top_bottom(target);
+        let connects = self.unit_target_joined_edges(target);
         let footprint = self.stepping_footprint(target);
         let mut steps = self.card_effect_step_destinations(target, from)?;
         steps.retain(|to| {
@@ -146,7 +146,9 @@ impl Game {
             if !matches!(unit.region, Region::Surface | Region::Underwater)
                 || unit.death_marked
                 || cells.contains(&site)
-                || !site.bordering(false).any(|cell| cells.contains(&cell))
+                || !site
+                    .bordering(crate::board::JoinedEdges::default())
+                    .any(|cell| cells.contains(&cell))
             {
                 continue;
             }
@@ -155,7 +157,7 @@ impl Game {
                 seat: unit.controller,
             };
             let from = self.unit_target_location(&target)?;
-            let connects = self.unit_target_connects_top_bottom(&target);
+            let connects = self.unit_target_joined_edges(&target);
             let mut ways = self.card_effect_step_destinations(&target, from)?;
             ways.retain(|to| {
                 to.region == from.region

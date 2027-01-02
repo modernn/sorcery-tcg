@@ -14,7 +14,9 @@ use crate::action::{
     ProjectileDirection, RangedStepChoice, SummonPaymentMode, UnitTarget, compare_canonical,
     location_label,
 };
-use crate::board::{Cell, Location, LowerRegion, Region, SquareArea, translated_square_connecting};
+use crate::board::{
+    Cell, JoinedEdges, Location, LowerRegion, Region, SquareArea, translated_square_connecting,
+};
 use crate::canonical::{
     CanonicalError, IdentityHash, canonical_json, identity_hash, identity_hash_with_object_field,
 };
@@ -1605,7 +1607,7 @@ impl RegionAbilities {
 struct MovementProfile {
     airborne: bool,
     cause: MovementCause,
-    connects_top_bottom: bool,
+    joined_edges: JoinedEdges,
     maximum_cost: Option<usize>,
     moving_minion: bool,
     occupied_cells: Option<SquareArea>,
@@ -1724,6 +1726,7 @@ fn unsupported_selfplay_fact(facts: &CardFacts) -> Option<&'static str> {
 const fn unsupported_selfplay_aura(facts: &AuraFacts) -> Option<&'static str> {
     match facts.effect {
         AuraEffect::SilenceMinionsAtAffectedSites
+        | AuraEffect::DisableMinionsAndArtifactsAtopAffectedSites
         | AuraEffect::SilenceAffectedSitesAndArtifactsThere
         | AuraEffect::AffectedSitesAreFlooded
         | AuraEffect::AffectedSitesAreNotWaterSitesAndProvideNoWaterThreshold
@@ -1928,6 +1931,7 @@ fn account_for_selfplay_site_fields(facts: &SiteFacts) {
         playable_at_realm_corner: _,
         prevents_units_with_power_at_least_from_entering: _,
         ranged_units_here_range_bonus: _,
+        evens_affinity: _,
         sacrifice_to_destroy_nearby_site: _,
         site_entry_effect: _,
         site_entry_usage: _,
@@ -1963,7 +1967,8 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         cannot_defend: _,
         cannot_defend_or_intercept: _,
         charge: _,
-        connects_top_bottom: _,
+        joined_edges: _,
+        projectiles_join_top_bottom: _,
         damage_prevention: _,
         deathrite_damage_each_unit_here: _,
         deathrite_draw_site: _,
@@ -2000,6 +2005,7 @@ fn account_for_selfplay_minion_fields(facts: &MinionFacts) {
         lance_count: _,
         landbound: _,
         outerbound: _,
+        untaps_at_first_damage_each_turn: _,
         lethal: _,
         heals_controller_for_strike_damage: _,
         mana_cost: _,
@@ -2511,7 +2517,7 @@ impl Game {
                         unit.location,
                         location,
                         true,
-                        facts.connects_top_bottom,
+                        facts.joined_edges,
                     );
                 let mut value = json!({
                     "airborne": self.minion_has_airborne(unit, facts),

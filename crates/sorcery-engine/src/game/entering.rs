@@ -272,6 +272,10 @@ impl Game {
         };
         // A step reaches the same squares in both directions, except for one-way walkers, whose
         // corners are refused a little too often.
+        let joined = crate::board::JoinedEdges {
+            top_bottom: true,
+            sides: true,
+        };
         let passes = steps.iter().any(|middle| {
             (corners && middle.cell.is_realm_corner() && !used(middle.cell)
                 || self.auras_watching(middle.cell).next().is_some())
@@ -279,8 +283,8 @@ impl Game {
                 && middle.cell != to.cell
                 && middle
                     .cell
-                    .bordering(true)
-                    .chain(middle.cell.diagonals(true))
+                    .bordering(joined)
+                    .chain(middle.cell.diagonals(joined))
                     .any(|cell| cell == to.cell)
         });
         let watching = corners || self.entry_auras().next().is_some();

@@ -5,7 +5,10 @@
 //! legacy continuous facts are lowered into the same effects here, so there is one rule for
 //! who is affected.
 
-use super::{Game, GameError, IdentityHash, Seat, UnitKind, UnitPosition};
+use super::{
+    FightOrigin, Game, GameError, IdentityHash, PendingCombat, ResolutionContinuation, Seat,
+    UnitKind, UnitPosition,
+};
 use crate::ability::{
     ControllerRelation, SiteDestinationArea, SpatialRelation, StaticAct, StaticCondition,
     StaticCount, StaticEffect, StaticKeyword, StaticRecipients, SubtypeName, UnitArea, UnitCohort,
@@ -38,6 +41,7 @@ struct StaticSource<'a> {
     facts: &'a MinionFacts,
     warded: bool,
     stealthed: bool,
+    attacking: bool,
     abilities_lost: bool,
 }
 
@@ -52,6 +56,7 @@ impl<'a> StaticSource<'a> {
                 None => true,
                 Some(StaticCondition::SourceHasWard) => self.warded,
                 Some(StaticCondition::SourceHasStealth) => self.stealthed,
+                Some(StaticCondition::SourceAttacking) => self.attacking,
             })
             .map_or(&[][..], |program| &program.effects);
         authored
@@ -102,6 +107,30 @@ fn lowered_effects(facts: &MinionFacts) -> [Option<StaticEffect>; 2] {
 }
 
 impl Game {
+    /// Whether the minion has declared an attack that is not over. Deathrites between first and
+    /// normal strikes are still inside it; an intercepted minion's own attack was declined.
+    pub(super) fn minion_is_attacking(&self, instance_id: &IdentityHash) -> bool {
+        fn waiting(continuation: &ResolutionContinuation) -> Option<&PendingCombat> {
+            match continuation {
+                ResolutionContinuation::FirstStrike(strikes) => Some(&strikes.pending),
+                ResolutionContinuation::Sequence(parts) => parts.iter().find_map(waiting),
+                _ => None,
+            }
+        }
+        self.position
+            .pending_combat
+            .as_ref()
+            .or_else(|| {
+                let pending = self.position.pending_deathrites.as_ref()?;
+                waiting(pending.continuation.as_ref()?)
+            })
+            .is_some_and(|combat| {
+                combat.origin == FightOrigin::Attack
+                    && combat.original_target.is_some()
+                    && combat.attacker_instance_id == *instance_id
+            })
+    }
+
     /// Every source of continuous effects as `subject` sees the realm: the minions in it
     /// and, when `subject` is a minion about to enter, that minion where it will stand.
     fn static_sources<'a>(
@@ -129,6 +158,7 @@ impl Game {
                 facts,
                 warded: unit.warded,
                 stealthed: unit.stealthed,
+                attacking: self.minion_is_attacking(&unit.card.instance_id),
                 abilities_lost: self.minion_abilities_lost(unit),
             });
         }
@@ -166,6 +196,7 @@ impl Game {
             let disabled = (facts.waterbound
                 && !subject.cells.iter().any(|cell| self.is_water_site(*cell)))
                 || (facts.outerbound && !Self::on_outer_square(subject.cells))
+                || view.disabled_atop(subject.region, subject.cells, subject.incoming_site)
                 || (facts.landbound && !subject.cells.iter().any(|cell| self.is_land_site(*cell)))
                 || (!silenced
                     && view.enters_without_spellcaster(
@@ -182,6 +213,7 @@ impl Game {
                 facts,
                 warded: Self::facts_start_warded(facts) && !silenced && !disabled,
                 stealthed: facts.stealth && !silenced && !disabled,
+                attacking: false,
                 abilities_lost: silenced || disabled,
             });
         }
@@ -320,6 +352,7 @@ impl Game {
             facts: source_facts,
             warded: source.warded,
             stealthed: source.stealthed,
+            attacking: self.minion_is_attacking(&source.card.instance_id),
             abilities_lost: false,
         };
         let subject = StaticSubject {

@@ -216,7 +216,7 @@ impl Game {
             ChoiceSiteArea::AdjacentToSource | ChoiceSiteArea::AdjacentRubble => {
                 for cell in anchor {
                     cells.insert(cell);
-                    cells.extend(cell.bordering(false));
+                    cells.extend(cell.bordering(crate::board::JoinedEdges::default()));
                 }
             }
             ChoiceSiteArea::NearSourceBodyOfWater => {
@@ -226,8 +226,8 @@ impl Game {
                     .collect::<BTreeSet<_>>()
                 {
                     cells.insert(cell);
-                    cells.extend(cell.bordering(false));
-                    cells.extend(cell.diagonals(false));
+                    cells.extend(cell.bordering(crate::board::JoinedEdges::default()));
+                    cells.extend(cell.diagonals(crate::board::JoinedEdges::default()));
                 }
             }
         }

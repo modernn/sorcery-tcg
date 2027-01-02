@@ -763,15 +763,13 @@ impl Game {
         let occupied = footprint.map_or_else(|| vec![anchor.cell], Vec::from);
         let entered = match footprint {
             None => vec![next.cell],
-            Some(area) => match Self::translate_footprint(
-                area,
-                anchor.cell,
-                next.cell,
-                profile.connects_top_bottom,
-            ) {
-                None => return Ok(false),
-                Some(area) => Vec::from(area),
-            },
+            Some(area) => {
+                match Self::translate_footprint(area, anchor.cell, next.cell, profile.joined_edges)
+                {
+                    None => return Ok(false),
+                    Some(area) => Vec::from(area),
+                }
+            }
         };
         Ok(entered.into_iter().all(|cell| {
             self.surface_location_exists(cell)
@@ -791,10 +789,13 @@ impl Game {
         &self,
         target: &UnitTarget,
     ) -> Result<MovementProfile, GameError> {
-        let (airborne, connects_top_bottom, moving_minion, power) = match target {
-            UnitTarget::Avatar { seat, .. } => {
-                (false, false, false, self.avatar_entry_power(*seat))
-            }
+        let (airborne, joined_edges, moving_minion, power) = match target {
+            UnitTarget::Avatar { seat, .. } => (
+                false,
+                JoinedEdges::default(),
+                false,
+                self.avatar_entry_power(*seat),
+            ),
             UnitTarget::Minion { instance_id, seat } => {
                 let unit = self
                     .position
@@ -809,7 +810,11 @@ impl Game {
                 };
                 (
                     self.minion_has_airborne(unit, facts),
-                    self.minion_has_keyword(unit, facts.connects_top_bottom, false),
+                    if self.minion_abilities_lost(unit) {
+                        JoinedEdges::default()
+                    } else {
+                        facts.joined_edges
+                    },
                     true,
                     self.minion_entry_power(unit)?,
                 )
@@ -818,7 +823,7 @@ impl Game {
         Ok(MovementProfile {
             airborne,
             cause: MovementCause::CardEffect,
-            connects_top_bottom,
+            joined_edges,
             maximum_cost: None,
             moving_minion,
             occupied_cells: None,
@@ -1348,13 +1353,8 @@ impl Game {
             || profile
                 .occupied_cells
                 .map_or(final_anchor.cell != pending_cell, |area| {
-                    Self::translate_footprint(
-                        area,
-                        start,
-                        final_anchor.cell,
-                        profile.connects_top_bottom,
-                    )
-                    .is_none_or(|cells| !cells.contains(&pending_cell))
+                    Self::translate_footprint(area, start, final_anchor.cell, profile.joined_edges)
+                        .is_none_or(|cells| !cells.contains(&pending_cell))
                 })
         {
             return Err(GameError::IllegalAction);

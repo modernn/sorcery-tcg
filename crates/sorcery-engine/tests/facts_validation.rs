@@ -2559,7 +2559,7 @@ fn oversized_wrap_should_parse() {
         panic!("expected minion facts");
     };
     assert!(facts.occupies_square_area_two);
-    assert!(facts.connects_top_bottom);
+    assert!(facts.joined_edges.top_bottom);
 }
 
 #[test]

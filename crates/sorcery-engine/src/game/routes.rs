@@ -93,7 +93,7 @@ impl<'g> RouteMap<'g> {
             profile.occupied_cells,
             start.cell,
             start,
-            profile.connects_top_bottom,
+            profile.joined_edges,
         ) {
             return None;
         }
@@ -146,7 +146,7 @@ impl<'g> RouteMap<'g> {
                 start.cell,
                 current,
                 profile.moving_minion,
-                profile.connects_top_bottom,
+                profile.joined_edges,
             )
         {
             return held;
@@ -162,7 +162,7 @@ impl<'g> RouteMap<'g> {
             profile.occupied_cells,
             start.cell,
             current.cell,
-            profile.connects_top_bottom,
+            profile.joined_edges,
         );
         let can_voidwalk = step.regions.voidwalk
             || borrowed_voidwalk
@@ -201,12 +201,7 @@ impl<'g> RouteMap<'g> {
                 && game.unit_entry_allowed(current, candidate, step);
         };
         let at = |cell: Cell| {
-            Game::translate_footprint(
-                area,
-                self.start.cell,
-                cell,
-                self.profile.connects_top_bottom,
-            )
+            Game::translate_footprint(area, self.start.cell, cell, self.profile.joined_edges)
         };
         let (Some(current_area), Some(candidate_area)) = (at(current.cell), at(candidate.cell))
         else {
@@ -409,7 +404,7 @@ impl Game {
                 MovementProfile {
                     airborne: false,
                     cause: MovementCause::BasicMovement,
-                    connects_top_bottom: false,
+                    joined_edges: JoinedEdges::default(),
                     maximum_cost: Some(Self::avatar_basic_movement_steps(avatar)?),
                     moving_minion: false,
                     occupied_cells: None,
@@ -501,7 +496,7 @@ impl Game {
         };
         let ends = |end: Location| {
             profile.occupied_cells.map_or(end == to, |area| {
-                Self::translate_footprint(area, start.cell, end.cell, profile.connects_top_bottom)
+                Self::translate_footprint(area, start.cell, end.cell, profile.joined_edges)
                     .is_some_and(|cells| cells.contains(&to.cell))
             })
         };

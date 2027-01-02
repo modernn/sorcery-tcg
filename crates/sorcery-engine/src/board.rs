@@ -17,6 +17,15 @@ pub type SquareArea = [Cell; 4];
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Cell(u8);
 
+/// Opposite edges of the realm that a unit may move between as if they bordered each other.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct JoinedEdges {
+    /// The top edge and the bottom edge.
+    pub top_bottom: bool,
+    /// The left edge and the right edge.
+    pub sides: bool,
+}
+
 impl Cell {
     /// Every cell from A1 through E4 in file-major canonical order.
     pub const ALL: [Self; 20] = [
@@ -103,22 +112,17 @@ impl Cell {
 
     /// Returns bordering cells in west, south, east, north order.
     ///
-    /// A top-bottom connection appends the opposite rank after ordinary borders.
-    pub fn bordering(self, connects_top_bottom: bool) -> impl Iterator<Item = Self> {
-        let file = self.file();
-        let rank = self.rank();
+    /// Joined edges append the cells across them: top or bottom first, then the side.
+    pub fn bordering(self, joined: JoinedEdges) -> impl Iterator<Item = Self> {
+        let (file, rank) = (self.file(), self.rank());
+        let (across_file, across_rank) = self.across(joined);
         [
             Self::from_coordinates(file - 1, rank),
             Self::from_coordinates(file, rank - 1),
             Self::from_coordinates(file + 1, rank),
             Self::from_coordinates(file, rank + 1),
-            if connects_top_bottom && rank == 0 {
-                Self::from_coordinates(file, LAST_RANK)
-            } else if connects_top_bottom && rank == LAST_RANK {
-                Self::from_coordinates(file, 0)
-            } else {
-                None
-            },
+            across_rank.and_then(|rank| Self::from_coordinates(file, rank)),
+            across_file.and_then(|file| Self::from_coordinates(file, rank)),
         ]
         .into_iter()
         .flatten()
@@ -126,27 +130,51 @@ impl Cell {
 
     /// Returns diagonal cells in northwest, southwest, northeast, southeast order.
     ///
-    /// A top-bottom connection appends wrapped west and east diagonals.
-    pub fn diagonals(self, connects_top_bottom: bool) -> impl Iterator<Item = Self> {
-        let file = self.file();
-        let rank = self.rank();
-        let wrapped_rank = if connects_top_bottom && rank == 0 {
-            Some(LAST_RANK)
-        } else if connects_top_bottom && rank == LAST_RANK {
-            Some(0)
-        } else {
-            None
-        };
+    /// Joined edges append the diagonals across them: across top or bottom from west to east,
+    /// across a side from south to north, and last the opposite corner when both are joined.
+    pub fn diagonals(self, joined: JoinedEdges) -> impl Iterator<Item = Self> {
+        let (file, rank) = (self.file(), self.rank());
+        let (across_file, across_rank) = self.across(joined);
         [
             Self::from_coordinates(file - 1, rank - 1),
             Self::from_coordinates(file - 1, rank + 1),
             Self::from_coordinates(file + 1, rank - 1),
             Self::from_coordinates(file + 1, rank + 1),
-            wrapped_rank.and_then(|rank| Self::from_coordinates(file - 1, rank)),
-            wrapped_rank.and_then(|rank| Self::from_coordinates(file + 1, rank)),
+            across_rank.and_then(|rank| Self::from_coordinates(file - 1, rank)),
+            across_rank.and_then(|rank| Self::from_coordinates(file + 1, rank)),
+            across_file.and_then(|file| Self::from_coordinates(file, rank - 1)),
+            across_file.and_then(|file| Self::from_coordinates(file, rank + 1)),
+            across_file
+                .zip(across_rank)
+                .and_then(|(file, rank)| Self::from_coordinates(file, rank)),
         ]
         .into_iter()
         .flatten()
+    }
+
+    /// The file and the rank this cell borders across a joined edge.
+    const fn across(self, joined: JoinedEdges) -> (Option<i8>, Option<i8>) {
+        const fn opposite(index: i8, last: i8) -> Option<i8> {
+            if index == 0 {
+                Some(last)
+            } else if index == last {
+                Some(0)
+            } else {
+                None
+            }
+        }
+        (
+            if joined.sides {
+                opposite(self.file(), LAST_FILE)
+            } else {
+                None
+            },
+            if joined.top_bottom {
+                opposite(self.rank(), LAST_RANK)
+            } else {
+                None
+            },
+        )
     }
 
     /// Whether this cell sits in the westmost or eastmost file.
@@ -201,10 +229,10 @@ pub(crate) fn translated_square_connecting(
     area: SquareArea,
     from: Cell,
     to: Cell,
-    connects_top_bottom: bool,
+    joined: JoinedEdges,
 ) -> Option<SquareArea> {
     translated_square(area, from, to).or_else(|| {
-        if !connects_top_bottom {
+        if !joined.top_bottom {
             return None;
         }
         let file_delta = to.file() - from.file();
@@ -324,7 +352,7 @@ pub struct Location {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, translated_square, translated_square_connecting};
+    use super::{Cell, JoinedEdges, translated_square, translated_square_connecting};
 
     #[test]
     fn square_areas_are_the_twelve_canonical_file_major_footprints() {
@@ -380,15 +408,23 @@ mod tests {
         let area = Cell::SQUARE_AREAS[3];
         let anchor = Cell::parse("B1").expect("anchor");
         let wrapped = Cell::parse("B4").expect("wrapped anchor");
-        let mut translated = translated_square_connecting(area, anchor, wrapped, true)
-            .expect("wrapped translation")
-            .map(Cell::index);
+        let mut translated = translated_square_connecting(
+            area,
+            anchor,
+            wrapped,
+            JoinedEdges {
+                top_bottom: true,
+                sides: false,
+            },
+        )
+        .expect("wrapped translation")
+        .map(Cell::index);
         translated.sort_unstable();
         let mut expected = Cell::WRAPPED_SQUARE_AREAS[1].map(Cell::index);
         expected.sort_unstable();
         assert_eq!(translated, expected);
         assert_eq!(
-            translated_square_connecting(area, anchor, wrapped, false),
+            translated_square_connecting(area, anchor, wrapped, JoinedEdges::default()),
             None
         );
     }

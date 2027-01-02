@@ -821,19 +821,21 @@ impl Game {
                             .iter()
                             .find(|unit| unit.card.instance_id == *enemy.instance_id())
                             .and_then(|unit| unit.occupied_cells);
-                        let connects_top_bottom = self
+                        let joined_edges = self
                             .position
                             .units
                             .iter()
                             .find(|unit| unit.card.instance_id == *enemy.instance_id())
-                            .is_some_and(|unit| self.minion_connects_top_bottom(unit));
+                            .map_or_else(JoinedEdges::default, |unit| {
+                                self.minion_joined_edges(unit)
+                            });
                         for destination in self.card_effect_step_destinations(enemy, from)? {
                             let destination_cells = match area {
                                 Some(area) => Self::translate_footprint(
                                     area,
                                     from.cell,
                                     destination.cell,
-                                    connects_top_bottom,
+                                    joined_edges,
                                 )
                                 .ok_or(GameError::IllegalAction)?
                                 .to_vec(),
@@ -1247,13 +1249,11 @@ impl Game {
         for ally in self.controlled_allies(seat) {
             let occupied = self.unit_target_occupied_cells(&ally)?.to_vec();
             let power = self.unit_target_entry_power(&ally)?;
-            let connects_top_bottom = self.unit_target_connects_top_bottom(&ally);
+            let joined_edges = self.unit_target_joined_edges(&ally);
             for (target_location, target_site_instance_id) in &destinations {
-                for area in self.teleport_destination_areas(
-                    &occupied,
-                    *target_location,
-                    connects_top_bottom,
-                ) {
+                for area in
+                    self.teleport_destination_areas(&occupied, *target_location, joined_edges)
+                {
                     let cells: &[Cell] = area
                         .as_ref()
                         .map_or(std::slice::from_ref(&target_location.cell), |cells| cells);
@@ -1287,11 +1287,11 @@ impl Game {
             let occupied = self.unit_target_occupied_cells(target)?.to_vec();
             let from = self.unit_target_location(target)?;
             let power = self.unit_target_entry_power(target)?;
-            let connects_top_bottom = self.unit_target_connects_top_bottom(target);
+            let joined_edges = self.unit_target_joined_edges(target);
             for cell in occupied
                 .iter()
                 .copied()
-                .flat_map(|cell| cell.diagonals(false))
+                .flat_map(|cell| cell.diagonals(crate::board::JoinedEdges::default()))
                 .collect::<BTreeSet<_>>()
             {
                 let target_location = Location {
@@ -1306,7 +1306,7 @@ impl Game {
                     .map(|site| site.card.instance_id.clone())
                     .or_else(|| self.position.rubble[cell.index()].clone());
                 for area in
-                    self.teleport_destination_areas(&occupied, target_location, connects_top_bottom)
+                    self.teleport_destination_areas(&occupied, target_location, joined_edges)
                 {
                     let cells: &[Cell] = area
                         .as_ref()
@@ -1330,7 +1330,7 @@ impl Game {
             if from.region != caster_location.region {
                 continue;
             }
-            for cell in from.cell.diagonals(false) {
+            for cell in from.cell.diagonals(crate::board::JoinedEdges::default()) {
                 let target_location = Location {
                     cell,
                     region: from.region,
@@ -1389,15 +1389,15 @@ impl Game {
             let occupied = self.unit_target_occupied_cells(&ally)?.to_vec();
             let from = self.unit_target_location(&ally)?;
             let power = self.unit_target_entry_power(&ally)?;
-            let connects_top_bottom = self.unit_target_connects_top_bottom(&ally);
+            let joined_edges = self.unit_target_joined_edges(&ally);
             // Blink relocates without a deliberate step, so only the layer must exist.
             let destinations = occupied
                 .iter()
                 .copied()
                 .flat_map(|cell| {
                     std::iter::once(cell)
-                        .chain(cell.bordering(false))
-                        .chain(cell.diagonals(false))
+                        .chain(cell.bordering(crate::board::JoinedEdges::default()))
+                        .chain(cell.diagonals(crate::board::JoinedEdges::default()))
                 })
                 .collect::<BTreeSet<_>>();
             for cell in destinations {
@@ -1413,7 +1413,7 @@ impl Game {
                     .map(|site| site.card.instance_id.clone())
                     .or_else(|| self.position.rubble[cell.index()].clone());
                 for area in
-                    self.teleport_destination_areas(&occupied, target_location, connects_top_bottom)
+                    self.teleport_destination_areas(&occupied, target_location, joined_edges)
                 {
                     let cells: &[Cell] = area
                         .as_ref()
@@ -1441,7 +1441,7 @@ impl Game {
         &self,
         occupied: &[Cell],
         target: Location,
-        connects_top_bottom: bool,
+        joined_edges: JoinedEdges,
     ) -> Vec<Option<SquareArea>> {
         if occupied.len() <= 1 {
             return vec![None];
@@ -1449,7 +1449,8 @@ impl Game {
         Cell::SQUARE_AREAS
             .into_iter()
             .chain(
-                connects_top_bottom
+                joined_edges
+                    .top_bottom
                     .then_some(Cell::WRAPPED_SQUARE_AREAS)
                     .into_iter()
                     .flatten(),
@@ -1561,20 +1562,16 @@ impl Game {
                     .find(|unit| unit.card.instance_id == *ally.instance_id())
                     .and_then(|unit| unit.occupied_cells)
                     .ok_or(GameError::IllegalAction)?;
-                let connects_top_bottom = self.minion_connects_top_bottom(
+                let joined_edges = self.minion_joined_edges(
                     self.position
                         .units
                         .iter()
                         .find(|unit| unit.card.instance_id == *ally.instance_id())
                         .ok_or(GameError::IllegalAction)?,
                 );
-                let destination_cells = Self::translate_footprint(
-                    area,
-                    from.cell,
-                    destination.cell,
-                    connects_top_bottom,
-                )
-                .ok_or(GameError::IllegalAction)?;
+                let destination_cells =
+                    Self::translate_footprint(area, from.cell, destination.cell, joined_edges)
+                        .ok_or(GameError::IllegalAction)?;
                 for cell in destination_cells {
                     choices.push(MagicChoice {
                         ally: Some(ally.clone()),
