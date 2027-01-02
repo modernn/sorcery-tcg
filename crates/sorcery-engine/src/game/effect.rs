@@ -267,6 +267,8 @@ pub(super) struct EffectFrame {
     pub(super) entered_cells: Vec<Cell>,
     /// The pull whose landing squares are being chosen.
     pull: Option<PullPlan>,
+    /// Where snow starts from, while `snowfall` asks.
+    pub(super) snow: Option<ops::snow::Snow>,
     /// Sites and spells still to draw for the `draw-card` whose split was declared.
     draw_split: Option<(u8, u8)>,
     /// Squares whose sites a `replace-sites` still has to replace, the next one first.
@@ -525,6 +527,7 @@ impl Game {
             shot: None,
             used_directions: Vec::new(),
             rearrangement: None,
+            snow: None,
             site_sacrificed: false,
             flight: None,
             impact: None,
@@ -1721,6 +1724,27 @@ impl Game {
                 Effect::CarryForward { disables } => {
                     self.op_carry_forward(&mut frame, disables, outcomes)?;
                 }
+                Effect::ShiftRows {} => self.op_shift_rows(&mut frame, outcomes)?,
+                Effect::Snowfall { amount, disables } => {
+                    if !self.snow_choices(&frame).is_empty() {
+                        frame.cursor -= 1;
+                        return self.begin_ability_location_choice(
+                            frame,
+                            super::choices::AbilityChoiceSpec::SnowStart,
+                            outcomes,
+                        );
+                    }
+                    let casualties = self.op_snowfall(&mut frame, (amount, disables), outcomes)?;
+                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                        return self.settle_operation_deaths(frame, &casualties, outcomes);
+                    }
+                }
+                Effect::Snowball {} => {
+                    let casualties = self.op_snowball(&mut frame, outcomes)?;
+                    if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
+                        return self.settle_operation_deaths(frame, &casualties, outcomes);
+                    }
+                }
                 Effect::DamageWave { ref amounts } => {
                     let casualties = self.op_damage_wave(&mut frame, amounts, outcomes)?;
                     if !casualties.minions.is_empty() || !casualties.avatars.is_empty() {
@@ -1747,12 +1771,22 @@ impl Game {
                         return self.settle_operation_deaths(frame, &casualties, outcomes);
                     }
                 }
-                Effect::ChooseDirection { another, sideways } => {
+                Effect::ChooseDirection {
+                    another,
+                    sideways,
+                    lengthways,
+                } => {
                     if another {
                         let shot = frame.shot.ok_or(GameError::IllegalAction)?;
                         frame.used_directions.push(shot.direction);
                     } else {
                         frame.used_directions.clear();
+                        if lengthways {
+                            frame.used_directions.extend([
+                                crate::action::ProjectileDirection::East,
+                                crate::action::ProjectileDirection::West,
+                            ]);
+                        }
                     }
                     return self.begin_projectile_choice(
                         frame,
@@ -2670,6 +2704,9 @@ impl Game {
         }
         if let Some(shot) = frame.shot {
             value["shot"] = shot.value();
+        }
+        if let Some(snow) = &frame.snow {
+            value["snow"] = snow.value();
         }
         if let Some(plan) = &frame.rearrangement {
             value["rearrangement"] = plan.value();

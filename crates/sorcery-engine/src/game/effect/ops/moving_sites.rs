@@ -112,7 +112,18 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let (_, cells) = self.effect_anchor(&frame.source)?;
-        let mut cell = cells[0];
+        self.sweep_forward(frame, cells[0], disables, outcomes)?;
+        Ok(())
+    }
+
+    /// The same from any square. Returns where the sweep stopped.
+    pub(in crate::game) fn sweep_forward(
+        &mut self,
+        frame: &mut EffectFrame,
+        mut cell: Cell,
+        disables: Option<EffectDuration>,
+        outcomes: &mut OutcomeLog<'_>,
+    ) -> Result<Cell, GameError> {
         let mut met: Vec<IdentityHash> = Vec::new();
         let mut carried = Vec::new();
         loop {
@@ -135,7 +146,7 @@ impl Game {
             self.disable_with_damage(frame, &joining, disables, outcomes)?;
             carried.extend(joining);
             let Some(next) = self.site_ahead(cell, frame.source.controller) else {
-                return Ok(());
+                return Ok(cell);
             };
             // What the last square set off would come between two steps.
             self.refuse_waiting_entries()?;
@@ -146,7 +157,7 @@ impl Game {
     }
 
     /// The square in front of `cell` as `seat` looks at it, when it has a site or Rubble.
-    fn site_ahead(&self, cell: Cell, seat: Seat) -> Option<Cell> {
+    pub(in crate::game) fn site_ahead(&self, cell: Cell, seat: Seat) -> Option<Cell> {
         let ahead = |from: Cell, to: Cell| match seat {
             Seat::North => to.rank_index() + 1 == from.rank_index(),
             Seat::South => to.rank_index() == from.rank_index() + 1,

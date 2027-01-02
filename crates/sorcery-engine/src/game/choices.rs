@@ -32,6 +32,8 @@ pub(super) enum AbilityChoiceSpec {
     PullLanding,
     /// The corner of a two-by-two area, then the site for each of its squares.
     Rearrange,
+    /// Another site snow starts from, or no more of them.
+    SnowStart,
     /// Where the chosen unit is pushed.
     PushLanding,
     EmergePlace,
@@ -170,6 +172,7 @@ impl Game {
             AbilityChoiceSpec::TeleportPlace => self.teleport_choices(frame)?,
             AbilityChoiceSpec::PullLanding => self.pull_landing_choices(frame)?,
             AbilityChoiceSpec::PushLanding => self.push_landings(frame)?,
+            AbilityChoiceSpec::SnowStart => self.snow_choices(frame),
             AbilityChoiceSpec::EmergePlace => self.emerging_places(frame)?,
             AbilityChoiceSpec::Rearrange => self.rearrangement_choices(frame),
             AbilityChoiceSpec::StepLanding(rule) => self.step_destinations(frame, *rule)?,
@@ -218,6 +221,7 @@ impl Game {
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
+            | AbilityChoiceSpec::SnowStart
             | AbilityChoiceSpec::EmergePlace
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_) => {}
@@ -288,6 +292,9 @@ impl Game {
             AbilityChoiceSpec::PullLanding => Self::decide_pull(&mut pending.frame, location.cell)?,
             AbilityChoiceSpec::Rearrange => {
                 self.answer_rearrangement(&mut pending.frame, location.cell)?;
+            }
+            AbilityChoiceSpec::SnowStart => {
+                Self::answer_snow(&mut pending.frame, Some(location.cell));
             }
             AbilityChoiceSpec::EmergePlace => {
                 self.emerge_at(&mut pending.frame, location, outcomes)?;
@@ -414,6 +421,7 @@ impl Game {
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
+            | AbilityChoiceSpec::SnowStart
             | AbilityChoiceSpec::EmergePlace
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_)
@@ -425,8 +433,11 @@ impl Game {
                         location,
                     );
                 }
+                if pending.spec == AbilityChoiceSpec::SnowStart {
+                    self.append_may_actions(actions, &pending.frame, false);
+                }
             }
-            AbilityChoiceSpec::May => self.append_may_actions(actions, &pending.frame),
+            AbilityChoiceSpec::May => self.append_may_actions(actions, &pending.frame, true),
             AbilityChoiceSpec::DrawSplit(count) => {
                 self.append_draw_split_actions(actions, &pending.frame, *count);
             }
@@ -646,6 +657,7 @@ impl Game {
             | AbilityChoiceSpec::TeleportPlace
             | AbilityChoiceSpec::PullLanding
             | AbilityChoiceSpec::PushLanding
+            | AbilityChoiceSpec::SnowStart
             | AbilityChoiceSpec::EmergePlace
             | AbilityChoiceSpec::Rearrange
             | AbilityChoiceSpec::StepLanding(_)
@@ -689,6 +701,7 @@ impl Game {
                 | AbilityChoiceSpec::DrawOrPlaySite
                 | AbilityChoiceSpec::TeleportPlace
                 | AbilityChoiceSpec::PushLanding
+                | AbilityChoiceSpec::SnowStart
                 | AbilityChoiceSpec::EmergePlace
                 | AbilityChoiceSpec::Rearrange
                 | AbilityChoiceSpec::StepLanding(_) => {}
@@ -729,6 +742,7 @@ impl Game {
                 AbilityChoiceSpec::TeleportPlace => "teleport-place",
                 AbilityChoiceSpec::PullLanding => "pull-landing",
                 AbilityChoiceSpec::PushLanding => "push-landing",
+                AbilityChoiceSpec::SnowStart => "snow-start",
                 AbilityChoiceSpec::EmergePlace => "emerge-place",
                 AbilityChoiceSpec::Rearrange => "rearrange",
                 AbilityChoiceSpec::StepLanding(_) => "step-landing",

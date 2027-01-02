@@ -227,6 +227,9 @@ fn install(game: &mut Game, effects: Vec<Effect>) -> CardId {
         | Effect::Push { .. }
         | Effect::Slide { .. }
         | Effect::DamageWave { .. }
+        | Effect::ShiftRows {}
+        | Effect::Snowfall { .. }
+        | Effect::Snowball {}
         | Effect::CastFromCollection { .. }
         | Effect::ReactivateGenesis { .. }
         | Effect::UseTrapAgain { .. }

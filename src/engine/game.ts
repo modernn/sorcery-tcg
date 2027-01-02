@@ -257,7 +257,10 @@ type EffectProgramEffect =
   | Readonly<{ op: 'surface'; recipients: 'source' }>
   | Readonly<{ count: number; from?: 'top' | 'bottom'; op: 'draw'; zone: DeckZone }>
   /** `another` offers only directions the program has not used yet. */
-  | Readonly<{ op: 'choose-direction'; another?: boolean; sideways?: boolean }>
+  | Readonly<{ op: 'choose-direction'; another?: boolean; lengthways?: boolean; sideways?: boolean }>
+  | Readonly<{ op: 'shift-rows' }>
+  | Readonly<{ op: 'snowball' }>
+  | Readonly<{ op: 'snowfall'; amount: number; disables?: 'until-your-next-turn' }>
   /** Only for Magic: damage by column from the edge the direction leaves, to units atop sites. */
   | Readonly<{ op: 'damage-wave'; amounts: readonly number[] }>
   /** Only for a site's own ability. */
@@ -2451,7 +2454,10 @@ const EFFECT_FIELDS = {
   'bind-unit-set': ['id', 'query'],
   'carry-forward': ['disables'],
   'cast-from-collection': ['card', 'requires'],
-  'choose-direction': ['another', 'sideways'],
+  'choose-direction': ['another', 'lengthways', 'sideways'],
+  'shift-rows': [],
+  'snowball': [],
+  'snowfall': ['amount', 'disables'],
   'choose-location': ['relation'],
   'choose-site': ['area'],
   'choose-unit': ['alliedOnly', 'excludeSource', 'from', 'kind', 'optional', 'orDisabledEnemy', 'relation'],
@@ -2671,6 +2677,7 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
+    case 'shift-rows': case 'snowball': case 'snowfall':
     case 'strike-own-site': case 'slide': case 'push': case 'fire-trail': case 'emerge': case 'rearrange-area': case 'burrow-area':
     case 'use-trap-again': case 'reactivate-genesis': case 'cast-from-collection': case 'roll-from-collection': case 'transform-self': case 'place-rubble': return;
     default: {
@@ -3165,7 +3172,22 @@ function validateEffectProgram(
       if (value.sideways !== undefined && (typeof value.sideways !== 'boolean' || (value.sideways && value.another))) {
         throw new RangeError(`${effectPath}.sideways must be a boolean and not go with another`);
       }
+      if (value.lengthways !== undefined && (typeof value.lengthways !== 'boolean'
+        || (value.lengthways && (value.another || value.sideways)))) {
+        throw new RangeError(`${effectPath}.lengthways must be a boolean and stand alone`);
+      }
       hasDirectionChoice = true;
+    }
+    if (value.op === 'shift-rows' || value.op === 'snowball' || value.op === 'snowfall') {
+      if (entry !== 'magic') throw new RangeError(`${effectPath} ${value.op} is supported only for Magic programs`);
+      if (value.op !== 'snowfall' && !hasDirectionChoice) {
+        throw new RangeError(`${effectPath} requires a preceding choose-direction`);
+      }
+      if (value.op === 'snowfall' && (!Number.isInteger(value.amount) || Number(value.amount) < 1
+        || Number(value.amount) > 255
+        || Object.hasOwn(value, 'disables') && value.disables !== 'until-your-next-turn')) {
+        throw new RangeError(`${effectPath} needs an amount of 1-255 and may disable until your next turn`);
+      }
     }
     if (value.op === 'damage-wave') {
       if (entry !== 'magic') throw new RangeError(`${effectPath} damage-wave is supported only for Magic programs`);

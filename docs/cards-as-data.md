@@ -535,6 +535,20 @@ Three moves belong to a site's own ability:
   until the void or the edge. Each square is entered. A unit that cannot go on stays there. `disables`
   is optional and holds every minion it met.
 
+Three moves belong to a Magic:
+
+- `{"op": "shift-rows"}` after `{"op": "choose-direction", "lengthways": true}` (north or south only)
+  moves every site one row, Rubble included, and the last row around to the other side. One-square
+  cards go along; large units and Auras over several squares stay. What is in the void stays, and the
+  game stops if a site would come over it or if a site can't be moved.
+- `{"op": "snowfall", "amount": 3, "disables": "until-your-next-turn"}`: the controller picks any
+  number of their sites, at most one in each column and only where a site lies ahead. Snow carries
+  surface units forward from each as `carry-forward` does. Once all of it has stopped, every surface
+  unit where it stopped takes the damage and is disabled.
+- `{"op": "snowball"}` after `choose-direction`: a piercing projectile from the caster that takes
+  every other unit it can hit along to where it stops, and deals each as much damage as there are
+  units gathered. It does nothing when it can't leave the caster's square.
+
 `choose-direction` may say `another: true`, which leaves out the directions the program already used.
 `choose-site` may use `bordering-source` and `near-source`.
 

@@ -300,7 +300,14 @@ impl AbilityProgram {
                         ));
                     }
                 }
-                Effect::ChooseDirection { another, sideways } => {
+                Effect::ChooseDirection {
+                    another,
+                    sideways,
+                    lengthways,
+                } => {
+                    if *lengthways && (*another || *sideways) {
+                        return Err(format!("{path}.lengthways must stand alone"));
+                    }
                     if *another && *sideways {
                         return Err(format!("{path} cannot be both another and sideways"));
                     }
@@ -750,6 +757,16 @@ impl AbilityProgram {
                     if amounts.is_empty() || amounts.len() > 5 || amounts.contains(&0) {
                         return Err(format!("{path}.amounts must be 1-5 positive amounts"));
                     }
+                }
+                Effect::ShiftRows {} | Effect::Snowball {} if !direction_chosen => {
+                    return Err(format!("{path} requires a preceding choose-direction"));
+                }
+                Effect::ShiftRows {} | Effect::Snowball {} => {}
+                Effect::Snowfall { amount, disables } => {
+                    if *amount == 0 {
+                        return Err(format!("{path}.amount must be positive"));
+                    }
+                    validate_disabling(*disables, &path)?;
                 }
                 Effect::CarryForward { disables } => validate_disabling(*disables, &path)?,
                 Effect::RaiseDamageNearby { amount } => {
@@ -1379,6 +1396,9 @@ impl AbilityProgram {
             | Effect::Push { .. }
             | Effect::Slide { .. }
             | Effect::DamageWave { .. }
+            | Effect::ShiftRows {}
+            | Effect::Snowfall { .. }
+            | Effect::Snowball {}
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
@@ -1461,6 +1481,9 @@ impl AbilityProgram {
             | Effect::Push { .. }
             | Effect::Slide { .. }
             | Effect::DamageWave { .. }
+            | Effect::ShiftRows {}
+            | Effect::Snowfall { .. }
+            | Effect::Snowball {}
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
@@ -1651,10 +1674,15 @@ impl AbilityProgram {
                         }
                     )
                 }),
-                Need::DamageWave => self
-                    .effects
-                    .iter()
-                    .any(|effect| matches!(effect, Effect::DamageWave { .. })),
+                Need::DamageWave => self.effects.iter().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::DamageWave { .. }
+                            | Effect::ShiftRows {}
+                            | Effect::Snowfall { .. }
+                            | Effect::Snowball {}
+                    )
+                }),
                 Need::PlayTopSite => self
                     .effects
                     .iter()
@@ -2516,6 +2544,9 @@ impl Effect {
             | Self::Push { .. }
             | Self::Slide { .. }
             | Self::DamageWave { .. }
+            | Self::ShiftRows {}
+            | Self::Snowfall { .. }
+            | Self::Snowball {}
             | Self::Throw { .. }
             | Self::FloodSites { .. }
             | Self::SuppressSites { .. }
@@ -2620,6 +2651,9 @@ impl Effect {
             | Self::Push { .. }
             | Self::Slide { .. }
             | Self::DamageWave { .. }
+            | Self::ShiftRows {}
+            | Self::Snowfall { .. }
+            | Self::Snowball {}
             | Self::Throw { .. }
             | Self::FloodSites { .. }
             | Self::SuppressSites {
@@ -3086,6 +3120,9 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::Push { .. }
             | Effect::Slide { .. }
             | Effect::DamageWave { .. }
+            | Effect::ShiftRows {}
+            | Effect::Snowfall { .. }
+            | Effect::Snowball {}
             | Effect::Throw { .. }
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
@@ -3881,7 +3918,7 @@ const ADMISSION: &[Admission] = {
         Admission {
             need: Need::DamageWave,
             allowed: &[Magic],
-            refusal: "damage-wave is unsupported for {entry} programs",
+            refusal: "a wave, moving rows or snow is unsupported for {entry} programs",
         },
         Admission {
             need: Need::PlayTopSite,
@@ -4954,6 +4991,9 @@ pub enum Effect {
         /// Only to the left or the right.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         sideways: bool,
+        /// Offers only north and south.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lengthways: bool,
     },
     /// Shoots a projectile from the source unit, or from the caster of a Magic. It does not
     /// target. Allies at the shooter's location and Stealthed minions are passed; the first
@@ -5188,6 +5228,25 @@ pub enum Effect {
         /// The damage in each column, the first one reached first. Later columns take none.
         amounts: Box<[u8]>,
     },
+    /// Moves every site one row in the chosen direction, the last row around to the other side.
+    /// One-square cards go along.
+    ShiftRows {},
+    /// The controller picks any number of their sites. From each, snow carries every surface unit
+    /// forward until the sites end, and then harms everyone where it stopped.
+    Snowfall {
+        /// The damage to each unit there.
+        amount: u8,
+        /// Disables each minion there, for this long.
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        disables: Option<EffectDuration>,
+    },
+    /// A piercing projectile from the caster that gathers every other unit it can hit, takes them
+    /// to where it stops and deals each of them one damage for every unit gathered.
+    Snowball {},
     /// Floods the chosen site: it is a water site in addition to what it was.
     FloodSite {
         /// The site flooded.

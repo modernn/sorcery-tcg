@@ -101,8 +101,12 @@ impl Game {
         &self,
         actions: &mut Vec<IssuedAction>,
         frame: &EffectFrame,
+        accepting: bool,
     ) {
         for accept in [false, true] {
+            if accept && !accepting {
+                continue;
+            }
             let descriptor = crate::action::ActionDescriptor::ChooseAbilityMay {
                 accept,
                 source_instance_id: frame.source.instance_id.clone(),
@@ -128,7 +132,8 @@ impl Game {
                 .pending_ability_choice
                 .as_ref()
                 .is_some_and(|pending| {
-                    pending.spec == AbilityChoiceSpec::May
+                    (pending.spec == AbilityChoiceSpec::May
+                        || (pending.spec == AbilityChoiceSpec::SnowStart && !accept))
                         && seat == pending.frame.source.controller
                         && *source == pending.frame.source.instance_id
                 })
@@ -140,7 +145,9 @@ impl Game {
             .pending_ability_choice
             .take()
             .expect("pending may choice");
-        if !accept {
+        if pending.spec == AbilityChoiceSpec::SnowStart {
+            Self::answer_snow(&mut pending.frame, None);
+        } else if !accept {
             self.decline_may(&mut pending.frame)?;
         }
         outcomes.push(
