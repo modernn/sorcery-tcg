@@ -798,15 +798,21 @@ impl Game {
     }
 
     pub(super) fn minion_joined_edges(&self, unit: &UnitPosition) -> JoinedEdges {
-        match &self.rules.cards[usize::from(unit.card.card_id.0)].facts {
-            CardFacts::Minion(facts) => self.edges_joined_by(facts),
-            _ => JoinedEdges::default(),
+        let facts = self.minion_facts_of(unit);
+        let given = self.static_joined_edges(Self::minion_subject(unit, facts));
+        if self.minion_abilities_lost(unit) {
+            return given;
+        }
+        let own = self.edges_joined_by(facts);
+        JoinedEdges {
+            top_bottom: own.top_bottom || given.top_bottom,
+            sides: own.sides || given.sides,
         }
     }
 
     pub(super) fn unit_target_joined_edges(&self, target: &UnitTarget) -> JoinedEdges {
         match target {
-            UnitTarget::Avatar { .. } => JoinedEdges::default(),
+            UnitTarget::Avatar { seat, .. } => self.static_joined_edges(self.avatar_subject(*seat)),
             UnitTarget::Minion { instance_id, seat } => self
                 .position
                 .units

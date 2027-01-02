@@ -183,6 +183,13 @@ impl Game {
             AbilityChoiceSpec::Site(area) => self
                 .choice_sites(&frame.source, *area)?
                 .into_iter()
+                .filter(|cell| {
+                    *area != crate::ability::ChoiceSiteArea::OtherThanTarget
+                        || frame
+                            .location
+                            .as_ref()
+                            .is_none_or(|target| target.location.cell != *cell)
+                })
                 .map(|cell| Location {
                     cell,
                     region: Region::Surface,

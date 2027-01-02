@@ -154,7 +154,15 @@ impl<'g> RouteMap<'g> {
         {
             return held;
         }
-        let step = self.mover.map_or(Some(profile), |mover| {
+        let mut avatar_step = profile;
+        if !profile.moving_minion && current != start {
+            let here = super::statics::StaticSubject {
+                cells: std::slice::from_ref(&current.cell),
+                ..game.avatar_subject(profile.seat)
+            };
+            avatar_step.joined_edges = game.static_joined_edges(here);
+        }
+        let step = self.mover.map_or(Some(avatar_step), |mover| {
             game.step_profile(mover, start, current, profile)
         });
         let Some((step, maximum_cost)) = step.and_then(|step| Some((step, step.maximum_cost?)))
@@ -198,7 +206,11 @@ impl<'g> RouteMap<'g> {
                     && (tunnel_hop || Game::movement_restriction_allows(step, current, *candidate))
             })
             .map(|candidate| Step {
-                cost: game.movement_step_cost(current, candidate, step, &occupied),
+                cost: if self.step_is_free(current, candidate, step) {
+                    0
+                } else {
+                    game.movement_step_cost(current, candidate, step, &occupied)
+                },
                 to: (
                     candidate,
                     !step.regions.voidwalk && candidate.region == Region::Void && can_voidwalk,
@@ -206,6 +218,28 @@ impl<'g> RouteMap<'g> {
             })
             .collect();
         Steps { maximum_cost, next }
+    }
+
+    fn step_is_free(&self, current: Location, candidate: Location, step: MovementProfile) -> bool {
+        let at = |cell| {
+            Game::translated_footprint(
+                self.profile.occupied_cells,
+                self.start.cell,
+                cell,
+                self.profile.joined_edges,
+            )
+        };
+        step.cause == MovementCause::BasicMovement
+            && self.mover.is_some_and(|mover| {
+                // Manifest validation rules out an unanswerable recipient query.
+                self.game
+                    .step_is_free(
+                        mover,
+                        (current.region, &at(current.cell)),
+                        (candidate.region, &at(candidate.cell)),
+                    )
+                    .unwrap_or(false)
+            })
     }
 
     fn footprint_may_enter(
@@ -423,7 +457,7 @@ impl Game {
                 MovementProfile {
                     airborne: false,
                     cause: MovementCause::BasicMovement,
-                    joined_edges: JoinedEdges::default(),
+                    joined_edges: self.static_joined_edges(self.avatar_subject(seat)),
                     maximum_cost: Some(self.avatar_basic_movement_steps(seat, avatar)?),
                     moving_minion: false,
                     occupied_cells: None,

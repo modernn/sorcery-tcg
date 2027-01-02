@@ -125,11 +125,7 @@ impl Game {
         Ok(MovementProfile {
             airborne: self.minion_has_airborne(unit, facts),
             cause,
-            joined_edges: if lost {
-                JoinedEdges::default()
-            } else {
-                self.edges_joined_by(facts)
-            },
+            joined_edges: self.minion_joined_edges(unit),
             maximum_cost: (lost || !facts.immobile).then_some(maximum_cost),
             moving_minion: true,
             occupied_cells: unit.occupied_cells,
@@ -257,9 +253,12 @@ impl Game {
         flood: Option<&RealmReference>,
     ) -> Vec<Location> {
         let bordering = |region: Region| {
-            current
-                .cell
-                .bordering(profile.joined_edges)
+            let beside: Vec<Cell> = current.cell.bordering(profile.joined_edges).collect();
+            let mut linked = self.linked_cells(current, region, profile.seat);
+            linked.retain(|cell| !beside.contains(cell));
+            beside
+                .into_iter()
+                .chain(linked)
                 .map(move |cell| Location { cell, region })
         };
         let mut candidates = Vec::new();

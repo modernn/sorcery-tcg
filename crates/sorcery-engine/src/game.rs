@@ -214,6 +214,8 @@ pub struct Position {
     site_floods: Vec<floods::SiteFlood>,
     /// Squares near which units are dealt more damage this turn.
     damage_raises: Vec<DamageRaise>,
+    /// Sites units move between this turn as if they were adjacent.
+    site_links: Vec<SiteLink>,
     /// Sites an ability silenced or disabled.
     site_marks: Vec<suppression::SiteMark>,
     /// Who is at rest and who is disabled by a gaze, in games that have one.
@@ -797,6 +799,15 @@ struct ImmobileArea {
     source_instance_id: IdentityHash,
     /// Whether the area also grounds the Airborne minions it holds.
     suppresses_airborne: bool,
+}
+
+/// Squares whose sites count as adjacent this turn when a unit moves.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SiteLink {
+    cells: Vec<Cell>,
+    /// Whose units, or everyone's.
+    seat: Option<Seat>,
+    source_instance_id: IdentityHash,
 }
 
 /// Each damage dealt this turn to a unit nearby this square is raised.
@@ -2382,6 +2393,7 @@ impl Game {
                 waiting_entries: Vec::new(),
                 site_floods: Vec::new(),
                 damage_raises: Vec::new(),
+                site_links: Vec::new(),
                 site_marks: Vec::new(),
                 unit_shields: Vec::new(),
                 gazes,

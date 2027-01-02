@@ -220,6 +220,7 @@ impl Game {
                     .as_ref()
                     .is_some_and(|site| site.controller == source.controller)
             })),
+            ChoiceSiteArea::OtherThanTarget => cells.extend(Cell::ALL),
             ChoiceSiteArea::NearSource => cells.extend(self.sites_near(&anchor)),
             ChoiceSiteArea::BorderingSource => cells.extend(
                 anchor

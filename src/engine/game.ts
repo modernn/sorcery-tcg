@@ -221,6 +221,14 @@ type StaticEffect = Readonly<{
   controller?: 'any' | 'allied' | 'enemy';
   op: 'no-crossing';
 }> | Readonly<{
+  between: 'water' | 'empty-land' | 'sideways';
+  op: 'free-steps';
+  recipients: StaticRecipients;
+}> | Readonly<{
+  edges: 'top-bottom' | 'sides' | 'both';
+  op: 'joined-edges';
+  recipients: StaticRecipients;
+}> | Readonly<{ op: 'linked-to-void' }> | Readonly<{
   op: 'flood';
   site: 'source';
 }>;
@@ -371,6 +379,13 @@ type EffectProgramEffect =
   | Readonly<{ layer: 'same'; op: 'step'; recipients: 'target'; within: 'closer-to-source' }>
   /** The source's own step to the surface of water beside it; always the last operation. */
   | Readonly<{ layer: 'any'; op: 'step'; recipients: 'source'; within: 'adjacent-water-site' }>
+  /** The unit's own step to wherever it can go; `-or-stay` lets it stay. */
+  | Readonly<{
+    layer: 'any' | 'same';
+    op: 'step';
+    recipients: 'source' | 'target' | 'chosen';
+    within: 'anywhere' | 'anywhere-or-stay';
+  }>
   /** Every minion beside the target site steps onto it if it can, all together. */
   | Readonly<{
     layer: 'same';
@@ -382,7 +397,7 @@ type EffectProgramEffect =
   | ConjureTokenEffect
   | Readonly<{ op: 'choose-location'; relation: EffectProgramRelation }>
   | Readonly<{ op: 'choose-site';
-    area: 'adjacent-to-source' | 'bordering-source' | 'near-source' | 'near-source-body-of-water' | 'adjacent-rubble' | 'allied';
+    area: 'adjacent-to-source' | 'bordering-source' | 'near-source' | 'near-source-body-of-water' | 'adjacent-rubble' | 'allied' | 'other-than-target';
   }>
   /** `source` is only for Genesis: the site the minion is at. */
   | Readonly<{ op: 'sacrifice-site'; site: 'chosen' | 'source' }>
@@ -439,6 +454,12 @@ type EffectProgramEffect =
   }>
   /** Every damage dealt this turn to a unit nearby this site is raised; only a site's own Genesis. */
   | Readonly<{ amount: number; op: 'raise-damage-nearby' }>
+  /** Until the turn ends, units move between these sites as if they were adjacent. */
+  | Readonly<{
+    controller?: 'any' | 'allied' | 'enemy';
+    op: 'link-sites';
+    sites: 'land' | 'water' | 'target-and-chosen';
+  }>
   /** Draws a site or plays one from hand without tapping the Avatar; always the last operation. */
   | Readonly<{ op: 'draw-or-play-site' }>
   /** The source draws its controller's top spell, and only the source may cast it. */
@@ -2554,6 +2575,7 @@ const EFFECT_FIELDS = {
   'suppress-sites': ['duration', 'how', 'sites'],
   'destroy-cards': ['recipients'],
   'raise-damage-nearby': ['amount'],
+  'link-sites': ['controller', 'sites'],
   'reactivate-genesis': ['subtype'],
   'use-trap-again': ['discount'],
   'cast-marked-from-collection': ['subtype'],
@@ -2737,8 +2759,8 @@ function checkSiteQueries(effect: EffectProgramEffect | StaticEffect, path: stri
     case 'sacrifice-site': case 'play-top-site': case 'submerge': case 'surface': case 'choose-unit': case 'grant': case 'draw-card':
     case 'if': case 'may': case 'teleport': case 'bind-unit-set': case 'give-stealth': case 'give-ward': case 'ward-source-site':
     case 'disable': case 'no-power': case 'grant-ranged': case 'mod-movement': case 'grant-keyword': case 'gain-control': case 'prevent-damage':
-    case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'no-crossing': case 'step':
-    case 'suppress-sites': case 'raise-damage-nearby': case 'draw-or-play-site':
+    case 'flood': case 'replace-damage': case 'cannot': case 'sites-cannot': case 'no-crossing': case 'free-steps': case 'joined-edges': case 'linked-to-void': case 'step':
+    case 'suppress-sites': case 'raise-damage-nearby': case 'link-sites': case 'draw-or-play-site':
     case 'draw-held-spell': case 'replace-sites':
     case 'throw': case 'swap-sites': case 'carry-forward': case 'damage-wave':
     case 'shift-rows': case 'snowball': case 'snowfall':
@@ -3205,7 +3227,10 @@ function validateEffectProgram(
             ? entry === 'magic' && value.layer === 'same' && Object.keys(beside).length === 3
               && beside.area === 'location' && beside.kind === 'minion' && beside.relation === 'adjacent'
               && record(candidate.selection).kind === 'site'
-            : value.within === 'body-of-water';
+            : value.within === 'anywhere' || value.within === 'anywhere-or-stay'
+              ? ['magic', 'genesis', 'activated', 'turn-start', 'turn-end'].includes(entry as string)
+                && ['source', 'target', 'chosen'].includes(value.recipients as string)
+              : value.within === 'body-of-water';
       if (!settled) throw new RangeError(`${effectPath} is an unsupported step`);
       if (value.within === 'body-of-water' && (value.recipients !== 'target'
         || record(candidate.selection).relation !== 'source-body-of-water')) {
@@ -3392,7 +3417,8 @@ function validateEffectProgram(
       if (index < guardedUntil) {
         throw new RangeError(`${effectPath} cannot be guarded by a condition`);
       }
-      if (!['adjacent-to-source', 'bordering-source', 'near-source', 'near-source-body-of-water', 'adjacent-rubble', 'allied'].includes(value.area as string)) {
+      if (!['adjacent-to-source', 'bordering-source', 'near-source', 'near-source-body-of-water', 'adjacent-rubble', 'allied', 'other-than-target'].includes(value.area as string)
+        || (value.area === 'other-than-target' && record(candidate.selection).kind !== 'site')) {
         throw new RangeError(`${effectPath}.area is unsupported`);
       }
       hasSiteChoice = true;
@@ -3585,6 +3611,13 @@ function validateEffectProgram(
       if ((value.sites === 'target') !== (record(candidate.selection).kind === 'site')) {
         throw new RangeError(`${effectPath}.sites target goes with site selection`);
       }
+    }
+    if (value.op === 'link-sites' && (entry !== 'magic' || record(candidate.selection).kind !== 'site'
+      || !['land', 'water', 'target-and-chosen'].includes(value.sites as string)
+      || (value.controller !== undefined && !['any', 'allied', 'enemy'].includes(value.controller as string))
+      || (value.sites === 'target-and-chosen'
+        && !effects.slice(0, index).some((earlier) => record(earlier).op === 'choose-site')))) {
+      throw new RangeError(`${effectPath} is unsupported`);
     }
     if (value.op === 'raise-damage-nearby' && (entry !== 'site-genesis' || !Number.isInteger(value.amount)
       || Number(value.amount) < 1 || Number(value.amount) > 255)) {
@@ -3930,12 +3963,14 @@ function validateStaticProgram(
       && value.op !== 'prevent-damage' && value.op !== 'replace-damage'
       && value.op !== 'cannot' && value.op !== 'flood' && value.op !== 'no-power'
       && value.op !== 'grant-ranged' && value.op !== 'mod-movement'
-      && value.op !== 'sites-cannot' && value.op !== 'no-crossing') {
+      && value.op !== 'sites-cannot' && value.op !== 'no-crossing' && value.op !== 'free-steps'
+      && value.op !== 'joined-edges' && value.op !== 'linked-to-void') {
       throw new RangeError(`${effectPath}.op is unsupported`);
     }
-    const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement'].includes(value.op)
+    const lasting = ['mod-power', 'grant-keyword', 'no-power', 'grant-ranged', 'mod-movement', 'free-steps',
+      'joined-edges'].includes(value.op)
       || (value.op === 'cannot' && value.act !== 'strike-back');
-    if (value.op === 'no-crossing' ? host !== 'site'
+    if (value.op === 'no-crossing' || value.op === 'linked-to-void' ? host !== 'site'
       : value.op === 'sites-cannot' ? host === 'aura' : !lasting && host !== 'minion') throw new RangeError(`${effectPath} needs a minion source`);
     if (lasting && ((value.recipients === 'self' && host !== 'minion'
       && !(host === 'avatar' && (value.op === 'mod-power' || value.op === 'mod-movement')))
@@ -4040,6 +4075,10 @@ function validateStaticProgram(
       }
       return;
     }
+    if (value.op === 'linked-to-void') {
+      onlyKeys(value, ['op'], effectPath);
+      return;
+    }
     if (value.op === 'no-crossing') {
       onlyKeys(value, ['op', 'border', 'controller'], effectPath);
       if (value.border !== 'into-source' && value.border !== 'ahead-of-source') {
@@ -4111,7 +4150,8 @@ function validateStaticProgram(
     }
     if (value.op !== 'mod-power') {
       const own = { 'grant-keyword': ['keyword', 'whileSummoned'], 'grant-ranged': ['steps'],
-        'mod-movement': ['amount'], 'no-power': [] as string[] }[value.op as 'no-power'];
+        'mod-movement': ['amount'], 'no-power': [] as string[], 'free-steps': ['between'],
+        'joined-edges': ['edges'] }[value.op as 'no-power'];
       onlyKeys(value, ['op', 'recipients', ...own], effectPath);
       if (value.op === 'grant-keyword') {
         if (!['airborne', 'charge', 'lethal', 'burrowing', 'submerge', 'voidwalk', 'spellcaster']
@@ -4127,6 +4167,12 @@ function validateStaticProgram(
           throw new RangeError(`${effectPath}.whileSummoned is unsupported here`);
         }
       }
+      if (value.op === 'free-steps' && !['water', 'empty-land', 'sideways'].includes(value.between as string)) {
+        throw new RangeError(`${effectPath}.between is unsupported`);
+      }
+      if (value.op === 'joined-edges' && !['top-bottom', 'sides', 'both'].includes(value.edges as string)) {
+        throw new RangeError(`${effectPath}.edges is unsupported`);
+      }
       if (value.op === 'grant-ranged' && (!Number.isInteger(value.steps)
         || (value.steps as number) < 1 || (value.steps as number) > 255)) {
         throw new RangeError(`${effectPath}.steps must be 1-255`);
@@ -4137,7 +4183,7 @@ function validateStaticProgram(
       }
       if (value.recipients !== 'self' && value.recipients !== 'bearer') {
         validateCohort(value.recipients, `${effectPath}.recipients`);
-        if (value.op !== 'mod-movement' && (value.recipients as Record<string, unknown>).kind !== 'minion') {
+        if (value.op !== 'mod-movement' && value.op !== 'joined-edges' && (value.recipients as Record<string, unknown>).kind !== 'minion') {
           throw new RangeError(`${effectPath}.recipients must be kind minion`);
         }
       }

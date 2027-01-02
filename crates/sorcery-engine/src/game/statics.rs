@@ -10,11 +10,11 @@ use super::{
     ResolutionContinuation, Seat, UnitKind, UnitPosition,
 };
 use crate::ability::{
-    ControllerRelation, SiteAct, SiteDestinationArea, SourceSitesRelation, SpatialRelation,
-    StaticAct, StaticBorder, StaticCondition, StaticCount, StaticEffect, StaticKeyword,
-    StaticProgram, StaticRecipients, StaticSites, SubtypeName, UnitArea, UnitCohort,
+    ControllerRelation, FreeSteps, RealmEdges, SiteAct, SiteDestinationArea, SourceSitesRelation,
+    SpatialRelation, StaticAct, StaticBorder, StaticCondition, StaticCount, StaticEffect,
+    StaticKeyword, StaticProgram, StaticRecipients, StaticSites, SubtypeName, UnitArea, UnitCohort,
 };
-use crate::board::{Cell, Region};
+use crate::board::{Cell, JoinedEdges, Location, Region};
 use crate::facts::{CardFacts, MinionFacts};
 
 /// A unit, or a minion about to enter, as a continuous effect sees it.
@@ -635,6 +635,109 @@ impl Game {
                     _ => false,
                 })
         })
+    }
+
+    /// Whether a step in the minion's own move costs it nothing.
+    pub(super) fn step_is_free(
+        &self,
+        unit: &UnitPosition,
+        from: (Region, &[Cell]),
+        to: (Region, &[Cell]),
+    ) -> Result<bool, GameError> {
+        let subject = StaticSubject {
+            region: from.0,
+            cells: from.1,
+            ..Self::minion_subject(unit, self.minion_facts_of(unit))
+        };
+        let wet = |(region, cells): (Region, &[Cell])| {
+            matches!(region, Region::Surface | Region::Underwater)
+                && cells.iter().all(|cell| self.is_water_site(*cell))
+        };
+        let empty = |(region, cells): (Region, &[Cell])| {
+            region != Region::Void
+                && cells.iter().all(|cell| {
+                    self.is_land_site(*cell)
+                        && !self.position.units.iter().any(|other| {
+                            other.card.instance_id != unit.card.instance_id
+                                && Self::unit_occupies_cell(other, *cell)
+                        })
+                        && !self
+                            .position
+                            .players
+                            .iter()
+                            .any(|player| player.avatar.location == *cell)
+                })
+        };
+        for source in self.static_sources(subject)? {
+            for effect in source.effects() {
+                if let StaticEffect::FreeSteps {
+                    recipients,
+                    between,
+                } = &effect
+                    && match between {
+                        FreeSteps::Water => wet(from) && wet(to),
+                        FreeSteps::EmptyLand => empty(from) && empty(to),
+                        FreeSteps::Sideways => {
+                            from.1 != to.1 && from.1[0].rank_index() == to.1[0].rank_index()
+                        }
+                    }
+                    && self.static_recipient(source, recipients, subject)?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The edges continuous effects join for this unit's movement.
+    pub(super) fn static_joined_edges(&self, subject: StaticSubject<'_>) -> JoinedEdges {
+        let mut joined = JoinedEdges::default();
+        // Manifest validation rules out an unanswerable recipient query.
+        for source in self.static_sources(subject).unwrap_or_default() {
+            for effect in source.effects() {
+                if let StaticEffect::JoinedEdges { recipients, edges } = &effect
+                    && self
+                        .static_recipient(source, recipients, subject)
+                        .unwrap_or(false)
+                {
+                    joined.top_bottom |= *edges != RealmEdges::Sides;
+                    joined.sides |= *edges != RealmEdges::TopBottom;
+                }
+            }
+        }
+        joined
+    }
+
+    /// The squares further away that count as adjacent to `current` for a step into `region`.
+    pub(super) fn linked_cells(&self, current: Location, region: Region, seat: Seat) -> Vec<Cell> {
+        let mut linked = Vec::new();
+        if (current.region == Region::Void) != (region == Region::Void) {
+            for source in self.standing_sources() {
+                if !source
+                    .effects()
+                    .any(|effect| matches!(effect, StaticEffect::LinkedToVoid {}))
+                {
+                    continue;
+                }
+                if region == Region::Void && source.cells.contains(&current.cell) {
+                    linked.extend(Cell::ALL);
+                } else if region != Region::Void {
+                    linked.extend(source.cells);
+                }
+            }
+        } else if region != Region::Void {
+            for link in &self.position.site_links {
+                if link.seat.is_none_or(|whose| whose == seat) && link.cells.contains(&current.cell)
+                {
+                    linked.extend(&link.cells);
+                }
+            }
+        }
+        linked.retain(|cell| *cell != current.cell);
+        linked.sort_unstable();
+        linked.dedup();
+        linked
     }
 
     /// Whether a site closes the border between two squares to a unit of `seat` on the ground.

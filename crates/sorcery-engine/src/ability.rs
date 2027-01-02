@@ -582,6 +582,20 @@ impl AbilityProgram {
                     layer: StepLayer::Same,
                 } if *recipients == MINIONS_BESIDE_TARGET
                     && matches!(self.selection, Some(SelectionSpec::Site { .. })) => {}
+                Effect::Step {
+                    recipients,
+                    within: StepWithin::Anywhere | StepWithin::AnywhereOrStay,
+                    layer: _,
+                } if matches!(
+                    recipients,
+                    UnitSet::Source | UnitSet::Target | UnitSet::Chosen
+                ) =>
+                {
+                    if *recipients == UnitSet::Source {
+                        continue;
+                    }
+                    self.validate_recipients(*recipients, previous_choice, &bound_sets, &path)?;
+                }
                 Effect::Step { .. } => {
                     return Err(format!("{path} is an unsupported step"));
                 }
@@ -798,6 +812,11 @@ impl AbilityProgram {
                 Effect::RaiseDamageNearby { amount } => {
                     if *amount == 0 {
                         return Err(format!("{path}.amount must be positive"));
+                    }
+                }
+                Effect::LinkSites { .. } => {
+                    if !matches!(self.selection, Some(SelectionSpec::Site { .. })) {
+                        return Err(format!("{path} requires a site selection"));
                     }
                 }
                 Effect::DrawHeldSpell {} | Effect::ReplaceSites { .. } => {}
@@ -1335,11 +1354,21 @@ impl AbilityProgram {
                 }
             }
             match effect {
+                Effect::ChooseSite {
+                    area: ChoiceSiteArea::OtherThanTarget,
+                } if !matches!(self.selection, Some(SelectionSpec::Site { .. })) => {
+                    return Err(format!("{path} requires a site selection"));
+                }
                 Effect::ChooseSite { .. } => chosen = true,
                 Effect::FloodSite { .. } if !chosen => {
                     return Err(format!("{path} flood-site requires an earlier choose-site"));
                 }
-                Effect::Throw { .. } | Effect::SwapSites { .. } if !chosen => {
+                Effect::Throw { .. }
+                | Effect::SwapSites { .. }
+                | Effect::LinkSites {
+                    sites: LinkedSites::TargetAndChosen,
+                    ..
+                } if !chosen => {
                     return Err(format!("{path} requires an earlier choose-site"));
                 }
                 Effect::FloodSite {
@@ -1454,6 +1483,7 @@ impl AbilityProgram {
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
+            | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
             | Effect::TransformSelf { .. }
@@ -1544,6 +1574,7 @@ impl AbilityProgram {
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
+            | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
             | Effect::TransformSelf { .. }
@@ -1801,6 +1832,13 @@ impl AbilityProgram {
                 Need::StepOfUnit => self.effects.iter().any(|effect| {
                     matches!(effect, Effect::Step { within: StepWithin::CloserToSource | StepWithin::AdjacentWaterSite, .. })
                 }),
+                Need::OpenStep => self.effects.iter().any(|effect| {
+                    matches!(effect, Effect::Step { within: StepWithin::Anywhere | StepWithin::AnywhereOrStay, .. })
+                }),
+                Need::LinkSites => self
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::LinkSites { .. })),
                 Need::StepOntoTarget => self
                     .effects
                     .iter()
@@ -2653,6 +2691,7 @@ impl Effect {
             | Self::FloodSites { .. }
             | Self::SuppressSites { .. }
             | Self::RaiseDamageNearby { .. }
+            | Self::LinkSites { .. }
             | Self::DrawOrPlaySite {}
             | Self::DrawHeldSpell {}
             | Self::ReturnSourceToHand {}
@@ -2727,7 +2766,9 @@ impl Effect {
                 sites: SuppressedSites::NearSource | SuppressedSites::Source,
                 ..
             } => true,
-            Self::RaiseDamageNearby { .. } | Self::ReplaceSites { .. } => true,
+            Self::RaiseDamageNearby { .. } | Self::LinkSites { .. } | Self::ReplaceSites { .. } => {
+                true
+            }
             Self::Teleport { .. } | Self::SwapSites { .. } | Self::CarryForward { .. } => true,
             Self::DestroyCards { recipients } => matches!(
                 recipients,
@@ -3243,6 +3284,7 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | Effect::FloodSites { .. }
             | Effect::SuppressSites { .. }
             | Effect::RaiseDamageNearby { .. }
+            | Effect::LinkSites { .. }
             | Effect::DrawOrPlaySite {}
             | Effect::DrawHeldSpell {}
             | Effect::Submerge { .. }
@@ -3293,6 +3335,9 @@ fn check_site_queries(operation: QueryOperation<'_>) -> Result<(), String> {
             | StaticEffect::ReplaceDamage { .. }
             | StaticEffect::Cannot { .. }
             | StaticEffect::SitesCannot { .. }
+            | StaticEffect::FreeSteps { .. }
+            | StaticEffect::JoinedEdges { .. }
+            | StaticEffect::LinkedToVoid {}
             | StaticEffect::NoCrossing { .. } => None,
         },
     };
@@ -3318,6 +3363,20 @@ pub enum ChoiceSiteArea {
     AdjacentRubble,
     /// Any site the source's controller controls.
     Allied,
+    /// Any site but the declared one.
+    OtherThanTarget,
+}
+
+/// Sites that count as adjacent for movement.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkedSites {
+    /// Every site of the connected land the declared site is in.
+    Land,
+    /// Every site of the body of water the declared site is in.
+    Water,
+    /// The declared site and the chosen one.
+    TargetAndChosen,
 }
 
 /// The one site an operation can name so far.
@@ -3456,6 +3515,10 @@ pub enum StepWithin {
     /// Every minion on the surface or under water beside the declared site that can take a step
     /// onto it in its own layer does so, all at once.
     OntoTarget,
+    /// Wherever the unit's own step could take it.
+    Anywhere,
+    /// The same, and it may stay instead.
+    AnywhereOrStay,
 }
 
 /// Which layer a step may lead to. Which one a printed card means is not settled for every card,
@@ -3504,6 +3567,7 @@ strict_words!(ChoiceSiteArea {
     NearSourceBodyOfWater = "near-source-body-of-water",
     AdjacentRubble = "adjacent-rubble",
     Allied = "allied",
+    OtherThanTarget = "other-than-target",
 });
 strict_words!(PullToward {
     Source = "source",
@@ -3529,6 +3593,8 @@ strict_words!(StepWithin {
     CloserToSource = "closer-to-source",
     AdjacentWaterSite = "adjacent-water-site",
     OntoTarget = "onto-target",
+    Anywhere = "anywhere",
+    AnywhereOrStay = "anywhere-or-stay",
 });
 strict_words!(StepLayer {
     Same = "same",
@@ -3729,6 +3795,10 @@ enum Need {
     Step,
     StepOfUnit,
     StepOntoTarget,
+    /// A step to wherever the unit can go.
+    OpenStep,
+    /// Sites joined for movement.
+    LinkSites,
     ExcludeSource,
     ExcludeCaster,
     Bearer,
@@ -3930,6 +4000,16 @@ const ADMISSION: &[Admission] = {
             need: Need::StepOfUnit,
             allowed: &[Activated, TurnStart],
             refusal: "a step of one unit is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::OpenStep,
+            allowed: &[Magic, Genesis, Activated, TurnStart, TurnEnd],
+            refusal: "a step anywhere is unsupported for {entry} programs",
+        },
+        Admission {
+            need: Need::LinkSites,
+            allowed: &[Magic],
+            refusal: "link-sites is unsupported for {entry} programs",
         },
         Admission {
             need: Need::StepOntoTarget,
@@ -4396,6 +4476,22 @@ pub enum StaticEffect {
         /// The sites, whoever controls them.
         sites: StaticSites,
     },
+    /// These steps cost each matching minion nothing in its own move.
+    FreeSteps {
+        /// The minions affected, relative to the source.
+        recipients: StaticRecipients,
+        /// Which steps.
+        between: FreeSteps,
+    },
+    /// Each matching unit moves as if opposite edges of the realm were connected.
+    JoinedEdges {
+        /// The units affected, relative to the source.
+        recipients: StaticRecipients,
+        /// Which edges.
+        edges: RealmEdges,
+    },
+    /// Units move between the source, a site, and any void as if they were adjacent.
+    LinkedToVoid {},
     /// Units can't cross this on the ground: a step from one surface to another without flying.
     NoCrossing {
         /// What they can't cross.
@@ -4422,6 +4518,30 @@ pub enum StaticSites {
     Source,
     /// Those and every site near them.
     NearSource,
+}
+
+/// Steps that cost nothing.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FreeSteps {
+    /// From a location at a water site to another, above or below.
+    Water,
+    /// From a land site to another, neither with a unit besides the one that moves.
+    EmptyLand,
+    /// To the left or right.
+    Sideways,
+}
+
+/// Opposite edges of the realm.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RealmEdges {
+    /// The top and the bottom.
+    TopBottom,
+    /// The left and the right.
+    Sides,
+    /// Both pairs.
+    Both,
 }
 
 /// A border a continuous effect closes.
@@ -4729,10 +4849,13 @@ impl StaticProgram {
             | StaticEffect::NoPower { recipients }
             | StaticEffect::GrantRanged { recipients, .. }
             | StaticEffect::ModMovement { recipients, .. }
+            | StaticEffect::FreeSteps { recipients, .. }
+            | StaticEffect::JoinedEdges { recipients, .. }
             | StaticEffect::Cannot { recipients, .. } => cohort(recipients),
             StaticEffect::GainControl { recipients } => recipients.subtype.is_some(),
             StaticEffect::Flood { .. }
             | StaticEffect::SitesCannot { .. }
+            | StaticEffect::LinkedToVoid {}
             | StaticEffect::NoCrossing { .. } => false,
             StaticEffect::PreventDamage { .. } | StaticEffect::ReplaceDamage { .. } => false,
         })
@@ -4830,6 +4953,8 @@ impl StaticProgram {
                 | StaticEffect::GrantKeyword { recipients, .. }
                 | StaticEffect::NoPower { recipients }
                 | StaticEffect::GrantRanged { recipients, .. }
+                | StaticEffect::FreeSteps { recipients, .. }
+                | StaticEffect::JoinedEdges { recipients, .. }
                 | StaticEffect::ModMovement { recipients, .. } => recipients,
                 StaticEffect::Cannot { act, recipients } => {
                     if *act == StaticAct::StrikeBack {
@@ -4846,7 +4971,7 @@ impl StaticProgram {
                     }
                     continue;
                 }
-                StaticEffect::NoCrossing { .. } => {
+                StaticEffect::NoCrossing { .. } | StaticEffect::LinkedToVoid {} => {
                     if host != StaticHost::Site {
                         return Err(format!("{path} needs a site source"));
                     }
@@ -4955,6 +5080,12 @@ impl StaticProgram {
                         ) => {}
                     }
                 }
+                StaticEffect::JoinedEdges { recipients, .. } => {
+                    if let StaticRecipients::Query(cohort) = recipients {
+                        validate_static_cohort(cohort)
+                            .map_err(|error| format!("{path}.recipients {error}"))?;
+                    }
+                }
                 StaticEffect::ModMovement { recipients, amount } => {
                     if *amount == 0 || *amount > 100 {
                         return Err(format!("{path}.amount must be 1-100"));
@@ -4969,6 +5100,7 @@ impl StaticProgram {
                 }
                 StaticEffect::GrantKeyword { recipients, .. }
                 | StaticEffect::NoPower { recipients }
+                | StaticEffect::FreeSteps { recipients, .. }
                 | StaticEffect::GrantRanged { recipients, .. } => {
                     if let StaticRecipients::Query(cohort) = recipients {
                         validate_static_cohort(cohort)
@@ -5055,7 +5187,9 @@ impl StaticProgram {
                         }
                     }
                 },
-                StaticEffect::SitesCannot { .. } | StaticEffect::NoCrossing { .. } => {}
+                StaticEffect::SitesCannot { .. }
+                | StaticEffect::NoCrossing { .. }
+                | StaticEffect::LinkedToVoid {} => {}
             }
         }
         // Players would choose the order of two such effects.
@@ -5856,6 +5990,14 @@ pub enum Effect {
     },
     /// Puts a Ward on every site the source is at.
     WardSourceSite {},
+    /// Until the turn ends, units move between these sites as if they were adjacent.
+    LinkSites {
+        /// The sites.
+        sites: LinkedSites,
+        /// Whose units.
+        #[serde(default)]
+        controller: ControllerRelation,
+    },
     /// Raises every damage dealt this turn to a unit nearby the site this comes from, before
     /// anything prevents it. The place stays even if the site leaves.
     RaiseDamageNearby {

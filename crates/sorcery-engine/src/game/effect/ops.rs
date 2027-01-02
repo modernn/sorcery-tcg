@@ -6,6 +6,7 @@ mod destroy_source;
 mod draw_split;
 mod forced_steps;
 mod heal_units;
+mod link_sites;
 mod may;
 mod moving_sites;
 mod projectile;

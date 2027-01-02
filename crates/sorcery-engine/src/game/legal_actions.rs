@@ -642,7 +642,7 @@ impl Game {
                 MovementProfile {
                     airborne: false,
                     cause: MovementCause::BasicMovement,
-                    joined_edges: JoinedEdges::default(),
+                    joined_edges: self.static_joined_edges(self.avatar_subject(seat)),
                     maximum_cost: Some(self.avatar_basic_movement_steps(seat, &player.avatar)?),
                     moving_minion: false,
                     occupied_cells: None,

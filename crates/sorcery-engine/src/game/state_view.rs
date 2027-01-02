@@ -154,6 +154,21 @@ impl Game {
                         .collect(),
                 );
             }
+            if !self.position.site_links.is_empty() {
+                let links = self.position.site_links.iter();
+                object.insert(
+                    "siteLinks".to_owned(),
+                    links
+                        .map(|link| {
+                            json!({
+                                "cells": link.cells,
+                                "seat": link.seat,
+                                "sourceInstanceId": link.source_instance_id,
+                            })
+                        })
+                        .collect(),
+                );
+            }
             if let Some(gazes) = &self.position.gazes {
                 object.insert("gazes".to_owned(), gazes.value());
             }

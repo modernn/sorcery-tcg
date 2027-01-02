@@ -1521,6 +1521,9 @@ impl Game {
                         });
                     }
                 }
+                Effect::LinkSites { sites, controller } => {
+                    self.op_link_sites(&frame, sites, controller, outcomes);
+                }
                 Effect::DrawHeldSpell {} => self.op_draw_held_spell(&frame, outcomes)?,
                 Effect::DrawOrPlaySite {} => {
                     if self.can_draw_or_play_site(frame.source.controller)? {
@@ -1891,8 +1894,16 @@ impl Game {
                     within: crate::ability::StepWithin::OntoTarget,
                     ..
                 } => self.op_step_onto_target(&mut frame, outcomes)?,
-                Effect::Step { within, layer, .. } => {
-                    let rule = StepRule { within, layer };
+                Effect::Step {
+                    recipients,
+                    within,
+                    layer,
+                } => {
+                    let rule = StepRule {
+                        recipients,
+                        within,
+                        layer,
+                    };
                     if self.op_step(&mut frame, rule, outcomes)? {
                         return self.begin_ability_location_choice(
                             frame,

@@ -10,6 +10,7 @@ use crate::game::{Cell, Location, Region, UnitKind};
 /// Where one unit's step may lead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::game) struct StepRule {
+    pub recipients: UnitSet,
     pub within: StepWithin,
     pub layer: StepLayer,
 }
@@ -36,7 +37,7 @@ impl Game {
         frame: &EffectFrame,
         rule: StepRule,
     ) -> Result<Vec<Location>, GameError> {
-        let Some(target) = self.stepping_unit(frame, rule.within)? else {
+        let Some(target) = self.stepping_unit(frame, rule)? else {
             return Ok(Vec::new());
         };
         match rule.within {
@@ -44,6 +45,17 @@ impl Game {
             StepWithin::CloserToSource => return self.steps_closer_to_source(frame, &target),
             StepWithin::AdjacentWaterSite => return self.steps_to_adjacent_water(&target),
             StepWithin::OntoTarget => return Err(GameError::IllegalAction),
+            StepWithin::Anywhere | StepWithin::AnywhereOrStay => {
+                let from = self.unit_target_location(&target)?;
+                let mut steps = self.card_effect_step_destinations(&target, from)?;
+                steps.retain(|to| {
+                    *to != from && (rule.layer == StepLayer::Any || to.region == from.region)
+                });
+                if rule.within == StepWithin::AnywhereOrStay && !steps.is_empty() {
+                    steps.push(from);
+                }
+                return Ok(steps);
+            }
         }
         let (_, cells) = self.effect_anchor(&frame.source)?;
         let water = self.body_of_water_under(&cells)?;
@@ -219,9 +231,12 @@ impl Game {
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
         let target = self
-            .stepping_unit(frame, rule.within)?
+            .stepping_unit(frame, rule)?
             .ok_or(GameError::IllegalAction)?;
         let from = self.unit_target_location(&target)?;
+        if to == from {
+            return Ok(());
+        }
         self.move_unit_target_to(&target, to, outcomes)?;
         let (instance_id, seat) = match &target {
             UnitTarget::Avatar { instance_id, seat } | UnitTarget::Minion { instance_id, seat } => {
@@ -240,18 +255,13 @@ impl Game {
     fn stepping_unit(
         &self,
         frame: &EffectFrame,
-        within: StepWithin,
+        rule: StepRule,
     ) -> Result<Option<UnitTarget>, GameError> {
-        let set = match within {
-            StepWithin::AdjacentWaterSite => UnitSet::Source,
-            _ => UnitSet::Target,
-        };
-        Ok(self
-            .effect_recipients(frame, set)?
-            .pop()
-            .map(|(instance_id, kind, seat)| match kind {
+        Ok(self.effect_recipients(frame, rule.recipients)?.pop().map(
+            |(instance_id, kind, seat)| match kind {
                 UnitKind::Avatar => UnitTarget::Avatar { instance_id, seat },
                 UnitKind::Minion => UnitTarget::Minion { instance_id, seat },
-            }))
+            },
+        ))
     }
 }

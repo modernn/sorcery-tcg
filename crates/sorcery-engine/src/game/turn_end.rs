@@ -438,6 +438,7 @@ impl Game {
         self.position.turn_number += 1;
         self.position.site_activations.clear();
         self.position.damage_raises.clear();
+        self.position.site_links.clear();
         let turn_number = self.position.turn_number;
         for player in &mut self.position.players {
             if player
