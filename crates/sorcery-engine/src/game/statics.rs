@@ -25,6 +25,10 @@ pub(super) struct Moments {
     pub(super) ally_died: [Vec<u64>; 2],
     /// The minions that died on that turn, when some card asks.
     pub(super) fallen: Option<(u64, Vec<IdentityHash>)>,
+    /// Where the walk of the latest attacker began, until it declares an attack.
+    pub(super) attack_start: Option<Cell>,
+    /// The sites that had their first attack on that turn, when some card asks.
+    pub(super) attacked_from: Option<(u64, Vec<IdentityHash>)>,
 }
 
 impl Moments {
@@ -34,6 +38,12 @@ impl Moments {
                 serde_json::json!({"allyDied": self.ally_died, "lifeLost": self.life_lost});
             if let Some(fallen) = &self.fallen {
                 value["fallen"] = serde_json::json!(fallen);
+            }
+            if let Some(start) = &self.attack_start {
+                value["attackStart"] = serde_json::json!(start);
+            }
+            if let Some(from) = &self.attacked_from {
+                value["attackedFrom"] = serde_json::json!(from);
             }
             value
         })

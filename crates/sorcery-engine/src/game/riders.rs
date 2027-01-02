@@ -276,7 +276,11 @@ impl Game {
                 continue;
             }
             if self.minion_resists_teleport(target.instance_id())
-                || !self.teleport_entry_allowed(to, self.unit_target_entry_power(&target)?)
+                || !self.teleport_entry_allowed(
+                    to,
+                    target.seat(),
+                    self.unit_target_entry_power(&target)?,
+                )
                 || (matches!(target, UnitTarget::Avatar { .. }) && to.region != Region::Surface)
             {
                 let left = [target.instance_id().clone()];

@@ -3,7 +3,7 @@
 use super::super::{EffectFrame, Game, GameError, IdentityHash, OutcomeLog, UnitQuery};
 use crate::ability::UnitKind;
 use crate::board::Cell;
-use crate::game::{CardFacts, json};
+use crate::game::json;
 use std::collections::BTreeSet;
 
 impl Game {
@@ -159,10 +159,7 @@ impl Game {
         if self.consume_site_ward(cell, site_id, outcomes)? {
             return Ok(());
         }
-        let protected = matches!(
-            &self.rules.cards[usize::from(site.card.card_id.0)].facts,
-            CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
-        ) && !self.site_abilities_lost(cell);
+        let protected = self.site_destruction_barred(cell, source);
         outcomes.push(
             if protected {
                 "site-destruction-prevented"

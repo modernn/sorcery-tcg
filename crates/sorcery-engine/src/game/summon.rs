@@ -1203,6 +1203,7 @@ impl Game {
         }
         let can_move = self.position.units[target_index].region == Region::Surface
             && !self.minion_holds_fast(instance_id)
+            && !self.minion_stays_dry(&self.position.units[target_index])
             && Self::unit_occupied_cells(&self.position.units[target_index])
                 .iter()
                 .all(|cell| self.location_exists_in_region(*cell, Region::Underwater));

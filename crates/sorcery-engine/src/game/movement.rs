@@ -658,6 +658,9 @@ impl Game {
     ) -> Result<bool, GameError> {
         let facts = self.token_minion_facts(token_card_id)?;
         if let Some(area) = Self::token_anchor_footprint(facts, cell) {
+            if self.summon_kept_out(&area, seat) {
+                return Ok(false);
+            }
             if !area
                 .iter()
                 .all(|candidate| self.surface_location_exists(*candidate))
@@ -671,16 +674,17 @@ impl Game {
         if facts.occupies_square_area_two {
             return Ok(false);
         }
-        Ok(!self.site_prevents_power_entry(
-            cell,
-            self.token_entry_power_for_location(
-                seat,
-                facts,
-                std::slice::from_ref(&cell),
-                Region::Surface,
-                None,
-            )?,
-        ))
+        Ok(!self.summon_kept_out(&[cell], seat)
+            && !self.site_prevents_power_entry(
+                cell,
+                self.token_entry_power_for_location(
+                    seat,
+                    facts,
+                    std::slice::from_ref(&cell),
+                    Region::Surface,
+                    None,
+                )?,
+            ))
     }
 
     pub(super) fn token_may_enter_location(
@@ -702,6 +706,7 @@ impl Game {
         if !cells
             .iter()
             .all(|cell| self.location_exists_in_region(*cell, location.region))
+            || self.summon_kept_out(cells, seat)
         {
             return Ok(false);
         }
@@ -733,6 +738,7 @@ impl Game {
         if !cells
             .iter()
             .all(|candidate| *candidate == cell || self.surface_location_exists(*candidate))
+            || self.summon_kept_out(cells, seat)
         {
             return Ok(false);
         }
@@ -793,6 +799,16 @@ impl Game {
         if candidate.region == Region::Surface
             && current.cell != candidate.cell
             && self.site_prevents_power_entry(candidate.cell, profile.power)
+        {
+            return false;
+        }
+        if current.cell != candidate.cell && self.ally_kept_out(candidate.cell, profile.seat) {
+            return false;
+        }
+        if profile.moving_minion
+            && current.region == Region::Void
+            && candidate.region != Region::Void
+            && self.void_exit_closed(candidate.cell)
         {
             return false;
         }
@@ -1105,7 +1121,7 @@ impl Game {
                 CardFacts::Site(facts) => (
                     SiteWaterOverlay::Printed,
                     facts.ordinary || self.trap_is_face_down(site, facts),
-                    facts.cannot_be_moved_destroyed_or_modified,
+                    facts.cannot_be_moved_destroyed_or_modified || self.site_is_kept(cell),
                 ),
                 _ => (SiteWaterOverlay::None, false, true),
             },
@@ -1171,6 +1187,7 @@ impl Game {
         // A Trap enters face down. Everything already there arrived earlier, so it works first.
         self.abilities_lost_at(cell, facts, facts.ordinary || facts.trap)
             || (!facts.cannot_be_moved_destroyed_or_modified
+                && !self.site_is_kept(cell)
                 && self.static_site_suppression(cell).is_some())
     }
 
@@ -1186,6 +1203,7 @@ impl Game {
 
     fn abilities_lost_at(&self, cell: Cell, facts: &SiteFacts, ordinary: bool) -> bool {
         !facts.cannot_be_moved_destroyed_or_modified
+            && !self.site_is_kept(cell)
             && ((!ordinary && self.fate_covers_cell(cell))
                 || continuous::EffectiveView::new(self)
                     .aura_covers_cell(cell, AuraEffect::SilenceAffectedSitesAndArtifactsThere))

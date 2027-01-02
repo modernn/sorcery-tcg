@@ -342,7 +342,7 @@ impl Game {
         };
         // Rarity is not an ability, so a site that lost its abilities keeps it.
         (!facts.unique_or_legendary || self.trap_is_face_down(site, facts))
-            && (!facts.cannot_be_moved_destroyed_or_modified || self.site_abilities_lost(cell))
+            && !self.site_is_fixed(cell)
     }
 
     pub(super) fn cell_is_nearby_spellcaster(
@@ -404,6 +404,7 @@ impl Game {
             if source.controller != seat
                 || !facts.fly_to_nearby_void_once_per_turn_at_air_threshold
                 || facts.cannot_be_moved_destroyed_or_modified
+                || self.site_is_kept(source_cell)
                 || self.site_abilities_lost(source_cell)
                 || source.last_flight_turn == Some(self.position.turn_number)
             {
@@ -525,7 +526,25 @@ impl Game {
                         .any(|(cell, no_threshold)| *no_threshold && cells.contains(cell))
             });
         }
+        self.drop_closed_destinations(seat, minion, &mut destinations);
         destinations
+    }
+
+    /// Leaves out the places no minion of the seat can be summoned to.
+    fn drop_closed_destinations(
+        &self,
+        seat: Seat,
+        minion: &MinionFacts,
+        destinations: &mut Vec<SummonDestination>,
+    ) {
+        destinations.retain(|destination| {
+            let cells = match &destination.cells {
+                Some(cells) => &cells[..],
+                None if minion.occupies_outer_squares => &Cell::OUTER_SQUARES[..],
+                None => std::slice::from_ref(&destination.cell),
+            };
+            !self.summon_kept_out(cells, seat)
+        });
     }
 
     fn priced_summon_destinations(
@@ -866,6 +885,12 @@ impl Game {
         seat: Seat,
         minion: &MinionFacts,
     ) -> Vec<SummonDestination> {
+        let mut destinations = self.free_summon_places(seat, minion);
+        self.drop_closed_destinations(seat, minion, &mut destinations);
+        destinations
+    }
+
+    fn free_summon_places(&self, seat: Seat, minion: &MinionFacts) -> Vec<SummonDestination> {
         if minion.occupies_outer_squares {
             self.outer_squares_destination(seat, minion, |cell| {
                 self.surface_location_exists(cell).then_some(0)
@@ -891,6 +916,7 @@ impl Game {
                             cell,
                             region: Region::Surface,
                         },
+                        seat,
                         self.prospective_minion_entry_power(
                             seat,
                             minion,

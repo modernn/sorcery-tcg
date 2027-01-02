@@ -385,15 +385,17 @@ impl Game {
         Ok(places
             .into_iter()
             .filter(|place| {
-                self.teleport_entry_allowed(
-                    *place,
-                    self.prospective_minion_entry_power(
+                !self.summon_kept_out(&[place.cell], seat)
+                    && self.teleport_entry_allowed(
+                        *place,
                         seat,
-                        facts,
-                        std::slice::from_ref(&place.cell),
-                        None,
-                    ),
-                )
+                        self.prospective_minion_entry_power(
+                            seat,
+                            facts,
+                            std::slice::from_ref(&place.cell),
+                            None,
+                        ),
+                    )
             })
             .collect())
     }

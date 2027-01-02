@@ -230,6 +230,7 @@ impl Game {
             self.position.state_version += 1;
             return Ok(());
         }
+        self.note_attack_start(from.cell);
         self.position.pending_combat = Some(PendingCombat {
             allocations: Vec::new(),
             attacker_instance_id: unit_instance_id.clone(),
@@ -1181,16 +1182,8 @@ impl Game {
         {
             return Err(GameError::IllegalAction);
         }
-        let target_protected = if let Some(target) = &target_site {
-            let CardFacts::Site(facts) =
-                &self.rules.cards[usize::from(target.card.card_id.0)].facts
-            else {
-                return Err(GameError::IllegalAction);
-            };
-            facts.cannot_be_moved_destroyed_or_modified && !self.site_abilities_lost(target_cell)
-        } else {
-            false
-        };
+        let target_protected = target_site.is_some()
+            && self.site_destruction_barred(target_cell, source_site_instance_id);
         let source_owner = source.card.owner;
         outcomes.push("site-sacrificed", || {
             json!({
@@ -1309,6 +1302,7 @@ impl Game {
         if source.controller != seat
             || !facts.fly_to_nearby_void_once_per_turn_at_air_threshold
             || facts.cannot_be_moved_destroyed_or_modified
+            || self.site_is_kept(source_cell)
             || self.site_abilities_lost(source_cell)
             || source.last_flight_turn == Some(self.position.turn_number)
             || !nearby
@@ -1501,6 +1495,7 @@ impl Game {
         source_instance_id: &IdentityHash,
         outcomes: &mut OutcomeLog<'_>,
     ) -> Result<(), GameError> {
+        let kept = self.site_is_kept(cell);
         let site = self.position.sites[cell.index()]
             .as_mut()
             .filter(|site| site.card.instance_id == *target_site_instance_id)
@@ -1510,7 +1505,7 @@ impl Game {
             &self.rules.cards[usize::from(site.card.card_id.0)].facts,
             CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
         );
-        if !site.warded && !protected {
+        if !site.warded && !protected && !kept {
             site.warded = true;
             outcomes.push("site-warded", || {
                 json!({
@@ -1538,10 +1533,7 @@ impl Game {
             .filter(|site| site.card.instance_id == *target_site_instance_id)
             .cloned()
             .ok_or(GameError::IllegalAction)?;
-        let target_protected = matches!(
-            &self.rules.cards[usize::from(target_site.card.card_id.0)].facts,
-            CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
-        ) && !self.site_abilities_lost(cell);
+        let target_protected = self.site_destruction_barred(cell, source_instance_id);
         let owner = target_site.card.owner;
         outcomes.push(
             if target_protected {
@@ -1620,10 +1612,7 @@ impl Game {
             .filter(|site| site.card.instance_id == *target_site_instance_id)
             .cloned()
             .ok_or(GameError::IllegalAction)?;
-        let target_protected = matches!(
-            &self.rules.cards[usize::from(target_site.card.card_id.0)].facts,
-            CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
-        ) && !self.site_abilities_lost(cell);
+        let target_protected = self.site_is_fixed(cell);
         let owner = target_site.card.owner;
         let card_id = self.rules.cards[usize::from(target_site.card.card_id.0)]
             .id

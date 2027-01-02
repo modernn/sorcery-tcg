@@ -72,7 +72,7 @@ impl Game {
                 let cells = area
                     .as_ref()
                     .map_or(std::slice::from_ref(&cell), |area| area.as_slice());
-                self.teleport_cells_allowed(&occupied, cells, region, power)
+                self.teleport_cells_allowed(&occupied, cells, region, target.seat(), power)
             })
             .map(|area| {
                 let cell = area.map_or(cell, |area| area[0]);
@@ -205,7 +205,7 @@ impl Game {
         places.retain(|place| {
             place.cell != cell
                 && place.region == region
-                && self.teleport_cells_allowed(&[cell], &[place.cell], region, power)
+                && self.teleport_cells_allowed(&[cell], &[place.cell], region, unit.seat(), power)
         });
         Ok(places)
     }

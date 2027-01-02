@@ -202,10 +202,11 @@ impl Game {
             .collect::<Result<Vec<_>, _>>()?;
         frame.impact = None;
         frame.flight = Some(ProjectileFlight {
-            location: Some(Location {
-                cell: shot.origin,
-                region,
-            }),
+            location: (!self.projectile_denied(shot.origin, region, frame.source.controller))
+                .then_some(Location {
+                    cell: shot.origin,
+                    region,
+                }),
             passed: 0,
             struck: Vec::new(),
             beside,
@@ -337,7 +338,10 @@ impl Game {
                 Self::joined_projectile_step(joined, (shot.origin, location.cell), shot.direction)
             })
             .flatten()
-            .filter(|cell| self.location_exists_in_region(*cell, location.region))
+            .filter(|cell| {
+                self.location_exists_in_region(*cell, location.region)
+                    && !self.projectile_kept_out(*cell, location.region, frame.source.controller)
+            })
             .map(|cell| Location {
                 cell,
                 region: location.region,

@@ -66,6 +66,7 @@ mod magic_choices;
 mod modifiers;
 mod moments;
 mod movement;
+mod one_card_rules;
 mod outcome_log;
 #[cfg(test)]
 mod own_prevention_tests;

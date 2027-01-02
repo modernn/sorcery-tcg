@@ -1281,8 +1281,13 @@ impl Game {
                     let cells: &[Cell] = area
                         .as_ref()
                         .map_or(std::slice::from_ref(&target_location.cell), |cells| cells);
-                    if !self.teleport_cells_allowed(&occupied, cells, target_location.region, power)
-                    {
+                    if !self.teleport_cells_allowed(
+                        &occupied,
+                        cells,
+                        target_location.region,
+                        ally.seat(),
+                        power,
+                    ) {
                         continue;
                     }
                     choices.push(MagicChoice {
@@ -1335,7 +1340,13 @@ impl Game {
                     let cells: &[Cell] = area
                         .as_ref()
                         .map_or(std::slice::from_ref(&cell), |cells| cells);
-                    if !self.teleport_cells_allowed(&occupied, cells, from.region, power) {
+                    if !self.teleport_cells_allowed(
+                        &occupied,
+                        cells,
+                        from.region,
+                        target.seat(),
+                        power,
+                    ) {
                         continue;
                     }
                     choices.push(MagicChoice {
@@ -1446,7 +1457,13 @@ impl Game {
                     let cells: &[Cell] = area
                         .as_ref()
                         .map_or(std::slice::from_ref(&cell), |cells| cells);
-                    if !self.teleport_cells_allowed(&occupied, cells, from.region, power) {
+                    if !self.teleport_cells_allowed(
+                        &occupied,
+                        cells,
+                        from.region,
+                        ally.seat(),
+                        power,
+                    ) {
                         continue;
                     }
                     for zone in [DeckZone::Atlas, DeckZone::Spellbook] {
@@ -1501,6 +1518,7 @@ impl Game {
         occupied: &[Cell],
         cells: &[Cell],
         region: Region,
+        seat: Seat,
         power: u8,
     ) -> bool {
         cells
@@ -1512,14 +1530,21 @@ impl Game {
                         cell: *cell,
                         region,
                     },
+                    seat,
                     power,
                 )
             })
     }
 
-    pub(super) fn teleport_entry_allowed(&self, candidate: Location, power: u8) -> bool {
-        candidate.region != Region::Surface
-            || !self.site_prevents_power_entry(candidate.cell, power)
+    pub(super) fn teleport_entry_allowed(
+        &self,
+        candidate: Location,
+        seat: Seat,
+        power: u8,
+    ) -> bool {
+        !self.ally_kept_out(candidate.cell, seat)
+            && (candidate.region != Region::Surface
+                || !self.site_prevents_power_entry(candidate.cell, power))
     }
 
     pub(super) fn unit_target_entry_power(&self, ally: &UnitTarget) -> Result<u8, GameError> {

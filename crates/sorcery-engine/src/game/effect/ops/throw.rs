@@ -84,7 +84,7 @@ impl Game {
                 let cells = area
                     .as_ref()
                     .map_or(std::slice::from_ref(&cell), |area| area.as_slice());
-                self.teleport_cells_allowed(&occupied, cells, landing.region, power)
+                self.teleport_cells_allowed(&occupied, cells, landing.region, target.seat(), power)
             })
             .collect();
         if arrivals.len() > 1 {

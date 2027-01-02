@@ -527,6 +527,7 @@ impl Game {
                     &occupied,
                     destination_cell_slice,
                     destination.region,
+                    profile.seat,
                     profile.power,
                 )
                 && destination_cells
@@ -673,10 +674,7 @@ impl Game {
         if let Some(site) = self.position.sites[cell.index()].clone() {
             let warded = self.consume_site_ward(cell, &site.card.instance_id, outcomes)?;
             if !warded {
-                let protected = matches!(
-                    &self.rules.cards[usize::from(site.card.card_id.0)].facts,
-                    CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
-                ) && !self.site_abilities_lost(cell);
+                let protected = self.site_destruction_barred(cell, &instance_id);
                 outcomes.push(
                     if protected {
                         "site-destruction-prevented"

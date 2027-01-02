@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { validateCardDefinition, type GameCardDefinition } from '../../src/engine/game.ts';
+
+const spell = { manaCost: 0, thresholds: { air: 0, earth: 0, fire: 0, water: 0 } };
+const minion = (extra: object): unknown => ({ ...spell, attack: 1, cardType: 'minion', defense: 1, ...extra });
+const site = (extra: object): unknown => ({ cardType: 'site', elements: ['earth'], ...extra });
+const check = (card: unknown): void => validateCardDefinition(card as GameCardDefinition, 'card');
+const ban = (what: string) => ({ staticProgram: { effects: [{ op: 'special', what }] } });
+
+const ofMinions = ['fix-own-site', 'spare-near-sites', 'stop-enemy-projectiles', 'bar-allies', 'keep-near-allies-dry'];
+const ofSites = ['undefended-first-attack', 'stop-projectiles', 'bar-summons-ahead', 'bar-void-exit'];
+
+test('each ban belongs to one kind of card', () => {
+  for (const what of ofMinions) {
+    check(minion(ban(what)));
+    assert.throws(() => check(site(ban(what))), RangeError);
+  }
+  for (const what of ofSites) {
+    check(site(ban(what)));
+    assert.throws(() => check(minion(ban(what))), RangeError);
+  }
+});

@@ -173,7 +173,16 @@ type StaticAct = (typeof STATIC_ACTS)[number];
 /** `bearer` is whoever carries the source, an artifact. */
 type StaticRecipients = 'self' | 'bearer' | EffectProgramUnitCohort;
 /** Continuous rules that only a card or two have. */
-type StaticSpecial = 'kill-below-near';
+type StaticSpecial = 'kill-below-near'
+  | 'undefended-first-attack'
+  | 'stop-projectiles'
+  | 'bar-summons-ahead'
+  | 'bar-void-exit'
+  | 'fix-own-site'
+  | 'spare-near-sites'
+  | 'stop-enemy-projectiles'
+  | 'bar-allies'
+  | 'keep-near-allies-dry';
 type StaticEffect = Readonly<{ op: 'special'; what: StaticSpecial }> | Readonly<{
   amount: number;
   op: 'mod-power';
@@ -4404,6 +4413,15 @@ function validateStaticProgram(
       onlyKeys(value, ['op', 'what'], effectPath);
       const hosts: Readonly<Record<StaticSpecial, readonly string[]>> = {
         'kill-below-near': ['site'],
+        'undefended-first-attack': ['site'],
+        'stop-projectiles': ['site'],
+        'bar-summons-ahead': ['site'],
+        'bar-void-exit': ['site'],
+        'fix-own-site': ['minion'],
+        'spare-near-sites': ['minion'],
+        'stop-enemy-projectiles': ['minion'],
+        'bar-allies': ['minion'],
+        'keep-near-allies-dry': ['minion'],
       };
       if (typeof value.what !== 'string' || !Object.hasOwn(hosts, value.what)
         || !hosts[value.what as StaticSpecial].includes(host) || candidate.condition != null) {

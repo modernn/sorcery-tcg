@@ -1875,12 +1875,9 @@ impl Game {
                     });
                 } else {
                     // Rubble is already destroyed, and a protected site survives its own crater.
-                    let target_protected = site_warded || target_site.as_ref().is_some_and(|site| {
-                        matches!(
-                            &self.rules.cards[usize::from(site.card.card_id.0)].facts,
-                            CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
-                        ) && !self.site_abilities_lost(cell)
-                    });
+                    let target_protected = site_warded
+                        || target_site.is_some()
+                            && self.site_destruction_barred(cell, card_instance_id);
                     let targets = self.site_grid_damage_targets(cell, grid);
                     let statuses = targets
                         .iter()

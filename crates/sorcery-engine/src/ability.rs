@@ -3215,13 +3215,40 @@ impl<'de> Deserialize<'de> for SubtypeName {
 pub enum StaticSpecial {
     /// Minions below the sites near the source die.
     KillBelowNear,
+    /// Nothing moves, destroys or modifies the site the source is at.
+    FixOwnSite,
+    /// The opponent can't destroy sites near the source.
+    SpareNearSites,
+    /// The first attack each turn by a unit that started at the source can't be defended.
+    UndefendedFirstAttack,
+    /// No projectile comes in from another square.
+    StopProjectiles,
+    /// No enemy projectile comes into the source's square or leaves from it.
+    StopEnemyProjectiles,
+    /// The source's other allies can't enter its site.
+    BarAllies,
+    /// No minion is summoned here or to the square directly in front.
+    BarSummonsAhead,
+    /// Minions can't step out of the void onto a site of the same connected land.
+    BarVoidExit,
+    /// Allies near the source can't be submerged.
+    KeepNearAlliesDry,
 }
 
 impl StaticSpecial {
     /// The cards it has been worked out for.
     const fn hosts(self) -> &'static [StaticHost] {
         match self {
-            Self::KillBelowNear => &[StaticHost::Site],
+            Self::KillBelowNear
+            | Self::UndefendedFirstAttack
+            | Self::StopProjectiles
+            | Self::BarSummonsAhead
+            | Self::BarVoidExit => &[StaticHost::Site],
+            Self::FixOwnSite
+            | Self::SpareNearSites
+            | Self::StopEnemyProjectiles
+            | Self::BarAllies
+            | Self::KeepNearAlliesDry => &[StaticHost::Minion],
         }
     }
 }
@@ -5866,6 +5893,13 @@ impl From<StaticSelf> for String {
 }
 
 impl StaticProgram {
+    /// Whether it has this rule of a card or two.
+    pub(crate) fn has_special(&self, wanted: StaticSpecial) -> bool {
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect, StaticEffect::Special { what } if *what == wanted))
+    }
+
     /// Reads a program from card data, admitting exactly one spelling of each shape:
     /// objects are never written as arrays, and a word is never written as an object.
     ///

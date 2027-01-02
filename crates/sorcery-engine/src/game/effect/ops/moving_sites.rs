@@ -6,7 +6,7 @@ use super::super::{
 use super::pull::unit_target;
 use crate::ability::EffectDuration;
 use crate::board::Cell;
-use crate::game::{ArtifactPlacement, CardFacts, Location, Region, UnitKind, json, seat_index};
+use crate::game::{ArtifactPlacement, Location, Region, UnitKind, json, seat_index};
 use std::collections::BTreeSet;
 
 impl Game {
@@ -113,13 +113,7 @@ impl Game {
     }
 
     pub(in crate::game) fn site_stays_put(&self, cell: Cell) -> bool {
-        self.position.sites[cell.index()]
-            .as_ref()
-            .is_some_and(|site| {
-                matches!(&self.rules.cards[usize::from(site.card.card_id.0)].facts,
-                    CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified)
-            })
-            && !self.site_abilities_lost(cell)
+        self.site_is_fixed(cell)
     }
 
     /// Sweeps the surface forward from the source's site, square by square, and takes everyone it

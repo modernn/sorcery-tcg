@@ -1168,6 +1168,7 @@ impl Game {
                 if !displaced && walked.len() != pending.path.len() {
                     return Err(GameError::IllegalAction);
                 }
+                self.note_attack_start(from.cell);
                 self.position.pending_combat = Some(PendingCombat {
                     allocations: Vec::new(),
                     attacker_instance_id: pending.source_instance_id.clone(),
@@ -1694,24 +1695,26 @@ impl Game {
         let attacking_seat = pending.attacking_seat;
         let attacker_stealthed =
             self.combatant_stealthed(attacker_kind, attacking_seat, &attacker_instance_id)?;
-        let undefendable = match target {
-            CombatTarget::Site { .. } => false,
-            CombatTarget::Avatar { instance_id, seat }
-            | CombatTarget::Minion { instance_id, seat } => {
-                let kind = if matches!(target, CombatTarget::Avatar { .. }) {
-                    UnitKind::Avatar
-                } else {
-                    UnitKind::Minion
-                };
-                self.combatant_cannot(kind, *seat, instance_id, StaticAct::BeDefended)?
-                    || self.combatant_cannot(
-                        attacker_kind,
-                        attacking_seat,
-                        &attacker_instance_id,
-                        StaticAct::TargetsBeDefended,
-                    )?
-            }
-        };
+        let undefended_here = self.claim_undefended_attack();
+        let undefendable = undefended_here
+            || match target {
+                CombatTarget::Site { .. } => false,
+                CombatTarget::Avatar { instance_id, seat }
+                | CombatTarget::Minion { instance_id, seat } => {
+                    let kind = if matches!(target, CombatTarget::Avatar { .. }) {
+                        UnitKind::Avatar
+                    } else {
+                        UnitKind::Minion
+                    };
+                    self.combatant_cannot(kind, *seat, instance_id, StaticAct::BeDefended)?
+                        || self.combatant_cannot(
+                            attacker_kind,
+                            attacking_seat,
+                            &attacker_instance_id,
+                            StaticAct::TargetsBeDefended,
+                        )?
+                }
+            };
         let attacker_cells =
             self.combatant_occupied_cells(attacker_kind, attacking_seat, &attacker_instance_id)?;
         let cell = match target {

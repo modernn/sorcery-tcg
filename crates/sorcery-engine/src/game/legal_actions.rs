@@ -2634,6 +2634,7 @@ impl Game {
         let ignored = |unit: &UnitPosition| {
             unit.controller == seat && Self::unit_occupies_cell(unit, origin_cell)
         };
+        let denied = self.projectile_denied(origin_cell, origin.region, seat);
         let mut options = Vec::new();
         for direction in [
             ProjectileDirection::East,
@@ -2642,6 +2643,14 @@ impl Game {
             ProjectileDirection::West,
         ] {
             let mut path = vec![origin];
+            if denied {
+                options.push(ProjectileOption {
+                    direction,
+                    hit: None,
+                    path,
+                });
+                continue;
+            }
             loop {
                 let location = path.last().copied().unwrap_or(origin);
                 let mut hits = Vec::new();
@@ -2700,6 +2709,7 @@ impl Game {
                 }
                 let Some(next) =
                     Self::joined_projectile_step(joined, (origin_cell, location.cell), direction)
+                        .filter(|next| !self.projectile_kept_out(*next, origin.region, seat))
                 else {
                     options.push(ProjectileOption {
                         direction,

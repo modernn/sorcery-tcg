@@ -31,7 +31,8 @@ impl Game {
                 region: Region::Surface,
             })
             .filter(|place| {
-                place.cell == unit.location || self.teleport_entry_allowed(*place, power)
+                place.cell == unit.location
+                    || self.teleport_entry_allowed(*place, unit.controller, power)
             })
             .collect();
         places.sort_unstable_by_key(|place| place.cell);

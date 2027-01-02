@@ -383,6 +383,7 @@ impl Game {
                     CardFacts::Site(facts) if facts.cannot_be_moved_destroyed_or_modified
                 )
             })
+            || self.site_is_kept(cell)
     }
 
     /// Ends every flood that lasts for the turn. Returns whether the caller has to settle.
